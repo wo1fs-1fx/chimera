@@ -236,12 +236,12 @@ func TestPicturesAfterAPaintingWithTools(t *testing.T) {
 		return strings.Join(asked, "\n"), lastOf(reqs[len(reqs)-1])
 	}
 	painter, told := ask("paint the boat again, larger", `{"assets":[{"name":"boat","kind":"picture","look":"A red fishing boat, larger."}]}`)
-	if !strings.HasPrefix(painter, "Oil painting: A red fishing boat, larger, seen whole with a margin around it") ||
+	if !strings.Contains(painter, "with a wide margin all round: a red fishing boat, larger. Style: oil brushwork.") ||
 		!strings.Contains(told, "{ src: 'assets/boat-2.png', depth: 0.6, thing: true, height: 0.25") || !strings.Contains(told, "`boat` takes the place of the one it was made for, and keeps that one's depth, `moves` and place. The others stay. Put that into the page now.") || strings.Contains(told, "This is their list for the page") {
 		t.Errorf("the boat again: the painter is asked for %q, the model is told\n%s", painter, told)
 	}
 	painter, told = ask("add a lighthouse on the left", `{"assets":[{"name":"lighthouse","kind":"object","look":"A white lighthouse with a lit lamp.","size":0.5}]}`)
-	if !strings.HasPrefix(painter, "Oil painting: A white lighthouse with a lit lamp, seen whole") || !strings.Contains(told, "{ src: 'assets/lighthouse.png', depth: 0.6, thing: true, height: 0.5") || !strings.Contains(told, "`lighthouse` is new and joins that list") {
+	if !strings.Contains(painter, "with a wide margin all round: a white lighthouse with a lit lamp. Style: oil brushwork.") || !strings.Contains(told, "{ src: 'assets/lighthouse.png', depth: 0.6, thing: true, height: 0.5") || !strings.Contains(told, "`lighthouse` is new and joins that list") {
 		t.Errorf("one more: the painter is asked for %q, the model is told\n%s", painter, told)
 	}
 	painter, told = ask("now paint me a watercolour portrait of the lighthouse keeper, for a birthday card",

@@ -580,23 +580,24 @@ func layersOf(t *testing.T, list string, had map[string]keptLayer) (string, bool
 	return strings.Join(out, ", "), whole
 }
 
-// What the picture tool is asked: a colour the layer has nothing of, and no word of what isn't to be there.
+// What the picture tool is asked: a colour the layer has nothing of, and no word of what isn't to be there. What else is taken out of
+// its words, and what the second order is: assets_layers_words_test.go.
 func TestALayersWords(t *testing.T) {
 	for look, on := range map[string]string{"a row of old houses": "magenta", "a neon sign over a bar": "green", "cherry trees": "blue", "a green hill": "magenta",
-		"a meadow at sunset": "magenta", "woods and hills at dusk": "magenta", "blue water with reeds at dawn": "magenta", // its sky is another layer
+		"a red meadow at sunset": "magenta", "woods and hills at dusk": "magenta", "blue water with reeds at dawn": "magenta", // its sky is another layer
 		"roses by a hedge": "blue", "roses by a hedge at a lake": "green"} { // blue only for what has none
 		a := band(.5)
 		a.Look, a.Style = look+". No text.", "oil painting, calm"
 		words, opts := assetPicture(a)
-		if !strings.HasPrefix(words, "Oil painting: "+look+", filling the lower half of the picture from its left edge to its right edge") || !strings.Contains(words, on+" background (#") || !strings.HasSuffix(words, " A horizontal picture.") || opts["width"] != 1344 {
+		if !strings.HasPrefix(words, "A horizontal image with a perfectly flat, solid, ") || !strings.Contains(words, on+" background (#") || !strings.Contains(words, "Across the lower half of it, from the left edge to the right edge: "+bareLook(look, false)+". Style: oil brushwork, calm") || opts["width"] != 1344 {
 			t.Errorf("%s: %s %v", look, words, opts)
 		}
-		if regexp.MustCompile(`(?i)\b(no|without|sky|clouds?|text)\b`).MatchString(words) {
+		if regexp.MustCompile(`(?i)\b(no|without|sky|clouds?|text|sunset|dusk|dawn)\b`).MatchString(words) {
 			t.Errorf("%s: it names what isn't to be there: %s", look, words)
 		}
 	}
-	thing := assetAsk{Name: "boat", Kind: kindPicture, Look: "a red boat", Layer: layerThing, Shape: "square", Size: .3}
-	if words, _ := assetPicture(thing); !strings.Contains(words, "a red boat, seen whole with a margin around it") || !strings.Contains(words, "Everything around it is that one flat colour. A square picture.") {
+	thing := assetAsk{Name: "boat", Kind: kindPicture, Look: "A red boat", Layer: layerThing, Shape: "square", Size: .3}
+	if words, _ := assetPicture(thing); !strings.HasPrefix(words, "A square image with a perfectly flat, solid, pure magenta background (#FF00FF), one even colour from edge to edge. On it, by itself, whole, in the middle and with a wide margin all round: a red boat. Round it") {
 		t.Errorf("a thing: %s", words)
 	}
 	boy := band(.5)
@@ -793,7 +794,7 @@ func TestAPaintingInLayers(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	for _, want := range []string{"Oil painting: a night sky", "Oil painting: a fishing boat", "Ink drawing: a night sky", "Ink drawing: a fishing boat"} {
+	for _, want := range []string{"Oil painting: a night sky", "a fishing boat. Style: oil brushwork.", "Ink drawing: a night sky", "a fishing boat. Style: ink lines, two greys."} {
 		if !strings.Contains(words, want) {
 			t.Errorf("no layer was asked for as %q", want)
 		}

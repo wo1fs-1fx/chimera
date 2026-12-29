@@ -222,30 +222,6 @@ func layerColour(a assetAsk) (key *colourKey, said string) {
 	return &colourKey{green: true}, "bright green background (#00FF00)"
 }
 
-// layerWords is what the picture tool is asked for a layer. What isn't to be there stays unnamed: naming a sky to a picture
-// tool puts one there.
-func layerWords(a assetAsk) (string, map[string]any) {
-	if a.Layer == layerBack {
-		return pageWords(a)
-	}
-	wh := pictureShapes[a.Shape]
-	look := a
-	_, on := layerColour(a)
-	if a.Layer == layerThing {
-		look.Look = strings.TrimRight(a.Look, ". ") + ", seen whole with a margin around it, centred"
-	} else {
-		look.Look = strings.TrimRight(a.Look, ". ") + ", filling " + lowerShare(a.Size) + " of the picture from its left edge to its right edge"
-	}
-	words, _ := pageWords(look)
-	words = strings.TrimSuffix(words, " A "+shapeSays[a.Shape]+" picture.")
-	where := "Everything above it, and what's seen through it,"
-	if a.Layer == layerThing {
-		where = "Everything around it"
-	}
-	return words + " A cut-out on a perfectly flat, solid, " + on + ". " + where + " is that one flat colour. A " + shapeSays[a.Shape] + " picture.",
-		map[string]any{"shape": a.Shape, "width": wh[0], "height": wh[1]}
-}
-
 func lowerShare(size float64) string {
 	switch {
 	case size >= 0.85:
