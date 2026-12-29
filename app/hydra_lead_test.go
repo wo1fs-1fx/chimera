@@ -27,9 +27,9 @@ func switchApp(t *testing.T) (*App, *toolsOllama) {
 	t.Helper()
 	o := newToolsOllama(t)
 	a, _ := toolsApp(t, o)
-	was := hydraLook
-	hydraLook = 20 * time.Millisecond
-	t.Cleanup(func() { hydraLook = was })
+	look, rests := hydraLook, hydraRests
+	hydraLook, hydraRests = 20*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { hydraLook, hydraRests = look, rests })
 	a.hydraPlaces = func(ModelInfo) int { return 3 }
 	return a, o
 }
@@ -325,9 +325,9 @@ func TestHydraAfterChimeraWasClosed(t *testing.T) {
 
 // shareLead is a lead whose computers are only names.
 func shareLead(t *testing.T, lanes ...hydraLane) *hydraLead {
-	look, second, late := hydraLook, hydraSecond, hydraLate
-	hydraLook, hydraSecond, hydraLate = 5*time.Millisecond, 30*time.Millisecond, 40*time.Millisecond
-	t.Cleanup(func() { hydraLook, hydraSecond, hydraLate = look, second, late })
+	look, second, late, rests := hydraLook, hydraSecond, hydraLate, hydraRests
+	hydraLook, hydraSecond, hydraLate, hydraRests = 5*time.Millisecond, 30*time.Millisecond, 40*time.Millisecond, 2*time.Millisecond
+	t.Cleanup(func() { hydraLook, hydraSecond, hydraLate, hydraRests = look, second, late, rests })
 	l := &hydraLead{lanes: func() []hydraLane { return lanes }}
 	l.ctx, l.stop = context.WithCancel(context.Background())
 	return l
@@ -392,6 +392,36 @@ func TestHydraSharesThePieces(t *testing.T) {
 	}
 	if x := out.by["P5"]; len(x) != hydraTries {
 		t.Errorf("P5 was with %v", x)
+	}
+}
+
+// Computers that refuse everything at once don't use up the tries of a job somebody else can do, and get little of it.
+func TestHydraComputersThatRefuse(t *testing.T) {
+	l := shareLead(t, hydraLane{device: "r1", speed: 90}, hydraLane{device: "r2", speed: 90}, hydraLane{device: "r3", speed: 90}, hydraLane{device: "r4", speed: 90}, hydraLane{device: "good", speed: 20})
+	hydraRests = 40 * time.Millisecond
+	var out sharedOut
+	var jobs []hydraJob[string]
+	for i := range 12 {
+		jobs = append(jobs, out.job(fmt.Sprint(i), func(ctx context.Context, on hydraLane, _ int) (string, error) {
+			if on.device != "good" {
+				return "", errors.New("no room for this much text")
+			}
+			return "x", takes(ctx, 10*time.Millisecond)
+		}))
+	}
+	got := hydraShare(l, hydraPool{}, jobs)
+	refused := 0
+	for _, by := range out.by {
+		refused += len(slices.DeleteFunc(slices.Clone(by), func(d string) bool { return d == "good" }))
+	}
+	if len(got) != 12 || refused > 20 {
+		t.Errorf("%d of 12 done, asked in vain %d times: %v", len(got), refused, out.by)
+	}
+	// One that somebody stopped by hand isn't begun again.
+	var told sharedOut
+	got = hydraShare(shareLead(t, hydraLane{device: "a"}, hydraLane{device: "b"}), hydraPool{}, []hydraJob[string]{told.job("x", func(context.Context, hydraLane, int) (string, error) { return "", errHydraTold })})
+	if len(got) != 0 || len(told.by["x"]) != 1 {
+		t.Errorf("stopped by hand, and begun %d times", len(told.by["x"]))
 	}
 }
 
@@ -525,12 +555,13 @@ func TestWhatAProgramSeesOfAPiece(t *testing.T) {
 func TestAPieceWithASlipGoesBack(t *testing.T) {
 	c := &hydraCut{Pieces: []*hydraPiece{{Things: []string{"Old Town", "Loft"}}, {Things: []string{"Harbor", "Question 12"}}}}
 	for text, want := range map[string]string{
-		"## Old Town\n\na\n\n## Loft\n\nb":                     "",
-		"## The Old Town apartment\n\na\n\n## Up high\n\nb":    "", // by other names
-		"No titles at all.":                                    "",
-		"## Old Town\n\na\n\n## Loft\n\nb\n\n## Old Town\n\nc": "More than once in it: Old Town.",
-		"**Loft**\n\nb":                                        "Not in it: Old Town.",
-		"## Old Town\n\n### Loft\n\n## Loft\n\n## Harbor":      "In somebody else's piece, so it doesn't belong here: Harbor.",
+		"## Old Town\n\na\n\n## Loft\n\nb":                         "",
+		"## The Old Town apartment\n\na\n\n## Up high\n\nb":        "", // by other names
+		"No titles at all.":                                        "",
+		"## Old Town\n\na\n\n## Loft\n\nb\n\n## Old Town\n\nc":     "More than once in it: Old Town.",
+		"## Old Town\n\n## Rooms\n\n2\n\n## Loft\n\n## Rooms\n\n3": "", // each has its own "Rooms"
+		"**Loft**\n\nb": "Not in it: Old Town.",
+		"## Old Town\n\n### Loft\n\n## Loft\n\n## Harbor": "In somebody else's piece, so it doesn't belong here: Harbor.",
 	} {
 		if got := strings.Join(c.slips(c.Pieces[0], text), " "); got != want {
 			t.Errorf("%q: %q", text, got)
@@ -581,16 +612,56 @@ func TestHydraRewritesWhatItHasSeenWhole(t *testing.T) {
 	}
 }
 
+// A piece that was cut off isn't done: somebody else writes it, and only when nobody does it all it stands as far as it
+// goes, and the reply says so. So it does with one that isn't there at all.
+func TestAPieceThatBreaksOff(t *testing.T) {
+	a, o := switchApp(t)
+	o.next(toolsSay(inPieces), toolsSay(threePieces))
+	springs := 0
+	o.reply = func(said string) toolsReply {
+		cut := func(words string) toolsReply {
+			r := toolsSay(words)
+			r.lines[len(r.lines)-1] = endLineOf("length", 100, 20)
+			return r
+		}
+		switch {
+		case strings.Contains(said, "Write about spring"):
+			if springs++; springs == 1 {
+				return cut("The buds are")
+			}
+			return toolsSay("Buds.")
+		case strings.Contains(said, "Write about summer"):
+			return cut("The heat is so")
+		}
+		return toolsReply{status: 500, err: "out of memory"}
+	}
+	gen := hydraSends(t, a, chatReq{Message: seasons})
+	s, r := hydraDone(t, a, gen.sessionID)
+	m := s.Messages[1]
+	if m.Content != "Buds.\n\nThe heat is so" || r.State != "done" || r.phase("join").Began != nil {
+		t.Errorf("%q, %s", m.Content, r.State)
+	}
+	if want := "Not in it: Autumn. No computer got that done. Breaks off in the middle: Summer."; m.Note != want || r.Says != want {
+		t.Errorf("it says %q and %q", m.Note, r.Says)
+	}
+}
+
 // Each piece writes its titles its own way; put together they look alike.
 func TestThePiecesTitlesLookAlike(t *testing.T) {
+	pieces := func(texts ...string) (all []*hydraPiece) {
+		for _, x := range texts {
+			all = append(all, &hydraPiece{Things: []string{"Soda bread", "A", "B"}, text: x})
+		}
+		return all
+	}
 	code := "```sh\n# not a title\n```"
-	got := alikeTitles([]string{"## Rye\n\nDark.\n\n### How\n\nSlowly.", "**Soda bread**\n\nIt has a **very** quick crumb.\n\n" + code, "# Tart\n\n## With\n\nAlmonds.", "## Loaf\n\nWhite.", "No title."})
-	want := []string{"## Rye\n\nDark.\n\n### How\n\nSlowly.", "## Soda bread\n\nIt has a **very** quick crumb.\n\n" + code, "## Tart\n\n### With\n\nAlmonds.", "## Loaf\n\nWhite.", "No title."}
+	got := alikeTitles(pieces("## Rye\n\nDark.\n\n### How\n\nSlowly.", "**Soda bread**\n\nIt has a **very** quick crumb.\n\n**Ingredients**\n\nSoda.\n\n"+code, "# Tart\n\n## With\n\nAlmonds.", "## Loaf\n\nWhite.", "No title."))
+	want := []string{"## Rye\n\nDark.\n\n### How\n\nSlowly.", "## Soda bread\n\nIt has a **very** quick crumb.\n\n**Ingredients**\n\nSoda.\n\n" + code, "## Tart\n\n### With\n\nAlmonds.", "## Loaf\n\nWhite.", "No title."}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
 	for _, same := range [][]string{{"**A**\n\nx", "**B**\n\ny", "# C\n\nz"}, {"# A", "# B"}, {"one", "two"}, {"# A\n\n**b**"}} {
-		if got := alikeTitles(same); !slices.Equal(got, same) {
+		if got := alikeTitles(pieces(same...)); !slices.Equal(got, same) {
 			t.Errorf("%q became %q", same, got)
 		}
 	}
@@ -710,6 +781,9 @@ func TestWhatMayBeMoreThanOneThing(t *testing.T) {
 		if beginsWith(say, "action") != want {
 			t.Errorf("%q", say)
 		}
+	}
+	if id, _ := readWay(`{"way": "pieces"}\nNo, better: {"way": "one"}`); id != "" {
+		t.Errorf("it named two ways, and %q was taken", id)
 	}
 	for answer, want := range map[string]string{"```json\n{\"way\": \"Table\", \"why\": \"x\"}\n```": "table", `{"way": "game", "why": "It is a ga`: "game", "I'd say pieces": ""} {
 		if got, _ := readWay(answer); got != want {
