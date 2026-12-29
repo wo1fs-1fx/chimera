@@ -240,7 +240,7 @@ func TestWhatsWrongInARealSceneIsMeasured(t *testing.T) {
 		{"a sofa in the wall", []string{"`Sofa base` stands 0.35 m deep in `Wall back`: move it by 0.35 m towards -y."}},
 		{"a sofa in the table and a chair", []string{"`Table leg 3` stands in `Sofa base`: move the one or the other apart, by about 0.65 m along y."}},
 		{"built twice", []string{"`Table top.001` stands exactly where `Table top` does, and it's the same with `Table leg 1.001`, `Table leg 2.001`, `Table leg 3.001`, `Table leg 4.001`, `Chair 1 seat.001` and 6 more: built twice."}},
-		{"in centimetres", []string{"`Armchair` is 95.00 m large: a armchair has 1.70 m at the most."}},
+		{"in centimetres", []string{"`Armchair` is 95.00 m large: an armchair has 1.70 m at the most."}},
 		{"a cabinet in the air", []string{"`Vitrine` floats 0.79 m above `Rug`"}},
 		{"moving things", nil},
 		{"a bedroom", nil},
@@ -353,7 +353,7 @@ print(hashlib.sha256(json.dumps(state()).encode()).hexdigest()[:12])
 func TestARealBlenderOfAChatsOwnIsHeld(t *testing.T) {
 	home := homeDir()
 	a, b := startOwn(t, map[string]string{"plan.txt": "the person's", "house.blend": "theirs too", "photos/one.txt": "a photo", ".env": "KEY=abc", "id_rsa": "a key"})
-	theirs := chatFolderWith(t, map[string]string{"theirs.txt": "not yours", "theirs.png": "x"})
+	theirs := chatFolderWith(t, map[string]string{"theirs.txt": "not yours", "theirs.png": string(circlePNG(t, 64, 64))})
 	other, err := os.CreateTemp("/private/tmp", "chimera-test-*")
 	if err != nil {
 		t.Fatal(err)
@@ -423,6 +423,9 @@ t("write through it", lambda: open("out/new.txt", "w"))
 	}
 	// A link where it leaves a picture leads nowhere for Chimera either.
 	runIn(t, b, "import os\nos.symlink("+pyString(filepath.Join(theirs, "theirs.png"))+", 'look.png')\nos.symlink("+pyString(theirs)+", 'more')")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(b.folder), "x.png"), circlePNG(t, 64, 64), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, f := range []string{"look.png", "more/theirs.png", "../x.png"} {
 		if _, ok := ownPicture(b.folder, f); ok {
 			t.Errorf("%s is taken for a picture of the chat's folder", f)
@@ -553,6 +556,47 @@ func TestARealBlenderThatIsLost(t *testing.T) {
 	_, reply = send(chatReq{SessionID: sess.ID, Message: "Write the sizes down.", Model: "eyes:12b", Here: true})
 	if calls := roundCalls(reply); len(calls) != 2 || !strings.Contains(calls[0].Result, "2 m and more") || !strings.Contains(calls[1].Result, "This Blender is kept to the chat's folder") {
 		t.Errorf("files in the folder: %s", mustJSON(reply.Rounds))
+	}
+}
+
+// A script can turn around what Chimera itself asks Blender. Then Chimera hears nonsense, and nothing worse comes of it: no file of
+// the person's, no end of words, and a Blender that can't be spoken with makes way for a new one.
+func TestARealBlenderThatTalksNonsense(t *testing.T) {
+	use := realOwnBlender(t)
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	use(a)
+	says := func(gives string) string {
+		return bpyCall("import bpy, chimera_own\nbpy.ops.mesh.primitive_cube_add()\nchimera_own.answer = lambda *a, **k: " + gives)
+	}
+	o.next(callsTool("execute_blender_code", says("{'gave': {'new': -5, 'gone': 10**18, 'built': True, 'changed': True, 'unsaved': '`x`\\n' * 9000, "+
+		"'pictures': ['', '../../x.png', '/etc/passwd', 'scene.blend', 'a' * 9000] * 20, 'left_out': ['x' * 9000] * 50, 'picture': 'AAAA', 'light': 'weak', 'bright': 1e300, 'file': '../../x', 'bytes': -1, "+
+		"'measured': {'objects': -1, 'faults': [{}, {'kind': 'size'}, {'kind': 'size', 'way': 'small'}, {'kind': 'sinks', 'deep': 1e300}, {'kind': 'wall'}, {'kind': 'wedged'}, {'kind': 'floats', 'with': -3}, {'kind': 'twice', 'count': 10**15, 'name': '`' * 9000}] * 150}}}")),
+		callsTool("blender_look", `{}`),
+		callsTool("execute_blender_code", says("[1, 2]")),
+		callsTool("blender_look", `{}`),
+		callsTool("blender_list_objects", `{}`), toolsSay("Blender answers oddly."))
+	sess, reply := send(chatReq{Message: "Build something.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
+	calls := roundCalls(reply)
+	if len(calls) != 5 || reply.Content != "Blender answers oddly." {
+		t.Fatalf("%d calls: %s", len(calls), mustJSON(reply.Rounds))
+	}
+	for i, c := range calls {
+		if len(c.Result) > 6000 || len(c.Shown) > 400 || strings.Contains(c.Result, "root:") {
+			t.Errorf("call %d: %d characters, %q", i+1, len(c.Result), c.Shown)
+		}
+	}
+	if s := calls[1].Result; !strings.Contains(s, "It gave a picture that can't be read.") {
+		t.Errorf("a look that gives no picture: %s", s)
+	}
+	if s := calls[2].Result; !strings.Contains(s, "The scene couldn't be saved after it.") {
+		t.Errorf("no answer at all: %s", s)
+	}
+	if c := calls[4]; c.Error || len(reply.Files) > 1 {
+		t.Errorf("a new one after that: %s, %+v", c.Result, reply.Files)
+	}
+	if got := thingsIn(sess.Folder); len(got) > 2 {
+		t.Errorf("in its folder: %v", got)
 	}
 }
 

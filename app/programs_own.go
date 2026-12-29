@@ -595,9 +595,9 @@ func (f ownFault) words(same []ownFault) string {
 		case f.What == "room":
 			return fmt.Sprintf("%s is %s long, and the room it's in %s.", who, metres(f.Size), metres(f.Usual))
 		case f.Way == "small":
-			return fmt.Sprintf("%s is only %s large: a %s has %s at the least.", who, metres(f.Size), f.What, metres(f.Usual))
+			return fmt.Sprintf("%s is only %s large: %s has %s at the least.", who, metres(f.Size), aOr(f.What), metres(f.Usual))
 		}
-		return fmt.Sprintf("%s is %s large: a %s has %s at the most.", who, metres(f.Size), f.What, metres(f.Usual))
+		return fmt.Sprintf("%s is %s large: %s has %s at the most.", who, metres(f.Size), aOr(f.What), metres(f.Usual))
 	}
 	return ""
 }
@@ -689,15 +689,11 @@ func ownPicture(folder, rel string) (mcpPicture, bool) {
 	if !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return mcpPicture{}, false
 	}
-	real, err := filepath.EvalSymlinks(full)
-	if err != nil || real != full {
-		return mcpPicture{}, false
-	}
 	st, err := os.Lstat(full)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > madeBytes || st.Size() == 0 {
 		return mcpPicture{}, false
 	}
-	b, err := readReal(full)
+	b, err := readReal(full) // which goes through no link either
 	if err != nil {
 		return mcpPicture{}, false
 	}
