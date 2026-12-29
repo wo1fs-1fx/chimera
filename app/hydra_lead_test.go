@@ -30,14 +30,8 @@ func switchApp(t *testing.T) (*App, *toolsOllama) {
 	was := hydraLook
 	hydraLook = 20 * time.Millisecond
 	t.Cleanup(func() { hydraLook = was })
-	hydraSeatsHere(t, 3)
+	a.hydraPlaces = func(ModelInfo) int { return 3 }
 	return a, o
-}
-
-func hydraSeatsHere(t *testing.T, n int) {
-	was := hydraPlacesHere
-	hydraPlacesHere = func(ModelInfo) int { return n }
-	t.Cleanup(func() { hydraPlacesHere = was })
 }
 
 // hydraDone waits until nobody leads the chat's run any more.
@@ -74,7 +68,7 @@ func hydraSends(t *testing.T, a *App, req chatReq) *generation {
 
 func TestHydraCutsAMessageAndPutsItTogether(t *testing.T) {
 	a, o := switchApp(t)
-	hydraSeatsHere(t, 2)
+	a.hydraPlaces = func(ModelInfo) int { return 2 }
 	o.next(toolsSay(inPieces), toolsSay(threePieces))
 	o.answers = func(said string) string {
 		for _, x := range []string{"spring", "summer", "autumn"} {
@@ -168,7 +162,7 @@ func TestHydraLeavesOneThingToOneComputer(t *testing.T) {
 
 func TestHydraStoppedKeepsWhatIsDone(t *testing.T) {
 	a, o := switchApp(t)
-	hydraSeatsHere(t, 2)
+	a.hydraPlaces = func(ModelInfo) int { return 2 }
 	begun := make(chan bool, 3)
 	o.next(toolsSay(inPieces), toolsSay(threePieces))
 	o.answers = func(said string) string {

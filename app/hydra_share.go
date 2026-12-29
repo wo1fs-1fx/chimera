@@ -96,17 +96,17 @@ type hydraSharing[T any] struct {
 	took    []time.Duration // what the jobs that are done took
 	got     map[string]T
 	telling sync.Mutex
+	tells   int // jobs that are done and still being told of (Done)
 }
 
-// run has a worker for every lane that's there, and ends when the last job has.
+// run has a worker for every lane that's there, and ends when the last job has. It doesn't wait for whoever was called off.
 func (p *hydraSharing[T]) run() {
-	var wg sync.WaitGroup
 	look := time.NewTicker(hydraLook)
 	defer look.Stop()
 	over := make(chan struct{})
 	go func() {
 		p.mu.Lock()
-		for !p.overLocked() {
+		for !p.overLocked() || p.tells > 0 {
 			p.change.Wait()
 		}
 		p.mu.Unlock()
@@ -118,11 +118,7 @@ func (p *hydraSharing[T]) run() {
 		for _, on := range p.lanes {
 			if k := on.key(); !p.at[k] && !p.overLocked() {
 				p.at[k] = true
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					p.work(on)
-				}()
+				go p.work(on)
 			}
 		}
 		p.lateLocked()
@@ -130,15 +126,16 @@ func (p *hydraSharing[T]) run() {
 		p.mu.Unlock()
 		select {
 		case <-over:
-			wg.Wait()
 			return
 		case <-look.C:
 		case <-p.ctx.Done():
 			p.mu.Lock()
+			for _, j := range p.jobs { // what comes from here on is nobody's any more
+				j.over = true
+			}
 			p.change.Broadcast()
 			p.mu.Unlock()
 			<-over
-			wg.Wait()
 			return
 		}
 	}
@@ -258,6 +255,7 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 		won, j.done, j.over = true, true, true
 		p.got[j.Key] = v
 		p.took = append(p.took, time.Since(g.at))
+		p.tells++
 		for _, o := range j.goes {
 			o.stop()
 		}
@@ -275,9 +273,16 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 	}
 	p.change.Broadcast()
 	p.mu.Unlock()
-	if won && p.how.Done != nil {
-		p.telling.Lock()
-		defer p.telling.Unlock()
-		p.how.Done(j.Key)
+	if !won {
+		return
 	}
+	if p.how.Done != nil {
+		p.telling.Lock()
+		p.how.Done(j.Key)
+		p.telling.Unlock()
+	}
+	p.mu.Lock()
+	p.tells--
+	p.change.Broadcast()
+	p.mu.Unlock()
 }
