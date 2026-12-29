@@ -880,7 +880,7 @@ func (p *tablePlan) kin(a *wikiArticle) bool {
 	if a.Description == "" {
 		return true
 	}
-	about := nameTokens(p.Row + " " + p.One + " " + p.Title + " " + strings.Join(p.Belongs, " "))
+	about := nameTokens(p.Row + " " + p.One + " " + p.Title + " " + strings.Join(p.Belongs, " ") + " " + strings.Join(p.Lists, " ")) // the lists are in English, as the article is
 	return slices.ContainsFunc(nameTokens(a.Title+" "+a.Description), func(w string) bool {
 		return len(w) > 2 && !docStop[w] && slices.ContainsFunc(about, func(k string) bool { return sameStem(k, w) })
 	})

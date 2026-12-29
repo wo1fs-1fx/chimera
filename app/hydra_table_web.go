@@ -188,7 +188,7 @@ func (w *tableWeb) get(ctx context.Context, link, accept string, most int64) (a 
 			s.next = time.Now().Add(wait)
 			w.mu.Unlock()
 		default:
-			if status == 401 || status == 403 {
+			if (status == 401 || status == 403) && !strings.HasPrefix(link, hfBase+"/") { // there it's one model that's only for those who signed up for it
 				w.saysNo(s, false)
 			}
 			return a, fmt.Errorf("%s answered %d (%s)", webHost(link), status, strings.ToLower(http.StatusText(status)))

@@ -99,6 +99,8 @@ func TestDaysYearsAndWordsAgainstAPage(t *testing.T) {
 		{yes, "Yes, it has one", "In-body stabilization: 5 axes", "Yes", false},
 		{yes, "yes", "The body has no stabilization.", "Yes", true},
 		{yes, "no", "The body has no stabilization.", "No", false},
+		{yes, "Nein", "The body has no stabilization.", "No", false}, // whoever was asked in German
+		{yes, "ja", "In-body stabilization: 5 axes", "Yes", false},
 		{yes, "maybe", "The body has no stabilization.", "", false},
 		{one, "aps-c", "Sensor size: 23.6 mm × 15.6 mm (APS-C)", "APS-C", false},
 		{one, "full frame", "Sensor size: 36 mm × 24 mm", "full frame", true},
@@ -282,6 +284,13 @@ func TestFormsOfOneNameArePutTogether(t *testing.T) {
 	}
 	if got := p.oneArticle(all); len(got) != 3 || len(got[0].names) != 2 || len(got[2].names) != 2 {
 		t.Errorf("%d things: %+v", len(got), got)
+	}
+	// An article about it is known by the English names of the lists, whatever language the message is in.
+	german := &tablePlan{Row: "Jede Zeile ist ein Leuchtturm.", One: "Leuchtturm"}
+	if a := (&wikiArticle{Title: "Cedar Point", Description: "lighthouse in Norland"}); german.kin(a) {
+		t.Error("nothing says that it's one")
+	} else if german.Lists = []string{"List of lighthouses in Norland"}; !german.kin(a) {
+		t.Error("the list says that it's one")
 	}
 	if !p.mayBeOne(&tableThing{name: "Harbor Alpha 7"}, &tableThing{name: "Harbor α7"}) || p.mayBeOne(&tableThing{name: "Harbor X1"}, &tableThing{name: "Harbor X2"}) || p.mayBeOne(&tableThing{name: "Elk"}, &tableThing{name: "Moose"}) {
 		t.Error("what a model may call the same")

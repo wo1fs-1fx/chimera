@@ -43,7 +43,7 @@ type tableRun struct {
 	lanes   []hydraLane // who's there, as last looked
 	lanesAt time.Time
 
-	shown tableShown // hydra_table_page.go
+	shown tableShown // hydra_table_out.go
 }
 
 // tableRead is how far a thing's row is.
@@ -51,7 +51,6 @@ type tableRead struct {
 	pages   []*tablePage
 	got     bool // its pages are there, or none are
 	looking bool // more pages are being looked for
-	lines   []tableLine
 
 	read    bool   // somebody has read about it
 	first   string // which computer
@@ -63,7 +62,6 @@ type tableRead struct {
 	second  *tableTold
 
 	differ []int // columns two differ on, -1 for whether it belongs
-	done   bool
 }
 
 // tableTold is what a reader said of a thing.

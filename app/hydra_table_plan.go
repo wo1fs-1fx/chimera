@@ -105,7 +105,7 @@ Answer with this JSON and nothing else:
 - limits: only where the message itself sets a number, a year or a day for one of the columns, like {"column": "Weight", "least": null, "most": 500, "asked": "under 500 grams"}. Otherwise [].
 - first: only where the message wants those that come first by a figure, a year or a day, like "the twenty largest lakes" or "the five oldest bridges": the name of the column that decides it, and "most" or "least" of it ("least" of the year for the oldest). That column is there even if the message doesn't ask for it, with "asked" empty. Otherwise leave "column" empty.
 - corners: three to six parts that make up all of them together, so that people who each think of one part forget none: by place, by time, by maker or by kind, like "those in the north" or "those from before 1950". Name no single things there.
-- lists and searches: two to four each.
+- lists and searches: two to four each. The lists as the English Wikipedia calls them, so in English whatever language the message is in.
 Write in the language of the message, but "kind" and "subject" as they stand here.
 
 Begin your answer with the first bracket of the JSON, write it once, and stop behind its last bracket.`

@@ -215,7 +215,7 @@ func (c *tableColumn) check(value, words string) (h tableHeld, why string) {
 		if m == nil {
 			return h, fmt.Sprintf("%q is neither yes nor no", shortLine(value, 40))
 		}
-		yes := strings.EqualFold(m[1], "yes") || strings.EqualFold(m[1], "true")
+		yes := !strings.Contains(" no false nein non ", " "+strings.ToLower(m[1])+" ")
 		h.cell.Value = map[bool]string{true: "Yes", false: "No"}[yes]
 		if !c.about(words) {
 			h.doubt = "its words don't speak of it"
@@ -245,7 +245,7 @@ func (c *tableColumn) check(value, words string) (h tableHeld, why string) {
 
 var (
 	yearRe    = regexp.MustCompile(`\b(?:1\d{3}|20\d\d|21\d\d)\b`)
-	yesOrNoRe = regexp.MustCompile(`(?i)^\W*(yes|no|true|false)\b`)
+	yesOrNoRe = regexp.MustCompile(`(?i)^\W*(yes|no|true|false|ja|nein|oui|non)\b`)
 	notRe     = regexp.MustCompile(`(?i)\b(?:no|not|without|lacks?|lacking|none|never|neither|nor|cannot|excludes?|except)\b|n['’]t\b`)
 )
 
