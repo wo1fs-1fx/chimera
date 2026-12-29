@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
 	"slices"
 	"strings"
@@ -425,6 +426,54 @@ func TestHydraComputersThatRefuse(t *testing.T) {
 	got = hydraShare(shareLead(t, hydraLane{device: "a"}, hydraLane{device: "b"}), hydraPool{}, []hydraJob[string]{told.job("x", func(context.Context, hydraLane, int) (string, error) { return "", errHydraTold })})
 	if len(got) != 0 || len(told.by["x"]) != 1 {
 		t.Errorf("stopped by hand, and begun %d times", len(told.by["x"]))
+	}
+}
+
+// An engine that its person stops isn't started again for the next job: its computer goes on with the model it has then.
+func TestHydraGoesOnWithTheModelThatsThere(t *testing.T) {
+	var mu sync.Mutex
+	model := "big"
+	l := shareLead(t)
+	l.lanes = func() []hydraLane {
+		mu.Lock()
+		defer mu.Unlock()
+		return []hydraLane{{device: "me", model: model}, {device: "me", model: model, seat: 1}}
+	}
+	var jobs []hydraJob[string]
+	for i := range 6 {
+		jobs = append(jobs, hydraJob[string]{Key: fmt.Sprint(i), Do: func(ctx context.Context, on hydraLane) (string, error) {
+			mu.Lock()
+			now := model
+			if model = "small"; on.model != now {
+				defer mu.Unlock()
+				return "", fmt.Errorf("%s was started again", on.model)
+			}
+			mu.Unlock()
+			if on.model == "big" {
+				return "", errors.New("it was stopped")
+			}
+			return on.model, takes(ctx, time.Millisecond)
+		}})
+	}
+	got := hydraShare(l, hydraPool{Tries: 2}, jobs)
+	if len(got) != 6 || slices.ContainsFunc(slices.Collect(maps.Values(got)), func(m string) bool { return m != "small" }) {
+		t.Errorf("%v", got)
+	}
+}
+
+// One computer that refuses with all its places at once has refused once: a single job isn't given up in the same instant.
+func TestHydraRefusedByAllPlacesAtOnce(t *testing.T) {
+	l := shareLead(t, hydraLane{device: "a"}, hydraLane{device: "a", seat: 1}, hydraLane{device: "a", seat: 2}, hydraLane{device: "a", seat: 3})
+	hydraRests = 30 * time.Millisecond
+	at := time.Now()
+	got := hydraShare(l, hydraPool{}, []hydraJob[string]{{Key: "plan", Do: func(context.Context, hydraLane) (string, error) {
+		if time.Since(at) < 20*time.Millisecond { // for a moment only
+			return "", errors.New("not lending")
+		}
+		return "there", nil
+	}}})
+	if got["plan"] != "there" {
+		t.Errorf("given up after %v", time.Since(at))
 	}
 }
 
