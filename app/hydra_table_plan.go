@@ -97,7 +97,7 @@ Answer with this JSON and nothing else:
 - columns: one for each thing the message wants to know, in its order, and none it doesn't ask for. A thing's name and a link to its page are there without a column. If the message doesn't say what it wants to know, take the three to five facts people ask first about such things, and leave "asked" empty.
 - kind is one of these: "words" (a few), "number", "year", "date", "yes/no", "one of" (then "of" has the answers there are), "quote" (a sentence of the page's own, copied).
 - unit: only for a number, what it's measured in or what it counts, one for all rows, like "grams", "US dollars" or "visitors a year".
-- counts: so exact that two readers write the same. Where there are several, say which one: the whole or a part of it, the newest, the first. It has to stand on a page: nobody works anything out or converts it.
+- counts: so exact that two readers write the same. Where there are several, say which one: the whole or a part of it, the newest, the first. Where it can be written in several ways, say which one: a state's name in full, not its letters. It has to stand on a page: nobody works anything out or converts it.
 - look: two to six words a page may use where it says it.
 - many: how many rows the message asks for. 0 when it wants all there are, or doesn't say.
 - subject: "AI models" or "software" if that's what the rows are, else "other".

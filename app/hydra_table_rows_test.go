@@ -111,7 +111,12 @@ func TestAColumnThatSaysTheSameAsAnother(t *testing.T) {
 	if in = r.chosen(in, &out); len(in) != 4 || in[0].name != "Lake 0" || len(out) != 1 || out[0].why != "Depth: 500, and 4 others come before it" {
 		t.Errorf("%d rows, left out %+v", len(in), out)
 	}
-	r = make([]float64{900, 800, 700, 599, 0}) // one differs: they aren't the same
+	r = make([]float64{900, 800, 700, 600, 0})
+	r.things[4].cells[2] = aFigure(501) // two pages may differ a little on one and the same thing
+	if r.oneColumn(); len(r.p.Columns) != 3 || r.things[4].cells[1].Value != "501" {
+		t.Errorf("%d columns", len(r.p.Columns))
+	}
+	r = make([]float64{900, 800, 710, 599, 0}) // but half of them don't
 	if r.oneColumn(); len(r.p.Columns) != 4 {
 		t.Error("a column is gone that says something else")
 	}
@@ -176,6 +181,15 @@ func TestASentenceAgainstTheRows(t *testing.T) {
 		if got := holdsSentence(s, lines, len(facts), r.p.message); got != want {
 			t.Errorf("%s\n%q instead of %q", s, got, want)
 		}
+	}
+	// What stands in a thing's own row may be said of it, whatever lines somebody names.
+	if s := "Elk Moon of 1990 is the heaviest at 1,200 grams [2]."; holdsSentence(s, lines, len(facts), r.p.message) != "1990 isn't in line 2" || holdsSentence(s, lines, len(facts), r.p.message, r.factRow(in[1])) != "" {
+		t.Error("its own row doesn't count")
+	}
+	// Sentences in one paragraph are held one by one.
+	got := saidSentences("The boats weigh 440 grams or more [2]. Two are of oak [4, 5], and one is of steel [6]. Half of them [2] weigh 650 grams or less [2].\n- **Gull Sun** is the newest [3].\nThat's it.")
+	if want := []string{"The boats weigh 440 grams or more [2].", "Two are of oak [4, 5], and one is of steel [6].", "Half of them [2] weigh 650 grams or less [2].", "Gull Sun is the newest [3]."}; !slices.Equal(got, want) {
+		t.Errorf("%q", got)
 	}
 	if got := r.ownFigures("Gull Sun and Cedar Star both weigh 440 grams", in); got != "Gull Sun" {
 		t.Errorf("%q", got)

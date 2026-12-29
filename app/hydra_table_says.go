@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The few sentences over a table from the web (hydra_table.go): what it shows. A program counts what can be counted (the
@@ -123,8 +125,32 @@ var (
 	countedRe = regexp.MustCompile(`(?i)\b(?:most|least|largest|biggest|smallest|highest|lowest|longest|shortest|heaviest|lightest|newest|oldest|latest|earliest|cheapest|fewest|majority|average|all|none|only|every|half)\b`)
 )
 
-// holdsSentence is what's wrong with a sentence, "" when each of its figures and names stands in the lines it names.
-func holdsSentence(s string, lines []string, facts int, message string) string {
+// saidSentences is what somebody wrote sentence by sentence, each with the lines it names at its end, also where they stand in
+// one paragraph: a wrong one mustn't take the others with it.
+func saidSentences(text string) (all []string) {
+	for _, l := range strings.Split(text, "\n") {
+		l = strings.TrimSpace(strings.ReplaceAll(nameMarkRe.ReplaceAllString(l, ""), "**", ""))
+		from := 0
+		put := func(to int) {
+			if s := strings.TrimSpace(l[from:to]); len(strings.Fields(s)) >= 3 {
+				all = append(all, s)
+			}
+			from = to
+		}
+		for _, m := range refsRe.FindAllStringIndex(l, -1) {
+			end := m[1] + len(l[m[1]:]) - len(strings.TrimLeft(l[m[1]:], ".!?"))
+			if next, _ := utf8.DecodeRuneInString(strings.TrimLeft(l[end:], " ")); end == len(l) || !unicode.IsLower(next) && !unicode.IsPunct(next) {
+				put(end)
+			}
+		}
+		put(len(l))
+	}
+	return all[:min(len(all), 6)]
+}
+
+// holdsSentence is what's wrong with a sentence, "" when each of its figures and names stands in the lines it names, or in
+// the rows of the things it speaks of (own).
+func holdsSentence(s string, lines []string, facts int, message string, own ...string) string {
 	var on []int
 	for _, m := range refsRe.FindAllStringSubmatch(s, -1) {
 		for _, k := range figureRe.FindAllString(m[1], -1) {
@@ -139,7 +165,7 @@ func holdsSentence(s string, lines []string, facts int, message string) string {
 		return "it names no line"
 	}
 	s = refsRe.ReplaceAllString(s, "")
-	from := []string{lines[0]} // how many rows there are everybody may say
+	from := append([]string{lines[0]}, own...) // how many rows there are everybody may say
 	for _, n := range on {
 		from = append(from, lines[n-1])
 	}
@@ -225,15 +251,6 @@ func (r *tableRun) says(in []*tableThing) []string {
 			fmt.Fprintf(&rows, "[%d] %s\n", i+1, l)
 		}
 	}
-	read := func(text string) (all []string) {
-		for _, l := range strings.Split(text, "\n") {
-			l = strings.TrimSpace(strings.ReplaceAll(nameMarkRe.ReplaceAllString(l, ""), "**", ""))
-			if len(strings.Fields(l)) >= 3 {
-				all = append(all, l)
-			}
-		}
-		return all[:min(len(all), 5)]
-	}
 	best := r.l.planners()
 	if len(best) == 0 {
 		return nil
@@ -245,12 +262,18 @@ func (r *tableRun) says(in []*tableThing) []string {
 		if err != nil {
 			return nil, err
 		}
-		all := read(said.Text)
+		all := saidSentences(said.Text)
 		if len(all) == 0 {
 			return nil, errors.New("it wrote nothing")
 		}
 		wrong := func(s string) string {
-			if why := holdsSentence(s, lines, len(facts), r.p.message); why != "" {
+			var own []string
+			for _, t := range in {
+				if t.named(refsRe.ReplaceAllString(s, "")) {
+					own = append(own, r.factRow(t))
+				}
+			}
+			if why := holdsSentence(s, lines, len(facts), r.p.message, own...); why != "" {
 				return why
 			}
 			if t := r.ownFigures(s, in); t != "" {
@@ -273,7 +296,7 @@ func (r *tableRun) says(in []*tableThing) []string {
 			if err != nil && ctx.Err() != nil {
 				return nil, err
 			}
-			for _, l := range read(again.Text) {
+			for _, l := range saidSentences(again.Text) {
 				if wrong(l) == "" {
 					good = append(good, l)
 				}

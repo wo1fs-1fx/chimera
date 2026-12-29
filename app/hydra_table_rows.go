@@ -923,7 +923,7 @@ func (r *tableRun) beyond(t *tableThing) string {
 	return ""
 }
 
-// oneColumn takes out a column with the same figure as another one in every row: a plan now and then has one thing twice.
+// oneColumn takes out a column with the same figures as another one: a plan now and then has one thing twice.
 func (r *tableRun) oneColumn() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -941,7 +941,7 @@ func (r *tableRun) oneColumn() {
 					}
 				}
 			}
-			if both < 4 || alike < both {
+			if both < 4 || 5*alike < 4*both { // two pages may differ a little on one and the same thing
 				continue
 			}
 			keep, gone := i, k
