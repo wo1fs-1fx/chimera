@@ -38,12 +38,15 @@ func (a *App) toldFor(sess *Session, engine, ollama string) toldView {
 		sees, _ := a.engines.Sees(engine)
 		note, tools, _ := a.gens.engineSend(sess, engine, sees)
 		if v.Note = note; tools {
-			kit = kitOf(sess.Start)
+			sess.Start.Programs, _ = a.programsFor(sess, "")
+			v.Note, kit = sess.Start.told(), kitOf(sess.Start)
 		}
 		v.Older = !v.Fresh && was && kit.set < toolSetVersion
 	case ollama != "" && sess.Start != nil:
-		if m, ok := a.toolsFor(sess, chatReq{Model: ollama, Here: true}, "", SessionMessage{}, nil); ok {
-			v.Note = a.ollamaStart(sess, ollamaSpec(m), chatReq{}, now).Note
+		programs, _ := a.programsFor(sess, "")
+		if m, ok := a.toolsFor(sess, chatReq{Model: ollama, Here: true}, "", SessionMessage{}, nil); ok && (sess.ToolsOn || len(programs) > 0) {
+			sess.Start.Programs = programs
+			v.Note = a.ollamaStart(sess, ollamaSpec(m), chatReq{}, now).told()
 			kit = kitOf(sess.Start)
 			break
 		}
@@ -84,10 +87,11 @@ func toldTools(kit toolKit) (out []toldTool) {
 	return out
 }
 
-// handleTold answers GET /api/told?chat=…, or for a new chat with its group and switches, and engine=… or ollama=….
+// handleTold answers GET /api/told?chat=…, or for a new chat with its group and switches (work_in=… for each open program
+// it's to work in), and engine=… or ollama=….
 func (a *App) handleTold(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	sess := &Session{Group: q.Get("group"), NoNotes: q.Get("no_notes") != "", NoWeb: q.Get("no_web") != "", ToolsOn: q.Get("tools") != ""}
+	sess := &Session{Group: q.Get("group"), NoNotes: q.Get("no_notes") != "", NoWeb: q.Get("no_web") != "", ToolsOn: q.Get("tools") != "", WorkIn: q["work_in"]}
 	if id := q.Get("chat"); id != "" {
 		s, err := a.sessions.Get(id)
 		if err != nil {

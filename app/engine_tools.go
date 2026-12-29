@@ -80,6 +80,9 @@ type ToolCall struct {
 	// look_at or check_page in a chat whose engine sees: the picture it showed the model
 	// (its copy kept with the chat), which goes before the result on every later turn.
 	Picture *SentPicture `json:"picture,omitempty"`
+	// Seen is a picture a program's tool gave that the model isn't shown, since it doesn't see: for the page alone
+	// (programs_chat.go).
+	Seen *SentPicture `json:"seen,omitempty"`
 	// Files jobs on other computers had written by then (start_jobs), each with its sum: the
 	// model's own for a later write, as File and Sum are.
 	Saved map[string]string `json:"saved,omitempty"`
@@ -90,9 +93,10 @@ type ToolCall struct {
 	// Undo puts back what organize_files did (files_undo.go): the button on the reply asks for it.
 	Undo string `json:"undo,omitempty"`
 	// For a model in Ollama that asks for the same again (ollama_slips.go), and never kept: what it read, as it was
-	// then, and whether it makes something else each time.
-	read fileNow
-	anew bool
+	// then, whether it makes something else each time, and whether it went wrong with some of it done.
+	read   fileNow
+	anew   bool
+	partly bool
 }
 
 // engineToolDefs is the request's "tools" for tool set 1 (the Nov 12 four, which only
@@ -550,31 +554,37 @@ type toolSet struct {
 	openings                      int // things computer opened in this reply
 	coats                         int // new materials it had made in this reply (change_surface)
 	// noWeb: the chat is kept off the web (engineRun.NoWeb). inOllama: its model runs in Ollama (ollama_tools.go);
-	// newest is the person's newest message then (ollama_meant.go). readNow and anew are the call just run's read and
-	// anew (ToolCall).
+	// newest is the person's newest message then (ollama_meant.go). readNow, anew and partly are the call just run's
+	// read, anew and partly (ToolCall).
 	noWeb, inOllama bool
 	newest          string
 	readNow         fileNow
-	anew            bool
+	anew, partly    bool
 	// From tool set 13 on (engine_tools_desk.go): which wording the chat has, which of its tools (nil: all)
 	// and the cards of the person's apps; the room its window has left now, in tokens (0: not known), and the
 	// biggest window it may grow into, which say how much a call gives back (resultMax); the call that runs, and
 	// the places past the folder it reached; what the person said no to in this reply; and the files it has read
 	// whole, by keyOf, to the SHA-256 they had.
-	short      bool
-	names      []string
-	cards      []ToolCard
-	room, top  int
-	now        string
-	reached    []place
-	worked     []func() // the places the call that runs works in, to let go of (atWork)
-	ownOf      string   // the chat's folder that ownReal is of (own)
-	ownReal    string
-	refused    []Grant
-	shutNow    *shutPlaces
-	opened     bool  // the chat's folder was opened in this reply (openFolder)
-	shutInside *bool // whether the chat's own folder has closed places in it (keepOut)
-	readFull   map[string]string
+	short bool
+	names []string
+	cards []ToolCard
+	// The open programs the chat works in, and whether their tools are all it has; how many pictures of them this reply
+	// was given; and the one the call just run gave that its model isn't shown (programs_chat.go).
+	programs    []ChatProgram
+	only        bool
+	programPics int
+	lastSeen    *SentPicture
+	room, top   int
+	now         string
+	reached     []place
+	worked      []func() // the places the call that runs works in, to let go of (atWork)
+	ownOf       string   // the chat's folder that ownReal is of (own)
+	ownReal     string
+	refused     []Grant
+	shutNow     *shutPlaces
+	opened      bool  // the chat's folder was opened in this reply (openFolder)
+	shutInside  *bool // whether the chat's own folder has closed places in it (keepOut)
+	readFull    map[string]string
 	// For what the person meant (engine_tools_meant.go): the chat, once it's been looked at; the files read in in
 	// this reply, by their names; and what has been told once.
 	chat            *Session
@@ -779,7 +789,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 // From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
 	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.lastFile, ts.lastSum = name, nil, false, "", "", ""
-	ts.stays, ts.given, ts.readNow, ts.anew, ts.webNow = false, nil, fileNow{}, false, false
+	ts.stays, ts.given, ts.readNow, ts.anew, ts.partly, ts.webNow = false, nil, fileNow{}, false, false, false
 	defer ts.atWork()()
 	if mark := takenOutRe.FindString(string(args)); mark != "" { // copied from an earlier call, in place of its words
 		return fmt.Sprintf(takenOutCall, mark), "Wasn't done: its words were a placeholder", true
@@ -853,6 +863,9 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 	if card, ok := ts.kit().card(name); ok { // one of the person's apps (engine_tools_apps.go)
 		return ts.appTool(ctx, card, args)
 	}
+	if program, tool, ok := ts.kit().program(name); ok { // or an open program the chat works in (programs_chat.go)
+		return ts.programTool(ctx, program, tool, args)
+	}
 	a, wrong := readArgs(name, args) // as the model meant them (engine_tools_desk_args.go)
 	if wrong != "" {
 		return wrong, "Couldn't read what it asked " + name + " for", true
@@ -917,6 +930,9 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 
 // toolStatus is what the reply's status line says while a call runs.
 func toolStatus(name string, args json.RawMessage, vision string) string {
+	if p, tool := programToolNamed(name); p != nil {
+		return firstNonEmpty(p.Tools[tool].Now, "Using "+p.Name+"…")
+	}
 	a, _ := readArgs(name, args)
 	p := strings.TrimSpace(a.Path)
 	if filepath.IsAbs(p) {

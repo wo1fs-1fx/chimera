@@ -366,6 +366,8 @@ func TestFakeEngineServer(t *testing.T) {
 					calls = append(calls, one("edit_file", map[string]any{"path": f[2], "old_string": old, "new_string": put}))
 				case f[1] == "ask_computer" && len(since) == 0:
 					calls = append(calls, one("ask_computer", map[string]any{"task": arg}))
+				case f[1] == "execute_blender_code" && len(since) == 0: // a tool of an open program's (programs_chat.go)
+					calls = append(calls, one("execute_blender_code", map[string]any{"code": arg}))
 				case f[1] == "web_search" && len(since) == 0:
 					calls = append(calls, one("web_search", map[string]any{"query": arg}))
 				case f[1] == "read_url" && len(since) == 0:

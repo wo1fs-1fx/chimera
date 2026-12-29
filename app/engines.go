@@ -3503,8 +3503,11 @@ type engineRun struct {
 	Short     bool
 	ToolNames []string
 	Cards     []ToolCard
-	Offline   bool // this computer only: ask_computer asks nobody, and nothing goes to the web (chatReq.Offline)
-	Private   bool // ask_computer asks only the person's own computers
+	// The open programs the chat works in, with their tools, and whether those are all it has (programs_chat.go).
+	Programs     []ChatProgram
+	OnlyPrograms bool
+	Offline      bool // this computer only: ask_computer asks nobody, and nothing goes to the web (chatReq.Offline)
+	Private      bool // ask_computer asks only the person's own computers
 	// MakeFolder makes the chat a folder and keeps it with the chat, for write_file in
 	// a chat that has none (nil: write_file refuses there, as before Nov 29).
 	MakeFolder func() (string, error)
@@ -3727,7 +3730,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	// saying it can't reach the model, the same way every time, and look_at and check_page say
 	// why (blind).
 	chatSees := run.Sees && tools && seeingSet(set) && run.Pictures != nil
-	kit := toolKit{set: set, sees: chatSees, short: run.Short, names: run.ToolNames, cards: run.Cards} // the same bytes for the whole chat
+	kit := toolKit{set: set, sees: chatSees, short: run.Short, names: run.ToolNames, cards: run.Cards, programs: run.Programs, only: run.OnlyPrograms} // the same bytes for the whole chat
 	var toolDefs json.RawMessage
 	kitTokens := 0
 	if tools {
@@ -4119,7 +4122,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, private: run.Private, makeFolder: run.MakeFolder,
 			wrote: make(map[string]string, len(run.Wrote)), runs: maps.Clone(run.Runs), changes: slices.Clone(run.Changes), assets: run.Assets, jobs: run.Jobs, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
-			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil, newest: run.Newest}
+			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, programs: kit.programs, only: kit.only, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil, newest: run.Newest}
 		for k, v := range run.Wrote {
 			ts.wrote[k] = v
 		}
@@ -4290,6 +4293,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	// runCall runs one of its calls. told: the status line says so. false: it was stopped.
 	runCall := func(ctx context.Context, c engineCall, told bool) (ToolCall, bool) {
+		c.name = kit.meant(c.name)             // a program's tool by its server's own name (programs_chat.go)
 		if call, same := loop.again(c); same { // made before, with nothing changed since
 			return call, ctx.Err() == nil
 		}
@@ -4303,7 +4307,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			status(toolStatus(c.name, c.args, vision))
 		}
 		t0 := time.Now()
-		ts.lastFile, ts.lastSum, ts.lastPic, ts.lastSaved = "", "", nil, nil
+		ts.lastFile, ts.lastSum, ts.lastPic, ts.lastSeen, ts.lastSaved = "", "", nil, nil, nil
 		result, shown, bad := ts.run(ctx, c.name, c.args)
 		ts.room = max(ts.room-estimateTokens(result), 1)
 		for p, sum := range ts.jobs.takeSaved(ts) { // files that landed while it ran: job_results waits for them
@@ -4313,7 +4317,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			ts.lastSaved[p] = sum
 		}
 		call := ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Saved: ts.lastSaved, Past: ts.pastNow, Web: ts.webNow, Undo: ts.lastUndo, read: ts.readNow, anew: ts.anew}
+			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Seen: ts.lastSeen, Saved: ts.lastSaved, Past: ts.pastNow, Web: ts.webNow, Undo: ts.lastUndo, read: ts.readNow, anew: ts.anew, partly: ts.partly}
 		loop.did(call)
 		return call, ctx.Err() == nil
 	}

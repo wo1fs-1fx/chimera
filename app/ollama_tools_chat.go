@@ -3,7 +3,8 @@ package main
 // Which chats and messages go to a model in this computer's Ollama with its tools (ollama_tools.go), and what they
 // send. It's the person's choice for each chat (Session.ToolsOn, "Let it use this computer" under Session →
 // Connectors): off for every chat there was, and for new ones until it's first switched on. A chat with it off
-// sends what it always sent, byte for byte, and so does one it was switched off in again (dropTools).
+// sends what it always sent, byte for byte, and so does one it was switched off in again (dropTools). One that works in
+// an open program (Session.WorkIn, programs_chat.go) goes this way too, with that program's tools alone when this is off.
 //
 // With it on, a message goes the usual way (GenManager.run: its pictures, skills, documents, the search of the web
 // before the reply, the pictures and the page in it), and only the asking differs: RunWith in place of one request.
@@ -81,7 +82,7 @@ func bestForTools(models []ModelInfo, sees bool) (ModelInfo, bool) {
 // answers again or changes, and called the skills it calls by name.
 func (a *App) toolsFor(sess *Session, req chatReq, text string, kept SessionMessage, called []Skill) (ModelInfo, bool) {
 	switch {
-	case !sess.ToolsOn || len(req.Images) > 0:
+	case !sess.ToolsOn && len(sess.WorkIn) == 0 || len(req.Images) > 0:
 		return ModelInfo{}, false
 	case req.Edits, asksForFix(text), (req.Regenerate || req.EditAt != nil) && changeLine(kept.EditLine):
 		return ModelInfo{}, false // a change to the page the chat has (page_edit.go)
@@ -100,7 +101,7 @@ func (g *GenManager) takesFiles(req chatReq) bool {
 		}
 	}
 	_, ok := g.app.toolsFor(sess, req, req.Message, SessionMessage{}, nil)
-	return ok
+	return ok && sess.ToolsOn // an open program's tools read no files
 }
 
 // ---------- what a chat with tools starts with ----------
@@ -113,7 +114,7 @@ func (st *ChatStart) inOllama() bool {
 // dropTools has a chat whose tools were switched off send what it sent before they were on.
 func (st *ChatStart) dropTools() {
 	if st.inOllama() {
-		st.Engine, st.Note, st.Tools, st.Skills, st.Sees, st.Short, st.ToolNames, st.Cards = "", "", 0, nil, false, false, nil, nil
+		st.Engine, st.Note, st.Tools, st.Skills, st.Sees, st.Short, st.ToolNames, st.Cards, st.OnlyPrograms = "", "", 0, nil, false, false, nil, nil, false
 	}
 }
 
@@ -190,11 +191,17 @@ func ollamaNotes(pictures bool, notes string) string {
 // Ollama reads only what's new.
 func (a *App) ollamaStart(sess *Session, spec EngineSpec, req chatReq, now time.Time) *ChatStart {
 	st := sess.Start
-	if st.Engine == spec.ID && st.Tools > 0 && st.Note != "" {
+	only := !sess.ToolsOn // it works in an open program, and may not use the rest of this computer (programs_chat.go)
+	if st.Engine == spec.ID && st.Tools > 0 && st.Note != "" && st.OnlyPrograms == only {
 		return st
 	}
 	if st.Tools == 0 && len(sess.Messages) > 0 {
 		st.ToolsSince = now // its earlier replies had none: they go as their words
+	}
+	if st.OnlyPrograms = only; only {
+		st.Engine, st.Tools, st.Sees, st.Short, st.ToolNames, st.Cards, st.Skills = spec.ID, newChatSet, spec.Ollama.Sees && seeingSet(newChatSet), true, nil, nil, nil
+		st.Note = onlyProgramsNote(spec.Name, notesBlock(st.Notes))
+		return st
 	}
 	kit := a.ollamaKit(a.deskCan(req.Offline), spec.Ollama.Sees, !sess.NoWeb)
 	st.Engine, st.Tools, st.Sees, st.Short, st.ToolNames, st.Cards, st.Skills = spec.ID, kit.set, kit.sees, kit.short, kit.names, kit.cards, nil
@@ -232,7 +239,9 @@ func (g *GenManager) ollamaSend(gen *generation, sess *Session, req chatReq, m M
 	a := g.app
 	spec := ollamaSpec(m)
 	st := a.ollamaStart(sess, spec, req, now)
-	run.Note, run.ToolSet, run.Short, run.ToolNames, run.Cards = &st.Note, st.Tools, st.Short, st.ToolNames, st.Cards
+	note := st.told()
+	run.Note, run.ToolSet, run.Short, run.ToolNames, run.Cards = &note, st.Tools, st.Short, st.ToolNames, st.Cards
+	run.Programs, run.OnlyPrograms = st.Programs, st.OnlyPrograms
 	run.AddNote = gen.addNote
 	run.MakeFolder = g.folderMaker(gen, sess)
 	run.Wrote, run.Changes = modelWrote(sess.Messages), append(changesIn(sess.Messages), gen.undos...)

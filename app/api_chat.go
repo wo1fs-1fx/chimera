@@ -175,6 +175,8 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 			// Auto compact: after how many of your messages it's compacted; 0 off (Session.CompactEvery)
 			CompactEvery *int  `json:"compact_every"`
 			ToolsOn      *bool `json:"tools_on"` // tools for a model in Ollama here, or not (Session.ToolsOn)
+			// The open programs its model may work in; [] for none (Session.WorkIn)
+			WorkIn *[]string `json:"work_in"`
 		}
 		if err := readJSON(r, &req, 1<<14); err != nil {
 			writeErr(w, 400, "bad request")
@@ -192,6 +194,15 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 		if req.Group != nil && *req.Group != "" && !a.sessions.HasGroup(*req.Group) {
 			writeErr(w, 404, "no such group")
 			return
+		}
+		var workIn []string
+		if req.WorkIn != nil {
+			in, err := a.workIn(*req.WorkIn, phoneOf(r) != nil)
+			if err != nil {
+				writeErr(w, 409, refusedWords(err))
+				return
+			}
+			workIn = in
 		}
 		sess, err := a.sessions.Edit(r.PathValue("id"), func(s *Session) {
 			if req.Title != nil {
@@ -224,6 +235,9 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 				if s.ToolsOn = *req.ToolsOn; !s.ToolsOn {
 					s.Start.dropTools()
 				}
+			}
+			if req.WorkIn != nil {
+				s.workIn(workIn)
 			}
 		})
 		if errors.Is(err, os.ErrNotExist) {

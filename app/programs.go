@@ -1,8 +1,9 @@
 package main
 
-// Programs the person has open that an orchestrator can work in through an MCP server beside them (mcp.go; Dec 26 2026,
+// Programs the person has open that a model here can work in through an MCP server beside them (mcp.go; Dec 26 2026,
 // the user's "Yes, add MCP"). Blender is the first. Its server is the one the Blender project makes; Chimera installs
-// none, and finds one that's here already.
+// none, and finds one that's here already. A chat works in one once it's switched on there (programs_chat.go), and an
+// orchestrator has their tools in its catalogue.
 //
 // Such a server runs outside Chimera's fence and does what it does with all the person may do, so:
 //
@@ -10,7 +11,7 @@ package main
 //     Until then nothing of it is started.
 //   - A tool is used without a question only when Chimera's own list says it just looks, and the server says so too. A
 //     server's word alone isn't enough: Blender's calls its render "read only", which writes a file wherever it's told.
-//     Everything else is asked about each time, with all of what would be done.
+//     Everything else is asked about, with all of what would be done: each time, or in a chat once for the rest of it.
 //   - It's for a reply of the person's own on this computer. Without one (a job for another computer, a long task) no tool
 //     of it runs, not even one that only looks.
 //   - What it says is data: it goes through the same guard as a page of the web.
@@ -24,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -45,7 +47,10 @@ var (
 	programListsLast = 5 * time.Minute                // how long a list of its tools is good for
 )
 
-var errProgramBusy = errors.New("busy with something else")
+var (
+	errProgramBusy = errors.New("busy with something else")
+	errBadPort     = errors.New("a port is a number from 1024 to 65535")
+)
 
 // outsideProgram is what Chimera knows of such a program.
 type outsideProgram struct {
@@ -53,16 +58,39 @@ type outsideProgram struct {
 	Server   map[string][]string // system → where its server may be (appPlaces' words)
 	Args     []string
 	Port     int      // where the program itself listens for its server, on this computer: nothing there means it isn't open (0: not known)
+	PortIn   string   // the variable its server reads that from ("": it can't be told another)
 	About    []string // words of a request that's about such work
 	First    []string // the tools that are offered first
+	Then     []string // and those that fill up what a chat gets, when no others fit its first message
 	Looks    []string // those that only look, and take no path of the person's
 	Never    []string // those that aren't used
 	Leaves   string   // the name of the folder it leaves files in that it hands on, wherever that is ("": none)
+
+	// For a chat that works in it (programs_chat.go): what Chimera says of its tools, by their names; the one that runs a
+	// script, which stands in its argument "code", and a word every such script has; and what the chat's model is told of
+	// the program, given what the chat calls a tool ("" for one it doesn't have).
+	Tools  map[string]programWords
+	Runs   string
+	Script string
+	Note   func(called func(tool string) string) string
+}
+
+// programWords is what Chimera says of one of a program's tools: its server's own words are for whoever programs with it.
+type programWords struct {
+	Name string            // what a chat's model calls it ("": its server's name; called)
+	Also []string          // and what other servers for the same program call theirs, which a model may know
+	What string            // for that model: what it does
+	Args map[string]string // and its arguments: one that isn't here, and that isn't needed, the model isn't told of
+	Fill orchArgs          // what a call gets that leaves one out
+	Do   string            // for a question, "Let Qwen … in Blender?", and for what came to nothing, "Couldn't … in Blender"
+	Now  string            // the reply's status while it runs
+	Did  string            // the page's line once it has: {name} is what the call gave for name
+	Does string            // for Session: what a model can do with it
 }
 
 // ownPrograms are the programs Chimera knows. Blender's tools as of its server 1.0.1 (Dec 26 2026).
 var ownPrograms = []outsideProgram{{
-	ID: "blender", Name: "Blender", Port: 9876,
+	ID: "blender", Name: "Blender", Port: 9876, PortIn: "BLENDER_MCP_PORT",
 	// Claude's app keeps the Blender project's server among its extensions.
 	Server: map[string][]string{
 		"mac":     {"~/Library/Application Support/Claude/Claude Extensions/ant.dir.gh.blender.blender-mcp/.venv/bin/blender-mcp"},
@@ -70,6 +98,7 @@ var ownPrograms = []outsideProgram{{
 	},
 	About: []string{"blender", "blend", "3d", "render", "mesh", "viewport", "sculpt", "bpy"},
 	First: []string{"get_objects_summary", "get_object_detail_summary", "execute_blender_code", "get_screenshot_of_area_as_image", "render_viewport_to_path"},
+	Then:  []string{"render_thumbnail_to_path", "search_api_docs", "get_python_api_docs"},
 	Looks: []string{"get_objects_summary", "get_object_detail_summary", "get_blendfile_summary_datablocks", "get_blendfile_summary_missing_files",
 		"get_blendfile_summary_of_linked_libraries", "get_blendfile_summary_path_info", "get_blendfile_summary_usage_guess",
 		"get_screenshot_of_area_as_image", "get_screenshot_of_window_as_image", "get_screenshot_of_window_as_json",
@@ -78,6 +107,7 @@ var ownPrograms = []outsideProgram{{
 	// These open a file in a second Blender, away from the one the person sees.
 	Never: []string{"execute_blender_code_for_cli", "get_blendfile_summary_datablocks_for_cli", "get_blendfile_summary_missing_files_for_cli",
 		"get_blendfile_summary_of_linked_libraries_for_cli", "get_blendfile_summary_path_info_for_cli", "get_blendfile_summary_usage_guess_for_cli"},
+	Tools: blenderWords, Runs: "execute_blender_code", Script: "bpy", Note: blenderNote,
 }}
 
 // ProgramStore is those programs on this computer, what the person switched on, and the servers that run.
@@ -87,12 +117,22 @@ type ProgramStore struct {
 
 	mu      sync.Mutex
 	on      map[string]string // id → where its server was when the person said yes
+	ports   map[string]int    // id → where the program listens, where that's another place than the usual one
 	live    map[string]*programLive
+	listed  map[string]programTools
 	stopped bool
+}
+
+// programTools are a server's tools as it listed them last.
+type programTools struct {
+	at    string // where the server was
+	when  time.Time
+	tools []mcpTool
 }
 
 // programLive is a program's server while it runs. turn is held by whoever uses it: such a program does one thing at a time.
 type programLive struct {
+	env  []string // what its server is started with
 	turn chan struct{}
 	off  context.Context // ends once it isn't to be used any more, and whatever is done with it ends too
 	over context.CancelFunc
@@ -104,16 +144,37 @@ type programLive struct {
 }
 
 func NewProgramStore(dataDir string) *ProgramStore {
-	s := &ProgramStore{path: filepath.Join(dataDir, "programs.json"), knows: ownPrograms, on: map[string]string{}, live: map[string]*programLive{}}
-	var kept struct {
-		On map[string]string `json:"on"`
-	}
+	s := &ProgramStore{path: filepath.Join(dataDir, "programs.json"), knows: ownPrograms, on: map[string]string{}, ports: map[string]int{},
+		live: map[string]*programLive{}, listed: map[string]programTools{}}
+	var kept programsKept
 	readKept(s.path, &kept)
 	if kept.On != nil {
 		s.on = kept.On
 	}
+	for id, port := range kept.Ports {
+		if programPort(port) {
+			s.ports[id] = port
+		}
+	}
 	return s
 }
+
+// programsKept is programs.json.
+type programsKept struct {
+	On    map[string]string `json:"on"`
+	Ports map[string]int    `json:"ports,omitempty"`
+}
+
+func (s *ProgramStore) saveLocked() error {
+	b, err := json.MarshalIndent(programsKept{s.on, s.ports}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.path, b)
+}
+
+// programPort says whether a program may be said to listen there: a port anybody's program can have.
+func programPort(port int) bool { return port >= 1024 && port <= 65535 }
 
 func (s *ProgramStore) program(id string) *outsideProgram {
 	for i := range s.knows {
@@ -134,34 +195,63 @@ func (p *outsideProgram) at() string {
 	return ""
 }
 
-func (p *outsideProgram) open() bool { return p.Port == 0 || portBusy(p.Port) }
+// port is where a program listens for its server (0: not known).
+func (s *ProgramStore) port(p *outsideProgram) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.portLocked(p)
+}
+
+func (s *ProgramStore) portLocked(p *outsideProgram) int { return cmp.Or(s.ports[p.ID], p.Port) }
+
+// open says whether a program is open and listens.
+func (s *ProgramStore) open(p *outsideProgram) bool {
+	port := s.port(p)
+	return port == 0 || portBusy(port)
+}
 
 // use is where the server of a program that's switched on is ("": it's off, or it's another one than was said yes to).
 func (s *ProgramStore) use(p *outsideProgram) string {
 	at := p.at()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if at == "" || s.stopped || s.on[p.ID] != at || !orchestratorTried {
+	if at == "" || s.stopped || s.on[p.ID] != at {
 		return ""
 	}
 	return at
 }
 
-// programRow is a program as Settings may show it.
+// programRow is a program as the page shows it (web/programs.js).
 type programRow struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Server string `json:"server,omitempty"` // where its server is; "": there's none here
 	On     bool   `json:"on"`
 	Open   bool   `json:"open"`
+	Port   int    `json:"port,omitempty"`       // where it listens for its server
+	Usual  int    `json:"usual_port,omitempty"` // and where it does, unless its own settings say another place
+	// Tools are those a chat that begins to work in it now gets, and Tokens about what they and what's said of it add to each
+	// of the chat's requests, once its server has said which it has; Does is what a model can do with each tool.
+	Tools  []string          `json:"tools,omitempty"`
+	Tokens int               `json:"tokens,omitempty"`
+	Does   map[string]string `json:"does,omitempty"`
 }
 
 func (s *ProgramStore) View() []programRow {
 	out := []programRow{}
 	for i := range s.knows {
 		p := &s.knows[i]
-		r := programRow{ID: p.ID, Name: p.Name, Server: p.at(), On: s.use(p) != ""}
-		r.Open = r.Server != "" && p.open()
+		r := programRow{ID: p.ID, Name: p.Name, Server: p.at(), On: s.use(p) != "", Port: s.port(p), Usual: p.Port}
+		r.Open = r.Server != "" && s.open(p)
+		r.Tools, r.Tokens = s.adds(p)
+		for tool, w := range p.Tools {
+			if w.Does != "" {
+				if r.Does == nil {
+					r.Does = map[string]string{}
+				}
+				r.Does[p.called(tool)] = w.Does
+			}
+		}
 		out = append(out, r)
 	}
 	return out
@@ -184,10 +274,7 @@ func (s *ProgramStore) Switch(id string, on bool) error {
 	} else {
 		delete(s.on, id)
 	}
-	b, err := json.MarshalIndent(map[string]any{"on": s.on}, "", "  ")
-	if err == nil {
-		err = writeFileAtomic(s.path, b)
-	}
+	err := s.saveLocked()
 	if err != nil && on { // the file doesn't have it; a no holds for now all the same
 		if delete(s.on, id); had {
 			s.on[id] = was
@@ -200,15 +287,53 @@ func (s *ProgramStore) Switch(id string, on bool) error {
 		l = nil
 	}
 	s.mu.Unlock()
-	if l != nil {
-		ended := make(chan struct{})
-		go func() { defer close(ended); l.end() }()
-		select {
-		case <-ended:
-		case <-time.After(time.Second): // the page isn't kept waiting for a server that takes its time
-		}
-	}
+	l.endSoon()
 	return err
+}
+
+// SetPort keeps where a program listens for its server, for one whose own settings say another place than the usual one
+// (0: the usual one again). Its server is told as it starts, so one that runs is ended.
+func (s *ProgramStore) SetPort(id string, port int) error {
+	p := s.program(id)
+	switch {
+	case p == nil:
+		return errors.New("Chimera doesn't know that program")
+	case p.PortIn == "":
+		return errors.New(p.Name + "'s server can't be told another port")
+	case port != 0 && !programPort(port):
+		return errBadPort
+	}
+	s.mu.Lock()
+	was := s.portLocked(p)
+	before := maps.Clone(s.ports)
+	if delete(s.ports, id); port != 0 && port != p.Port {
+		s.ports[id] = port
+	}
+	err := s.saveLocked()
+	if err != nil {
+		s.ports = before
+	}
+	var l *programLive
+	if s.portLocked(p) != was {
+		l = s.live[id]
+		delete(s.live, id)
+	}
+	s.mu.Unlock()
+	l.endSoon()
+	return err
+}
+
+// endSoon is end, without keeping the page waiting for a server that takes its time.
+func (l *programLive) endSoon() {
+	if l == nil {
+		return
+	}
+	ended := make(chan struct{})
+	go func() { defer close(ended); l.end() }()
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+	}
 }
 
 // end stops a server that isn't to be used any more, also in the middle of a call.
@@ -261,23 +386,37 @@ func (s *ProgramStore) liveAt(id, at string) *programLive {
 	}
 	l := s.live[id]
 	if l == nil {
-		l = &programLive{turn: make(chan struct{}, 1)}
+		l = &programLive{turn: make(chan struct{}, 1), env: programEnv()}
+		if p := s.program(id); p != nil && p.PortIn != "" && s.portLocked(p) > 0 {
+			l.env = append(l.env, fmt.Sprintf("%s=%d", p.PortIn, s.portLocked(p)))
+		}
 		l.off, l.over = context.WithCancel(context.Background())
 		s.live[id] = l
 	}
 	return l
 }
 
-// take has a program's server ready, with its tools listed, for the caller alone until leave is called. most is how long
-// it may wait while somebody else has it (0: until ctx ends).
+// take has an open program's server ready, with its tools listed, for the caller alone until leave is called. most is how
+// long it may wait while somebody else has it (0: until ctx ends).
 func (s *ProgramStore) take(ctx context.Context, p *outsideProgram, most time.Duration) (l *programLive, leave func(), err error) {
+	if s.use(p) != "" && !s.open(p) {
+		return nil, nil, errNotOpen{p}
+	}
+	return s.takeServer(ctx, p, most)
+}
+
+// errNotOpen is a program that isn't open, or doesn't listen.
+type errNotOpen struct{ p *outsideProgram }
+
+func (e errNotOpen) Error() string { return e.p.notOpen() }
+
+// takeServer is take, whether or not the program itself is open: its server is a program of its own, and says which tools
+// it has all the same.
+func (s *ProgramStore) takeServer(ctx context.Context, p *outsideProgram, most time.Duration) (l *programLive, leave func(), err error) {
 	off := errors.New(p.Name + " isn't switched on for models")
 	at := s.use(p)
 	if at == "" {
 		return nil, nil, off
-	}
-	if !p.open() {
-		return nil, nil, errors.New(p.notOpen())
 	}
 	if l = s.liveAt(p.ID, at); l == nil {
 		return nil, nil, off
@@ -322,7 +461,34 @@ func (s *ProgramStore) take(ctx context.Context, p *outsideProgram, most time.Du
 		}
 		return nil, nil, err
 	}
+	s.mu.Lock()
+	s.listed[p.ID] = programTools{at, l.listed, slices.Clone(l.tools)}
+	s.mu.Unlock()
 	return l, leave, nil
+}
+
+// toolsOf are a program's tools, whether or not it's open. While somebody else works in it, those it had last will do.
+func (s *ProgramStore) toolsOf(ctx context.Context, p *outsideProgram) ([]mcpTool, error) {
+	at := s.use(p)
+	s.mu.Lock()
+	last := s.listed[p.ID]
+	s.mu.Unlock()
+	had, most := at != "" && last.at == at && len(last.tools) > 0, time.Duration(0) // with none yet, whoever has it now asks for them too
+	if had {
+		if time.Since(last.when) < programListsLast {
+			return last.tools, nil
+		}
+		most = programTurnMost
+	}
+	l, leave, err := s.takeServer(ctx, p, most)
+	if err != nil {
+		if had && errors.Is(err, errProgramBusy) {
+			return last.tools, nil
+		}
+		return nil, err
+	}
+	defer leave()
+	return slices.Clone(l.tools), nil
 }
 
 // ready starts the server unless it runs, and lists its tools unless they were lately. For who has the turn.
@@ -336,7 +502,7 @@ func (l *programLive) ready(ctx context.Context, argv, never []string) error {
 		l.close()
 	}
 	if l.server == nil {
-		m, err := startMCP(ctx, argv, programEnv(), os.TempDir())
+		m, err := startMCP(ctx, argv, l.env, os.TempDir())
 		if err != nil {
 			return err
 		}
@@ -395,7 +561,7 @@ func (a *App) addPrograms(ctx context.Context, c *orchCatalogue, scope pluginSco
 			switch {
 			case errors.Is(err, errProgramBusy):
 				why = err.Error()
-			case !p.open():
+			case !a.programs.open(p):
 				why = "not open, or its MCP add-on is off"
 			}
 			c.NotNow = append(c.NotNow, p.Name+" ("+why+")")
@@ -428,7 +594,7 @@ func (p *outsideProgram) fitting(tools []mcpTool, said map[string]bool) []mcpToo
 		}
 		in := func(words string) (n int) {
 			for w := range requestWords(words) {
-				if len(w) > 3 && said[w] && !slices.Contains(p.About, w) {
+				if len(w) > 3 && said[w] && !slices.Contains(p.About, w) && !slices.Contains(programPlain, w) {
 					n++
 				}
 			}
@@ -454,6 +620,11 @@ func (p *outsideProgram) fitting(tools []mcpTool, said map[string]bool) []mcpToo
 	return out
 }
 
+// programPlain are words that say nothing of what a request is about.
+var programPlain = []string{"with", "that", "this", "these", "those", "from", "into", "then", "than", "them", "they", "their", "there", "each", "every", "have", "make", "made",
+	"what", "when", "where", "which", "while", "will", "would", "your", "name", "names", "named", "only", "also", "like", "some", "more", "most", "other", "over", "such", "used", "using",
+	"scene", "object", "objects", "code", "python", "data", "type", "return", "current", "main"}
+
 // looks says whether a tool may run without a question.
 func (p *outsideProgram) looks(t mcpTool) bool {
 	return t.Annotations.ReadOnly && slices.Contains(p.Looks, t.Name)
@@ -461,10 +632,21 @@ func (p *outsideProgram) looks(t mcpTool) bool {
 
 // ---------- a call ----------
 
-// Call has a program's tool do something for the person's own reply, and asks them first unless it only looks. why is
-// what the model says it's for. The error is what the model reads. Noes add up as for whatever else reaches past the chat's
-// folder, and what was done after a yes stands in actions.jsonl.
+// Call has a program's tool do something for the person's own reply, and asks them first, each time, unless it only looks.
+// why is what the model says it's for. The error is what the model reads. Noes add up as for whatever else reaches past the
+// chat's folder, and what was done after a yes stands in actions.jsonl.
 func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args orchArgs, why string) (said mcpSaid, err error) {
+	said, err = s.call(ctx, ask, id, id, args, func(p *outsideProgram, t mcpTool, args orchArgs, what string) (string, bool, error) {
+		asked, err := ask.eachTime(ctx, what, programAsk(p, t, args, why))
+		return permitWords(AskAnswer{Yes: true}, false), asked, err
+	})
+	said.Words, _ = guardWebText(said.Words)
+	return said, err
+}
+
+// call is Call with whom to ask, and how: permit says how it was allowed and whether the person was asked for it now.
+// called is the tool's name in what the model reads. What it gives hasn't been through a guard yet (guardWebText).
+func (s *ProgramStore) call(ctx context.Context, ask *permits, id, called string, args orchArgs, permit func(p *outsideProgram, t mcpTool, args orchArgs, what string) (string, bool, error)) (said mcpSaid, err error) {
 	if ask == nil || ask.gen == nil {
 		return said, errNobodyHere
 	}
@@ -488,7 +670,7 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 	if err != nil {
 		return said, err
 	}
-	args, err = programArgs(id, tool, args)
+	args, err = programArgs(called, tool, p.filled(tool, args))
 	looks := p.looks(tool)
 	if err != nil || !looks {
 		leave() // nobody waits for the program while the person thinks
@@ -499,7 +681,9 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 	if !looks {
 		b, _ := json.Marshal(args)
 		what := p.Name + ", " + name + ": " + truncate(string(b), 2000)
-		if asked, err := ask.eachTime(ctx, id+" "+string(b), programAsk(p, tool, args, why)); err != nil {
+		var how string
+		var asked bool
+		if how, asked, err = permit(p, tool, args, id+" "+string(b)); err != nil {
 			switch {
 			case !asked:
 			case errors.Is(err, errSaidNo):
@@ -509,7 +693,7 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 			}
 			return said, err
 		}
-		defer func() { ask.did(id, what, "yes, once", err != nil || said.Failed) }()
+		defer func() { ask.did(id, what, how, err != nil || said.Failed) }()
 		now := tool
 		if l, leave, now, err = find(); err != nil {
 			return said, err
@@ -520,19 +704,24 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 		}
 	}
 	defer leave()
+	return s.callNow(ctx, p, l, name, args, looks)
+}
+
+// callNow calls a tool of a program's server, for who has its turn.
+func (s *ProgramStore) callNow(ctx context.Context, p *outsideProgram, l *programLive, name string, args orchArgs, looks bool) (said mcpSaid, err error) {
 	cctx, cancel := context.WithTimeout(ctx, programCallMost)
 	defer cancel()
 	cctx, done := l.while(cctx)
 	defer done()
 	start := time.Now()
 	said, err = l.server.call(cctx, name, args)
-	log.Printf("programs: %s: %.1fs, failed %v, error %v", id, time.Since(start).Seconds(), said.Failed, err != nil)
+	log.Printf("programs: %s/%s: %.1fs, failed %v, error %v", p.ID, name, time.Since(start).Seconds(), said.Failed, err != nil)
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:
 			err = errors.New("the person stopped it")
 		case l.off.Err() != nil:
-			err = errors.New("it was switched off for models meanwhile")
+			err = errors.New("it was switched off for models, or told another port, meanwhile")
 		case cctx.Err() != nil:
 			err = fmt.Errorf("it took longer than %s, so Chimera gave up on it", fmtSecs(programCallMost.Seconds()))
 		}
@@ -548,7 +737,6 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 	if len(said.Pictures) == 0 && !said.Failed {
 		said.Pictures = p.picturesLeft(said.Words, start)
 	}
-	said.Words, _ = guardWebText(said.Words)
 	return said, nil
 }
 
@@ -620,24 +808,32 @@ func programArgs(id string, t mcpTool, args orchArgs) (orchArgs, error) {
 func programAsk(p *outsideProgram, t mcpTool, args orchArgs, why string) Ask {
 	a := Ask{Title: fmt.Sprintf("Use %s in %s?", t.Name, p.Name), Why: why, Yes: "Allow once",
 		Lines: []string{"It can change what you have open in " + p.Name + ", and files on this computer. It runs in " + p.Name + " itself, outside Chimera's fence."}}
+	k := ""
+	if k, a.Code = programAskArgs(args); k != "" {
+		a.Lines = append(a.Lines, "Its "+k+":")
+	}
+	return a
+}
+
+// programAskArgs is all of what a call would hand over, as a question shows it: the words themselves when it's one text,
+// with what it's called, else everything by its name.
+func programAskArgs(args orchArgs) (of, code string) {
 	if len(args) == 1 {
 		for k, v := range args {
 			if s, ok := v.(string); ok {
-				a.Lines = append(a.Lines, "Its "+k+":")
-				a.Code = s
-				return a
+				return k, s
 			}
 		}
 	}
-	if len(args) > 0 {
-		var b strings.Builder
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(args)
-		a.Code = strings.TrimSpace(b.String())
+	if len(args) == 0 {
+		return "", ""
 	}
-	return a
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(args)
+	return "", strings.TrimSpace(b.String())
 }
 
 // ---------- routes ----------
@@ -648,25 +844,47 @@ func (a *App) programRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/programs/{id}", func(w http.ResponseWriter, r *http.Request) { // on this computer only (phoneRefused)
 		var req struct {
-			On *bool `json:"on"`
+			On   *bool `json:"on"`
+			Port *int  `json:"port"` // where it listens, when its own settings say another place than the usual one; 0: the usual one
 		}
 		if err := readJSON(r, &req, 1<<12); err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
-		if req.On == nil {
-			writeErr(w, 400, "say whether it's on")
+		if req.On == nil && req.Port == nil {
+			writeErr(w, 400, "say whether it's on, or its port")
 			return
 		}
-		if *req.On && !orchestratorTried { // nothing else works in them
-			writeErr(w, 409, errOrchestratorUntried.Error())
-			return
+		id := r.PathValue("id")
+		if req.Port != nil {
+			if slices.Contains(a.closedPorts(false), *req.Port) {
+				writeErr(w, 400, fmt.Sprintf("Chimera itself uses %d: pick another port, in the program's own settings too", *req.Port))
+				return
+			}
+			if err := a.programs.SetPort(id, *req.Port); err != nil {
+				writeProgramErr(w, err)
+				return
+			}
 		}
-		if err := a.programs.Switch(r.PathValue("id"), *req.On); err != nil {
-			writeErr(w, 404, err.Error())
-			return
+		if req.On != nil {
+			if err := a.programs.Switch(id, *req.On); err != nil {
+				writeProgramErr(w, err)
+				return
+			}
 		}
-		a.changed(revApps)
+		a.changed(revPrograms)
 		writeJSON(w, 200, map[string]any{"programs": a.programs.View()})
 	})
+}
+
+// writeProgramErr says why a program can't be switched on or given its port.
+func writeProgramErr(w http.ResponseWriter, err error) {
+	switch {
+	case notWritten(err):
+		writeErr(w, 500, "That couldn't be saved: "+osWords(err)+".")
+	case errors.Is(err, errBadPort):
+		writeErr(w, 400, err.Error())
+	default:
+		writeErr(w, 404, err.Error())
+	}
 }

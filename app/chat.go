@@ -216,6 +216,8 @@ type chatReq struct {
 	CompactEvery int `json:"compact_every,omitempty"`
 	// ToolsOn: and tools for a model in Ollama here (Session.ToolsOn).
 	ToolsOn bool `json:"tools_on,omitempty"`
+	// WorkIn: and the open programs its model may work in (Session.WorkIn).
+	WorkIn []string `json:"work_in,omitempty"`
 	// Edits: the message is a change to the page the chat has (Change it under a page), to be
 	// answered with edits to it (page_edit.go). Ask it to fix that's message is one too.
 	Edits bool `json:"edits,omitempty"`
@@ -235,6 +237,8 @@ type chatReq struct {
 	// Step: the message is a step of a long run, whose chat shows it (long_run.go). A later message in the step's chat
 	// goes on with it.
 	Step *runStepReq `json:"step,omitempty"`
+
+	phone bool // it came from a paired phone (phoneOf)
 }
 
 type chatImage struct {
@@ -357,6 +361,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		sess.NoWeb = req.NoWeb
 		sess.CompactEvery = compactEveryOK(req.CompactEvery)
 		sess.ToolsOn = req.ToolsOn
+		in, err := g.app.workIn(req.WorkIn, req.phone)
+		if err != nil {
+			return nil, err
+		}
+		sess.WorkIn = in
 	} else if req.Step != nil { // a chat that's there already goes on for the run
 		if err := g.app.stepOK(req.Step); err != nil {
 			return nil, err
@@ -456,6 +465,20 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	now := time.Now()
 	// A model in Ollama here with its tools, in a chat that has them on (ollama_tools_chat.go).
 	toolModel, withTools := g.app.toolsFor(sess, req, text, kept, called)
+	// The open programs the chat works in: what it was given of them, or is now (programs_chat.go).
+	var programs []ChatProgram
+	if len(sess.WorkIn) > 0 && imgData == nil {
+		if withTools || isEngine {
+			var why []string
+			programs, why = g.app.programsFor(sess, text)
+			for _, w := range why {
+				gen.addNote(w)
+			}
+			withTools = withTools && (sess.ToolsOn || len(programs) > 0)
+		} else if _, can := g.app.toolsModel(req); !can {
+			gen.addNote(programsNeed)
+		}
+	}
 	filesFor := engine
 	if withTools {
 		filesFor = ollamaEngine + toolModel.Name
@@ -548,6 +571,12 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if tools && sess.Start != nil && sess.Start.Tools > 0 {
 			run.ToolSet = sess.Start.Tools // the set it started with, named outright (no_note engines too)
 			run.Short, run.ToolNames, run.Cards = sess.Start.Short, sess.Start.ToolNames, sess.Start.Cards
+			if len(programs) > 0 {
+				sess.Start.Programs = programs
+				run.Programs, note = programs, sess.Start.told()
+			}
+		} else if len(programs) > 0 {
+			gen.addNote(programsNeed)
 		}
 		run.AddNote = gen.addNote
 		if tools {
@@ -635,6 +664,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		// Its reply isn't edits put into the page: a change asks for the whole page (page_edit.go).
 		user.EditLine = wholePageLine(text, changeAsked)
 	} else if withTools {
+		sess.Start.Programs = programs
 		history = g.ollamaSend(gen, sess, req, toolModel, user, run, now)
 		user.NetLine = g.netLineOf(sess, req, kept) // whom it can ask (network_line.go)
 		if req.Regenerate {
@@ -850,6 +880,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
 		go g.runEngine(gen, engine, history, prep, run)
+	case len(programs) > 0 && gen.tools != nil: // it's to be done in the open program: no Head takes it
+		go func() { giveWay(); g.run(gen, req, history) }()
 	case onePicture && req.Model == "" && len(called) == 0:
 		go func() {
 			giveWay()

@@ -54,6 +54,7 @@ type ollamaLoop struct {
 	claimed bool     // it was asked to do what it said it did
 	refused bool     // the person said no to something it asked for
 	unread  int      // calls Ollama couldn't read that it was asked for again
+	program *programLoop
 }
 
 type pastCall struct {
@@ -88,7 +89,7 @@ func newOllamaLoop(spec EngineSpec, asked string, tools ...string) *ollamaLoop {
 	l := &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked, web: slices.Contains(tools, "web_search"), paints: slices.Contains(tools, "make_assets"),
 		does:  whatsAskedFor(asked, func(n string) bool { return slices.Contains(tools, n) }),
 		moves: strings.HasSuffix(callAskedFor(asked, func(string) bool { return true }), "organize_files"),
-		wants: asksForChange(asked)}
+		wants: asksForChange(asked), program: newProgramLoop(asked, tools)}
 	l.madeUp = ofMadeUp(asked) && l.does.call == "" && !l.wants
 	return l
 }
@@ -112,6 +113,8 @@ const loopRepeats = 3
 // reminder or a message is always made once. How many changes are undone organize_files looks after (undoAsked).
 func (l *ollamaLoop) repeatsFine(c engineCall, p pastCall) int {
 	switch looks := !changesThings(c.name, c.args); {
+	case looksInProgram(c.name) && !p.failed: // the person may be at work in it, too
+		return loopRepeats
 	case c.name == "run_command":
 		return max(loopRepeats, timesAsked(l.asked))
 	case c.name == "computer" && looks:
@@ -200,6 +203,7 @@ func (l *ollamaLoop) did(c ToolCall) {
 	}
 	l.fresh = l.fresh || !strings.HasPrefix(c.Shown, notATool) && !strings.HasPrefix(c.Shown, "Not run:")
 	l.refused = l.refused || c.Error && strings.Contains(c.Shown, "you said no")
+	l.program.did(c)
 	k := callKey(engineCall{name: c.Name, args: c.Args})
 	p := l.past[k]
 	if p.at != l.changes {
@@ -220,6 +224,8 @@ func (l *ollamaLoop) did(c ToolCall) {
 				l.file = a.Path
 			}
 		}
+	} else if c.partly { // it changed something all the same
+		l.changes++
 	}
 	l.past[k] = pastCall{at: l.changes, times: p.times + 1, failed: c.Error, said: c.Result, anew: c.anew, read: c.read}
 }
@@ -243,7 +249,7 @@ func changesThings(tool string, args json.RawMessage) bool {
 		}
 		return !slices.Contains([]string{"running", "paste", "screenshot", "info"}, do)
 	}
-	return true
+	return !looksInProgram(tool)
 }
 
 // forget has every call be new again: what they gave was taken out of what the model sees.
@@ -424,7 +430,7 @@ func (l *ollamaLoop) saidItCant(words string) bool {
 		return false
 	}
 	words = cantBegins(words)
-	return l.paints && cantMake.MatchString(words) || l.web && cantFind(cantWeb, words) || slices.ContainsFunc(cantSay, func(re *regexp.Regexp) bool { return cantFind(re, words) })
+	return l.paints && cantMake.MatchString(words) || l.web && cantFind(cantWeb, words) || l.program.saidItCant(words) || slices.ContainsFunc(cantSay, func(re *regexp.Regexp) bool { return cantFind(re, words) })
 }
 
 // cantBegins is the part of a reply where it would say so.
@@ -466,6 +472,9 @@ var cantOf = []struct {
 func (l *ollamaLoop) cantLine(words string, names []string) string {
 	call := l.does.call
 	words = cantBegins(words)
+	if l.program != nil && call == "" && (l.program.alone || l.program.saidItCant(words)) {
+		return cantMark + ": " + l.program.name + " is open on the person's computer, and your tools work in it. Call " + l.program.looks + " now to see what's there, and then do what they asked.]"
+	}
 	for _, c := range cantOf {
 		if call == "" && c.re.MatchString(words) && slices.Contains(names, c.tool) {
 			if c.acts != "" {
@@ -530,6 +539,9 @@ var (
 // of an edit they never made. "" when they say no such thing.
 func (l *ollamaLoop) claimsMore(words string) string {
 	if l == nil || l.made > 0 || l.madeUp { // "I've renamed the files in the example" is true
+		return ""
+	}
+	if l.program.isAsked() { // it's no file that was to change (programLoop.tooSoon)
 		return ""
 	}
 	if verb := l.saysChanged(words); verb != "" {
@@ -643,6 +655,9 @@ var (
 // tooSoon says whether a reply answers a message that plainly asks for something to be done without having called
 // anything, unless it asks the person something: what's on the clipboard or left on the disk can only be made up then.
 func (l *ollamaLoop) tooSoon(words string) bool {
+	if l != nil && !l.refused && l.program.tooSoon(words, len(l.past) > 0, l.made > 0) {
+		return true
+	}
 	if l == nil || l.does.call == "" || len(l.past) > 0 || strings.TrimSpace(words) == "" {
 		return false
 	}
@@ -670,6 +685,9 @@ func (l *ollamaLoop) saysDone(words string) bool {
 }
 
 func (l *ollamaLoop) undoneLine() string {
+	if l.program != nil && l.program.soon != "" {
+		return undoneMark + ": " + l.program.soon + " Call " + l.program.call + " now, and go on from what it gives." + yesFirst(l.program.call) + "]"
+	}
 	return undoneMark + ": you haven't called what does it. Now call " + l.does.call + ", and answer from what it gives." + yesFirst(l.does.call) + "]"
 }
 

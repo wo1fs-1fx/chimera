@@ -60,7 +60,7 @@ func didSomething(name string) bool {
 	case "run_command", "organize_files", "convert_file", "computer", "download_file", "change_surface":
 		return true
 	}
-	return !inToolSet(toolSetVersion, name)
+	return !inToolSet(toolSetVersion, name) && !looksInProgram(name)
 }
 
 // compactRound is a round as it goes to the model once room is short (see the top of the file);

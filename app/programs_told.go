@@ -262,6 +262,9 @@ var (
 	onlyImports = regexp.MustCompile(`^(?:import|from)\s`)
 )
 
+// scriptHalfDone begins what's said of a script that had done something when it went wrong.
+const scriptHalfDone = "What stands before that was done"
+
 // scriptWrong is a script's error as whoever wrote the script can use it: the line that went wrong, by its number and its
 // words, and what was done by then. short is that for the page's line. look is the tool that finds a name in the program's
 // documentation ("": the chat has none).
@@ -311,7 +314,7 @@ func scriptWrong(code, message, look string) (told, short string) {
 	case slices.Contains([]string{"SyntaxError", "IndentationError", "TabError"}, e.Type) && at.Func == "":
 		b.WriteString("\nNone of the script ran. Mend that line and send it again.")
 	case made:
-		b.WriteString("\nWhat stands before that was done, and it's there now. Mend the line and go on from there: all of the script once more would make those things twice.")
+		b.WriteString("\n" + scriptHalfDone + ", and it's there now. Mend the line and go on from there: all of the script once more would make those things twice.")
 	default:
 		b.WriteString("\nNothing was done before it. Mend the line and send the script again.")
 	}

@@ -223,6 +223,9 @@ type Session struct {
 	// ToolsOn: "Let it use this computer" is on for this chat (Session → Connectors): a model in this computer's
 	// Ollama that can has tools in it (ollama_tools_chat.go).
 	ToolsOn bool `json:"tools_on,omitempty"`
+	// WorkIn: the open programs this chat's model may work in, by their ids: "Work in Blender" under Session → Connectors
+	// (programs_chat.go). None, unless the person says so for this chat.
+	WorkIn []string `json:"work_in,omitempty"`
 	// Allowed is what the person said its model may do past its folder without being asked again (permit.go).
 	Allowed []Grant `json:"allowed,omitempty"`
 	// StepOf: this chat is a step of a long run, the chat with this id, which shows it: the list leaves it out (long_run.go).
