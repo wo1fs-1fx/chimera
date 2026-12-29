@@ -51,7 +51,7 @@ func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, m hyd
 		return nil, why
 	}
 	gen.emit(genEvent{Type: "status", Reason: "Hydra looks at how your computers do this best…"})
-	if way, why := l.alike(ctx, gen); way != nil || ctx.Err() != nil {
+	if way, why := l.alike(ctx, gen, m); way != nil || why != "" || ctx.Err() != nil { // a why alone: one computer does it
 		return way, why
 	}
 	if !mayBeMore(l.goal) && hydraMoreGameWay(l.app, s) == nil { // "make it bigger" says little, but not where there's a game
@@ -68,6 +68,7 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 	}
 	called := slices.DeleteFunc(slices.Clone(l.called), func(name string) bool { return name == "pixel-art" })
 	r := longRunOf(s)
+	l.filed = l.withFile(asked) // a list in a file counts as if it stood in the message (hydra_alike.go)
 	switch {
 	case s.StepOf != "":
 		return "it's a step of a run"
@@ -77,7 +78,7 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "it's a message of Chimera's own"
 	case gen.edit != nil || l.req.Edits:
 		return "it's a change to the page that's here"
-	case len(l.req.Attachments) > 0 || len(l.req.Images) > 0 || len(asked.Attached) > 0:
+	case l.filed == "" && (len(l.req.Attachments) > 0 || len(l.req.Images) > 0 || len(asked.Attached) > 0):
 		return "it goes with files"
 	case len(s.WorkIn) > 0:
 		return "it works in an open program"
@@ -87,9 +88,9 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "this chat has its visual memory on"
 	case len(called) > 0:
 		return "/" + called[0] + " is made in one go"
-	case worksOnFiles(s) && hydraMoreGameWay(l.app, s) == nil:
+	case l.filed == "" && worksOnFiles(s) && hydraMoreGameWay(l.app, s) == nil:
 		return "this chat has files, which only its own model can read"
-	case l.hasTools(s) && aboutFiles.MatchString(l.goal):
+	case l.filed == "" && l.hasTools(s) && aboutFiles.MatchString(l.goal):
 		return "it's about files, which this chat's own model can work with"
 	case len(l.lanes()) == 0:
 		return "no other computer is there for it"
@@ -149,24 +150,22 @@ The request:
 
 const hydraOneWhen = `one computer does all of it. That's right for nearly everything: a question, a talk, an explanation, advice, a letter, a story, an essay, a report, a comparison, a plan for a trip or a party, a program, a script, a web page, an app, a dashboard, a small game, a picture, a scene, slides, a change to something that's there, and whatever has to be saved as a file or needs files, a folder or a program on the person's computer. Also for a short list, like ten ideas, twenty words or the largest cities: what's written down in a minute isn't worth sharing out. Whatever has to fit together as one thing comes out better from one hand`
 
-// How long the answer may take. It has a few words, so whoever nobody hears from by then is busy with something else. Once a
-// computer has it, it may still have to load the model, which the reply needs as well.
-const (
+// How long nobody may hear anything of the answer: whoever says nothing by then is busy with something else. Once a computer
+// has it, it may still have to load the model, which the reply needs as well.
+var (
 	hydraWayTime  = 45 * time.Second
 	hydraWayLoads = 3 * time.Minute
 )
 
-// askWay asks the chat's model, just as the reply will be asked for: on the same computer and in the same window, so that
-// nothing is loaded twice. Where the chat's model is an engine, which reads for long and may not even be up, another
-// computer is asked.
-func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWay, m hydraMessage) (*hydraWay, string) {
-	const unsure = "it's best from one hand"
+// asking is for questions to the chat's model before the reply, asked just as the reply will be asked for: on the same
+// computer and in the same window, so that nothing is loaded twice. Where the chat's model is an engine, which reads for
+// long and may not even be up, another computer is asked. need is the window a question takes, and over ends it. nil when
+// nobody is there.
+func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage, need int) (ask func(q submitReq) (string, bool), over func()) {
 	who := l.planners()
-	if len(who) == 0 || len(ways) == 0 {
-		return nil, unsure
+	if len(who) == 0 {
+		return nil, nil
 	}
-	question := l.wayQuestion(ways)
-	need := estimateTokens(question) + 2048
 	model, target, here, most := who[0].model, who[0].device, who[0].here, hydraWayTime
 	_, engine := engineID(l.req.Model)
 	if !engine {
@@ -178,15 +177,13 @@ func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWa
 		}
 	}
 	ctx, stop := context.WithCancel(ctx)
-	defer stop()
 	late := time.AfterFunc(hydraWayTime, stop)
-	defer late.Stop()
 	if here {
 		late.Reset(most)
 	}
-	ask := func(words string, tokens int) (string, bool) {
-		req := submitReq{Model: model, Target: target, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: need,
-			Messages: []ChatMessage{{Role: "user", Content: words}}, Options: map[string]any{"num_predict": tokens, "temperature": 0}, Purpose: "Hydra: how to do it"}
+	ask = func(q submitReq) (string, bool) {
+		req := submitReq{Model: model, Target: target, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: max(need, q.NeedCtx),
+			Messages: q.Messages, Options: q.Options, Purpose: "Hydra: how to do it"}
 		var said strings.Builder
 		ev := l.app.gens.promptOn(ctx, gen, req, here, func(ev genEvent) {
 			switch ev.Type {
@@ -197,9 +194,28 @@ func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWa
 				said.WriteString(ev.Content)
 			case "delta":
 				said.WriteString(ev.Content)
+				late.Reset(hydraWayTime) // it's at work on it, and what's said of a pile takes longer than a word or two
 			}
 		})
 		return said.String(), ev.Type == "done"
+	}
+	return ask, func() { late.Stop(); stop() }
+}
+
+// askWay asks which of the ways is best.
+func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWay, m hydraMessage) (*hydraWay, string) {
+	const unsure = "it's best from one hand"
+	if len(ways) == 0 {
+		return nil, unsure
+	}
+	question := l.wayQuestion(ways)
+	one, over := l.asking(ctx, gen, m, estimateTokens(question)+2048)
+	if one == nil {
+		return nil, unsure
+	}
+	defer over()
+	ask := func(words string, tokens int) (string, bool) {
+		return one(submitReq{Messages: []ChatMessage{{Role: "user", Content: words}}, Options: map[string]any{"num_predict": tokens, "temperature": 0}})
 	}
 	said, ok := ask(question, 200)
 	if !ok {

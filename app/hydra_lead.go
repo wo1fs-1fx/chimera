@@ -56,6 +56,7 @@ type hydraLead struct {
 	before string   // the chat so far, in short, for the question how it's done ("" at its start)
 	lately string   // and with its last reply whole, for whoever plans and writes: "make them funnier" is about all of it
 	title  string   // what the run is called, once somebody has said
+	filed  string   // its words with those of its file, where that holds a list (hydra_alike.go)
 	called []string // the skills the message calls by /name
 	noWeb  bool     // the chat's own: nothing of it goes to the web,
 	noNote bool     // nor do your notes go with it
@@ -403,10 +404,13 @@ func withoutSmall(lanes []hydraLane) []hydraLane {
 	for _, l := range lanes {
 		top = max(top, l.params)
 	}
-	return slices.DeleteFunc(lanes, func(l hydraLane) bool { return l.params < partSmall*top && l.params < hydraSmall })
+	return slices.DeleteFunc(lanes, func(l hydraLane) bool { return tooSmallBeside(l.params, top) })
 }
 
-const hydraSmall = 20 // billions of parameters: from there on a model is big enough beside any other
+// tooSmallBeside: under a quarter of the biggest and under 10 billion parameters, or one of a phone's size beside a real one.
+func tooSmallBeside(params, top float64) bool {
+	return params < 10 && params < top/4 || params < 6 && top >= 9
+}
 
 const hydraSeatsMost = 4 // at one computer
 

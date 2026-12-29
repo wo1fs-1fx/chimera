@@ -55,6 +55,14 @@ func (p *pile) names(things []int) string {
 	return andList(ns)
 }
 
+// fewNames is names, cut short where they're many.
+func (p *pile) fewNames(things []int) string {
+	if len(things) > 12 {
+		return fmt.Sprintf("%s and %d more", strings.ReplaceAll(p.names(things[:11]), " and ", ", "), len(things)-11)
+	}
+	return p.names(things)
+}
+
 // read takes a part's answers out of a model's reply, by thing. cut: it stopped at its limit, so the last one may not
 // be all there. One that has no answer isn't in it.
 func (p *pile) read(reply string, things []int, cut bool) map[int]pileAnswer {

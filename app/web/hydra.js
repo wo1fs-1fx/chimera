@@ -10,7 +10,7 @@
 const HYDRA_KEY = "chimera.hydra", HYDRA_BETTER = "chimera.hydra.better"; // how the switch and its option were last left
 const HYDRA_BIG = "a game with many worlds, a big table, a pile of mails, a set of texts"; // what goes to all of them
 const HYDRA_SEATS = 4; // answers at once at one computer, at most (hydraSeatsMost)
-const HYDRA_SMALL = 20, HYDRA_SHARE = 0.4; // models under both (billions, and a share of the biggest) don't take part (withoutSmall)
+const hydraTooSmall = (b, top) => (b < 10 && b < top / 4) || (b < 6 && top >= 9); // billions of parameters, beside the biggest (tooSmallBeside)
 
 // hydraCant is why nothing can go to all your computers now, "" when it can.
 const hydraCant = () => (offline() ? "Offline keeps everything on this computer. Pick Network to use Hydra." : "");
@@ -56,7 +56,7 @@ function hydraWho() {
   const mine = own();
   if (mine) out.splice(at, 0, mine);
   const top = Math.max(0, ...out.map((w) => w.size));
-  return out.filter((w) => w.size >= HYDRA_SHARE * top || w.size >= HYDRA_SMALL);
+  return out.filter((w) => !hydraTooSmall(w.size, top));
 }
 const hydraReached = () => !!S.network.joined && !S.network.away; // with the host out of reach nobody gets anything (askHub)
 
