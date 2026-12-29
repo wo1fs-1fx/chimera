@@ -77,9 +77,12 @@ func TestHydraMakesAPixelGame(t *testing.T) {
 	}
 }
 
-// gameMade0 is a finished small game in a new chat.
+// smallGame is a finished small game in a new chat. Nobody has played it: that's quicker.
 func smallGame(t *testing.T, a *App) (chat, folder string) {
 	t.Helper()
+	chrome := os.Getenv("CHIMERA_CHROME")
+	os.Setenv("CHIMERA_CHROME", filepath.Join(t.TempDir(), "none"))
+	defer os.Setenv("CHIMERA_CHROME", chrome)
 	s, r := gameAsksFor(t, a, &gameStand{}, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon."}, nil)
 	if r.State != "done" || r.Folder == "" || r.Made == 0 {
 		t.Fatalf("there's no game: %+v", r)
