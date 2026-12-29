@@ -1,0 +1,548 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// What a program checks of a cell in a table from the web (hydra_table_rows.go), without knowing any right answer. A reader
+// gives the value and the number of the line it stands in. The line has to be there, the value has to stand in it in the
+// form its column wants, and it has to be about this thing and no other. The words that go with the cell are the page's
+// own: nobody copies them. A figure too is taken from there, and put into the column's unit (hydra_table_units.go).
+//
+// It can't tell whether the page is right, nor whether a figure is the one the column asks for: that's what a second
+// reader is for.
+
+// The kinds of column.
+const (
+	tableWords  = "words"  // a few
+	tableNumber = "number" // in the column's unit
+	tableYear   = "year"
+	tableDate   = "date"
+	tableYesNo  = "yes/no"
+	tableOne    = "one of"
+	tableQuote  = "quote" // a sentence of the page's own
+)
+
+var tableKinds = []string{tableWords, tableNumber, tableYear, tableDate, tableYesNo, tableOne, tableQuote}
+
+// tableColumn is what a column holds.
+type tableColumn struct {
+	Name   string   `json:"name"`
+	Kind   string   `json:"kind"`
+	Unit   string   `json:"unit"`
+	Counts string   `json:"counts"` // what counts as the answer
+	Asked  string   `json:"asked"`  // the message's words for it
+	Look   []string `json:"look"`   // the words pages use for it
+	Of     []string `json:"of"`     // the answers there are
+
+	unit  tableUnit
+	scale float64
+	words map[string]bool // that a line about it has
+}
+
+// tableCell is a cell as it stands in the table.
+type tableCell struct {
+	Value string  // "593.26", "1919", "Yes"; "" for an empty one
+	Num   float64 // of a number
+	Words string  // the words of the page it was taken from
+	URL   string  // that page
+	Was   string  // how it stands there, where a program put it into the column's unit
+	How   string  // tableOnce, tableTwice, tableThird
+	Why   string  // why it's empty
+}
+
+const (
+	tableOnce  = "once"  // one computer read it
+	tableTwice = "twice" // a second one read the same
+	tableThird = "third" // two differed, and a third decided
+)
+
+func (c tableCell) empty() bool { return c.Value == "" }
+
+// tableLine is a line a reader gets, and the page it stands on.
+type tableLine struct{ text, url string }
+
+// tableSaid is a reader's answer for a cell.
+type tableSaid struct {
+	value string
+	at    []int // the lines it names, from 1
+}
+
+var tableNothing = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known|applicable)|no line says(?: it| so)?|nothing|none(?: given| stated)?|unknown|unclear|unspecified|n/?a|null|-|–|—)?\W*$`)
+
+// hold holds an answer against the lines. why is what's wrong with it, "" when it may stand. doubt is what looks odd about
+// one that may: a second reader looks at that.
+func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all []*tableThing) (cell tableCell, why, doubt string) {
+	value := strings.Trim(strings.TrimSpace(strings.ReplaceAll(said.value, "**", "")), "\"“”`' ")
+	try := func(words, url string) bool {
+		got, bad := c.check(value, words)
+		if bad == "" {
+			if other := t.strays(words, got.at, all); other != "" {
+				bad = "that line speaks of " + other + ", not of " + t.name
+			}
+		}
+		if bad != "" {
+			why = firstOf(why, bad)
+			return false
+		}
+		got.cell.Words, got.cell.URL, got.cell.How = words, url, tableOnce
+		cell, why, doubt = got.cell, "", got.doubt
+		return true
+	}
+	at := slices.DeleteFunc(slices.Clone(said.at), func(n int) bool { return n < 1 || n > len(lines) })
+	for _, n := range at {
+		if try(lines[n-1].text, lines[n-1].url) {
+			return cell, why, doubt
+		}
+	}
+	for _, n := range at { // what it's about stands in one line and the answer in the next
+		for _, k := range []int{n + 1, n - 1} {
+			a, b := min(n, k), max(n, k)
+			if a < 1 || b > len(lines) || lines[a-1].url != lines[b-1].url || t.strays(lines[a-1].text, -1, all) != "" || t.strays(lines[b-1].text, -1, all) != "" {
+				continue
+			}
+			if try(lines[a-1].text+" "+lines[b-1].text, lines[a-1].url) {
+				return cell, "", doubt
+			}
+		}
+	}
+	was := why
+	for _, l := range lines { // another line that's about it has the answer: the number was wrong, or missing
+		if c.about(l.text) && try(l.text, l.url) {
+			return cell, "", doubt
+		}
+	}
+	switch {
+	case len(said.at) == 0:
+		return cell, "it names no line", ""
+	case len(at) == 0:
+		return cell, fmt.Sprintf("there is no line %d", said.at[0]), ""
+	}
+	return cell, firstOf(was, why) + fmt.Sprintf(". Line %d says: %s", at[0], cutAtWord(lines[at[0]-1].text, 260)), ""
+}
+
+// tableHeld is what check found.
+type tableHeld struct {
+	cell  tableCell
+	at    int // where in the words the value stands, -1 when that isn't known
+	doubt string
+}
+
+// check holds a value against the words it's said to stand in.
+func (c *tableColumn) check(value, words string) (h tableHeld, why string) {
+	h.at = -1
+	switch c.Kind {
+	case tableNumber:
+		return c.checkNumber(value, words)
+	case tableYear:
+		y := yearRe.FindString(value)
+		if y == "" {
+			return h, fmt.Sprintf("%q is not a year", shortLine(value, 40))
+		}
+		m := regexp.MustCompile(`(^|[^\d.,])` + y + `($|[^\d,]|[,.]\D|[,.]$)`).FindStringIndex(words)
+		if m == nil {
+			return h, "the year " + y + " doesn't stand there"
+		}
+		if n, _ := strconv.Atoi(y); n > time.Now().Year()+15 {
+			return h, "the year " + y + " is far from now"
+		}
+		h.cell.Value, h.at = y, m[0]
+	case tableDate:
+		d := datesIn(value)
+		if len(d) == 0 {
+			return h, fmt.Sprintf("%q is not a date", shortLine(value, 40))
+		}
+		best := ""
+		for _, x := range datesIn(words) { // the one of the words that says as much or less of the same day
+			if (strings.HasPrefix(d[0], x) || strings.HasPrefix(x, d[0])) && len(x) > len(best) {
+				best = x
+			}
+		}
+		if best == "" {
+			return h, "the date " + d[0] + " doesn't stand there"
+		}
+		if best > time.Now().AddDate(3, 0, 0).Format("2006-01-02") {
+			return h, "the date " + best + " is far from now"
+		}
+		h.cell.Value = best
+	case tableYesNo:
+		m := yesOrNoRe.FindStringSubmatch(value)
+		if m == nil {
+			return h, fmt.Sprintf("%q is neither yes nor no", shortLine(value, 40))
+		}
+		yes := strings.EqualFold(m[1], "yes") || strings.EqualFold(m[1], "true")
+		h.cell.Value = map[bool]string{true: "Yes", false: "No"}[yes]
+		if !c.about(words) {
+			h.doubt = "its words don't speak of it"
+		} else if yes == notRe.MatchString(words) {
+			h.doubt = "its words may say the opposite"
+		}
+	case tableOne:
+		got := ""
+		for _, o := range c.Of {
+			if a, b := squashed(value), squashed(o); a == b || got == "" && a != "" && (strings.Contains(a, b) || strings.Contains(b, a)) {
+				got = o
+			}
+		}
+		if got == "" {
+			return h, fmt.Sprintf("%q is none of: %s", shortLine(value, 40), strings.Join(c.Of, ", "))
+		}
+		if h.cell.Value = got; !strings.Contains(squashed(words), squashed(got)) {
+			h.doubt = "its words don't say it outright"
+		}
+	case tableQuote:
+		return c.checkQuote(value, words)
+	default:
+		return c.checkWords(value, words)
+	}
+	return h, ""
+}
+
+var (
+	yearRe    = regexp.MustCompile(`\b(?:1\d{3}|20\d\d|21\d\d)\b`)
+	yesOrNoRe = regexp.MustCompile(`(?i)^\W*(yes|no|true|false)\b`)
+	notRe     = regexp.MustCompile(`(?i)\b(?:no|not|without|lacks?|lacking|none|never|neither|nor|cannot|excludes?|except)\b|n['’]t\b`)
+)
+
+// checkNumber finds which of the figures in the words the value is, and gives it in the column's unit.
+func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string) {
+	h.at = -1
+	vs, ws := amountsOf(value, c.unit), amountsOf(words, c.unit)
+	if len(vs) == 0 {
+		return h, fmt.Sprintf("%q is not a number", shortLine(value, 40))
+	}
+	v := vs[0]
+	same := func(w tableAmount) (off float64, ok bool) {
+		if v.unit.known() && v.unit.of == w.unit.of {
+			off = math.Abs(v.base() - w.base())
+			return off, off <= max(v.off()*v.unit.times, w.off()*w.unit.times)
+		}
+		if off = math.Abs(v.full() - w.full()); off <= max(v.off(), w.off()) {
+			return off, true
+		}
+		if c.scale > 1 && v.times == 1 { // the value came in millions already
+			if off = math.Abs(v.n*c.scale - w.full()); off <= max(v.off()*c.scale, w.off()) {
+				return off, true
+			}
+		}
+		if c.unit.known() && !v.unit.known() && w.unit.of == c.unit.of { // or in the column's unit
+			off = math.Abs(v.full()*c.unit.times - w.base())
+			return off, off <= max(v.off()*c.unit.times, w.off()*w.unit.times)
+		}
+		return 0, false
+	}
+	at, least := -1, 0.
+	for i, w := range ws {
+		off, ok := same(w)
+		if !ok {
+			continue
+		}
+		if fits := w.unit.of == c.unit.of; at < 0 || fits && ws[at].unit.of != c.unit.of || off < least && fits == (ws[at].unit.of == c.unit.of) {
+			at, least = i, off
+		}
+	}
+	if at < 0 {
+		return h, strings.TrimSpace(v.text) + " doesn't stand there"
+	}
+	w := ws[at]
+	h.at = w.at
+	if !c.unit.known() {
+		h.cell.Num = w.full() / c.scale
+		h.cell.Value = plainFigure(rounded(h.cell.Num, 9))
+		return h, ""
+	}
+	if !w.unit.known() {
+		if w.unit = labelUnit(words, w.at, c.unit); !w.unit.known() {
+			return h, fmt.Sprintf("it doesn't say what %s is measured in", w.text)
+		}
+	}
+	if w.unit.of != c.unit.of {
+		if tableMoney[w.unit.of] && tableMoney[c.unit.of] {
+			return h, fmt.Sprintf("%s are %s, and the column holds %s", w.text, w.unit.of, c.unit.of)
+		}
+		return h, fmt.Sprintf("%s is %s there, and the column holds %s", w.text, w.unit.of, c.unit.of)
+	}
+	if w.unit != c.unit { // the same said in the column's unit beside it comes before what's worked out
+		for _, o := range ws {
+			if o.unit == c.unit && math.Abs(o.base()-w.base()) <= .03*math.Abs(w.base()) {
+				w = o
+				break
+			}
+		}
+	}
+	h.cell.Num = (w.base() - c.unit.plus) / c.unit.times / c.scale
+	if w.unit != c.unit {
+		h.cell.Num, h.cell.Was = rounded(h.cell.Num, figuresIn(w)), w.text
+	} else {
+		h.cell.Num = rounded(h.cell.Num, 9)
+	}
+	h.cell.Value = plainFigure(h.cell.Num)
+	return h, ""
+}
+
+// checkWords is for a few words: most of them stand there, and every figure does.
+func (c *tableColumn) checkWords(value, words string) (h tableHeld, why string) {
+	h.at = -1
+	if n := utf8.RuneCountInString(value); n > 100 {
+		return h, fmt.Sprintf("it has %d characters, and a few words are wanted", n)
+	}
+	all, there, miss := nameTokens(words), 0, ""
+	src := squashed(words)
+	ws := docTokens(value)
+	for _, x := range ws {
+		k := squashed(x)
+		ok := strings.Contains(src, k) || slices.ContainsFunc(all, func(a string) bool { return sameStem(a, k) })
+		if ok {
+			there++
+		} else if miss = firstOf(miss, x); strings.ContainsAny(x, "0123456789") {
+			return h, x + " doesn't stand there"
+		}
+	}
+	if len(ws) == 0 || 3*there < 2*len(ws) {
+		return h, fmt.Sprintf("%q doesn't stand there", firstOf(miss, value))
+	}
+	h.cell.Value, h.at = value, strings.Index(words, value)
+	return h, ""
+}
+
+// checkQuote takes the page's own sentences for a quote: those that hold what the reader copied.
+func (c *tableColumn) checkQuote(value, words string) (h tableHeld, why string) {
+	h.at = -1
+	said := docTokens(value)
+	if len(said) < 3 {
+		return h, "a sentence of the page is wanted"
+	}
+	var parts []string
+	from := 0
+	for _, m := range webSentenceEnd.FindAllStringIndex(words, -1) {
+		if !shortened(words[:m[0]]) {
+			parts, from = append(parts, strings.TrimSpace(words[from:m[1]])), m[1]
+		}
+	}
+	if rest := strings.TrimSpace(words[from:]); rest != "" {
+		parts = append(parts, rest)
+	}
+	var take []string
+	got := map[string]bool{}
+	for _, p := range parts {
+		in, n := docTokens(p), 0
+		for _, x := range in {
+			if slices.Contains(said, x) {
+				n++
+			}
+		}
+		if len(in) > 0 && 2*n >= len(in) {
+			take = append(take, p)
+			for _, x := range in {
+				got[x] = true
+			}
+		}
+	}
+	n := 0
+	for _, x := range said {
+		if got[x] {
+			n++
+		}
+	}
+	if q := strings.Join(take, " "); 10*n >= 8*len(said) && utf8.RuneCountInString(q) <= 420 {
+		h.cell.Value, h.at = q, strings.Index(words, q)
+		return h, ""
+	}
+	return h, "that sentence doesn't stand there"
+}
+
+// about is whether a line speaks of what the column holds.
+func (c *tableColumn) about(line string) bool {
+	return slices.ContainsFunc(nameTokens(line), func(w string) bool {
+		if c.words[w] {
+			return true
+		}
+		for k := range c.words {
+			if sameStem(w, k) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// sameStem is whether two words are forms of one: weigh, weighs, weight.
+func sameStem(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if len(a) < 4 || len(b)-len(a) > 4 {
+		return a == b
+	}
+	n := 0
+	for n < len(a) && a[n] == b[n] {
+		n++
+	}
+	return n >= len(a)-1 && n >= 4
+}
+
+// same is whether two readers mean the same.
+func (c *tableColumn) same(a, b tableCell) bool {
+	switch c.Kind {
+	case tableNumber:
+		return math.Abs(a.Num-b.Num) <= .02*max(math.Abs(a.Num), math.Abs(b.Num))
+	case tableDate:
+		return strings.HasPrefix(a.Value, b.Value) || strings.HasPrefix(b.Value, a.Value)
+	case tableQuote:
+		return true // one good sentence or another
+	case tableWords:
+		x, y := squashed(a.Value), squashed(b.Value)
+		return strings.Contains(x, y) || strings.Contains(y, x)
+	}
+	return a.Value == b.Value
+}
+
+// ---------- dates ----------
+
+var tableMonths = strings.Fields("january february march april may june july august september october november december")
+
+var dateRe = regexp.MustCompile(`(?i)\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)?\.?\s+([a-z]{3,9})\.?,?\s+(\d{4})\b|\b([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b([a-z]{3,9})\.?,?\s+(\d{4})\b|\b(\d{4})-(\d\d)\b|\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(1\d{3}|2[01]\d\d)\b`)
+
+func monthOf(s string) int {
+	s = strings.ToLower(s)
+	return slices.IndexFunc(tableMonths, func(m string) bool { return len(s) >= 3 && strings.HasPrefix(m, s) || s == "sept" && m == "september" }) + 1
+}
+
+// datesIn is every date in some words, as much of it as they say: 1919-11-19, 1919-11 or 1919.
+func datesIn(s string) (all []string) {
+	put := func(y, m, d string) {
+		n, _ := strconv.Atoi(m)
+		k, _ := strconv.Atoi(d)
+		switch {
+		case n < 1 || n > 12:
+			all = append(all, y)
+		case k < 1 || k > 31:
+			all = append(all, fmt.Sprintf("%s-%02d", y, n))
+		default:
+			all = append(all, fmt.Sprintf("%s-%02d-%02d", y, n, k))
+		}
+	}
+	for _, m := range dateRe.FindAllStringSubmatch(s, -1) {
+		switch {
+		case m[1] != "":
+			put(m[1], m[2], m[3])
+		case m[4] != "":
+			put(m[6], fmt.Sprint(monthOf(m[5])), m[4])
+		case m[7] != "":
+			put(m[9], fmt.Sprint(monthOf(m[7])), m[8])
+		case m[10] != "":
+			put(m[11], fmt.Sprint(monthOf(m[10])), "")
+		case m[12] != "":
+			put(m[12], m[13], "")
+		case m[14] != "": // which is the month nobody can tell when both could be
+			if a, _ := strconv.Atoi(m[14]); a > 12 {
+				put(m[16], m[15], m[14])
+			} else if b, _ := strconv.Atoi(m[15]); b > 12 {
+				put(m[16], m[14], m[15])
+			} else {
+				put(m[16], "", "")
+			}
+		default:
+			put(m[17], "", "")
+		}
+	}
+	return all
+}
+
+// ---------- names ----------
+
+// greekAs is a Greek letter as names are typed: the α of α7.
+var greekAs = map[rune]string{'α': "a", 'β': "b", 'γ': "g", 'δ': "d", 'ε': "e", 'λ': "l", 'μ': "m", 'µ': "m", 'π': "pi", 'σ': "s", 'ω': "o"}
+
+var namesAsideRe = regexp.MustCompile(`\([^()]*\)|\[[^\[\]]*\]`)
+
+// nameTokens is a name's words as its forms share them: small letters without marks, what's joined by a hyphen or a point as
+// one ("X-T1" is xt1), and a plus as a word of its own kind, since an S8+ is no S8.
+func nameTokens(s string) (out []string) {
+	var b strings.Builder
+	end := func() {
+		if b.Len() > 0 {
+			out = append(out, b.String())
+			b.Reset()
+		}
+	}
+	for _, r := range foldName(s) {
+		switch {
+		case unicode.Is(unicode.Mn, r):
+		case greekAs[r] != "":
+			b.WriteString(greekAs[r])
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			b.WriteRune(r)
+		case r == '+' && b.Len() > 0:
+			b.WriteString("plus")
+		case r == '#' && b.Len() > 0:
+			b.WriteString("sharp")
+		case r == '&':
+			end()
+			out = append(out, "and")
+		case r == '-' || r == '.' || r == '\'' || r == '_':
+			if r == '-' && b.Len() == 0 {
+				end()
+			}
+		default:
+			end()
+		}
+	}
+	end()
+	return out
+}
+
+// strays is the other thing some words are about, "" when they aren't: they name that one and not this. at is where the
+// value stands: of a row that sets several beside each other its own part counts.
+func (t *tableThing) strays(words string, at int, all []*tableThing) string {
+	if at >= 0 && strings.Contains(words, " | ") {
+		from, to := strings.LastIndex(words[:at], " | "), strings.Index(words[at:], " | ")
+		part := words[from+1:]
+		if from >= 0 {
+			part = words[from+3:]
+		}
+		if to >= 0 {
+			part = words[max(from+3, 0) : at+to]
+			if from < 0 {
+				part = words[:at+to]
+			}
+		}
+		if label, _, ok := strings.Cut(part, ": "); ok {
+			if o := t.strays(label, -1, all); o != "" {
+				return o
+			}
+			if t.named(label) {
+				return ""
+			}
+		}
+	}
+	if t.named(words) {
+		return ""
+	}
+	line := " " + strings.Join(nameTokens(words), " ") + " "
+	for _, o := range all {
+		if o == t {
+			continue
+		}
+		for _, m := range o.marks {
+			if strings.Contains(line, " "+m+" ") && !slices.ContainsFunc(t.marks, func(x string) bool { return strings.Contains(" "+x+" ", " "+m+" ") }) {
+				return o.name
+			}
+		}
+	}
+	return ""
+}
+
+// named is whether some words name the thing, in any of its forms.
+func (t *tableThing) named(words string) bool {
+	line := " " + strings.Join(nameTokens(words), " ") + " "
+	return slices.ContainsFunc(t.marks, func(m string) bool { return strings.Contains(line, " "+m+" ") })
+}

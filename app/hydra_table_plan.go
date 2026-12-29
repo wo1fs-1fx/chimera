@@ -1,0 +1,612 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+// What goes into a table from the web (hydra_table.go): which things its rows are, what counts as one and what doesn't, and
+// what each column holds. A model says it from the message, and a program looks whether it's all there and whether it says
+// what the message says. In the night to Dec 29 2026 "open AI models" had become "OpenAI models", and the table had one row:
+// so the sentence that says what a row is may name nobody the message doesn't, and it stands in the run's block, where the
+// person sees at once that they were taken wrong.
+
+type tablePlan struct {
+	Title    string         `json:"title"`
+	Row      string         `json:"row"` // "Each row is one national park in Utah or Arizona."
+	One      string         `json:"one"` // what one of them is called: "park"
+	Belongs  []string       `json:"belongs"`
+	Out      []string       `json:"out"` // what looks like one and isn't
+	Many     json.Number    `json:"many"`
+	Subject  string         `json:"subject"`
+	Columns  []*tableColumn `json:"columns"`
+	Limits   []*tableLimit  `json:"limits"`
+	Order    string         `json:"order"`
+	Corners  []string       `json:"corners"` // parts of all of them, so that several who each think of one forget nothing
+	Lists    []string       `json:"lists"`
+	Searches []string       `json:"searches"`
+
+	message string
+	many    int             // how many rows were asked for, 0 for all there are
+	kind    map[string]bool // the words that say what kind of thing it is, as nameTokens gives them
+	order   int             // the column it's sorted by, -1 for the name
+}
+
+// tableLimit is what the message says a column may hold at least or at most.
+type tableLimit struct {
+	Column string `json:"column"`
+	Least  any    `json:"least"`
+	Most   any    `json:"most"`
+	Asked  string `json:"asked"`
+
+	col         int
+	least, most string // "" for none: a number, or a date as far as it's said
+}
+
+const (
+	tableColumnsMost = 12
+	tableRepairs     = 2 // how often what a program finds goes back
+)
+
+const tablePlanWords = `Today is %s. Somebody asks for a table of real things, and several computers are going to fill it in from the web, a row each. Don't fill it in. Say what goes into it, so that readers who each look up one thing and never talk to each other all do the same.
+
+The message:
+<<<
+%s
+>>>
+%s
+Take the message word by word as it stands there. Don't read a name into it that it doesn't say.
+
+Answer with this JSON and nothing else:
+{"title": "the table in two to six words",
+ "row": "Each row is one ... (a short plain sentence that says back which things the message wants, and nothing of the columns)",
+ "one": "what one of them is called, in one or two words without an article",
+ "belongs": ["what a thing must be to stand in it, a short condition each"],
+ "out": ["what looks like one and isn't"],
+ "many": 0,
+ "subject": "other",
+ "columns": [{"name": "one to three words", "asked": "the words of the message that want it, copied", "kind": "number", "unit": "what it's measured in", "counts": "what counts as the answer, in one sentence", "look": ["words", "pages", "use"], "of": []}],
+ "limits": [],
+ "order": "the name of the column to sort it by, or empty for the names",
+ "corners": ["a part of all these things, in a few words"],
+ "lists": ["what an encyclopedia would call a list of them"],
+ "searches": ["a web search that finds lists of them"]}
+
+- columns: one for each thing the message wants to know, in its order, and none it doesn't ask for. A thing's name and a link to its page are there without a column. If the message doesn't say what it wants to know, take the three to five facts people ask first about such things, and leave "asked" empty.
+- kind is one of these: "words" (a few), "number", "year", "date", "yes/no", "one of" (then "of" has the answers there are), "quote" (a sentence of the page's own, copied).
+- unit: only for a number, what it's measured in or what it counts, one for all rows, like "grams", "US dollars" or "visitors a year".
+- counts: so exact that two readers write the same. Where there are several, say which one: the whole or a part of it, the newest, the first.
+- look: two to six words a page may use where it says it.
+- many: how many rows the message asks for. 0 when it wants all there are, or doesn't say.
+- subject: "AI models" or "software" if that's what the rows are, else "other".
+- limits: only where the message itself sets a number, a year or a day for one of the columns, like {"column": "Weight", "least": null, "most": 500, "asked": "under 500 grams"}. Otherwise [].
+- corners: three to six parts that make up all of them together, so that people who each think of one part forget none: by place, by time, by maker or by kind, like "those in the north" or "those from before 1950". Name no single things there.
+- lists and searches: two to four each.
+Write in the language of the message, but "kind" and "subject" as they stand here.
+
+Answer with the JSON alone, once, and stop behind its last bracket.`
+
+const tablePlanBack = `A program read your answer. This is wrong with it:
+%s
+Write the whole JSON once more with this put right and everything else as it was, and nothing else.`
+
+// tablePlanned has the best computer say what goes into the table. again is what was wrong with the plan before, for
+// another one.
+func (l *hydraLead) tablePlanned(again string) (*tablePlan, error) {
+	best, ok := l.best()
+	if !ok {
+		return nil, errors.New("no computer is there for it")
+	}
+	l.phase("columns", 1, "")
+	before := again
+	if l.before != "" {
+		before = "\n" + l.before + "\n" + before
+	}
+	words := fmt.Sprintf(tablePlanWords, time.Now().Format("January 2, 2006"), truncate(l.goal, 8000), before)
+	job := hydraJob[*tablePlan]{Key: "plan", Fit: func(on hydraLane) bool { return 10*on.params >= 9*best.params }}
+	job.Do = func(ctx context.Context, on hydraLane) (*tablePlan, error) {
+		q := hydraPrompt{Phase: "columns", Title: "What goes into the table", Doing: "thinking", Words: words, Most: answerTime(on, 1500)}
+		var kept *tablePlan
+		least := 0
+		for turn := 0; ; turn++ {
+			said, err := l.send(ctx, on, q)
+			if err != nil && !errors.Is(err, errHydraLong) { // one that went on and on may have it in what it wrote
+				if kept != nil && ctx.Err() == nil {
+					break
+				}
+				return nil, err
+			}
+			p, bad := readTablePlan(said.Text, l.goal)
+			if err != nil && p == nil {
+				return nil, err
+			}
+			if p != nil && (kept == nil || len(bad) < least) {
+				kept, least = p, len(bad)
+			}
+			if len(bad) == 0 || turn == tableRepairs {
+				break
+			}
+			l.says(said.Chat, countOf(len(bad), "thing", "things")+" to put right")
+			q.Chat, q.Words = said.Chat, fmt.Sprintf(tablePlanBack, "- "+strings.Join(bad[:min(len(bad), 10)], "\n- "))
+		}
+		if kept == nil {
+			return nil, errors.New("nobody could say what goes into it")
+		}
+		return kept, nil
+	}
+	p := hydraShare(l, hydraPool{}, []hydraJob[*tablePlan]{job})["plan"]
+	if p == nil {
+		return nil, errors.New("nobody could say what goes into it")
+	}
+	return p, nil
+}
+
+// answerTime is how long an answer of so many tokens may take on a computer, with a minute and a half for a model that's
+// loaded first or has to wait its turn. One that has said what it had to say may go on for a long time after that.
+func answerTime(on hydraLane, tokens int) time.Duration {
+	speed := on.speed
+	if speed <= 0 {
+		speed = 30
+	}
+	return min(max(time.Duration(float64(tokens)/speed*float64(time.Second)), 45*time.Second)+90*time.Second, hydraMost)
+}
+
+// readTablePlan reads a plan and says what's wrong with it. nil: nothing can be made of it.
+func readTablePlan(answer, message string) (*tablePlan, []string) {
+	p := &tablePlan{message: message}
+	all := jsonObjects(answer)
+	for i := len(all) - 1; i >= 0; i-- { // one who thinks better of it writes it again, and the last counts
+		if readTableJSON(all[i], p) && len(p.Columns) > 0 {
+			break
+		}
+		*p = tablePlan{message: message}
+	}
+	if len(p.Columns) == 0 {
+		return nil, []string{"it can't be read as JSON"}
+	}
+	bad := p.faults()
+	if p.tidy(); p.Row == "" || len(p.Columns) == 0 {
+		return nil, bad
+	}
+	return p, bad
+}
+
+// jsonObjects is every whole object that stands by itself in some words.
+func jsonObjects(s string) (out []string) {
+	from, depth, quoted := -1, 0, false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case quoted:
+			if c == '\\' {
+				i++
+			} else if c == '"' {
+				quoted = false
+			}
+		case c == '"' && depth > 0:
+			quoted = true
+		case c == '{':
+			if depth++; depth == 1 {
+				from = i
+			}
+		case c == '}' && depth > 0:
+			if depth--; depth == 0 {
+				out = append(out, s[from:i+1])
+			}
+		}
+	}
+	return out
+}
+
+var strayCommaRe = regexp.MustCompile(`,(\s*[}\]])`)
+
+// readTableJSON is readJSONOf for one that a comma too many or a number in quotes mustn't spoil.
+func readTableJSON(answer string, into *tablePlan) bool {
+	if readJSONOf(answer, into) {
+		return true
+	}
+	msg := into.message
+	*into = tablePlan{message: msg}
+	var loose map[string]any
+	if !readJSONOf(strayCommaRe.ReplaceAllString(answer, "$1"), &loose) {
+		return false
+	}
+	for k, v := range loose { // a word where a list or a figure belongs
+		switch k {
+		case "belongs", "out", "corners", "lists", "searches":
+			if s, ok := v.(string); ok {
+				loose[k] = []string{s}
+			}
+		case "many":
+			if s, ok := v.(string); ok {
+				n, _ := strconv.Atoi(strings.TrimSpace(s))
+				loose[k] = n
+			} else if v == nil {
+				loose[k] = 0
+			}
+		case "columns":
+			cols, _ := v.([]any)
+			for _, c := range cols {
+				c, _ := c.(map[string]any)
+				for _, f := range []string{"look", "of"} {
+					if s, ok := c[f].(string); ok {
+						c[f] = []string{s}
+					}
+				}
+			}
+		}
+	}
+	b, err := json.Marshal(loose)
+	return err == nil && json.Unmarshal(b, into) == nil
+}
+
+var (
+	tableOwnColumn = regexp.MustCompile(`(?i)^(?:name|names|title|link|links|page|web ?page|url|website|web ?site|source|sources|address of its page)$`)
+	listOnRe       = regexp.MustCompile(`(?i)^\s*(?:english )?wikipedia\s*[:\-–]\s*|\s*(?:\(wikipedia\)|(?:on|from|[-–]) wikipedia)\s*$`)
+	exampleRe      = regexp.MustCompile(`(?i)[,;:]?\s*(?:e\.\s?g\.|for example|such as|like)\s.*$`)
+	articleRe      = regexp.MustCompile(`(?i)^(?:an?|the|one)\s+`)
+	tableModelsRe  = regexp.MustCompile(`(?i)\b(?:a\.?i\.?|llms?|language models?|neural|machine learning|open[- ]?weights?|diffusion|hugging ?face|transformers?)\b`)
+	tableSoftware  = regexp.MustCompile(`(?i)\b(?:software|programs?|apps?|librar(?:y|ies)|frameworks?|packages?|tools?|repos?(?:itor(?:y|ies))?|open[- ]?source|github|plug-?ins?|extensions?|editors?|databases?|browsers?|operating systems?|engines?)\b`)
+)
+
+// faults is what a program finds wrong with a plan as it came, each in words for whoever wrote it.
+func (p *tablePlan) faults() (bad []string) {
+	has := nameTokens(p.message)
+	inMessage := func(words string) bool {
+		ws, n := docTokens(words), 0
+		for _, w := range ws {
+			for _, k := range nameTokens(w) {
+				if slices.ContainsFunc(has, func(h string) bool { return sameStem(h, k) }) {
+					n++
+					break
+				}
+			}
+		}
+		return len(ws) > 0 && 10*n >= 7*len(ws)
+	}
+	if len(strings.Fields(p.Row)) < 4 {
+		bad = append(bad, `"row" isn't a sentence that says what each row is`)
+	}
+	for _, w := range strangeNames(p.Row, p.message) {
+		if squash := squashed(w); !strings.Contains(squashed(p.message), squash) {
+			bad = append(bad, fmt.Sprintf(`"row" speaks of %q, and the message doesn't: say it with what the message says`, w))
+		} else {
+			bad = append(bad, fmt.Sprintf(`"row" speaks of %q, which the message writes as separate words: that means something else. Take them as they stand there`, w))
+		}
+	}
+	if len(p.Belongs) == 0 {
+		bad = append(bad, `"belongs" says nothing`)
+	}
+	seen, asked := map[string]bool{}, 0
+	for _, c := range p.Columns {
+		if c != nil && c.Asked != "" && inMessage(c.Asked) {
+			asked++
+		}
+	}
+	own := 0
+	for i, c := range p.Columns {
+		if c == nil || strings.TrimSpace(c.Name) == "" {
+			bad = append(bad, fmt.Sprintf("column %d has no name", i+1))
+			continue
+		}
+		name := strings.TrimSpace(c.Name)
+		if tableOwnColumn.MatchString(name) {
+			continue // it's there by itself
+		}
+		own++
+		if seen[squashed(name)] {
+			bad = append(bad, fmt.Sprintf("two columns are called %q", name))
+		}
+		seen[squashed(name)] = true
+		kind := tableKind(c)
+		switch {
+		case kind == "":
+			bad = append(bad, fmt.Sprintf("the kind %q of the column %q is none of: %s", c.Kind, name, strings.Join(tableKinds, ", ")))
+		case kind == tableNumber && strings.TrimSpace(c.Unit) == "":
+			bad = append(bad, fmt.Sprintf("the column %q is a number and has no unit", name))
+		case strings.EqualFold(c.Kind, tableOne) && len(c.Of) < 2:
+			bad = append(bad, fmt.Sprintf(`the column %q is "one of", and "of" doesn't say of what`, name))
+		}
+		if strings.TrimSpace(c.Counts) == "" {
+			bad = append(bad, fmt.Sprintf(`the column %q has no "counts"`, name))
+		}
+		switch {
+		case c.Asked != "" && !inMessage(c.Asked):
+			bad = append(bad, fmt.Sprintf(`the column %q has %q for "asked", and that isn't in the message`, name, shortLine(c.Asked, 60)))
+		case c.Asked == "" && asked > 0:
+			bad = append(bad, fmt.Sprintf("the message doesn't ask for the column %q", name))
+		}
+	}
+	if own == 0 {
+		bad = append(bad, `"columns" has none`)
+	} else if own > tableColumnsMost {
+		bad = append(bad, fmt.Sprintf(`"columns" has %d, and %d is the most`, own, tableColumnsMost))
+	}
+	for _, x := range p.Limits {
+		if x == nil {
+			continue
+		}
+		if !slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return c != nil && squashed(c.Name) == squashed(x.Column) }) {
+			bad = append(bad, fmt.Sprintf("a limit is on %q, and there's no such column", x.Column))
+			continue
+		}
+		for _, v := range []any{x.Least, x.Most} {
+			if s := limitSaid(v); s != "" && !saidIn(p.message, s) {
+				bad = append(bad, fmt.Sprintf("the limit %s on %q isn't in the message: leave it out, or put what it stands for under \"belongs\"", s, x.Column))
+			}
+		}
+	}
+	return bad
+}
+
+// tableKind is a column's kind, also where a model has a word of its own for it; "" for none.
+func tableKind(c *tableColumn) string {
+	k := strings.ToLower(strings.TrimSpace(c.Kind))
+	switch k {
+	case "text", "string", "name", "":
+		return tableWords
+	case "integer", "float", "amount", "money", "price", "currency", "count", "numeric", "measure":
+		return tableNumber
+	case "boolean", "bool", "yes-no", "yes or no", "yesno":
+		return tableYesNo
+	case "choice", "category", "enum", "one-of", "oneof":
+		return tableOne
+	case "sentence", "quotation":
+		return tableQuote
+	}
+	if slices.Contains(tableKinds, k) {
+		return k
+	}
+	return ""
+}
+
+// limitSaid is a limit as words: "500", "2026-10-01"; "" for none.
+func limitSaid(v any) string {
+	switch v := v.(type) {
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case string:
+		if s := strings.TrimSpace(v); !tableNothing.MatchString(s) {
+			return s
+		}
+	}
+	return ""
+}
+
+// saidIn is whether the message says a limit: the figure itself, or the year of a date.
+func saidIn(message, limit string) bool {
+	if d := datesIn(limit); len(d) > 0 && len(limit) >= 4 && limit[:4] == d[0][:4] {
+		return strings.Contains(message, d[0][:4])
+	}
+	want := amountsOf(limit, tableUnit{})
+	if len(want) == 0 {
+		return false
+	}
+	for _, a := range amountsOf(message, tableUnit{}) {
+		if a.n == want[0].n || a.full() == want[0].full() {
+			return true
+		}
+	}
+	return slices.Contains(countsIn(message), int(math.Abs(want[0].full())))
+}
+
+// tidy puts a plan into the form everything after goes by. What a program can't use is left out.
+func (p *tablePlan) tidy() {
+	line := func(s string, n int) string { return shortLine(strings.TrimSpace(s), n) }
+	lines := func(all []string, most, n int) (out []string) {
+		for _, s := range all {
+			if s = line(s, n); s != "" && !slices.Contains(out, s) && len(out) < most {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	p.Title = firstOf(line(p.Title, 60), "A table")
+	if p.Row = line(p.withoutColumns(p.Row), 200); p.Row != "" {
+		p.Row = sentence(p.Row)
+	}
+	p.One = line(articleRe.ReplaceAllString(strings.TrimSpace(p.One), ""), 40)
+	for _, all := range [][]string{p.Belongs, p.Out} { // an example there misleads whoever goes by it
+		for i, s := range all {
+			all[i] = strings.TrimSpace(exampleRe.ReplaceAllString(namesAsideRe.ReplaceAllString(s, ""), ""))
+		}
+	}
+	p.Belongs, p.Out = lines(p.Belongs, 8, 160), lines(p.Out, 8, 160)
+	for i, s := range p.Lists {
+		p.Lists[i] = listOnRe.ReplaceAllString(s, "")
+	}
+	p.Corners, p.Lists, p.Searches = lines(p.Corners, 6, 100), lines(p.Lists, 5, 100), lines(p.Searches, 5, 120)
+	if n, err := p.Many.Int64(); err == nil && n > 0 && n <= 1000 && slices.Contains(countsIn(p.message), int(n)) {
+		p.many = int(n)
+	}
+	asked := slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return c != nil && strings.TrimSpace(c.Asked) != "" })
+	var cols []*tableColumn
+	for _, c := range p.Columns {
+		if c == nil {
+			continue
+		}
+		c.Name = line(c.Name, 40)
+		if c.Name == "" || tableOwnColumn.MatchString(c.Name) || asked && strings.TrimSpace(c.Asked) == "" || len(cols) == tableColumnsMost ||
+			slices.ContainsFunc(cols, func(o *tableColumn) bool { return squashed(o.Name) == squashed(c.Name) }) {
+			continue
+		}
+		if c.Kind = firstOf(tableKind(c), tableWords); c.Kind == tableOne && len(c.Of) < 2 {
+			c.Kind = tableWords
+		}
+		c.Counts, c.Look, c.Of = line(c.Counts, 260), lines(c.Look, 8, 40), lines(c.Of, 20, 40)
+		if c.Unit = line(c.Unit, 40); c.Kind != tableNumber {
+			c.Unit = ""
+		}
+		c.unit, c.scale = columnUnit(c.Unit)
+		c.words = map[string]bool{}
+		for _, w := range append(slices.Clone(c.Look), c.Name) {
+			for _, k := range nameTokens(w) {
+				if len(k) > 2 && !docStop[k] {
+					c.words[k] = true
+				}
+			}
+		}
+		cols = append(cols, c)
+	}
+	p.Columns = cols
+	column := func(name string) int {
+		return slices.IndexFunc(cols, func(c *tableColumn) bool { return squashed(c.Name) == squashed(name) && name != "" })
+	}
+	p.order = column(p.Order)
+	p.Limits = slices.DeleteFunc(p.Limits, func(x *tableLimit) bool {
+		if x == nil {
+			return true
+		}
+		if x.col = column(x.Column); x.col < 0 || !slices.Contains([]string{tableNumber, tableYear, tableDate}, cols[x.col].Kind) {
+			return true
+		}
+		if s := limitSaid(x.Least); saidIn(p.message, s) {
+			x.least = s
+		}
+		if s := limitSaid(x.Most); saidIn(p.message, s) {
+			x.most = s
+		}
+		return x.least == "" && x.most == ""
+	})
+	switch p.Subject = strings.TrimSpace(p.Subject); {
+	case strings.EqualFold(p.Subject, "AI models") && tableModelsRe.MatchString(p.message):
+		p.Subject = "AI models"
+	case strings.EqualFold(p.Subject, "software") && tableSoftware.MatchString(p.message):
+		p.Subject = "software"
+	default:
+		p.Subject = "other"
+	}
+	p.kind = map[string]bool{}
+	for _, w := range nameTokens(p.One) {
+		if !docStop[w] {
+			p.kind[w], p.kind[w+"s"] = true, true
+		}
+	}
+}
+
+// withoutColumns is what a row is without what its columns hold: it stands in the block all the while.
+func (p *tablePlan) withoutColumns(row string) string {
+	for _, by := range []string{", with ", " with ", ", showing ", ", including ", ": "} {
+		a, b, ok := strings.Cut(row, by)
+		if !ok || len(strings.Fields(a)) < 4 {
+			continue
+		}
+		n, tail := 0, nameTokens(b)
+		for _, c := range p.Columns {
+			if c != nil && slices.ContainsFunc(nameTokens(c.Name+" "+c.Asked), func(k string) bool {
+				return len(k) > 2 && !docStop[k] && slices.ContainsFunc(tail, func(w string) bool { return sameStem(w, k) })
+			}) {
+				n++
+			}
+		}
+		if n >= 2 {
+			return a
+		}
+	}
+	return row
+}
+
+// strangeNames are the names a sentence has and the message doesn't: words with a capital that don't begin it, or with one
+// in their middle. Initials like U.S. aren't meant.
+func strangeNames(sentence, message string) (out []string) {
+	has := " " + plainWords(message) + " "
+	for i, w := range strings.Fields(sentence) {
+		w = strings.TrimFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		w = strings.TrimSuffix(strings.TrimSuffix(w, "'s"), "’s")
+		if utf8.RuneCountInString(w) < 3 || strings.ToUpper(w) == w || strings.Contains(w, ".") {
+			continue
+		}
+		up, inner := false, false
+		for k, r := range w {
+			up, inner = up || k == 0 && unicode.IsUpper(r), inner || k > 0 && unicode.IsUpper(r)
+		}
+		if !inner && (!up || i == 0) {
+			continue
+		}
+		known := true
+		for _, k := range strings.Fields(plainWords(w)) {
+			known = known && (strings.Contains(has, " "+k+" ") || slices.ContainsFunc(strings.Fields(has), func(h string) bool { return sameStem(h, k) }))
+		}
+		if !known && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+var countNames = map[string]int{"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+	"fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "thousand": 1000}
+
+// countsIn is every whole number a message says, in figures or in words: 20, twenty-five, two dozen.
+func countsIn(message string) (all []int) {
+	f := strings.Fields(plainWords(message))
+	for i, w := range f {
+		n, err := strconv.Atoi(w)
+		if err != nil {
+			n = countNames[w]
+		}
+		before := 0
+		if i > 0 {
+			before = countNames[f[i-1]]
+			if k, err := strconv.Atoi(f[i-1]); err == nil {
+				before = k
+			}
+		}
+		switch {
+		case w == "dozen" || w == "dozens":
+			n = 12 * max(before, 1)
+		case w == "hundred" && before > 0 && before < 10:
+			n = 100 * before
+		case n > 0 && n < 10 && before >= 20 && before < 100 && err != nil:
+			n += before
+		}
+		if n > 0 {
+			all = append(all, n)
+		}
+	}
+	return all
+}
+
+// frame is what everybody who works on the table is told of it.
+func (p *tablePlan) frame() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Today is %s. Somebody asked for a table:\n<<<\n%s\n>>>\n%s", time.Now().Format("January 2, 2006"), truncate(p.message, 1500), p.Row)
+	if len(p.Belongs) > 0 {
+		b.WriteString("\nIt belongs when: " + strings.Join(p.Belongs, "; "))
+	}
+	if len(p.Out) > 0 {
+		b.WriteString("\nIt doesn't: " + strings.Join(p.Out, "; "))
+	}
+	return b.String()
+}
+
+// column is how a reader is told of a column.
+func (c *tableColumn) told(n int) string {
+	what := map[string]string{tableWords: "a few words", tableYear: "a year", tableDate: "a day, as much of it as is said", tableYesNo: "yes or no", tableOne: "one of: " + strings.Join(c.Of, ", "),
+		tableQuote: "one sentence, copied as it stands"}[c.Kind]
+	if c.Kind == tableNumber {
+		what = "a number, " + firstOf(c.Unit, "as it stands")
+	}
+	return fmt.Sprintf("%d. %s (%s): %s", n, c.Name, what, firstOf(c.Counts, c.Name))
+}
+
+// head is a column's heading, with what it's measured in.
+func (c *tableColumn) head() string {
+	unit := strings.Fields(c.Unit)
+	if len(unit) > 1 && sameStem(squashed(unit[0]), squashed(c.Name)) { // Visitors (visitors a year)
+		unit = unit[1:]
+	}
+	if len(unit) == 0 || strings.Contains(squashed(c.Name), squashed(c.Unit)) {
+		return c.Name
+	}
+	return c.Name + " (" + strings.Join(unit, " ") + ")"
+}

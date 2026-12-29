@@ -1,0 +1,247 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The few sentences over a table from the web (hydra_table.go): what it shows. A program counts what can be counted (the
+// largest, the earliest, how many of each), a model writes from that and from the rows alone, and names the lines each
+// sentence rests on. The program holds every figure and every name against those lines; what doesn't hold goes back once,
+// and is left out if it still doesn't.
+
+const tableSaysWords = `Somebody asked for a table:
+<<<
+%s
+>>>
+It's done. A program counted this in it:
+%s
+
+And these are its rows:
+%s
+
+Write two to four short sentences for the person who asked: what the table shows. Each on a line of its own, and at its end in brackets the numbers of the lines it rests on, like [%d] or [1, %d]. Every figure and every name in a sentence has to stand in those lines, and what is the largest, the most, all or only has to come from the counted ones. No heading, no advice, nothing about how the table was made. In the language of the request.`
+
+const tableSaysBack = `A program held your sentences against the lines. These don't hold:
+%s
+Write only these again so that they hold, one a line, each with its number in front and the lines it rests on in brackets at its end. Leave out what the lines don't bear out. Nothing else.`
+
+// tableFacts is what a program can say of any table.
+func (r *tableRun) tableFacts(in []*tableThing) (facts []string) {
+	facts = append(facts, "The table has "+countOf(len(in), "row", "rows")+".")
+	for k, c := range r.p.Columns {
+		var have []*tableThing
+		for _, t := range in {
+			if !t.cells[k].empty() {
+				have = append(have, t)
+			}
+		}
+		if len(have) < 2 {
+			continue
+		}
+		unit := ""
+		if c.Unit != "" {
+			unit = " " + c.Unit
+		}
+		switch c.Kind {
+		case tableNumber, tableYear, tableDate:
+			slices.SortStableFunc(have, func(a, b *tableThing) int {
+				if c.Kind == tableNumber {
+					return map[bool]int{true: -1, false: 1}[a.cells[k].Num <= b.cells[k].Num]
+				}
+				return strings.Compare(a.cells[k].Value, b.cells[k].Value)
+			})
+			least, most := "smallest", "largest"
+			if c.Kind != tableNumber {
+				least, most = "earliest", "latest"
+			}
+			alike := func(i int) string { // everybody who shares it
+				var who []string
+				for _, t := range have {
+					if t.cells[k].Value == have[i].cells[k].Value {
+						who = append(who, t.name)
+					}
+				}
+				if len(who) > 4 {
+					who = append(who[:4], fmt.Sprintf("%d others", len(who)-4))
+				}
+				return have[i].cells[k].Value + unit + " (" + andList(who) + ")"
+			}
+			s := fmt.Sprintf("%s: the %s is %s, the %s is %s", c.Name, least, alike(0), most, alike(len(have)-1))
+			if c.Kind == tableNumber && len(have) > 4 {
+				s += fmt.Sprintf("; half of them have %s%s or less", have[(len(have)-1)/2].cells[k].Value, unit)
+			}
+			facts = append(facts, s+fmt.Sprintf(". %d of %d rows say it.", len(have), len(in)))
+		case tableYesNo, tableOne, tableWords:
+			n, order := map[string]int{}, []string{}
+			for _, t := range have {
+				v := t.cells[k].Value
+				if n[v]++; n[v] == 1 {
+					order = append(order, v)
+				}
+			}
+			slices.SortStableFunc(order, func(a, b string) int { return n[b] - n[a] })
+			if n[order[0]] < 2 || len(order) > 2*len(have)/3+1 {
+				continue
+			}
+			var s []string
+			for _, v := range order[:min(len(order), 5)] {
+				s = append(s, fmt.Sprintf("%s in %s", v, countOf(n[v], "row", "rows")))
+			}
+			facts = append(facts, fmt.Sprintf("%s: %s. %d of %d rows say it.", c.Name, strings.Join(s, ", "), len(have), len(in)))
+		}
+	}
+	return facts
+}
+
+func (r *tableRun) factRow(t *tableThing) string {
+	s := []string{t.name}
+	for k, c := range t.cells {
+		if !c.empty() && r.p.Columns[k].Kind != tableQuote {
+			s = append(s, r.p.Columns[k].Name+": "+c.Value+map[bool]string{true: " " + r.p.Columns[k].Unit}[r.p.Columns[k].Unit != ""])
+		}
+	}
+	return strings.Join(s, " | ")
+}
+
+var (
+	refsRe    = regexp.MustCompile(`\s*\[\s*(\d{1,3}(?:\s*[,;&]\s*\d{1,3})*)\s*\]`)
+	countedRe = regexp.MustCompile(`(?i)\b(?:most|least|largest|biggest|smallest|highest|lowest|longest|shortest|heaviest|lightest|newest|oldest|latest|earliest|cheapest|fewest|majority|average|all|none|only|every|half)\b`)
+	leadNoRe  = regexp.MustCompile(`^\s*(\d{1,2})[.):]\s+(.*)$`)
+)
+
+// holdsSentence is what's wrong with a sentence, "" when each of its figures and names stands in the lines it names.
+func holdsSentence(s string, lines []string, facts int, message string) string {
+	var on []int
+	for _, m := range refsRe.FindAllStringSubmatch(s, -1) {
+		for _, k := range figureRe.FindAllString(m[1], -1) {
+			n, _ := strconv.Atoi(k)
+			if n < 1 || n > len(lines) {
+				return fmt.Sprintf("there is no line %d", n)
+			}
+			on = append(on, n)
+		}
+	}
+	if len(on) == 0 {
+		return "it names no line"
+	}
+	s = refsRe.ReplaceAllString(s, "")
+	var from []string
+	for _, n := range on {
+		from = append(from, lines[n-1])
+	}
+	src := strings.Join(from, "\n")
+	have := amountsOf(src, tableUnit{})
+	for _, a := range amountsOf(s, tableUnit{}) {
+		if !slices.ContainsFunc(have, func(b tableAmount) bool { return math.Abs(a.full()-b.full()) <= max(a.off(), b.off()) }) {
+			return a.text + " isn't in " + lineNames(on)
+		}
+	}
+	for _, n := range countsIn(s) {
+		if n > 1 && !slices.ContainsFunc(have, func(b tableAmount) bool { return b.full() == float64(n) }) && !hasDigit(s) {
+			return fmt.Sprintf("%d isn't in %s", n, lineNames(on))
+		}
+	}
+	for _, w := range strangeNames(s, src+"\n"+message) {
+		return fmt.Sprintf("%q isn't in %s", w, lineNames(on))
+	}
+	if w := countedRe.FindString(s); w != "" && slices.Min(on) > facts {
+		return fmt.Sprintf("%q needs one of the counted lines, 1 to %d", w, facts)
+	}
+	return ""
+}
+
+func lineNames(on []int) string {
+	var s []string
+	for _, n := range on {
+		s = append(s, strconv.Itoa(n))
+	}
+	if len(s) == 1 {
+		return "line " + s[0]
+	}
+	return "lines " + andList(s)
+}
+
+// says has a model write the sentences. None: nobody wrote any that hold.
+func (r *tableRun) says(in []*tableThing) []string {
+	facts := r.tableFacts(in)
+	lines := slices.Clone(facts)
+	for _, t := range r.sorted(in)[:min(len(in), 60)] {
+		lines = append(lines, r.factRow(t))
+	}
+	var counted, rows strings.Builder
+	for i, l := range lines {
+		if i < len(facts) {
+			fmt.Fprintf(&counted, "[%d] %s\n", i+1, l)
+		} else {
+			fmt.Fprintf(&rows, "[%d] %s\n", i+1, l)
+		}
+	}
+	read := func(text string) (all []string) {
+		for _, l := range strings.Split(text, "\n") {
+			l = strings.TrimSpace(strings.ReplaceAll(nameMarkRe.ReplaceAllString(l, ""), "**", ""))
+			if len(strings.Fields(l)) >= 3 {
+				all = append(all, l)
+			}
+		}
+		return all[:min(len(all), 5)]
+	}
+	best, _ := r.l.best()
+	job := hydraJob[[]string]{Key: "says", Fit: func(on hydraLane) bool { return 10*on.params >= 7*best.params }}
+	job.Do = func(ctx context.Context, on hydraLane) ([]string, error) {
+		q := hydraPrompt{Phase: "page", Title: "What the table shows", Doing: "writing", Words: fmt.Sprintf(tableSaysWords, truncate(r.p.message, 1500), strings.TrimSpace(counted.String()), strings.TrimSpace(rows.String()), len(facts), min(len(facts)+1, len(lines)))}
+		said, err := r.ask(ctx, on, q)
+		if err != nil {
+			return nil, err
+		}
+		all := read(said.Text)
+		if len(all) == 0 {
+			return nil, errors.New("it wrote nothing")
+		}
+		var bad []string
+		at := []int{}
+		for i, s := range all {
+			if why := holdsSentence(s, lines, len(facts), r.p.message); why != "" {
+				at = append(at, i)
+				bad = append(bad, fmt.Sprintf("%d. %q: %s.", len(at), shortLine(s, 200), why))
+			}
+		}
+		if len(bad) > 0 {
+			r.count("sentences sent back", len(bad))
+			q.Chat, q.Words = said.Chat, fmt.Sprintf(tableSaysBack, strings.Join(bad, "\n"))
+			again, err := r.ask(ctx, on, q)
+			if err != nil && ctx.Err() != nil {
+				return nil, err
+			}
+			anew := map[int]string{}
+			for _, l := range strings.Split(again.Text, "\n") {
+				if m := leadNoRe.FindStringSubmatch(strings.ReplaceAll(l, "**", "")); m != nil {
+					if n, _ := strconv.Atoi(m[1]); n >= 1 && n <= len(at) && holdsSentence(m[2], lines, len(facts), r.p.message) == "" {
+						anew[at[n-1]] = m[2]
+					}
+				}
+			}
+			for _, i := range at {
+				all[i] = anew[i]
+			}
+		}
+		var out []string
+		for _, s := range all {
+			if s = strings.TrimSpace(refsRe.ReplaceAllString(s, "")); s != "" && !slices.Contains(out, s) {
+				out = append(out, sentence(strings.ReplaceAll(s, " .", ".")))
+			}
+		}
+		return out[:min(len(out), 4)], nil
+	}
+	return hydraShare(r.l, hydraPool{Until: time.Now().Add(tableSaysTime), Tries: 2}, []hydraJob[[]string]{job})["says"]
+}
+
+// tableSaysTime is how long the last few sentences may take.
+const tableSaysTime = 100 * time.Second

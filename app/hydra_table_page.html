@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+* { box-sizing: border-box; }
+:root { color-scheme: light dark; --bg: #f6f7f7; --ink: #17191a; --dim: #5d6467; --line: #d9dddf; --card: #fff; --on: #12617d; --soft: #e3eef3; --mark: #8a5200; }
+@media (prefers-color-scheme: dark) { :root { --bg: #121415; --ink: #e8ebec; --dim: #9aa2a6; --line: #2d3235; --card: #1a1d1f; --on: #93d4ee; --soft: #1f2c33; --mark: #e7b26b; } }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+main { max-width: 1500px; margin: 0 auto; padding: 22px 20px 60px; }
+h1 { font-size: clamp(22px, 3vw, 32px); line-height: 1.15; letter-spacing: -.015em; margin: 0 0 4px; text-wrap: balance; }
+h2 { font-size: 17px; margin: 34px 0 8px; }
+p { margin: 0 0 .5em; max-width: 80ch; }
+a { color: var(--on); overflow-wrap: anywhere; }
+.dim { color: var(--dim); }
+.small { font-size: 13px; }
+:focus-visible { outline: 2px solid var(--on); outline-offset: 1px; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 10px; }
+.bar input[type=search] { flex: 1 1 220px; max-width: 420px; }
+input, select, .b { min-height: 40px; min-width: 0; padding: 7px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.b { cursor: pointer; }
+.b[aria-expanded=true], .b.on { background: var(--soft); border-color: var(--on); }
+#count { margin-left: auto; font-variant-numeric: tabular-nums; }
+.sort { display: none; }
+.box { border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 12px 14px; margin: 0 0 10px; }
+[hidden] { display: none !important; }
+#filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px 16px; }
+.f > span { display: block; font-size: 13px; color: var(--dim); margin-bottom: 3px; }
+.f div { display: flex; gap: 6px; }
+.f input, .f select { width: 100%; }
+#cols { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+#cols label { display: flex; gap: 7px; align-items: center; min-height: 34px; cursor: pointer; }
+#cols input { min-height: 0; width: 17px; height: 17px; accent-color: var(--on); }
+
+.wrap { overflow: auto; max-height: 86vh; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+table { border-collapse: separate; border-spacing: 0; width: 100%; }
+th, td { text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); padding: 0; background: var(--card); }
+tr:last-child td { border-bottom: 0; }
+thead th { position: sticky; top: 0; z-index: 2; white-space: nowrap; }
+tbody th, thead th:first-child { position: sticky; left: 0; z-index: 1; border-right: 1px solid var(--line); }
+thead th:first-child { z-index: 3; }
+th button, td button { all: unset; box-sizing: border-box; display: block; width: 100%; cursor: pointer; padding: 9px 12px; }
+th button:focus-visible, td button:focus-visible { outline: 2px solid var(--on); outline-offset: -2px; }
+thead button { font-size: 13px; font-weight: 600; }
+thead small { font-weight: 400; color: var(--dim); }
+th[aria-sort] button { color: var(--on); }
+tbody th button { font-weight: 600; min-width: 140px; max-width: 260px; overflow-wrap: anywhere; }
+td button:hover, tbody th button:hover { background: var(--soft); }
+.number, .year, .date { font-variant-numeric: tabular-nums; }
+.number button, .year button, .date button { white-space: nowrap; }
+.number, .number button { text-align: right; }
+.words button, .one button { min-width: 110px; max-width: 260px; overflow-wrap: break-word; }
+.quote button { min-width: 230px; max-width: 420px; font-size: 14px; line-height: 1.45; }
+.few { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.no { color: var(--dim); }
+#none { padding: 22px 14px; }
+
+#panel { position: fixed; right: 16px; bottom: 16px; z-index: 9; width: min(430px, calc(100vw - 32px)); max-height: 76vh; overflow: auto; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px #0005; }
+#panel h3 { margin: 0 48px 2px 0; font-size: 13px; font-weight: 500; color: var(--dim); }
+#panel .v { font-size: 19px; font-weight: 650; line-height: 1.3; margin: 0 30px 8px 0; overflow-wrap: anywhere; }
+#panel blockquote { margin: 0 0 8px; padding: 9px 12px; border-radius: 8px; background: var(--soft); overflow-wrap: anywhere; }
+#shut { position: absolute; top: 8px; right: 8px; min-width: 40px; }
+summary { cursor: pointer; min-height: 32px; }
+.left li { margin: 0 0 .3em; overflow-wrap: anywhere; }
+
+@media (max-width: 700px) {
+  main { padding: 16px 12px 50px; }
+  .sort { display: flex; gap: 8px; width: 100%; }
+  .sort select { flex: 1; }
+  #count { margin-left: 0; width: 100%; }
+  .bar input[type=search] { max-width: none; flex-basis: 100%; }
+  .wrap { border: 0; background: none; max-height: none; overflow: visible; }
+  table, tbody, tr, th, td { display: block; width: 100%; }
+  thead { display: none; }
+  tbody tr { background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin: 0 0 10px; padding: 2px 0 6px; }
+  tbody th { position: static; border: 0; }
+  tbody th button { font-size: 17px; max-width: none; padding: 9px 13px 5px; }
+  tbody td { display: grid; grid-template-columns: 40% 1fr; border: 0; text-align: left; }
+  tbody td::before { content: attr(data-k); color: var(--dim); font-size: 13px; padding: 7px 4px 5px 13px; }
+  tbody td button { min-width: 0; max-width: none; min-height: 36px; padding: 6px 13px 6px 6px; text-align: left; white-space: normal; }
+  tbody td.number, tbody td.number button { text-align: left; }
+  #panel { left: 0; right: 0; bottom: 0; width: 100%; max-height: 72vh; border-radius: 14px 14px 0 0; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>{{title}}</h1>
+<p class="dim">{{lead}}</p>
+<div class="bar">
+  <input type="search" id="q" placeholder="Search the table" aria-label="Search the table">
+  <button class="b" type="button" id="bf" aria-expanded="false" aria-controls="fbox">Filters</button>
+  <button class="b" type="button" id="bc" aria-expanded="false" aria-controls="cbox">Columns</button>
+  <button class="b" type="button" id="clear" hidden>Clear</button>
+  <div class="sort"><select id="by" aria-label="Sort by"></select><button class="b" type="button" id="up"></button></div>
+  <span id="count" class="dim small" aria-live="polite"></span>
+</div>
+<div class="box" id="fbox" hidden><div id="filters"></div></div>
+<div class="box" id="cbox" hidden><div id="cols"></div></div>
+<div class="wrap" tabindex="0" role="region" aria-label="The table">
+  <table><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table>
+  <p id="none" class="dim" hidden>No row fits.</p>
+</div>
+<p class="small dim" style="margin-top: 8px">Pick a value to see the words it was taken from, and their page.</p>
+{{below}}
+</main>
+<aside id="panel" hidden aria-label="Where this value comes from"><button class="b" type="button" id="shut" aria-label="Close">&#x2715;</button><div id="says"></div></aside>
+<script type="application/json" id="data">{{data}}</script>
+<script>
+"use strict";
+(() => {
+  // The table as it was made: columns (name, kind, unit, counts), rows (name, url, cells). A cell: v as it's shown, n for sorting,
+  // w the words of its page, u the page, was as it stood there, how it was read, why it's empty.
+  const D = JSON.parse(document.getElementById("data").textContent), C = D.columns, $ = (id) => document.getElementById(id);
+  const el = (tag, set = {}, ...kids) => {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(set)) if (k in e) e[k] = v; else e.setAttribute(k, v);
+    e.append(...kids.filter((x) => x !== null && x !== undefined && x !== ""));
+    return e;
+  };
+  const NAME = -1; // the column of the names, which every row has
+  const S = { by: D.order, up: D.up, q: "", f: C.map(() => ({})), off: new Set() };
+  const cell = (r, i) => (i === NAME ? { v: r.name } : r.cells[i]);
+  const kind = (i) => (i === NAME ? "words" : C[i].kind);
+  const cls = (i) => ({ "yes/no": "one", "one of": "one" })[kind(i)] || kind(i);
+  const measured = (i) => i !== NAME && ["number", "year"].includes(C[i].kind);
+  const key = (r, i) => { const x = cell(r, i); return x.v === null ? null : measured(i) ? x.n : x.v; };
+  const head = (i) => (i === NAME ? D.one : C[i].name);
+  const link = (u, words) => (/^https?:\/\//.test(u || "") ? el("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, words || u) : null);
+
+  // What a column has to pick from, when that's few enough.
+  const picks = C.map((c, i) => {
+    if (measured(i) || c.kind === "date" || c.kind === "quote") return null;
+    const n = new Map();
+    for (const r of D.rows) if (r.cells[i].v !== null) n.set(r.cells[i].v, (n.get(r.cells[i].v) || 0) + 1);
+    return n.size > 1 && n.size <= 40 && (n.size < D.rows.length * .7 || c.kind !== "words") ? [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) : null;
+  });
+  const fits = (r) => {
+    const words = S.q.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length) {
+      const all = [r.name, ...r.cells.map((x) => x.v || "")].join(" ").toLowerCase();
+      if (!words.every((w) => all.includes(w))) return false;
+    }
+    return S.f.every((f, i) => {
+      const v = key(r, i);
+      if (f.is) return f.is === "\u0000" ? v === null : v === f.is;
+      if (f.has) return v !== null && String(v).toLowerCase().includes(f.has.toLowerCase());
+      if (!f.from && !f.to) return true;
+      if (v === null) return false;
+      if (C[i].kind === "date") return (!f.from || v >= f.from.slice(0, v.length)) && (!f.to || v.slice(0, f.to.length) <= f.to);
+      return (!f.from || v >= +f.from) && (!f.to || v <= +f.to);
+    });
+  };
+  const compare = (a, b) => {
+    const x = key(a, S.by), y = key(b, S.by);
+    if (x === null || y === null) return (x === null) - (y === null); // empty ones last, whichever way
+    const d = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "en", { numeric: true, sensitivity: "base" });
+    return (S.up ? d : -d) || a.name.localeCompare(b.name);
+  };
+  const setOn = (f) => !!(f.is || f.has || f.from || f.to);
+
+  function draw() {
+    const rows = D.rows.filter(fits).sort(compare), cols = [NAME, ...C.keys()].filter((i) => !S.off.has(i));
+    $("head").replaceChildren(...cols.map((i) => {
+      const th = el("th", { scope: "col", className: cls(i) }, el("button", { type: "button", onclick: () => {
+        S.up = S.by === i ? !S.up : !measured(i);
+        S.by = i;
+        draw();
+      } }, head(i) + (S.by === i ? (S.up ? " \u2191" : " \u2193") : ""), i !== NAME && C[i].unit ? el("small", {}, " " + C[i].unit) : ""));
+      if (S.by === i) th.setAttribute("aria-sort", S.up ? "ascending" : "descending");
+      return th;
+    }));
+    $("body").replaceChildren(...rows.map((r) => el("tr", {}, ...cols.map((i) => {
+      const x = cell(r, i), words = x.v === null ? "\u2013" : kind(i) === "quote" ? el("span", { className: "few" }, x.v) : x.v;
+      const box = el(i === NAME ? "th" : "td", { className: cls(i) }, el("button", { type: "button", className: x.v === null ? "no" : "", onclick: (e) => open(r, i, e.currentTarget) }, words));
+      if (i === NAME) box.scope = "row"; else box.dataset.k = C[i].name + (C[i].unit ? ` (${C[i].unit})` : "");
+      return box;
+    }))));
+    $("count").textContent = rows.length === D.rows.length ? `${rows.length} row${rows.length === 1 ? "" : "s"}` : `${rows.length} of ${D.rows.length} rows`;
+    $("none").hidden = rows.length > 0;
+    const n = S.f.filter(setOn).length;
+    $("bf").textContent = "Filters" + (n ? ` (${n})` : "");
+    $("bf").classList.toggle("on", n > 0);
+    $("clear").hidden = !n && !S.q;
+    $("by").value = S.by;
+    $("up").textContent = S.up ? "\u2191 Up" : "\u2193 Down";
+  }
+
+  // ---- a cell, and where it comes from
+  const HOW = { once: "One computer read this.", twice: "Two computers read this, each by itself, and agree.", third: "Two computers read this differently. A third looked at both and chose this one." };
+  let from = null;
+  function open(r, i, button) {
+    const x = cell(r, i), out = [];
+    from = button;
+    if (i === NAME) out.push(el("div", { className: "v" }, r.name), r.what ? el("p", {}, r.what) : "", el("p", { className: "small" }, link(r.url)));
+    else {
+      out.push(el("h3", {}, `${r.name}: ${C[i].name}`), el("div", { className: "v" }, x.v === null ? "Left empty" : x.v + (C[i].unit && x.v !== null ? " " + C[i].unit : "")));
+      if (x.v === null) out.push(el("p", {}, x.why || "The pages that were read don't say it."));
+      else {
+        if (kind(i) !== "quote") out.push(el("blockquote", {}, x.w));
+        if (x.was) out.push(el("p", { className: "small" }, `It stands there as ${x.was}. Chimera put it into the column's unit.`));
+        out.push(el("p", { className: "small" }, link(x.u)), el("p", { className: "small dim" }, HOW[x.how] || ""));
+      }
+      if (C[i].counts) out.push(el("p", { className: "small dim" }, "What counts here: " + C[i].counts));
+    }
+    $("says").replaceChildren(...out.filter(Boolean));
+    $("panel").hidden = false;
+    $("shut").focus({ preventScroll: true });
+  }
+  const shut = () => { $("panel").hidden = true; if (from && from.isConnected) from.focus({ preventScroll: true }); };
+  $("shut").onclick = shut;
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("panel").hidden) shut(); });
+
+  // ---- filters and columns
+  function filters() {
+    S.f = C.map(() => ({}));
+    $("filters").replaceChildren(...C.map((c, i) => {
+      const f = S.f[i], set = (k) => (e) => { f[k] = e.target.value.trim(); draw(); }, name = (s) => `${c.name}, ${s}`;
+      const box = (...kids) => el("div", { className: "f", role: "group", "aria-label": c.name }, el("span", {}, c.name + (c.unit ? ` (${c.unit})` : "")), el("div", {}, ...kids));
+      if (measured(i)) {
+        const all = D.rows.map((r) => r.cells[i].n).filter((_, k) => D.rows[k].cells[i].v !== null), short = (n) => (c.kind === "year" ? String(n) : n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 }));
+        return box(...[["from", Math.min, "at least"], ["to", Math.max, "at most"]].map(([k, end, says]) => el("input", { type: "number", step: "any", placeholder: all.length ? `${k} ${short(end(...all))}` : k, "aria-label": name(says), oninput: set(k) })));
+      }
+      if (c.kind === "date") return box(...[["from", "since"], ["to", "until"]].map(([k, says]) => el("input", { type: "text", placeholder: k === "from" ? "from 2020-01" : "to 2026-12", "aria-label": name(says), oninput: set(k) })));
+      if (picks[i]) return box(el("select", { "aria-label": c.name, onchange: (e) => { f.is = e.target.value; draw(); } }, el("option", { value: "" }, "Any"), ...picks[i].map(([v, n]) => el("option", { value: v }, `${v} (${n})`)), el("option", { value: "\u0000" }, "Empty")));
+      return box(el("input", { type: "search", placeholder: "with these words", "aria-label": name("with these words"), oninput: set("has") }));
+    }));
+  }
+  for (const [b, box] of [["bf", "fbox"], ["bc", "cbox"]]) $(b).onclick = () => { $(box).hidden = !$(box).hidden; $(b).setAttribute("aria-expanded", String(!$(box).hidden)); };
+  $("clear").onclick = () => { S.q = $("q").value = ""; filters(); draw(); };
+  $("q").oninput = (e) => { S.q = e.target.value; draw(); };
+  $("cols").replaceChildren(...C.map((c, i) => el("label", {}, el("input", { type: "checkbox", checked: true, onchange: (e) => { if (e.target.checked) S.off.delete(i); else S.off.add(i); draw(); } }), c.name)));
+  $("by").replaceChildren(...[NAME, ...C.keys()].map((i) => el("option", { value: i }, "Sort by " + head(i))));
+  $("by").onchange = (e) => { S.by = +e.target.value; draw(); };
+  $("up").onclick = () => { S.up = !S.up; draw(); };
+  filters();
+  draw();
+})();
+</script>
+</body>
+</html>
