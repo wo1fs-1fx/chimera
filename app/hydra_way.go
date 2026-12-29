@@ -51,7 +51,7 @@ func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, histo
 	if way, why := l.alike(ctx, gen); way != nil || ctx.Err() != nil {
 		return way, why
 	}
-	if !mayBeMore(l.goal) {
+	if !mayBeMore(l.goal) && hydraMoreGameWay(l.app, s) == nil { // "make it bigger" says little, but not where there's a game
 		return nil, "it's one thing, so one computer does it"
 	}
 	return l.askWay(ctx, gen, s, history)
