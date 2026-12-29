@@ -42,7 +42,7 @@ type painting struct {
 }
 
 // solidAsked is a message that wants something in 3D, or a game.
-var solidAsked = regexp.MustCompile(`(?i)\b(?:3-?d|three-?dimensional|three\.?js|webgl|games?|shooter|platformer|models?|mesh(?:es)?|glb|gltf|stl|blender|rigged)\b`)
+var solidAsked = regexp.MustCompile(`(?i)\b(?:3-?d|three-?dimensional|three\.?js|webgl|games?|shooter|platformer|models?|mesh(?:es)?|glb|gltf|stl|blender|unity|unreal|godot|rigged)\b`)
 
 // paintingIn is that for a message with these words and skills, which comes after the others. A chat is about its painting until
 // a skill for something else is called in it, or a 3D thing is made. After another page's skill the names of its layers are

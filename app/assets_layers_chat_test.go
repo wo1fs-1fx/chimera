@@ -347,7 +347,7 @@ func TestWhichRequestsAreLayers(t *testing.T) {
 			t.Errorf("a block of %v is the painting's: %v", c.asks, got)
 		}
 	}
-	for words, solid := range map[string]bool{"make a 3D model of the boat": true, "now a shooter game in that harbour": true, "a three.js page of it": true, "add a lighthouse on the left": false, "paint the boat again, larger": false} {
+	for words, solid := range map[string]bool{"make a 3D model of the boat": true, "now a shooter game in that harbour": true, "a three.js page of it": true, "a crate and a barrel for my Unity project": true, "add a lighthouse on the left": false, "paint the boat again, larger": false} {
 		if got := solidAsked.MatchString(words); got != solid {
 			t.Errorf("%q asks for something in 3D: %v", words, got)
 		}
