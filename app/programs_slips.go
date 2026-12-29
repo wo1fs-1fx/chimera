@@ -10,8 +10,8 @@ package main
 // something to be made, changed or looked at there. A plan, a list, an opinion or a sum is rightly answered in words; files,
 // other apps and the web aren't such a chat's at all; and a model that says it can't, or that it didn't, may well be right.
 // English only, and where there's doubt nothing was asked for, as in ollama_asked.go: that's a nudge less, and the other way
-// round it's the person's own work. Of 65 messages these rules hadn't seen (Dec 29 2026) 20 asked for something to be made,
-// and 19 were read so; of the other 45 one was (a character for a novel, put right since).
+// round it's the person's own work. On 70 messages they hadn't seen (Dec 29 2026) these rules took 20 of the 25 that asked
+// for something to be made for that, 3 more for perhaps that, and none of the other 45.
 
 import (
 	"regexp"
@@ -42,11 +42,11 @@ const (
 	thereSee  = `(?:check|count|describe|examine|go|have|inspect|list|look|show|take)`
 	thereBare = `(?:` + thereNew + `|` + thereDo + `|` + thereSee + `|clean|get)`
 	// thereWritten is what comes in words, whatever verb stands before it: "make a plan", "create a list of furniture".
-	thereWritten = `(?:` + thereKept + `|overviews?|explanations?|suggestions?|recommendations?|proposals?|ideas?|options?|opinions?|comparisons?|estimates?|calculations?|sums?|maths?|numbers|totals?|averages?|questions?|` +
+	thereWritten = `(?:` + thereKept + `|suggestions?|recommendations?|proposals?|ideas?|options?|opinions?|estimates?|calculations?|sums?|maths?|numbers|totals?|averages?|questions?|` +
 		`poems?|jokes?|songs?|lyrics|pages?|apps?|games?|timelines?|decisions?|guess(?:es)?|choices?|steps|rules?|spelling|grammar|wording|drafts?|concepts?|designs?|layouts?|charts?|diagrams?|prompts?|briefs?|tutorials?|guides?|` +
 		`instructions?|strateg(?:y|ies)|analys[ei]s|reviews?|feedback|names?|titles?|captions?)`
-	// and thereKept of those what something can be put into: "add eggs to my list".
-	thereKept = `(?:plans?|outlines?|(?:check)?lists?|summar(?:y|ies)|descriptions?|answers?|repl(?:y|ies)|texts?|notes?|stor(?:y|ies)|letters?|messages?|reports?|schedules?|budgets?|recipes?|menus?|words?|sentences?|paragraphs?)`
+	// and thereKept of those what something can be put into, or taken out of: "add eggs to my list".
+	thereKept = `(?:plans?|outlines?|(?:check)?lists?|overviews?|comparisons?|explanations?|summar(?:y|ies)|descriptions?|answers?|repl(?:y|ies)|texts?|notes?|stor(?:y|ies)|letters?|messages?|reports?|schedules?|budgets?|recipes?|menus?|words?|sentences?|paragraphs?)`
 	thereSeen = `(?:images?|pictures?|photos?|drawings?|sketch(?:es)?|illustrations?)`
 )
 
@@ -61,6 +61,9 @@ var (
 
 	makesThere = regexp.MustCompile(`^(?:` + thereNew + ` [a-z\d]|` + thereDo + ` ` + thereOne + `|take (?:the|that|this|these|those|it|them|all|both)\b ?(?:[\w'-]+ ){0,4}?(?:away|out|off|down)\b|get rid of ` + thereOne + `|clean up (?:the|my|this) (?:scene|room|model|mess)\b)`)
 	wantsThere = regexp.MustCompile(`^(?:i|we)(?:'d| would)? (?:like|want|need)(?: to have)? (?:the|an?|some|more|another|two|three|four|five|six|\d+)\b`) // "I'd like a small house", but not "I need a break": sure alone
+	// canThere asks what it's able to do, when what stands last isn't counted (countsThere): "can you build houses?"
+	canThere    = regexp.MustCompile(`\b(?:can|could) (?:you|u|ya) (?:also |even )?` + thereNew + ` ([\w'-]+)[^.!?\n]*\?`)
+	countsThere = regexp.MustCompile(`^(?:me|us|` + thereOne + `)$`)
 	// itThere is something they spoke of before, with what's done only to a thing that can be seen.
 	itThere = regexp.MustCompile(`^(?:(?:align|bevel|brighten|colou?r|darken|duplicate|enlarge|flip|hang|lift|lower|mirror|paint|raise|recolou?r|render|resize|rotate|scale|shrink|smooth|stretch|texture|tilt|widen) (?:it|them|this|that|these|those|both|all|everything)|` +
 		`make (?:it|them|this|that|these|those|both|all) (?:(?:a (?:bit|little|lot)|much|even|all) )?(?:bigger|smaller|larger|taller|wider|narrower|higher|lower|deeper|thicker|thinner|rounder|flatter|brighter|lighter|darker|warmer|softer|smoother|shinier|(?:dark|light|pale|deep|warm) \w+|` +
@@ -79,6 +82,7 @@ var (
 	thereStop  = regexp.MustCompile(`[,;:.!?()]|\s[-–—]\s|(?:^|\s)(?:for|about|with|from|in|on|at|of|to|into|onto|by|under|over|above|below|beside|behind|next|near|between|around|along|against|like|as|that|which|who|where|when|while|if|and|or|but|so|because|without|until|before|after|showing|listing|containing|describing)\b`)
 	thereWords = regexp.MustCompile(`\b` + thereWritten + `\b`)
 	thereInto  = regexp.MustCompile(`\b(?:to|in|into|on|onto) (?:my|our|the|your|this|that) (?:[\w'-]+ ){0,2}?` + thereKept + `\b|\btables? (?:of|showing|listing|comparing|that (?:shows|lists|compares))\b|\bin(?:to)? an? (?:[\w-]+ )?(?:tables?|` + thereKept + `)\b|` +
+		`^(?:delete|remove|erase|take|cut|copy|move) .*?\b(?:from|off|out of) (?:my|our|the|your|this|that) (?:[\w'-]+ ){0,2}?` + thereKept + `\b|` +
 		`\bfor (?:my|our|the|this|an?) (?:[\w'-]+ ){0,2}?(?:novel|stor(?:y|ies)|books?|poems?|essays?|presentation|article|blog)\b`)
 	thereTells = regexp.MustCompile(`\b(?:tell|explain|describe|suggest|recommend|advise|let (?:me|us) know|what (?:do|would) you|in (?:your own |a few |one |plain |simple )?(?:words|a sentence|sentences?))\b`)
 
@@ -105,7 +109,7 @@ func asksThere(p *outsideProgram, text string) (a thereAsk) {
 	}
 	a.here = true
 	s = thereHeldNot.ReplaceAllString(s, " … ")
-	if thereAsks.held.MatchString(s) {
+	if m := canThere.FindStringSubmatch(s); thereAsks.held.MatchString(s) || m != nil && !countsThere.MatchString(m[1]) {
 		return a
 	}
 	todo, wants := asksOf(s, thereAsks)

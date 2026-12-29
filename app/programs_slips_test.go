@@ -226,8 +226,8 @@ func TestWhatAMessageAsksOfBlender(t *testing.T) {
 			"raise the table by 5 cm", "I'd like a round table with four chairs in the middle of the room.", "Remove the second lamp, it's in the way.", "can you please add a door to the left wall?", "Create a bed with a headboard, two pillows and a blanket. No textures needed.",
 			"we want a bigger window on the north side", "Build the walls 2.5 m high and 10 cm thick.", "Hide the roof so I can see inside.", "Delete all the lights and add one big softbox.", "Build me a treehouse!", "Take the lamp away.", "Clean up the scene.",
 			"Build a house interior with a living room and a kitchen. Don't add a ceiling, so I can look in.", "Build a small living room, about 4 by 5 metres. Nothing should float. Don't stop until all of it is there, and save the file when done.",
-			"Create a cozy cabin interior. Use the image as a guide to the area, and render it from the camera.", "Add a table in my Blender file.", "Make the armchair a bit shorter.",
-			"Make it brighter.", "the sofa is too big. make it 20% smaller", "Rotate it a little to the left.", "Render it."},
+			"Create a cozy cabin interior. Use the image as a guide to the area, and render it from the camera.", "Build the house from the plan above.", "Remove the lamp from the ceiling.", "Add a table in my Blender file.", "Make the armchair a bit shorter.",
+			"Make it brighter.", "the sofa is too big. make it 20% smaller", "Rotate it a little to the left.", "Render it.", "Can you add four chairs around the table?", "Can you please add chairs around the table?"},
 		"perhaps": {"Fix it.", "Move it to Friday.", "Make it 3 times as funny.", "Delete it.", "Move the meeting to Friday.", "Clear the chat.", "Create an account for me.", "Make a quiz about Blender for me.", "Turn the volume down.", "Split the work into phases."},
 		"looks":   {"List what's in the scene.", "Take a look at the room and tell me what you think.", "Have a look at my model and see if it's fine for printing.", "Show me what's in the kitchen collection.", "check the size of the table", "Describe the scene to me."},
 		"nothing": {"What do you think of the colours?", "Is there a lamp in the room already?", "Give me five ideas for a sci-fi corridor.", "Give me a shopping list for a room like that.", "Make me a step-by-step plan, we'll go through it together.",
@@ -237,7 +237,7 @@ func TestWhatAMessageAsksOfBlender(t *testing.T) {
 			"We need to talk about the budget.", "I'd like to see the plan again.", "Hold on, don't delete anything.", "What if we moved the table?", "Make a table comparing the two layouts.", "Put this in a table: bed 2.0, lamp 1.6, sofa 2.2", "Create a password for my account.",
 			"Export a list of the objects to a spreadsheet.", "Make your answers shorter.", "Make it shorter.", "Add me to the list.", "Delete the last message.", "Change your answer.", "Put it in your own words.", "Design ideas for the kitchen?", "Write a script that builds a table.",
 			"See you tomorrow.", "Reduce the plan to three steps.", "Paint me a picture of a cat.", "Create a character for my novel: her name, her past and her fears.", "Never delete anything without asking me.", "Is a table 90 cm high too high?",
-			"Build the room, but make a plan first."},
+			"Remove the lamp from the list.", "Take the chair out of your last message.", "Group the chairs by price in your overview.", "Can you build houses?", "Could you also add textures and lights?", "Build the room, but make a plan first."},
 	} {
 		for _, s := range messages {
 			if got := read(s); got != want {
