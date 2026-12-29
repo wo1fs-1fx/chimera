@@ -1040,7 +1040,7 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 	final = g.triedOver(ctx, gen, final)
 	final = g.orchestrated(ctx, gen, final)
 	if gen.tried != nil && final.Type == "done" && final.DoneReason != "length" && ctx.Err() == nil { // a page in its answer
-		g.tryReply(ctx, gen, gen.tried.better, g.mendsBeside(engine, history))
+		g.tryReply(ctx, gen, gen.tried.better, g.mendsBeside(engine, run.Thinking, history))
 	}
 	if run.Jobs != nil { // the files other computers are still writing; the rest go on (engine_tools_jobs.go)
 		final = run.Jobs.settle(ctx, final)
@@ -1876,7 +1876,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		if req.Hydra && final.DoneReason != "length" && ctx.Err() == nil { // hydra_tried.go
 			mend := g.mendsReply(gen, req, sreq)
 			if gen.tools != nil {
-				mend = g.mendsBeside(gen.tools.engine, history)
+				mend = g.mendsBeside(gen.tools.engine, "on", history)
 			}
 			g.tryReply(ctx, gen, req.Better, mend)
 		}

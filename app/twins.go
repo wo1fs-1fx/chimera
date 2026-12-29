@@ -1137,6 +1137,7 @@ func (g *GenManager) romulusMends(ctx context.Context, gen *generation, whose ch
 	if again != "" {
 		told = again + "\n\n" + told
 	}
+	mulls := whose.Thinking == "on" // over his first answer too (hydra_tried.go)
 	whose.Thinking = "off"
 	atOnce := g.app.chatThink(whose)
 	msgs, need := slices.Clone(sreq.Messages), sreq.NeedCtx+estimateTokens(content+told+how)
@@ -1172,7 +1173,7 @@ func (g *GenManager) romulusMends(ctx context.Context, gen *generation, whose ch
 		return ended == "length"
 	}
 	cut := false
-	if again == "" && g.app.bigEnoughForEdits(whose) { // as for a change to a page (page_edit.go)
+	if again == "" && !mulls && g.app.bigEnoughForEdits(whose) { // as for a change to a page (page_edit.go)
 		cut = ask(told+how, room)
 	} else {
 		var a string

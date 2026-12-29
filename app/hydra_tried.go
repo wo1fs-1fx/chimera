@@ -337,7 +337,8 @@ func (g *GenManager) saysTried(gen *generation, w *triedWork, played *PageCheck)
 }
 
 // mendsReply is a triedMender for a reply from a model in Ollama, here or on another computer: it answers with edits, as it
-// does when it's asked to change a page (page_edit.go).
+// does when it's asked to change a page (page_edit.go). It thinks first, whatever the chat has it do: of six mends of a stock
+// exchange in which one couldn't buy five were right that way, and one of six at once, half a minute sooner (Dec 29 2026).
 func (g *GenManager) mendsReply(gen *generation, req chatReq, sreq submitReq) triedMender {
 	return func(ctx context.Context, content, told, again string) (next, why string) {
 		_, _, wrote := gen.Snapshot()
@@ -345,12 +346,13 @@ func (g *GenManager) mendsReply(gen *generation, req chatReq, sreq submitReq) tr
 		if err != nil || wrote.Model == "" {
 			return "", "the chat is gone"
 		}
-		whose := chatReq{Model: wrote.Model, Here: wrote.Local || wrote.Device == g.app.config().DeviceID}
+		whose := chatReq{Model: wrote.Model, Here: wrote.Local || wrote.Device == g.app.config().DeviceID, Thinking: "on"}
 		if !whose.Here {
 			whose.Target = wrote.Device
 		}
 		asked, _ := twinAsked(sess, gen.id, false)
-		none := ""
+		none, sreq := "", sreq
+		sreq.Think = g.app.chatThink(whose)
 		he := g.romulusMends(ctx, gen, whose, sreq, asked, content, told, twinPieceOf(content), again, &none, nil)
 		return he.next, he.why
 	}
@@ -358,13 +360,13 @@ func (g *GenManager) mendsReply(gen *generation, req chatReq, sreq submitReq) tr
 
 // mendsBeside is one for a reply written with tools, by one of this computer's engines or in its Ollama ("ollama:…"): it's
 // asked beside the reply, without them, in the window it has.
-func (g *GenManager) mendsBeside(engine string, history []ChatMessage) triedMender {
+func (g *GenManager) mendsBeside(engine, thinking string, history []ChatMessage) triedMender {
 	return func(ctx context.Context, content, told, again string) (next, why string) {
 		if again != "" {
 			told = again + "\n\n" + told
 		}
 		talk := append(slices.Clone(history), ChatMessage{Role: "assistant", Content: content}, ChatMessage{Role: "user", Content: told + pageEditAsk})
-		said, err := g.app.orchMindOf(engine, "off", historyTokens(history), nil)(ctx, talk, twinRoom)
+		said, err := g.app.orchMindOf(engine, thinking, historyTokens(history), nil)(ctx, talk, twinRoom)
 		if err != nil {
 			return "", err.Error()
 		}

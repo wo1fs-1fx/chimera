@@ -90,7 +90,7 @@ func TestWhatOneComputerBuiltIsTriedOut(t *testing.T) {
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
 	o.next(toolsSay(triedSaysIt), toolsSay(triedMend))
-	s, m := send(chatReq{Message: triedAskShop, Model: "eyes:12b", Here: true, Hydra: true})
+	s, m := send(chatReq{Message: triedAskShop, Model: "eyes:12b", Here: true, Hydra: true, Thinking: "off"})
 	reqs, _, left := o.got()
 	if len(reqs) != 2 || left != 0 {
 		t.Fatalf("%d requests, %d answers left: %s", len(reqs), left, mustJSON(m.PageCheck))
@@ -102,7 +102,8 @@ func TestWhatOneComputerBuiltIsTriedOut(t *testing.T) {
 			t.Errorf("it isn't told %q:\n%s", want, told)
 		}
 	}
-	if msgs := msgsOf(reqs[1]); len(msgs) < 3 || msgs[len(msgs)-2]["content"] != triedSaysIt || ctxOf(reqs[1]) != ctxOf(reqs[0]) || reqs[1]["think"] != false {
+	// It thinks over a mend, also where the chat has it write at once.
+	if msgs := msgsOf(reqs[1]); len(msgs) < 3 || msgs[len(msgs)-2]["content"] != triedSaysIt || ctxOf(reqs[1]) != ctxOf(reqs[0]) || reqs[0]["think"] != false || reqs[1]["think"] == false {
 		t.Errorf("it's asked with %d messages, window %v (%v), think %v", len(msgs), ctxOf(reqs[1]), ctxOf(reqs[0]), reqs[1]["think"])
 	}
 	if want := strings.Replace(triedSaysIt, triedShop, triedMended, 1); m.Content != want || m.Status != "" {
