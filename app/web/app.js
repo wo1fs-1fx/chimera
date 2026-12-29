@@ -5798,7 +5798,7 @@ function sessFields(sess) {
     step_of: sess.step_of || "", run_title: sess.run_title || "", // the long run it's a step of (long_run.go)
     compact_every: sess.compact_every || 0, // Auto compact, kept with the chat (Session.CompactEvery)
     tools_on: !!sess.tools_on, // Let it use this computer (tools.js)
-    work_in: sess.work_in || [], // Work in Blender (programs.js)
+    work_in: sess.work_in || [], free_in: sess.free_in || [], // Work in Blender, and where that needs no asking (programs.js)
     allowed: sess.allowed || [], // what was answered with "Allow in this chat" (allowed.js)
     loaded: true };
 }

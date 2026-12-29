@@ -385,7 +385,7 @@ func TestBlendersToolsComeAfterTheRest(t *testing.T) {
 	}
 	patch(both.ID, `{"tools_on": false}`)
 	ask(nil, false, both.ID)
-	a.sessions.Edit(both.ID, func(s *Session) { s.Allowed = []Grant{a.programs.knows[0].grant(), {Kind: "read", What: "/x"}} })
+	a.sessions.Edit(both.ID, func(s *Session) { s.Allowed = []Grant{a.programs.knows[0].grant(9876), {Kind: "read", What: "/x"}} })
 	patch(both.ID, `{"work_in": []}`)
 	s, r, _ := ask(nil, false, both.ID)
 	if r["tools"] != nil || system(r) != chatSystemNoteFor(s.Start, false) || s.Start.Tools != 0 || s.Start.OnlyPrograms || s.Start.Programs != nil {
@@ -522,7 +522,7 @@ func TestOnlyTheChatsOwnReplyWorksInBlender(t *testing.T) {
 func TestAYesToAProgramAndTheWeb(t *testing.T) {
 	a, _, ask := askingReply(t)
 	openBlender(t, a, "window")
-	need := a.programs.knows[0].grant()
+	need := a.programs.knows[0].grant(9876)
 	came := person(t, a, yesFor("chat"))
 	at := func(what string, web bool) string {
 		t.Helper()
@@ -547,8 +547,110 @@ func TestAYesToAProgramAndTheWeb(t *testing.T) {
 		t.Errorf("%d questions", len(came()))
 	}
 	ts := &toolSet{app: a, engine: "Qwen", webBefore: true}
-	if q := ts.programAsk(&a.programs.knows[0], mcpTool{Name: "execute_blender_code"}, orchArgs{"code": "x"}, ""); !strings.Contains(strings.Join(q.Lines, " "), "has read pages from the web") {
+	if q := ts.programAsk(&a.programs.knows[0], a.programs.knows[0].Port, mcpTool{Name: "execute_blender_code"}, orchArgs{"code": "x"}, ""); !strings.Contains(strings.Join(q.Lines, " "), "has read pages from the web") {
 		t.Errorf("it doesn't say why it asks again: %v", q.Lines)
+	}
+}
+
+// The same from the message to the question: a chat that has read the web since asks again, and says so in Session before it
+// does. The new yes takes the place of the old one there, so that taking it back takes back all there is.
+func TestAChatThatReadTheWebAsksAgainInBlender(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	openBlender(t, a, "window")
+	came := person(t, a, yesFor("chat"))
+	o.next(callsTool("execute_blender_code", `{"code":"add(\"One\")"}`), toolsSay("One."))
+	s, _ := send(chatReq{Message: "Build a table.", Model: "tiny:4b", Here: true, WorkIn: []string{"blender"}, NoWeb: true})
+	if v := a.sessionView(s); len(came()) != 1 || !slices.Equal(v.FreeIn, []string{"blender"}) {
+		t.Fatalf("%d questions, then free in %v", len(came()), v.FreeIn)
+	}
+	s, err := a.sessions.Edit(s.ID, func(s *Session) { s.Messages[0].DocHits = []DocHit{{Collection: "web"}} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := a.sessionView(s); len(v.FreeIn) != 0 {
+		t.Error("Session says that it needn't ask, though it will")
+	}
+	o.next(callsTool("execute_blender_code", `{"code":"add(\"Two\")"}`), callsTool("execute_blender_code", `{"code":"add(\"Three\")"}`), toolsSay("Two and three."))
+	s, _ = send(chatReq{SessionID: s.ID, Message: "And two others.", Model: "tiny:4b", Here: true})
+	if qs := came(); len(qs) != 2 || !strings.Contains(strings.Join(qs[1].Lines, " "), "has read pages from the web") {
+		t.Errorf("%d questions: %+v", len(qs), qs)
+	}
+	if v := a.sessionView(s); len(s.Allowed) != 1 || !slices.Equal(v.FreeIn, []string{"blender"}) {
+		t.Errorf("what's allowed now: %+v, free in %v", s.Allowed, v.FreeIn)
+	}
+}
+
+// A yes for the rest of a chat is for the Blender it was given for: neither for a second one at another port, whose scene
+// may be somebody's work, nor for another server. The question says which one it is.
+func TestAYesIsForOneBlender(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	noted, _ := openBlender(t, a, "window")
+	usual := a.programs.knows[0].Port
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	port := other.Addr().(*net.TCPAddr).Port
+	came := person(t, a, yesFor("chat"))
+	id := ""
+	build := func(what string) *Session {
+		o.next(callsTool("execute_blender_code", mustJSON(map[string]string{"code": `add("` + what + `")`})), toolsSay("There."))
+		s, _ := send(chatReq{SessionID: id, Message: "Build one.", Model: "tiny:4b", Here: true, NoWeb: true, WorkIn: []string{"blender"}})
+		id = s.ID
+		return s
+	}
+	build("One")
+	if err := a.programs.SetPort("blender", port); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := a.sessions.Get(id); len(a.sessionView(s).FreeIn) != 0 {
+		t.Error("the page is told that the yes holds there")
+	}
+	s := build("Two")
+	if err := a.programs.SetPort("blender", 0); err != nil {
+		t.Fatal(err)
+	}
+	build("Three") // where the first yes was given
+	which := fmt.Sprintf("Blender (the one on port %d)", port)
+	if qs := came(); len(qs) != 2 || qs[0].Title != "Let tiny:4b run this script in Blender?" || qs[1].Title != "Let tiny:4b run this script in "+which+"?" {
+		t.Errorf("%d questions for two Blenders: %+v", len(qs), qs)
+	}
+	if len(s.Allowed) != 2 || s.Allowed[0].Words != "Work in Blender without asking" || s.Allowed[1].Words != "Work in "+which+" without asking" {
+		t.Errorf("what Session lists: %+v", s.Allowed)
+	}
+	if n := noted(); !strings.Contains(n, fmt.Sprintf("started, port %d\n", usual)) || !strings.Contains(n, fmt.Sprintf("started, port %d\n", port)) {
+		t.Errorf("its servers:\n%s", n)
+	}
+	// A yes to a server at another place isn't one to this.
+	if _, err := a.sessions.Edit(id, func(s *Session) {
+		s.Allowed = s.Allowed[:1]
+		s.Allowed[0].What = strings.Replace(s.Allowed[0].What, a.programs.knows[0].at(), "/somewhere/else/blender-mcp", 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if build("Four"); len(came()) != 3 {
+		t.Errorf("another server: %d questions", len(came()))
+	}
+	// And one given while the port was changed under it does nothing.
+	if _, err := a.sessions.Edit(id, func(s *Session) { s.Allowed = nil }); err != nil {
+		t.Fatal(err)
+	}
+	b, _, ask := askingReply(t)
+	noted, _ = openBlender(t, b, "window")
+	person(t, b, func(Ask) AskAnswer {
+		if err := b.programs.SetPort("blender", port); err != nil {
+			t.Error(err)
+		}
+		return AskAnswer{Yes: true}
+	})
+	if err := b.programs.Switch("blender", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.programs.Call(t.Context(), ask, "blender/execute_blender_code", orchArgs{"code": `add("Late")`}, ""); err == nil || !strings.Contains(err.Error(), "another Blender was set in Chimera's settings while the person was asked") || strings.Contains(noted(), "Late") {
+		t.Errorf("changed meanwhile: %v\n%s", err, noted())
 	}
 }
 

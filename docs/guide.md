@@ -491,7 +491,7 @@ A model can build in the Blender you have open. It looks at what's in your scene
 
 **What helps.** Ask for one thing after the other, say how large it should be, and put a photo with the message when you want something like it. When a script goes wrong the model is told which line and mends it from there, and what stood before that line stays in the scene.
 
-**Another port.** The add-on listens on port 9876 unless you changed that in Blender's preferences. **Settings → Advanced → Programs your chats can work in** has the port Chimera uses, for a second Blender say. A script of yours that sends Chimera messages gives a new chat the switch with `"work_in": ["blender"]` in `POST /api/chat`.
+**Another port.** The add-on listens on port 9876 unless you changed that in Blender's preferences. **Settings → Advanced → Programs your chats can work in** has the port Chimera uses, for a second Blender say. It's one setting for all your chats, so Session and each question name the port when it isn't the usual one, and an **Allow in this chat** holds only for the Blender it was given for. A script of yours that sends Chimera messages gives a new chat the switch with `"work_in": ["blender"]` in `POST /api/chat`.
 
 ## Your own big model and files
 

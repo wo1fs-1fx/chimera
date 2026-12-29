@@ -426,8 +426,8 @@ func (ts *toolSet) programTool(ctx context.Context, c ChatProgram, t ProgramTool
 	var said mcpSaid
 	err := worksIn()
 	if err == nil {
-		said, err = ts.app.programs.call(ctx, ts.permits, c.ID+"/"+t.Name, t.ID, args, func(p *outsideProgram, tool mcpTool, args orchArgs, what string) (how string, asked bool, err error) {
-			if how, asked, err = ts.permits.forChat(ctx, what, p.grant(), ts.webRead(), ts.programAsk(p, tool, args, why)); asked && err == nil {
+		said, err = ts.app.programs.call(ctx, ts.permits, c.ID+"/"+t.Name, t.ID, args, func(p *outsideProgram, port int, tool mcpTool, args orchArgs, what string) (how string, asked bool, err error) {
+			if how, asked, err = ts.permits.forChat(ctx, what, p.grant(port), ts.webRead(), ts.programAsk(p, port, tool, args, why)); asked && err == nil {
 				err = worksIn()
 			}
 			return how, asked, err
@@ -582,17 +582,44 @@ func (ts *toolSet) programPicture(ctx context.Context, p *outsideProgram, pic mc
 
 // ---------- asking ----------
 
-// grant is a yes to work in the program without asking again, for the rest of a chat. It's for the program's server where
-// it is now: another one needs a new one.
-func (p *outsideProgram) grant() Grant {
-	return Grant{Kind: "program", What: p.ID + ": " + p.at(), Words: "Work in " + p.Name + " without asking"}
+// grant is a yes to work in the program without asking again, for the rest of a chat. It's for the one that listens at port,
+// through its server where that is now: a second Blender at another port is another scene, and needs a yes of its own.
+func (p *outsideProgram) grant(port int) Grant {
+	return Grant{Kind: "program", What: fmt.Sprintf("%s: %s, port %d", p.ID, p.at(), port), Words: "Work in " + p.Name + p.which(port) + " without asking"}
+}
+
+// which says which of several it is, when it's not the usual one.
+func (p *outsideProgram) which(port int) string {
+	if port == p.Port {
+		return ""
+	}
+	return fmt.Sprintf(" (the one on port %d)", port)
+}
+
+// freeIn are the programs a chat's model does anything in without asking, as things stand: the yes for the chat is for the
+// one that's there now, and none from before it read the web counts (forChat).
+func (a *App) freeIn(sess *Session) (in []string) {
+	for _, id := range sess.WorkIn {
+		p := a.programs.program(id)
+		if p == nil {
+			continue
+		}
+		need := p.grant(a.programs.port(p))
+		if readTheWeb(sess.Messages) {
+			need.What += sinceTheWeb
+		}
+		if slices.ContainsFunc(sess.Allowed, func(g Grant) bool { return g.covers(need) }) {
+			in = append(in, id)
+		}
+	}
+	return in
 }
 
 // programAsk is the question before a chat's model has a program do anything but look, with all of it to read. why is what
-// the model says it's for.
-func (ts *toolSet) programAsk(p *outsideProgram, t mcpTool, args orchArgs, why string) Ask {
+// the model says it's for, and port where the program listens.
+func (ts *toolSet) programAsk(p *outsideProgram, port int, t mcpTool, args orchArgs, why string) Ask {
 	do := cmp.Or(p.Tools[t.Name].Do, "use "+t.Name)
-	a := Ask{Title: fmt.Sprintf("Let %s %s in %s?", ts.whoAsks(), do, p.Name), Why: why, Yes: "Allow once",
+	a := Ask{Title: fmt.Sprintf("Let %s %s in %s%s?", ts.whoAsks(), do, p.Name, p.which(port)), Why: why, Yes: "Allow once",
 		Chat: "everything it does in " + p.Name + " for the rest of this chat, scripts too, without showing you first"}
 	of := ""
 	if of, a.Code = programAskArgs(args); of != "" && t.Name != p.Runs {

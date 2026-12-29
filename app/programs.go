@@ -33,6 +33,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -133,7 +134,9 @@ type programTools struct {
 
 // programLive is a program's server while it runs. turn is held by whoever uses it: such a program does one thing at a time.
 type programLive struct {
-	env  []string // what its server is started with
+	env  []string    // what its server is started with
+	port int         // and where that finds the program (0: not known)
+	busy atomic.Bool // the program works on a call
 	turn chan struct{}
 	off  context.Context // ends once it isn't to be used any more, and whatever is done with it ends too
 	over context.CancelFunc
@@ -389,8 +392,10 @@ func (s *ProgramStore) liveAt(id, at string) *programLive {
 	l := s.live[id]
 	if l == nil {
 		l = &programLive{turn: make(chan struct{}, 1), env: programEnv()}
-		if p := s.program(id); p != nil && p.PortIn != "" && s.portLocked(p) > 0 {
-			l.env = append(l.env, fmt.Sprintf("%s=%d", p.PortIn, s.portLocked(p)))
+		if p := s.program(id); p != nil {
+			if l.port = s.portLocked(p); p.PortIn != "" && l.port > 0 {
+				l.env = append(l.env, fmt.Sprintf("%s=%d", p.PortIn, l.port))
+			}
 		}
 		l.off, l.over = context.WithCancel(context.Background())
 		s.live[id] = l
@@ -638,7 +643,7 @@ func (p *outsideProgram) looks(t mcpTool) bool {
 // why is what the model says it's for. The error is what the model reads. Noes add up as for whatever else reaches past the
 // chat's folder, and what was done after a yes stands in actions.jsonl.
 func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args orchArgs, why string) (said mcpSaid, err error) {
-	said, err = s.call(ctx, ask, id, id, args, func(p *outsideProgram, t mcpTool, args orchArgs, what string) (string, bool, error) {
+	said, err = s.call(ctx, ask, id, id, args, func(p *outsideProgram, _ int, t mcpTool, args orchArgs, what string) (string, bool, error) {
 		asked, err := ask.eachTime(ctx, what, programAsk(p, t, args, why))
 		return permitWords(AskAnswer{Yes: true}, false), asked, err
 	})
@@ -646,9 +651,13 @@ func (s *ProgramStore) Call(ctx context.Context, ask *permits, id string, args o
 	return said, err
 }
 
-// call is Call with whom to ask, and how: permit says how it was allowed and whether the person was asked for it now.
-// called is the tool's name in what the model reads. What it gives hasn't been through a guard yet (guardWebText).
-func (s *ProgramStore) call(ctx context.Context, ask *permits, id, called string, args orchArgs, permit func(p *outsideProgram, t mcpTool, args orchArgs, what string) (string, bool, error)) (said mcpSaid, err error) {
+// programPermit asks whether a program's tool may be called with these arguments, in the program that listens at port. It
+// says how that was allowed, and whether the person was asked for it now. what is the call in words.
+type programPermit func(p *outsideProgram, port int, t mcpTool, args orchArgs, what string) (how string, asked bool, err error)
+
+// call is Call with whom to ask, and how. called is the tool's name in what the model reads. What it gives hasn't been
+// through a guard yet (guardWebText).
+func (s *ProgramStore) call(ctx context.Context, ask *permits, id, called string, args orchArgs, permit programPermit) (said mcpSaid, err error) {
 	if ask == nil || ask.gen == nil {
 		return said, errNobodyHere
 	}
@@ -682,10 +691,11 @@ func (s *ProgramStore) call(ctx context.Context, ask *permits, id, called string
 	}
 	if !looks {
 		b, _ := json.Marshal(args)
-		what := p.Name + ", " + name + ": " + truncate(string(b), 2000)
+		port := l.port
+		what := p.Name + p.which(port) + ", " + name + ": " + truncate(string(b), 2000)
 		var how string
 		var asked bool
-		if how, asked, err = permit(p, tool, args, id+" "+string(b)); err != nil {
+		if how, asked, err = permit(p, port, tool, args, id+" "+string(b)); err != nil {
 			switch {
 			case !asked:
 			case errors.Is(err, errSaidNo):
@@ -703,6 +713,10 @@ func (s *ProgramStore) call(ctx context.Context, ask *permits, id, called string
 		if string(now.Schema) != string(tool.Schema) || now.Description != tool.Description {
 			leave()
 			return said, fmt.Errorf("%s changed what %s does while the person was asked, so nothing was done", p.Name, name)
+		}
+		if l.port != port { // another one: the yes wasn't for that
+			leave()
+			return said, fmt.Errorf("another %s was set in Chimera's settings while the person was asked, so nothing was done", p.Name)
 		}
 	}
 	defer leave()

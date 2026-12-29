@@ -11,11 +11,17 @@ async function loadPrograms() {
   if (programs.busy) return;
   programs.busy = true;
   const was = JSON.stringify(programs.list);
-  try { programs.list = (await api("GET", "/api/programs")).programs || []; } catch { /* asked again later */ }
+  try { programsNow((await api("GET", "/api/programs")).programs || []); } catch { /* asked again later */ }
   programs.busy = false;
   programs.at = Date.now();
   drawProgramsSettings();
   if (JSON.stringify(programs.list) !== was) railSoon();
+}
+// The list as it is now. A program at another place is another one, which a yes for the open chat wasn't given for.
+function programsNow(list) {
+  const at = () => JSON.stringify((programs.list || []).map((p) => [p.id, p.server, p.port])), was = programs.list && at(), s = railSess();
+  programs.list = list;
+  if (was && was !== at() && s && (s.work_in || []).length) loadSessFields(s.id);
 }
 
 // Nothing tells Chimera that a program was opened or closed, so it's asked every few seconds, but only while the switch of
@@ -68,12 +74,14 @@ function programRow(p, eng) {
   else if (!p.open) note = `<span class="warn">${name} isn't open, or its MCP add-on is off.</span> Open it, and switch the add-on on in its Preferences, under Add-ons.`;
   else {
     const who = eng ? esc(eng.name) : picked.model ? esc(shortModel(t.name)) : `Best available, ${esc(shortModel(t.name))} here,`;
-    const free = ((railSess() || {}).allowed || []).some((g) => g.kind === "program" && String(g.what).startsWith(`${p.id}:`)); // "Allow in this chat"
+    const s = railSess() || {}, free = (s.free_in || []).includes(p.id); // "Allow in this chat", as long as it holds
+    const said = !free && (s.allowed || []).some((g) => g.kind === "program" && String(g.what).startsWith(`${p.id}:`)); // it did: for another one, or before the chat read the web
     note = !on ? `${who} can then see what's in the scene you have open, and build in it once you say yes.`
       : free ? `${who} works in the scene you have open without asking: you allowed that for this chat.`
-      : `${who} sees what's in the scene you have open by itself, and asks you before it changes anything there.`;
+      : `${who} sees what's in the scene you have open by itself, and asks you before it changes anything there${said ? `: your yes for this chat was for another ${name}, or from before it read the web` : ""}.`;
     if (t && t.small) note += " Small models often get this wrong: look at what it made.";
   }
+  if (can && p.usual_port && p.port !== p.usual_port) note += ` It's the ${name} on port ${p.port}, set in Settings, Advanced.`; // which may be a second one
   return `<div class="rail-group"><label class="check rail-doc" title="Kept with this chat. A new chat starts with it off."><input type="checkbox" data-work-in="${esc(p.id)}"${on ? " checked" : ""}${!can && !on ? " disabled" : ""}><span>Work in ${name}</span></label><p class="rail-note">${note}</p></div>`;
 }
 
@@ -87,7 +95,7 @@ async function setWorkIn(id, on) {
       s.work_in = now;
       await loadSessFields(s.id); // what it starts with is another
     } else {
-      if (on && !(programs.list || []).some((p) => p.id === id && p.on)) programs.list = (await api("POST", `/api/programs/${encodeURIComponent(id)}`, { on: true })).programs || programs.list;
+      if (on && !(programs.list || []).some((p) => p.id === id && p.on)) programsNow((await api("POST", `/api/programs/${encodeURIComponent(id)}`, { on: true })).programs || programs.list);
       chat.workIn = now;
     }
     if (on) await loadPrograms(); // it's switched on for models now
@@ -119,7 +127,7 @@ document.addEventListener("change", async (e) => {
   if (sw) { setWorkIn(sw.dataset.workIn, sw.checked); return; }
   if (!port) return;
   try {
-    programs.list = (await api("POST", `/api/programs/${encodeURIComponent(port.dataset.programPort)}`, { port: Number(port.value) || 0 })).programs || programs.list;
+    programsNow((await api("POST", `/api/programs/${encodeURIComponent(port.dataset.programPort)}`, { port: Number(port.value) || 0 })).programs || programs.list);
     toast("Saved");
   } catch (err) { toast(err.message, true); }
   const p = (programs.list || []).find((x) => x.id === port.dataset.programPort);
