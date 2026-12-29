@@ -101,7 +101,7 @@ type ownBlender struct {
 
 	folder  string       // the chat's, by its real path, and what the fence keeps to
 	name    string       // its scene's name there
-	began   string       // how its scene began: new, opened, unreadable
+	began   string       // how its scene began: new, opened, or unreadable, with what that file is called now
 	port    atomic.Int64 // where it listens (0: nowhere)
 	top     string       // a folder for it alone, which goes with it, and
 	run     string       // the one in there it may write to: its home and temporary files
@@ -623,12 +623,8 @@ func (b *ownBlender) start(ctx context.Context, a *App, p *outsideProgram, sc Ow
 		b.close()
 		return err
 	}
-	b.began = "new"
-	for _, how := range []string{"opened", "unreadable"} {
-		if strings.Contains(said.String(), ownReadySays+how) {
-			b.began = how
-		}
-	}
+	_, b.began, _ = strings.Cut(said.String(), ownReadySays)
+	b.began, _, _ = strings.Cut(b.began, "\n")
 	log.Printf("programs: a chat's own Blender (pid %d) listens on %d, its scene %s", cmd.Process.Pid, port, b.began)
 	return nil
 }
@@ -661,7 +657,7 @@ func (b *ownBlender) listens(ctx context.Context) error {
 	for {
 		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", b.port.Load()), 200*time.Millisecond); err == nil {
 			c.Close()
-			if b.runs() {
+			if b.runs() && strings.Contains(b.said.String(), ownReadySays) {
 				return nil
 			}
 		}

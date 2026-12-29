@@ -248,8 +248,8 @@ func (ts *toolSet) ownBlender(ctx context.Context, p *outsideProgram) (b *ownBle
 		ts.say("Starting a Blender for this chat…")
 		if err = b.start(ctx, ts.app, p, sc); err == nil {
 			switch {
-			case b.began == "unreadable":
-				news = "The scene that was saved before can't be opened, so this one begins empty. The old file is still there, as `" + sc.Name + " that can't be opened.blend`."
+			case strings.HasPrefix(b.began, "unreadable"):
+				news = "The scene that was saved before can't be opened, so this one begins empty. The old file is still there, as " + nameInWords(strings.TrimPrefix(b.began, "unreadable: ")) + "."
 			case b.began == "new" && sess.OwnScene != nil:
 				news = "The scene from before isn't in this chat's folder any more, so this one begins empty."
 			}
@@ -273,7 +273,8 @@ func (b *ownBlender) goesOn(ctx context.Context, at string, p *outsideProgram) (
 		return "", err
 	}
 	var x struct {
-		How string `json:"how"`
+		How   string `json:"how"`
+		Other string `json:"other"` // where one lies now that can't be opened
 	}
 	if err := b.ask(ctx, &x, ownAsideMost, "fresh"); err != nil {
 		return "", err
@@ -282,7 +283,7 @@ func (b *ownBlender) goesOn(ctx context.Context, at string, p *outsideProgram) (
 	case "opened":
 		news = "The scene's file in the chat's folder was changed since your last script, by the person or by another program: this goes on from there, so look at it before you change it."
 	case "unreadable":
-		news = "The scene's file in the chat's folder was changed since your last script, and can't be opened any more. It's still there, as `" + b.name + " that can't be opened.blend`; this goes on from what was here."
+		news = "The scene's file in the chat's folder was changed since your last script, and can't be opened any more. It's still there, as " + nameInWords(x.Other) + "; this goes on from what was here."
 	}
 	return news, nil
 }
@@ -439,7 +440,7 @@ func (ts *toolSet) ownScript(ctx context.Context, b *ownBlender, p *outsideProgr
 	}
 	ts.ownKeep(b, had)
 	u := ts.blender
-	x.Pictures, x.Measured.Faults = x.Pictures[:min(len(x.Pictures), madeShown)], x.Measured.Faults[:min(len(x.Measured.Faults), 200)] // whatever a script made of what measures them
+	x.Pictures, x.Measured.Faults = x.Pictures[:min(len(x.Pictures), madeShown)], x.Measured.Faults[:min(len(x.Measured.Faults), 1000)] // whatever a script made of what measures them
 	u.changed = u.changed || x.Changed
 	if x.Built {
 		u.built++
@@ -563,12 +564,15 @@ func metres(x float64) string {
 	return strconv.FormatFloat(x, 'f', 2, 64) + " m"
 }
 
+// nameInWords is a name out of the scene or its folder as it's told.
+func nameInWords(s string) string {
+	return "`" + strings.ReplaceAll(shortLine(cleanNoteText(s, true), 60), "`", "'") + "`"
+}
+
 // words says what's wrong and what would put it right. same are others of its kind that go with it: the parts of one thing, or all
 // that stands on one floor.
 func (f ownFault) words(same []ownFault) string {
-	name := func(s string) string {
-		return "`" + strings.ReplaceAll(shortLine(cleanNoteText(s, true), 60), "`", "'") + "`"
-	}
+	name := nameInWords
 	who, one := name(f.Name), true
 	if len(same) > 0 {
 		one = false
@@ -794,13 +798,13 @@ func (ts *toolSet) ownLook(ctx context.Context, b *ownBlender, p *outsideProgram
 	}
 	shown := "Looked at its scene " + map[bool]string{true: "through its camera", false: "from " + map[bool]string{true: "above", false: "the " + from}[from == "above"]}[from == "camera"]
 	if of = strings.TrimSpace(of); of != "" {
-		shown = strings.Replace(shown, "its scene", "`"+strings.ReplaceAll(shortLine(cleanNoteText(of, true), 60), "`", "'")+"` in its scene", 1)
+		shown = strings.Replace(shown, "its scene", nameInWords(of)+" in its scene", 1)
 	}
 	tell := ts.programPicture(ctx, p, mcpPicture{"image/png", x.Picture})
 	if n := len(x.LeftOut); n > 0 {
 		var all []string
 		for _, l := range x.LeftOut[:min(n, 6)] {
-			all = append(all, "`"+shortLine(cleanNoteText(l, true), 60)+"`")
+			all = append(all, nameInWords(l))
 		}
 		if n > len(all) {
 			all = append(all, fmt.Sprintf("%d more", n-len(all)))

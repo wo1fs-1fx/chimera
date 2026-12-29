@@ -26,7 +26,6 @@ RENDER_SIDE = 1920
 PICTURES = (".png", ".jpg", ".jpeg", ".webp")
 
 
-
 class Told(Exception):
     """Something's not to be had, in words for whoever asked."""
 
@@ -120,10 +119,13 @@ def before_render(kw):
     if kw.get("animation"):
         raise RuntimeError("An animation takes longer than a script may run here (two minutes). Render single frames: "
                            "scene.frame_set(24), then bpy.ops.render.render(write_still=True).")
+    scene = bpy.data.scenes.get(kw.get("scene", "")) or bpy.context.scene
+    r, asked = scene.render, scene.render.resolution_percentage
     undo = on_the_processor()
+    if r.resolution_percentage != asked:
+        print("The picture is made at %d x %d: a larger one takes too long here. The scene keeps the size it's set to." % tuple(x * r.resolution_percentage // 100 for x in (r.resolution_x, r.resolution_y)))
     if not kw.get("write_still"):
         return undo
-    scene = bpy.data.scenes.get(kw.get("scene", "")) or bpy.context.scene
     was = scene.render.filepath
     at = os.path.join(here["folder"], was[2:] if was.startswith("//") else was)  # (a scene that isn't saved has no folder for "//")
     name = os.path.basename(at) or "picture"
@@ -151,10 +153,13 @@ def with_ending(scene, path):
     return (root if end.lower() in PICTURES + (".exr", ".tif", ".tiff", ".bmp", ".tga") else path) + right
 
 
-real_op = bpy.ops._op_create_function
+real_op = getattr(bpy.ops, "_op_create_function", None) or (lambda module, func: getattr(getattr(bpy.ops, module), func))
 
 
 def hold_operators():
+    if not hasattr(bpy.ops, "_op_create_function"):
+        return  # another Blender than those this was written for: only_cycles is left
+
     def create(module, func):
         op = real_op(module, func)
         if (module, func) == ("render", "render"):
@@ -190,6 +195,8 @@ def in_the_folder():
         go_to(here["folder"])
         try:
             return run(*args, **kw)
+        except SystemExit:  # exit() or quit(), as at the end of a script one runs by itself: it would take Blender along
+            return server._ExecResult({"status": "ok", "result": {}, "stdout": "The script ended itself, with exit() or the like. What it printed before isn't here.\n"})
         finally:
             go_to(bpy.app.tempdir)
     server._execute_code = there
@@ -217,16 +224,20 @@ def stamp():
 
 
 def open_scene():
-    """Opens the scene that's saved in the chat's folder. One that can't be opened stays there, under another name."""
+    """Opens the scene that's saved in the chat's folder. One that can't be opened stays there, under another name, which is given."""
     at = scene_file()
     try:
         bpy.ops.wm.open_mainfile(filepath=at, load_ui=False, use_scripts=False)
         here["saved"] = stamp()
-        return "opened"
+        return ""
     except RuntimeError as e:
         print("chimera: couldn't open", at, e)
-        os.replace(at, os.path.join(here["folder"], here["name"] + " that can't be opened.blend"))
-        return "unreadable"
+    for n in range(1, 1000):
+        other = here["name"] + " that can't be opened" + (" %d" % n if n > 1 else "") + ".blend"
+        if not os.path.lexists(os.path.join(here["folder"], other)):
+            os.rename(at, os.path.join(here["folder"], other))
+            return other
+    raise RuntimeError("the scene in the chat's folder can't be opened")
 
 
 def begin(folder, name):
@@ -238,13 +249,13 @@ def begin(folder, name):
     files = bpy.context.preferences.filepaths
     files.save_version = 0  # no scene.blend1 beside it
     files.use_scripts_auto_execute = False
-    told = open_scene() if os.path.isfile(scene_file()) else "new"
-    if told != "opened":
+    other = open_scene() if os.path.isfile(scene_file()) else None
+    if other != "":
         empty_scene()
         bpy.ops.wm.save_as_mainfile(filepath=scene_file(), check_existing=False)  # so that "//" is the chat's folder from the first script on
         os.remove(scene_file())
     notice()
-    print("chimera: the chat's Blender is ready:", told, flush=True)
+    print("chimera: the chat's Blender is ready:", {None: "new", "": "opened"}.get(other) or "unreadable: " + other, flush=True)
 
 
 def notice():
@@ -258,9 +269,9 @@ def fresh():
     now = stamp()
     if now is None or now == here["saved"]:
         return {"how": ""}
-    how = open_scene()
+    other = open_scene()
     notice()
-    return {"how": how}
+    return {"how": "unreadable" if other else "opened", "other": other}
 
 
 def empty_scene():
@@ -304,9 +315,39 @@ def digest():
     return out
 
 
-def appearance():
-    """And how it looks: materials and lights, which no measuring is needed for."""
+def settings(x, but=("execution_time", "name", "persistent_uid", "show_expanded", "is_active")):
+    """What something is set to, in a row."""
     out = []
+    for p in x.bl_rna.properties:
+        if p.identifier in but or p.type not in ("BOOLEAN", "INT", "FLOAT", "ENUM", "STRING"):
+            continue
+        try:
+            v = getattr(x, p.identifier)
+            out.append(tuple(v) if getattr(p, "is_array", False) or isinstance(v, set) else v)
+        except (AttributeError, TypeError, ValueError):
+            pass
+    return tuple(out)
+
+
+def appearance():
+    """And how it looks: materials, lights, and what's only a little rounder than before. No measuring is needed for that."""
+    out = []
+    for o in bpy.data.objects:
+        for m in o.modifiers:
+            out.append(settings(m))
+            if m.type == "NODES":  # what its node group is given
+                try:
+                    out += [(k, str(m[k].to_list() if hasattr(m[k], "to_list") else m[k])[:80]) for k in m.keys()]
+                except TypeError:
+                    pass
+    for me in bpy.data.meshes:
+        n = len(me.vertices)
+        if 0 < n <= 500_000:
+            at = np.empty(n * 3, "f")
+            me.vertices.foreach_get("co", at)
+            out.append(hash(at.tobytes()))
+    for c in bpy.data.curves:
+        out.append((c.name, settings(c)))
     for m in bpy.data.materials:
         out.append(m.name)
         for n in m.node_tree.nodes if m.node_tree else []:
@@ -355,6 +396,11 @@ def keep():
             if not x.users and not x.use_fake_user:
                 x.use_fake_user = True
     try:
+        if bpy.data.filepath == scene_file():
+            bpy.ops.file.make_paths_relative()  # the folder can move, with the pictures in it that a scene uses
+    except RuntimeError as e:
+        print("chimera:", e)
+    try:
         bpy.ops.wm.save_as_mainfile(filepath=scene_file(), check_existing=False, compress=True)
     except RuntimeError as e:
         return str(e).strip().removeprefix("Error: ")[:300]
@@ -363,20 +409,21 @@ def keep():
 
 
 def after(measured=True):
+    """Once a script ran: the scene is saved before anything else, so that it is whatever comes of the rest."""
     bpy.context.view_layer.update()
-    was, now, looks, files = here["seen"] or {}, digest(), appearance(), pictures_there()
-    new, gone = [n for n in now if n not in was], [n for n in was if n not in now]
-    moved = [n for n in now if n in was and now[n] != was[n]]
-    out = {"new": len(new), "gone": len(gone), "moved": len(moved), "built": bool(new or gone or moved)}
-    out["changed"] = out["built"] or looks != here["looks"]
-    out["pictures"] = [f[:200] for f in files if here["files"].get(f) != files[f]][:12]
-    here["seen"], here["looks"], here["files"] = now, looks, files
-    out["unsaved"] = keep()
-    if out["built"] and measured:
-        try:
+    out = {"new": 0, "gone": 0, "moved": 0, "built": False, "changed": True, "pictures": [], "unsaved": keep()}
+    try:
+        was, now, looks, files = here["seen"] or {}, digest(), appearance(), pictures_there()
+        out["new"], out["gone"] = sum(n not in was for n in now), sum(n not in now for n in was)
+        out["moved"] = sum(n in was and now[n] != was[n] for n in now)
+        out["built"] = bool(out["new"] or out["gone"] or out["moved"])
+        out["changed"] = out["built"] or looks != here["looks"]
+        out["pictures"] = [f[:200] for f in files if here["files"].get(f) != files[f]][:12]
+        here["seen"], here["looks"], here["files"] = now, looks, files
+        if out["built"] and measured:
             out["measured"] = measure()
-        except Exception as e:  # what can't be measured is nobody's fault
-            print("chimera: couldn't measure the scene:", type(e).__name__, e)
+    except Exception as e:  # what can't be told or measured is nobody's fault
+        print("chimera: couldn't look the scene over:", type(e).__name__, e)
     return out
 
 
@@ -1132,8 +1179,8 @@ def whose(t):
     return " ".join(out).lower() or t.name.lower()
 
 
-def groups(stand, room):
-    """What touches what: the things that stand together, each group once, and which of them the room holds."""
+def groups(stand, room, late):
+    """What touches what: the things that stand together, each group once, and which of them the room holds (None: that takes too long)."""
     of = list(range(len(stand)))
 
     def root(i):
@@ -1145,6 +1192,8 @@ def groups(stand, room):
     for i, a in enumerate(stand):
         if any(near(a, r, NEAR) and touches(a, r) for r in room):
             held.add(i)
+        if late():
+            return None
         for j in range(i):
             if root(i) != root(j) and near(a, stand[j], NEAR) and touches(a, stand[j]):
                 of[root(i)] = root(j)
@@ -1189,9 +1238,9 @@ def measure(seconds=4.0):
         if indoors:
             faults += through(stand, room, odd)
         if not late():
-            g = groups(stand, room)
-            faults += floats(g, still, room, scene, odd)
-            if not late():
+            g = groups(stand, room, late)
+            if g is not None:
+                faults += floats(g, still, room, scene, odd, late)
                 faults += wedged([t for x, held in g if held for t in x], floor, odd, late)
     out["secs"] = round(time.time() - t0, 2)
     return out
@@ -1294,12 +1343,14 @@ def through(stand, room, odd):
     return out
 
 
-def floats(g, still, room, scene, odd):
+def floats(g, still, room, scene, odd, late):
     """What stands on nothing and hangs on nothing."""
     out = []
     lamps = [np.array(o.matrix_world.translation, "d") for o in scene.objects if o.type == "LIGHT"]
     walls = [t for t in room if t.part in ("wall", "ceiling", "room")]
     for things_, held in g:
+        if late():
+            break
         if held or any(t in odd or t.words & IN_THE_AIR or glows(t.o) or t.o.parent and t.o.parent.type in GEOMETRY and all(t.o.parent is not x.o for x in things_) for t in things_):
             continue  # (what hangs on another thing was put where it is for that)
         low, high = np.min([t.low for t in things_], 0), np.max([t.high for t in things_], 0)

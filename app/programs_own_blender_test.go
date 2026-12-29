@@ -411,6 +411,69 @@ func portThatAnswers(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
+// What a script leaves: its work also when it ends itself, a scene that can move with its folder, and renders that neither end Blender
+// nor take all day.
+func TestWhatAScriptLeavesInARealBlender(t *testing.T) {
+	a, b := startOwn(t, map[string]string{"scene that can't be opened.blend": "from before"})
+	const camera = "import bpy\ns = bpy.context.scene\nif not s.camera:\n    s.camera = bpy.data.objects.new('Camera', bpy.data.cameras.new('Camera'))\n    s.collection.objects.link(s.camera)\n    s.camera.location.z = 9\ns.cycles.samples = 1\n"
+	for _, c := range []struct {
+		name, code, says string
+		built, changed   bool
+		pictures         []string
+	}{
+		{"it ends itself", "import bpy\nbpy.ops.mesh.primitive_cube_add()\no = bpy.context.object\no.name = 'Box'\no.modifiers.new('Bevel', 'BEVEL').segments = 3\nexit()", "The script ended itself, with exit() or the like.", true, true, nil},
+		{"only looks", "import bpy\nprint([o.name for o in bpy.data.objects])", "['Box']", false, false, nil},
+		{"makes it rounder", "import bpy\nbpy.data.objects['Box'].modifiers['Bevel'].segments = 6", "", false, true, nil},
+		{"moves a corner inwards", "import bpy\nbpy.data.objects['Box'].data.vertices[0].co *= 0.97", "", false, true, nil},
+		{"uses a picture by its whole path", "import bpy, os\nos.mkdir('textures')\nat = os.path.abspath('textures/oak.png')\nim = bpy.data.images.new('x', 8, 8)\nim.filepath_raw, im.file_format = at, 'PNG'\nim.save()\nim = bpy.data.images.load(at)\nm = bpy.data.materials.new('Oak')\n" +
+			"t = m.node_tree.nodes.new('ShaderNodeTexImage')\nt.image = im\nm.node_tree.links.new(t.outputs[0], m.node_tree.nodes['Principled BSDF'].inputs['Base Color'])\nbpy.data.objects['Box'].data.materials.append(m)", "", false, true, nil},
+		{"is it found from the scene's folder", "import bpy\nprint(bpy.data.images['oak.png'].filepath, bpy.data.images['oak.png'].has_data or bpy.data.images['oak.png'].size[0])", "//textures/oak.png 8", false, false, nil},
+		{"renders", camera + "s.render.engine, s.render.resolution_x, s.render.resolution_y = 'BLENDER_EEVEE', 3200, 200\ns.render.filepath = '//views/wide.png'\nbpy.ops.render.render(write_still=True)\nprint(s.render.engine, s.render.resolution_percentage, s.render.filepath)",
+			"The picture is made at 1920 x 120: a larger one takes too long here. The scene keeps the size it's set to.\nBLENDER_EEVEE 100 //views/wide.png", true, true, []string{"views/wide.png"}},
+		{"an animation", camera + "bpy.ops.render.render(animation=True)", "RuntimeError: An animation takes longer than a script may run here", false, false, nil},
+		{"a window's picture", "import bpy\nbpy.ops.render.opengl(write_still=True)", "needs a window, which this Blender doesn't have", false, false, nil},
+	} {
+		says := runIn(t, b, c.code)
+		x := askOwn[ownAfter](t, b, "after", true)
+		if !strings.Contains(says, c.says) || x.Built != c.built || x.Changed != c.changed || !slices.Equal(x.Pictures, c.pictures) || x.Unsaved != "" {
+			t.Errorf("%s: %q, and then %+v", c.name, says, x)
+		}
+	}
+	// Whatever goes wrong as it's looked over, it's saved.
+	runIn(t, b, "import bpy, chimera_own\nchimera_own.digest = None\nbpy.data.objects['Box'].name = 'Crate'")
+	if x := askOwn[ownAfter](t, b, "after", true); x.Unsaved != "" || !x.Changed || x.Built {
+		t.Errorf("as looking it over fails: %+v", x)
+	}
+	sc := OwnScene{Name: b.name, Folder: b.folder}
+	again := func(want string) {
+		t.Helper()
+		b.close()
+		if err := b.start(t.Context(), a, &ownBlenderProgram, sc); err != nil || b.began != want {
+			t.Fatalf("started again: %q, %v; want %q", b.began, err, want)
+		}
+	}
+	again("opened")
+	if s := runIn(t, b, "import bpy\nprint('Crate' in bpy.data.objects, bpy.data.images['oak.png'].filepath)"); strings.TrimSpace(s) != "True //textures/oak.png" {
+		t.Errorf("what was saved: %q", s)
+	}
+	// A scene that can't be opened never takes an older one's place, which is what was there before and can't be changed.
+	broken := func() {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(b.folder, "scene.blend"), []byte("no scene"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	broken()
+	if x := askOwn[struct{ How, Other string }](t, b, "fresh"); x.How != "unreadable" || x.Other != "scene that can't be opened 2.blend" {
+		t.Errorf("one that's broken: %+v", x)
+	}
+	broken()
+	again("unreadable: scene that can't be opened 3.blend")
+	if got, _ := os.ReadFile(filepath.Join(b.folder, "scene that can't be opened.blend")); string(got) != "from before" {
+		t.Errorf("what was there before: %q", got)
+	}
+}
+
 // A script that hangs, quits Blender, crashes it, fills the drive, prints without end or puts something else in Blender's place is told
 // of, and the next call finds the scene as it was before.
 func TestARealBlenderThatIsLost(t *testing.T) {
