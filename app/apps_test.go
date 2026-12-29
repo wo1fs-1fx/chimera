@@ -2029,7 +2029,7 @@ func TestChimera3DsCardInTheRealApp(t *testing.T) {
 	if res, _, bad, _ := b.call("chimera3d", `{"action": "look", "file": "box.glb"}`); bad || !strings.Contains(res, "size 1.00x1.00x1.00m") || !strings.Contains(res, "looks/box-look.png") {
 		t.Errorf("%q", res)
 	}
-	if res, _, bad, _ := b.call("chimera3d", `{"action": "edit", "file": "box.glb", "commands": ["size box 2,1,1", "make it shiny"]}`); !bad || !strings.Contains(res, `line 2, "make it shiny": unknown command`) || !strings.Contains(res, "Put that line right and send all of them again.") || fileExists(filepath.Join(b.folder, "box-edited.glb")) {
+	if res, _, bad, _ := b.call("chimera3d", `{"action": "edit", "file": "box.glb", "commands": ["size box 2,1,1", "frobnicate"]}`); !bad || !strings.Contains(res, `line 2, "frobnicate": unknown command`) || !strings.Contains(res, "Put that line right and send all of them again.") || fileExists(filepath.Join(b.folder, "box-edited.glb")) {
 		t.Errorf("%q", res)
 	}
 	// An .obj comes with its materials, and says so when they aren't there.
