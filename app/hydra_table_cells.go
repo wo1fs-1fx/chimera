@@ -308,9 +308,13 @@ func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string)
 			}
 		}
 	}
+	digits := 9
+	if c.scale > 1 && w.times < c.scale { // counted to the last one there, and the column is in billions
+		digits = 4
+	}
 	if !c.unit.known() {
-		h.cell.Num = w.full() / c.scale
-		h.cell.Value = plainFigure(rounded(h.cell.Num, 9))
+		h.cell.Num = rounded(w.full()/c.scale, digits)
+		h.cell.Value = plainFigure(h.cell.Num)
 		return h, ""
 	}
 	if !w.unit.known() {
@@ -336,7 +340,7 @@ func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string)
 	if w.unit != c.unit {
 		h.cell.Num, h.cell.Was = rounded(h.cell.Num, figuresIn(w)), w.text
 	} else {
-		h.cell.Num = rounded(h.cell.Num, 9)
+		h.cell.Num = rounded(h.cell.Num, digits)
 	}
 	h.cell.Value = plainFigure(h.cell.Num)
 	return h, ""
