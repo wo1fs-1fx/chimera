@@ -1,0 +1,340 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// A small game from one sentence, by stand-ins: a plan with faults mended by its parts, a piece sent back with its line, a
+// first version while the others are made, the whole one after it, the reply.
+func TestHydraMakesAPixelGame(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a := gameApp(t)
+	stand := &gameStand{wrong: func(key string, n int) string {
+		switch {
+		case key == "plan" && n == 1:
+			return "faults"
+		case key == "monster-alba-beast-c" && n == 1:
+			return "breaks"
+		}
+		return ""
+	}}
+	s, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with three worlds, five monsters and two weapons, please."}, nil)
+	m := s.Messages[1]
+	t.Logf("%s\n%+v", m.Content, r.Phases)
+	if r.State != "done" || r.Title != "Alba Run" || r.Made < 1 || len(m.Pages) != 1 || m.Pages[0] != "index.html" {
+		t.Fatalf("the run: %s %q, brought %d times, pages %v, %s", r.State, r.Title, r.Made, m.Pages, r.Says)
+	}
+	for _, want := range []string{"**Alba Run** is a pixel art game", "3 worlds (Alba Place A, Alba Place B and Alba Place C)", "5 monsters", "2 weapons", "1 boss (Alba Giant A)", "Space jumps", "got to the end", "`pieces/monster-alba-beast-a.js` is Alba Beast A"} {
+		if !strings.Contains(m.Content, want) {
+			t.Errorf("the reply doesn't say %q:\n%s", want, m.Content)
+		}
+	}
+	// what was asked: a plan's faulty parts alone, a piece with its line
+	plans := stand.of("plan")
+	if n := len(plans); n < 4 {
+		t.Errorf("%d answers for the plans", n)
+	}
+	if !slices.ContainsFunc(plans, func(x gameAsked) bool {
+		return strings.Contains(x.q.Words, `only these parts of the plan, each of them whole again: "worlds", "monsters"`)
+	}) {
+		t.Error("the faulty parts of a plan weren't asked for again by themselves")
+	}
+	if b := stand.of("monster-alba-beast-c"); len(b) < 2 || !strings.Contains(b[1].q.Words, "It breaks in move(): Cannot read properties of undefined") || !strings.Contains(b[1].q.Words, "(line ") || b[1].q.Chat == "" {
+		t.Errorf("the broken monster didn't go back with its line: %+v", b)
+	}
+	// its folder: everything to go on with, and no robot
+	files := []string{}
+	_ = filepath.WalkDir(r.Folder, func(p string, d os.DirEntry, _ error) error {
+		if !d.IsDir() {
+			rel, _ := filepath.Rel(r.Folder, p)
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	for _, want := range []string{"index.html", "plan.js", "tune.js", "frame.js", "pixel.js", "pieces/hero.js", "pieces/world-alba-place-c.js", "pieces/monster-alba-beast-e.js", "pieces/weapon-alba-tool-b.js", "pieces/boss-alba-giant-a.js", "pieces/music-boss.js", "pieces/effects.js"} {
+		if !slices.Contains(files, want) {
+			t.Errorf("%s isn't in the folder: %v", want, files)
+		}
+	}
+	if slices.ContainsFunc(files, func(f string) bool { return strings.Contains(f, "robot") || strings.Contains(f, "try") }) {
+		t.Errorf("what tries it is in the finished game: %v", files)
+	}
+	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "chimera-game-*")); len(left) > 0 {
+		t.Logf("left in the temporary folder (another test's, or this one's): %v", left)
+	}
+}
+
+// gameMade0 is a finished small game in a new chat.
+func smallGame(t *testing.T, a *App) (chat, folder string) {
+	t.Helper()
+	s, r := gameAsksFor(t, a, &gameStand{}, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon."}, nil)
+	if r.State != "done" || r.Folder == "" || r.Made == 0 {
+		t.Fatalf("there's no game: %+v", r)
+	}
+	return s.ID, r.Folder
+}
+
+func readAll(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, _ error) error {
+		if !d.IsDir() {
+			b, _ := os.ReadFile(p)
+			rel, _ := filepath.Rel(dir, p)
+			out[filepath.ToSlash(rel)] = string(b)
+		}
+		return nil
+	})
+	return out
+}
+
+// More for the game that's there: it goes on from the folder as it is then, with what somebody changed by hand, makes only
+// what's added, and the old pieces stay as they are, byte for byte.
+func TestHydraPutsMoreIntoAGame(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	// somebody has given the hero a green coat, a monster another name, and the page another color
+	change := func(name, from, to string) {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !strings.Contains(string(b), from) {
+			t.Fatalf("%s doesn't have %q: %v", name, from, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Replace(string(b), from, to, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change("pieces/hero.js", "#e8d8a0", "#40c060")
+	change("plan.js", `"name": "Alba Beast A",`, `name: 'Bert, the "first"', // mine`)
+	change("index.html", "background: #07080d", "background: #102030")
+	change("tune.js", `"hearts": 3`, "hearts: 5 /* I need them */")
+	before := readAll(t, dir)
+
+	stand := &gameStand{}
+	s, r := gameAsksFor(t, a, stand, chat, chatReq{Message: "I like it! Two more worlds, a boss at the end of each, and a shop."}, nil)
+	m := s.Messages[len(s.Messages)-1]
+	t.Log(m.Content)
+	if r.State != "done" || r.Made < 1 || r.Folder != dir || len(m.Pages) != 1 || m.Pages[0] != "index.html" || r.Title != "Alba Run, more of it" {
+		t.Fatalf("the run: %+v, pages %v", r, m.Pages)
+	}
+	for _, want := range []string{"**Alba Run** has more in it now", "2 worlds (Brix Place A and Brix Place B)", "a shop between two worlds, The Den", "What was there is as it was", "Between two worlds the arrows and Space buy something"} {
+		if !strings.Contains(m.Content, want) {
+			t.Errorf("the reply doesn't say %q", want)
+		}
+	}
+	after := readAll(t, dir)
+	for name, was := range before {
+		if strings.HasPrefix(name, "pieces/") && after[name] != was {
+			t.Errorf("%s was changed", name)
+		}
+	}
+	for name, want := range map[string]string{"plan.js": `"name": "Bert, the \"first\""`, "index.html": "background: #102030", "tune.js": `"hearts": 5`, "pieces/world-brix-place-b.js": "world(", "pieces/shop.js": "shop("} {
+		if !strings.Contains(after[name], want) {
+			t.Errorf("%s doesn't have %q", name, want)
+		}
+	}
+	if n := strings.Count(after["index.html"], "hero.js"); n != 1 || !strings.Contains(after["index.html"], "pieces/world-brix-place-b.js") {
+		t.Errorf("the page: hero.js %d times", n)
+	}
+	for _, x := range stand.asked {
+		if strings.Contains(x.key, "alba") || x.key == "hero" || x.key == "effects" {
+			t.Errorf("an old piece was made again: %s", x.key)
+		}
+	}
+	// it goes on from what was there: the director knew the game, and the first message
+	if d := stand.of("plan")[0].q.Words; !strings.Contains(d, "Bert, the") || !strings.Contains(d, `Somebody asked for a game: "A pixel game with two worlds`) || !strings.Contains(d, "walks and touch") {
+		t.Errorf("the director wasn't told what's there:\n%s", d)
+	}
+	g, err := readGame(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worlds, _, _, bosses, wares := g.plan.counts(false)
+	if worlds != 4 || !g.plan.deep() || bosses != 4 || wares < 6 || g.plan.Bosses[1].Name != "Alba Giant A" || len(g.tune.hard) != 4 {
+		t.Errorf("%d worlds, %d bosses, %d things to buy, %v", worlds, bosses, wares, g.tune.hard)
+	}
+}
+
+// Stop ends it within seconds, and keeps the last version that plays.
+func TestHydraStopsAPixelGame(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a := gameApp(t)
+	// the last monster never comes, so a first version is there and the others wait
+	stand := &gameStand{before: func(ctx context.Context, _ hydraLane, q hydraPrompt) error {
+		if strings.Contains(q.Title, "Alba Beast F") {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}}
+	var took time.Duration
+	s, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, six monsters and one weapon."}, func(l *hydraLead) {
+		for end := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			now, _ := a.sessions.Get(l.run)
+			if run := longRunOf(now); run.Made > 0 {
+				break
+			} else if time.Now().After(end) {
+				t.Error("no first version came")
+				break
+			}
+		}
+		at := time.Now()
+		if err := a.stopRun(l.run); err != nil {
+			t.Error(err)
+		}
+		for a.hydraLeads(l.run) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		took = time.Since(at)
+	})
+	if took > 6*time.Second {
+		t.Errorf("it took %v to stop", took)
+	}
+	if m := s.Messages[1]; r.State != "stopped" || r.Made != 1 || !strings.HasPrefix(m.Content, "It was stopped, so this is as far as it came. **Alba Run** is a pixel art game") || !strings.Contains(m.Content, "Planned and not there: ") || !isGame(r.Folder) {
+		t.Errorf("%s, brought %d times: %s", r.State, r.Made, m.Content)
+	}
+	if n := len(gameGate); n != 0 {
+		t.Errorf("%d hidden Chromes are still open", n)
+	}
+}
+
+// Without a Chrome nothing can be tried: the game is made all the same, and the reply says that nobody has checked it.
+func TestAPixelGameWithoutAChrome(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", filepath.Join(t.TempDir(), "none"))
+	a := gameApp(t)
+	stand := &gameStand{wrong: func(key string, n int) string {
+		return map[string]string{"monster-alba-beast-a 1": "cut off", "monster-alba-beast-b 1": "page"}[fmt.Sprint(key, " ", n)]
+	}}
+	s, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon."}, nil)
+	m := s.Messages[1]
+	if r.State != "done" || len(m.Pages) != 1 || !strings.Contains(m.Content, "**Not tried out:** there's no Chrome on this computer") || strings.Contains(m.Content, "played it from the beginning") {
+		t.Errorf("%s, %v: %s", r.State, m.Pages, m.Content)
+	}
+	for _, k := range []string{"monster-alba-beast-a", "monster-alba-beast-b"} { // what can be seen without trying goes back all the same
+		if n := len(stand.of(k)); n != 2 {
+			t.Errorf("%s was asked for %d times", k, n)
+		}
+	}
+	g, err := readGame(r.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.tune.hard) != 2 || g.tune.hard[0] >= 1 || len(g.plan.Monsters) != 3 {
+		t.Errorf("%v, %d monsters", g.tune.hard, len(g.plan.Monsters))
+	}
+}
+
+// A computer that leaves in the middle costs only its piece: another one makes it.
+func TestAComputerLeavesAPixelGame(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", filepath.Join(t.TempDir(), "none"))
+	a := gameApp(t)
+	var mu sync.Mutex
+	left := map[string]bool{}
+	stand := &gameStand{before: func(_ context.Context, on hydraLane, q hydraPrompt) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if on.device == "b" && q.Phase == "pieces" && !left[q.Title] {
+			left[q.Title] = true
+			return errHydraAway
+		}
+		return nil
+	}}
+	_, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, four monsters and one weapon."}, nil)
+	if r.State != "done" || len(left) == 0 {
+		t.Fatalf("%+v, left %v", r, left)
+	}
+	g, err := readGame(r.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worlds, monsters, weapons, _, _ := g.plan.counts(false); worlds != 2 || monsters != 4 || weapons != 1 {
+		t.Errorf("%d worlds, %d monsters, %d weapons", worlds, monsters, weapons)
+	}
+}
+
+// What breaks only in the joined game is left out of the version, goes back with its line, and is in the next one.
+func TestAPieceThatBreaksInTheJoinedGame(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a := gameApp(t)
+	stand := &gameStand{wrong: func(key string, n int) string {
+		if key == "monster-alba-beast-c" { // it breaks once a run is half a minute old: nobody sees that when it's tried alone
+			return "breaks late"
+		}
+		return ""
+	}}
+	first := true
+	stand.before = func(_ context.Context, _ hydraLane, q hydraPrompt) error {
+		if strings.HasPrefix(q.Title, "Mending: ") && first {
+			first = false
+			stand.mu.Lock()
+			stand.wrong = nil
+			stand.mu.Unlock()
+		}
+		return nil
+	}
+	_, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon."}, nil)
+	var mended *gameAsked
+	for _, x := range stand.of("monster-alba-beast-c") {
+		if x.q.Phase == "mend" {
+			mended = &x
+		}
+	}
+	if r.State != "done" || mended == nil || !strings.Contains(mended.q.Words, "In the joined game it breaks in move(): Cannot read properties of undefined") || !strings.Contains(mended.q.Words, "(line ") || !strings.Contains(mended.q.Words, "m.legs.move()") {
+		t.Fatalf("%+v: %+v", r, mended)
+	}
+	g, err := readGame(r.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.plan.Monsters) != 3 || strings.Contains(string(g.pieces["monster-alba-beast-c"].file), "m.legs") {
+		t.Errorf("%d monsters", len(g.plan.Monsters))
+	}
+}
+
+// More that doesn't work leaves the game as it was, and the reply says so.
+func TestMoreThatDoesNotWorkLeavesTheGame(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", filepath.Join(t.TempDir(), "none"))
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	before := readAll(t, dir)
+	stand := &gameStand{before: func(_ context.Context, _ hydraLane, q hydraPrompt) error {
+		if q.Phase != "plan" {
+			return errStandIn
+		}
+		return nil
+	}}
+	s, r := gameAsksFor(t, a, stand, chat, chatReq{Message: "One more world, please."}, nil)
+	m := s.Messages[len(s.Messages)-1]
+	if r.State != "done" || r.Made != 0 || len(m.Pages) != 0 || !strings.HasPrefix(m.Content, "The game stays as it was: ") {
+		t.Errorf("%+v: %q", r, m.Content)
+	}
+	if after := readAll(t, dir); !maps.Equal(before, after) {
+		t.Error("something in the folder was changed")
+	}
+	// a plan.js that can't be read is said, and nothing is begun
+	if err := os.WriteFile(filepath.Join(dir, "plan.js"), []byte("window.PLAN = { title: "), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stand = &gameStand{}
+	s, r = gameAsksFor(t, a, stand, chat, chatReq{Message: "One more world, please."}, nil)
+	if len(stand.asked) != 0 || r.State != "stopped" || !strings.Contains(r.Says, "its plan.js can't be read") {
+		t.Errorf("%d asked, %+v: %q", len(stand.asked), r, s.Messages[len(s.Messages)-1].Content)
+	}
+}

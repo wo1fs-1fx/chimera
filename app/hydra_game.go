@@ -1,17 +1,1007 @@
 package main
 
-// Hydra's way with a pixel game: worlds, monsters and weapons, each made by itself, and more of them later.
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Hydra's way with a pixel game (hydra_way.go): worlds, monsters, weapons, a boss, music, each made by itself by whichever
+// computer is free, and more of them later. Two scripts did it first, in the night to Dec 29 2026 (Emberfall in 22 minutes,
+// then four more worlds, seven bosses and a shop for it in 22 more), and the user liked what came of it.
+//
+//	the plan       several at once, each held against its form by a program, then a vote (hydra_game_plan.go, _words.go)
+//	the pieces     a file each, tried alone in a hidden Chrome and sent back with the fault and its line (_piece.go, _chrome.go)
+//	the better     with Keep improving the big ones are made two or three times, and picked from pictures
+//	played         a program joins them, a robot plays and sets how hard it is (_play.go), and the page is opened as the chat does
+//	mended         what a program still finds goes back once more
+//
+// The models give all that's content: a program only says what form an answer has, tries it, sets numbers and joins. A first
+// version is in the chat as soon as it can be played, and a better one takes its place; never a worse one.
+//
+// A later message that wants more in it goes on from the folder as it is then (_folder.go): what's there is never changed.
 
 func hydraGameWay() *hydraWay {
 	return &hydraWay{id: "game", name: "A pixel game",
 		when: `a new 2D pixel art action game with several worlds, monsters and weapons, or one that's to be big and rich. Not for a puzzle, a card or board game, a race, a 3D game, or a game that's to be small and simple`,
-		phases: func(*hydraLead) []RunPhase {
-			return []RunPhase{{ID: "plan", Name: "The plan"}, {ID: "pieces", Name: "The pieces"}, {ID: "pick", Name: "The better ones"}, {ID: "play", Name: "Played through"}, {ID: "mend", Name: "Mended"}}
+		phases: func(l *hydraLead) []RunPhase {
+			return gamePhases(l, "The plan", "The pieces")
 		},
 		work: (*hydraLead).aGame}
 }
 
-func (l *hydraLead) aGame() hydraEnd { return hydraEnd{Why: "that isn't there yet"} }
-
 // hydraMoreGameWay is the way to add to the game a chat has, nil when it has none that Hydra made.
-func hydraMoreGameWay(a *App, s *Session) *hydraWay { return nil }
+func hydraMoreGameWay(a *App, s *Session) *hydraWay {
+	if gameOfChat(s) == "" {
+		return nil
+	}
+	return &hydraWay{id: "more", name: "More for the game",
+		when: `to put more into the pixel game that's here in this chat: more worlds, monsters, weapons, bosses, things to pick up, or a shop. Not for a change to something that's in it already, a question about it, or another game`,
+		phases: func(l *hydraLead) []RunPhase {
+			return gamePhases(l, "What's added", "The new pieces")
+		},
+		work: (*hydraLead).moreGame}
+}
+
+func gamePhases(l *hydraLead, plan, pieces string) []RunPhase {
+	p := []RunPhase{{ID: "plan", Name: plan}, {ID: "pieces", Name: pieces}, {ID: "pick", Name: "The better ones"}, {ID: "play", Name: "Played through"}, {ID: "mend", Name: "Mended"}}
+	if !l.req.Better { // everything is made once
+		p = slices.Delete(p, 2, 3)
+	}
+	return p
+}
+
+// gameOfChat is the folder of the newest game a chat has from Hydra, "" for none.
+func gameOfChat(s *Session) string {
+	if s == nil {
+		return ""
+	}
+	runs := longRunsOf(s)
+	for i := len(runs) - 1; i >= 0; i-- {
+		at := runs[i].Folder
+		if at == "" {
+			continue
+		}
+		tries := []string{at}
+		if s.Folder != "" { // the chat's folder may have been moved since
+			tries = append(tries, filepath.Join(s.Folder, filepath.Base(at)), s.Folder)
+		}
+		for _, dir := range tries {
+			if isGame(dir) {
+				return dir
+			}
+		}
+	}
+	return ""
+}
+
+func (l *hydraLead) aGame() hydraEnd {
+	g := newGameWork(l)
+	defer g.close()
+	return g.run()
+}
+
+func (l *hydraLead) moreGame() hydraEnd {
+	g := newGameWork(l)
+	defer g.close()
+	s, err := l.app.sessions.Get(l.run)
+	if err != nil {
+		return hydraEnd{Why: "The chat is gone."}
+	}
+	dir := gameOfChat(s)
+	if dir == "" {
+		return hydraEnd{Why: "There's no game in this chat's folder any more."}
+	}
+	if g.old, err = readGame(dir); err != nil {
+		return hydraEnd{Why: "The game as it is now can't be read: " + err.Error() + ". Nothing was added, and nothing of it was changed."}
+	}
+	g.first = messageBefore(s, dir)
+	return g.run()
+}
+
+// messageBefore is the message a game was made for.
+func messageBefore(s *Session, dir string) string {
+	for i := range s.Messages {
+		if r := s.Messages[i].LongRun; r != nil && r.Folder != "" && filepath.Base(r.Folder) == filepath.Base(dir) && i > 0 {
+			return s.Messages[i-1].Content
+		}
+	}
+	return ""
+}
+
+// gameWork makes a game, or more of one.
+type gameWork struct {
+	l     *hydraLead
+	goal  string    // the message, without the /names in it
+	first string    // the one the game was made for, when there's more to add
+	old   *gameLaid // the game that's there; nil: it's a new one
+	want  gameWant
+	plan  *gamePlan
+	none  []string // names that exist in other games
+	blind bool     // there's no Chrome to try anything in
+	dir   string   // pictures and versions, until it's over
+	began time.Time
+
+	mu    sync.Mutex
+	made  map[string][]*gameMade // the versions of each piece that can be used
+	sent  int                    // how often a piece went back
+	kept  int                    // and came back better
+	early int                    // how many versions were begun beside the pieces (ripe)
+	lanes []hydraLane            // who is there, as last looked
+	seen  time.Time
+
+	beside  sync.WaitGroup // what goes on beside the pieces
+	joining sync.Mutex     // one version at a time
+	shown   *gameVersion   // the one in the chat
+	last    string         // why the newest one isn't
+}
+
+// gameMade is a version of a piece.
+type gameMade struct {
+	gameTried
+	key, js string
+	try     int
+	at      string // its picture
+}
+
+// gameVersion is a game that was joined, played and put into the chat.
+type gameVersion struct {
+	rank   int
+	plan   *gamePlan
+	pieces gamePieces
+	played *gamePlayed // nil: nobody could play it
+	fine   bool        // it was opened, and nothing was wrong
+}
+
+func newGameWork(l *hydraLead) *gameWork {
+	g := &gameWork{l: l, goal: l.goal, made: map[string][]*gameMade{}, blind: chromePath() == "", began: time.Now()}
+	if l.app != nil && l.app.skills != nil {
+		g.goal = withoutCallsOf(l.goal, l.app.skills.List())
+	}
+	g.dir, _ = os.MkdirTemp("", "chimera-game-*")
+	return g
+}
+
+// withoutCallsOf is a message without the skills it calls: its steps would call them again.
+func withoutCallsOf(text string, list []Skill) string {
+	if called := calledIn(text, list); len(called) > 0 {
+		return strings.TrimSpace(withoutCalls(text, called))
+	}
+	return text
+}
+
+func (g *gameWork) close() {
+	g.beside.Wait()
+	if g.dir != "" {
+		_ = os.RemoveAll(g.dir)
+	}
+}
+
+// run is the whole of it.
+func (g *gameWork) run() hydraEnd {
+	l := g.l
+	if g.old != nil {
+		if g.want = moreWant(g.goal, g.old.plan, g.rate(), l.req.Better); g.want.nothing() {
+			return hydraEnd{Why: "There's no room in the game for more of that: it has all there can be."}
+		}
+		_ = l.app.changeRun(l.run, func(r *LongRun, _ *SessionMessage) error { r.Folder = g.old.from; return nil }) // what's new goes where the game is
+	} else {
+		g.want = firstWant(g.goal, g.rate(), l.req.Better)
+	}
+	if err := g.makePlan(); err != nil {
+		return g.end(err)
+	}
+	if g.old == nil {
+		l.named(g.plan.Title)
+	} else {
+		l.named(g.plan.Title + ", more of it")
+	}
+	g.makePieces()
+	g.beside.Wait()
+	if !l.stopped() && l.req.Better {
+		g.pick()
+	}
+	if !l.stopped() {
+		l.phase("play", 0, "")
+		g.join(2, "A version with everything in it")
+		l.phaseOver("play")
+	}
+	if !l.stopped() {
+		g.mend()
+	}
+	return g.end(nil)
+}
+
+// ---------- who is there, and how long things take ----------
+
+// there is the computers that take work now. Asked many times a second it looks every two seconds.
+func (g *gameWork) there() []hydraLane {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if time.Since(g.seen) > hydraLook {
+		g.lanes, g.seen = g.l.lanes(), time.Now()
+	}
+	return g.lanes
+}
+
+const gameSpeedUnknown = 25 // tokens a second, for a model nobody has timed
+
+// laneSpeed is about how many tokens a second a lane writes while the others of its computer write too: four answers at
+// once come to two and a half times one.
+func laneSpeed(on hydraLane, lanes []hydraLane) float64 {
+	n := 0
+	for _, o := range lanes {
+		if o.device == on.device && o.here == on.here {
+			n++
+		}
+	}
+	n = max(n, 1)
+	speed := on.speed
+	if speed <= 0 {
+		speed = gameSpeedUnknown
+	}
+	return speed * (1 + .5*float64(n-1)) / float64(n)
+}
+
+// rate is how many tokens a second all of them write together, with the waiting there is between two answers.
+func (g *gameWork) rate() float64 {
+	lanes, sum := g.there(), 0.0
+	for _, on := range lanes {
+		sum += laneSpeed(on, lanes)
+	}
+	return max(.65*sum, 5)
+}
+
+// slow is whether a lane is much slower than the quickest: what's large goes to the others as long as one is there.
+func (g *gameWork) slow(on hydraLane) bool {
+	best := 0.0
+	lanes := g.there()
+	for _, o := range lanes {
+		best = max(best, laneSpeed(o, lanes))
+	}
+	return laneSpeed(on, lanes) < .5*best
+}
+
+// most is how long one answer of so many tokens may take there.
+func (g *gameWork) most(on hydraLane, tokens float64) time.Duration {
+	return min(max(time.Duration(tokens/laneSpeed(on, g.there()))*time.Second, 3*time.Minute), 30*time.Minute)
+}
+
+// longest is about how long the slowest that's there takes for so many tokens.
+func (g *gameWork) longest(tokens float64) time.Duration {
+	least := 0.0
+	lanes := g.there()
+	for _, on := range lanes {
+		if s := laneSpeed(on, lanes); !g.slow(on) && (least == 0 || s < least) {
+			least = s
+		}
+	}
+	if least == 0 {
+		least = gameSpeedUnknown
+	}
+	return time.Duration(tokens/least) * time.Second
+}
+
+// gameUntil is a time from now, not shorter and not longer than that.
+func gameUntil(d, least, most time.Duration) time.Time {
+	return time.Now().Add(min(max(d, least), most))
+}
+
+// ---------- the plan ----------
+
+// gameDraft is one plan.
+type gameDraft struct {
+	plan   *gamePlan
+	faults []gameFault
+	raw    map[string]any
+}
+
+// makePlan has several plans made and the best one picked.
+func (g *gameWork) makePlan() error {
+	l, lanes := g.l, g.there()
+	if len(lanes) == 0 {
+		return errors.New("no computer is there for it")
+	}
+	n := min(3, len(lanes))
+	l.phase("plan", 0, map[bool]string{true: "One plan is made", false: "Several plans are made, and the best one is taken"}[n == 1])
+	defer l.phaseOver("plan")
+	g.none = g.names()
+	if l.stopped() {
+		return l.ctx.Err()
+	}
+	ways := slices.Clone(gameWays)
+	rand.Shuffle(len(ways), func(i, j int) { ways[i], ways[j] = ways[j], ways[i] })
+	var mu sync.Mutex
+	half := make([]*gameDraft, n) // the best of each so far: one that's nearly finished when the time is up counts too
+	who, began, failed := planners(lanes, n), time.Now(), make([]bool, n)
+	var jobs []hydraJob[bool]
+	for i := range n {
+		jobs = append(jobs, hydraJob[bool]{Key: fmt.Sprint(i),
+			Fit: func(on hydraLane) bool { // three heads are better than one three times, as long as they're there
+				mine := func(o hydraLane) bool { return o.device == who[i].device && o.here == who[i].here }
+				mu.Lock()
+				not := failed[i]
+				mu.Unlock()
+				return not || mine(on) || !slices.ContainsFunc(g.there(), mine) || time.Since(began) > g.longest(5000)
+			},
+			Do: func(ctx context.Context, on hydraLane) (bool, error) {
+				err := g.draft(ctx, on, i, ways[i%len(ways)], func(d *gameDraft) {
+					mu.Lock()
+					defer mu.Unlock()
+					if half[i] == nil || len(d.faults) < len(half[i].faults) {
+						half[i] = d
+					}
+				})
+				if err != nil {
+					mu.Lock()
+					failed[i] = true
+					mu.Unlock()
+				}
+				return true, err
+			}})
+	}
+	hydraShare(l, hydraPool{Enough: .6, Late: 1.5, Until: gameUntil(3*g.longest(9000), 5*time.Minute, 40*time.Minute)}, jobs)
+	var drafts []*gameDraft
+	mu.Lock()
+	for _, d := range half {
+		if d != nil {
+			if p := d.plan.settled(g.want); p != nil {
+				drafts = append(drafts, &gameDraft{plan: p, faults: d.faults})
+			}
+		}
+	}
+	mu.Unlock()
+	if l.stopped() {
+		return l.ctx.Err()
+	}
+	if len(drafts) == 0 {
+		return errors.New("no plan came that a game can be made of")
+	}
+	g.plan = g.vote(drafts)
+	l.phase("plan", 0, g.plan.Story)
+	return nil
+}
+
+// planners are who plans: the quickest of the computers with the biggest model, each another one where there are enough.
+func planners(lanes []hydraLane, n int) (who []hydraLane) {
+	list := slices.Clone(lanes)
+	slices.SortStableFunc(list, func(a, b hydraLane) int {
+		if a.seat != b.seat {
+			return a.seat - b.seat
+		}
+		return int(1000*(b.params+min(b.speed, 900)/1000)) - int(1000*(a.params+min(a.speed, 900)/1000))
+	})
+	return list[:min(n, len(list))]
+}
+
+// names asks what exists already by the name the message gives: a program can't know, and a plan is refused with one of them.
+func (g *gameWork) names() []string {
+	n := min(2, len(g.there()))
+	var jobs []hydraJob[[]string]
+	ask := g.goal
+	if g.first != "" {
+		ask = g.first + "\n" + g.goal
+	}
+	for i := range n {
+		jobs = append(jobs, hydraJob[[]string]{Key: fmt.Sprint(i), Do: func(ctx context.Context, on hydraLane) ([]string, error) {
+			said, err := g.l.send(ctx, on, hydraPrompt{Phase: "plan", Title: "What there is by that name", Doing: "thinking", Words: fmt.Sprintf(gameNamesWords, ask), Most: g.most(on, 800) / 2})
+			if err != nil {
+				return nil, err
+			}
+			raw := gameJSON(said.Text)
+			if raw == nil {
+				return nil, errors.New("that can't be read")
+			}
+			var out []string
+			for _, v := range append(gameList(raw["names"]), raw["named"]) {
+				if s := gameText(v, 60); len(s) > 2 && len(s) < 50 {
+					out = append(out, s)
+				}
+			}
+			g.l.says(said.Chat, map[bool]string{true: "nothing", false: countOf(len(out), "name", "names")}[len(out) == 0])
+			return out, nil
+		}})
+	}
+	var all []string
+	for _, l := range hydraShare(g.l, hydraPool{Tries: 1, Enough: .5, Late: 1, Until: gameUntil(g.longest(1500), 40*time.Second, 3*time.Minute)}, jobs) {
+		for _, s := range l {
+			if !slices.Contains(all, s) {
+				all = append(all, s)
+			}
+		}
+	}
+	slices.Sort(all)
+	return all
+}
+
+// draft has one plan made, and only its faulty parts sent back. Each that's better than the one before is told.
+func (g *gameWork) draft(ctx context.Context, on hydraLane, i int, way string, better func(*gameDraft)) error {
+	ask := ""
+	if g.old == nil {
+		ask = gamePlanAsk(g.goal, g.l.before, g.none, g.want, way)
+	} else {
+		ask = gameMoreAsk(g.first, g.goal, g.old.plan, g.none, g.want, way)
+	}
+	q := hydraPrompt{Phase: "plan", Title: "Plan " + string(rune('A'+i)), Doing: "thinking", Words: ask, Most: g.most(on, 9000)}
+	said, err := g.l.send(ctx, on, q)
+	var best *gameDraft
+	for k := 0; ; k++ {
+		if raw := gameJSON(said.Text); raw != nil || best == nil {
+			if best != nil && raw != nil { // the parts that were asked for again, in the place of the old ones
+				whole := map[string]any{}
+				for part, v := range best.raw {
+					whole[part] = v
+				}
+				for part, v := range raw {
+					whole[part] = v
+				}
+				raw = whole
+			}
+			p, faults := readGamePlan(raw, g.want, g.oldPlan(), g.none)
+			if p != nil && (best == nil || len(faults) < len(best.faults)) {
+				best = &gameDraft{plan: p, faults: faults, raw: raw}
+				better(best)
+			}
+			g.l.says(said.Chat, planSays(p, faults))
+		}
+		if best != nil && len(best.faults) == 0 || k == 3 || err != nil {
+			break
+		}
+		q.Chat, q.Words = said.Chat, fmt.Sprintf(gameWholeAgain, gameNoJSON()[0].text)
+		if best != nil {
+			var parts []string
+			for _, f := range best.faults {
+				if !slices.Contains(parts, f.part) {
+					parts = append(parts, f.part)
+				}
+			}
+			q.Words = fmt.Sprintf(gamePartsWords, faultLines(best.faults, 12), gameQuoted(parts))
+		}
+		said, err = g.l.send(ctx, on, q)
+	}
+	if best != nil {
+		return nil // what's left of its faults a program puts right (settled)
+	}
+	if err == nil {
+		err = errors.New("it can't be read")
+	}
+	return err
+}
+
+func (g *gameWork) oldPlan() *gamePlan {
+	if g.old == nil {
+		return nil
+	}
+	return g.old.plan
+}
+
+// planSays is what came of a plan, for its row.
+func planSays(p *gamePlan, faults []gameFault) string {
+	if p == nil {
+		return "can't be read"
+	}
+	var out []string
+	count := func(n int, one, many string) {
+		if n > 0 {
+			out = append(out, countOf(n, one, many))
+		}
+	}
+	worlds, monsters, weapons, bosses, wares := p.counts(true)
+	count(worlds, "world", "worlds")
+	count(monsters, "monster", "monsters")
+	if worlds+monsters == 0 {
+		count(weapons, "weapon", "weapons")
+		count(bosses, "boss", "bosses")
+		count(wares, "thing to buy", "things to buy")
+	}
+	count(len(faults), "fault left", "faults left")
+	return strings.Join(out, ", ")
+}
+
+// counts is how much there is of everything, or only of what's new.
+func (p *gamePlan) counts(onlyNew bool) (worlds, monsters, weapons, bosses, wares int) {
+	add := func(n *int, isNew bool) {
+		if isNew || !onlyNew {
+			*n++
+		}
+	}
+	for _, x := range p.Worlds {
+		add(&worlds, x.isNew)
+	}
+	for _, x := range p.Monsters {
+		add(&monsters, x.isNew)
+	}
+	for _, x := range p.Weapons {
+		add(&weapons, x.isNew)
+	}
+	for _, x := range p.allBosses() {
+		add(&bosses, x.isNew)
+	}
+	for _, x := range p.Wares {
+		add(&wares, x.isNew)
+	}
+	return
+}
+
+// vote takes the best plan: each pair is compared twice, the other way round the second time, and only what's said both
+// times counts. One with a name of an existing game is out as long as there's another.
+func (g *gameWork) vote(drafts []*gameDraft) *gamePlan {
+	own := slices.DeleteFunc(slices.Clone(drafts), func(d *gameDraft) bool {
+		return slices.ContainsFunc(d.faults, func(f gameFault) bool {
+			return strings.HasPrefix(f.key, "copied") || strings.HasPrefix(f.key, "there")
+		})
+	})
+	if len(own) > 0 {
+		drafts = own
+	}
+	if len(drafts) == 1 {
+		return drafts[0].plan
+	}
+	var pairs []gamePair
+	for a := range drafts {
+		for b := a + 1; b < len(drafts); b++ {
+			pairs = append(pairs, gamePair{"plan", a, b})
+		}
+	}
+	more := g.old != nil
+	points := g.prefer("plan", pairs, nil, 90*time.Second, func(p gamePair, a, b int) hydraPrompt {
+		one, two := drafts[a].plan.toCompare(more), drafts[b].plan.toCompare(more)
+		words := fmt.Sprintf(gameVoteWords, g.goal, one, two)
+		if more {
+			words = fmt.Sprintf(gameMoreVoteWords, g.goal, g.old.plan.inWords(), one, two)
+		}
+		return hydraPrompt{Title: "Which plan is better", Words: words}
+	})
+	best := 0
+	for i, d := range drafts {
+		if n, m := points["plan"][i], points["plan"][best]; n > m || n == m && len(d.faults) < len(drafts[best].faults) {
+			best = i
+		}
+	}
+	return drafts[best].plan
+}
+
+// ---------- pairs ----------
+
+type gamePair struct {
+	what string
+	a, b int
+}
+
+var gameBetterRe = regexp.MustCompile(`(?i)better"?\s*[:=]\s*"?\s*(?:number\s*|plan\s*)?([12])`)
+
+// prefer shows two things at a time to whoever is free and fits, and gives a point to the one that's called better in
+// both orders: of the pairs of Dec 29 2026 six in ten were.
+func (g *gameWork) prefer(phase string, pairs []gamePair, fit func(hydraLane) bool, least time.Duration, ask func(p gamePair, a, b int) hydraPrompt) map[string]map[int]int {
+	var jobs []hydraJob[int]
+	for i, p := range pairs {
+		for turn := range 2 {
+			a, b := p.a, p.b
+			if turn == 1 {
+				a, b = b, a
+			}
+			jobs = append(jobs, hydraJob[int]{Key: fmt.Sprint(i, turn), Fit: fit, Do: func(ctx context.Context, on hydraLane) (int, error) {
+				q := ask(p, a, b)
+				q.Phase, q.Doing, q.Most = phase, "reading", g.most(on, 1500)/2
+				said, err := g.l.send(ctx, on, q)
+				if err != nil {
+					return 0, err
+				}
+				m := gameBetterRe.FindStringSubmatch(said.Text)
+				if m == nil {
+					return 0, errors.New("it doesn't say which")
+				}
+				g.l.says(said.Chat, map[string]string{"1": "the first", "2": "the second"}[m[1]])
+				if m[1] == "1" {
+					return a, nil
+				}
+				return b, nil
+			}})
+		}
+	}
+	said := hydraShare(g.l, hydraPool{Tries: 2, Enough: .9, Until: gameUntil(time.Duration(float64(len(jobs))*400/g.rate())*time.Second+g.longest(3000), least, 15*time.Minute)}, jobs)
+	points := map[string]map[int]int{}
+	for i, p := range pairs {
+		if points[p.what] == nil {
+			points[p.what] = map[int]int{}
+		}
+		one, ok1 := said[fmt.Sprint(i, 0)]
+		two, ok2 := said[fmt.Sprint(i, 1)]
+		if ok1 && ok2 && one == two {
+			points[p.what][one]++
+		}
+	}
+	return points
+}
+
+// ---------- the pieces ----------
+
+// newKeys is the pieces to make, the ones a first version needs before the others.
+func (g *gameWork) newKeys() []string {
+	p := g.plan
+	var early, late []string
+	add := func(first bool, key string) {
+		if first {
+			early = append(early, key)
+		} else {
+			late = append(late, key)
+		}
+	}
+	var worlds []string
+	for _, w := range p.Worlds {
+		if w.isNew {
+			worlds = append(worlds, w.ID)
+		}
+	}
+	at := worlds[:min(2, len(worlds))] // the first worlds, and who lives there
+	if p.Hero.isNew {
+		add(true, "hero")
+	}
+	for _, w := range worlds {
+		add(slices.Contains(at, w), "world-"+w)
+	}
+	for i, w := range p.Weapons {
+		if w.isNew {
+			add(i == 0, "weapon-"+w.ID)
+		}
+	}
+	n := 0
+	for _, m := range p.Monsters {
+		if m.isNew {
+			lives := slices.ContainsFunc(m.Worlds, func(w string) bool { return slices.Contains(at, w) })
+			if lives {
+				n++
+			}
+			add(lives && n <= 4, "monster-"+m.ID)
+		}
+	}
+	for _, b := range p.allBosses() {
+		if b.isNew {
+			add(false, "boss-"+b.ID)
+		}
+	}
+	if p.Shop != nil && p.Shop.isNew {
+		late = append(late, "coin", "shop")
+	}
+	for _, x := range p.Pickups {
+		if x.isNew {
+			late = append(late, "pickup-"+x.ID)
+		}
+	}
+	for _, x := range p.Wares {
+		if x.isNew {
+			late = append(late, "ware-"+x.ID)
+		}
+	}
+	for _, w := range worlds {
+		late = append(late, "music-"+w)
+	}
+	if p.Shop != nil && p.Shop.isNew {
+		late = append(late, "music-shop")
+	}
+	if g.old == nil || g.old.pieces["music-boss"].file == nil {
+		if slices.ContainsFunc(p.allBosses(), func(b *gameBoss) bool { return b.isNew }) {
+			late = append(late, "music-boss")
+		}
+	}
+	if g.old == nil {
+		late = append(late, "effects")
+	}
+	return append(early, late...)
+}
+
+// gameTwice is how often a kind is made with Keep improving: what one sees most three times.
+var gameTwice = map[string]int{"hero": 3, "world": 3, "boss": 3, "monster": 2, "shop": 2}
+
+type gameJob struct {
+	key string
+	try int
+}
+
+// makePieces has all pieces made, the first version of each before the second of any.
+func (g *gameWork) makePieces() {
+	keys := g.newKeys()
+	var list []gameJob
+	for try := 1; try <= 3; try++ {
+		for _, k := range keys {
+			kind, _ := gamePieceOf(k)
+			if try == 1 || g.l.req.Better && !g.blind && try <= gameTwice[kind] {
+				list = append(list, gameJob{k, try})
+			}
+		}
+	}
+	cost := 0.0
+	for _, j := range list {
+		kind, _ := gamePieceOf(j.key)
+		cost += gameTokens[kind]
+	}
+	g.l.phase("pieces", len(list), g.plan.Story)
+	defer g.l.phaseOver("pieces")
+	until := gameUntil(time.Duration(2.2*cost/g.rate())*time.Second+2*g.longest(9000), 6*time.Minute, 4*time.Hour)
+	g.make("pieces", until, list)
+}
+
+// make has whoever is free make the next. What's large goes to the quicker ones while one of them is there.
+func (g *gameWork) make(phase string, until time.Time, list []gameJob) {
+	var jobs []hydraJob[bool]
+	for _, j := range list {
+		kind, _ := gamePieceOf(j.key)
+		large := slices.Contains([]string{"hero", "world", "boss", "shop"}, kind)
+		jobs = append(jobs, hydraJob[bool]{Key: fmt.Sprint(j.key, " ", j.try),
+			Fit: func(on hydraLane) bool { return !large || !g.slow(on) },
+			Do: func(ctx context.Context, on hydraLane) (bool, error) {
+				m, err := g.piece(ctx, on, phase, j, until)
+				if err != nil {
+					return false, err
+				}
+				g.keep(m)
+				g.ripe()
+				return true, nil
+			}})
+	}
+	hydraShare(g.l, hydraPool{Until: until}, jobs)
+}
+
+func (g *gameWork) keep(m *gameMade) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.made[m.key] = append(g.made[m.key], m)
+}
+
+// best is the pieces of the next version: of each the one with the fewest faults, the first of those. A piece that was
+// picked or mended is alone there.
+func (g *gameWork) best() map[string]*gameMade {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := map[string]*gameMade{}
+	for key, all := range g.made {
+		for _, m := range all {
+			if b := out[key]; b == nil || len(m.faults) < len(b.faults) || len(m.faults) == len(b.faults) && m.try < b.try {
+				out[key] = m
+			}
+		}
+	}
+	return out
+}
+
+// worlds is the worlds there are by now, for whoever is tried in front of them.
+func (g *gameWork) worlds() gamePieces {
+	out := gamePieces{}
+	if g.old != nil {
+		for k, c := range g.old.pieces {
+			if strings.HasPrefix(k, "world-") {
+				out[k] = c
+			}
+		}
+	}
+	for k, m := range g.best() {
+		if strings.HasPrefix(k, "world-") {
+			out[k] = gameCode{js: m.js}
+		}
+	}
+	return out
+}
+
+// piece is one computer's work on one piece: it writes it, a program tries it, and what that found goes back, three times
+// at most.
+func (g *gameWork) piece(ctx context.Context, on hydraLane, phase string, j gameJob, until time.Time) (*gameMade, error) {
+	kind, _ := gamePieceOf(j.key)
+	title := g.plan.titleOf(j.key)
+	if j.try > 1 && phase != "mend" {
+		title += fmt.Sprintf(" (%d)", j.try)
+	}
+	q := hydraPrompt{Phase: phase, Title: title, Doing: "writing", Words: g.plan.brief(j.key, j.try), Most: g.most(on, 9000)}
+	look := g.l.req.Better && gameTwice[kind] > 1
+	said, err := g.l.send(ctx, on, q)
+	if err != nil {
+		return nil, err
+	}
+	var best *gameMade
+	drowned := false
+	for k := 0; ; k++ {
+		m := g.tried(ctx, j, gameCodeOf(said.Text), look)
+		if m.err != nil && ctx.Err() != nil {
+			break
+		}
+		if best != nil {
+			g.sentBack(betterTry(best.gameTried, m.gameTried))
+		}
+		if best == nil || betterTry(best.gameTried, m.gameTried) {
+			best = m
+		}
+		g.l.says(said.Chat, best.says(k))
+		only := len(best.faults) == 1 && best.faults[0].key == "drowns" // the frame puts a light line around it
+		if len(best.faults) == 0 || only && drowned || k == 3 || time.Until(until) < 40*time.Second {
+			break
+		}
+		drowned = only
+		q.Chat, q.Words = said.Chat, fmt.Sprintf(gameBack, firstOf(faultLines(m.faults, 6), "- It got no better."))
+		if said, err = g.l.send(ctx, on, q); err != nil {
+			break
+		}
+	}
+	switch {
+	case best != nil && usable(best.gameTried):
+		return best, nil
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case best != nil && len(best.faults) > 0:
+		return nil, errors.New(strings.Join(faultKeys(best.faults), ", "))
+	case err != nil:
+		return nil, err
+	}
+	return nil, errors.New("nothing came of it")
+}
+
+func (g *gameWork) sentBack(better bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.sent++; better {
+		g.kept++
+	}
+}
+
+// tried tries a version. Without a Chrome, or when none comes up, it's looked at as text only.
+func (g *gameWork) tried(ctx context.Context, j gameJob, js string, look bool) *gameMade {
+	m := &gameMade{key: j.key, js: js, try: j.try}
+	if g.blind {
+		m.gameTried = readPiece(g.plan, j.key, js)
+		return m
+	}
+	m.gameTried = tryPiece(ctx, g.plan, j.key, js, g.worlds(), look)
+	if m.err != nil && ctx.Err() == nil {
+		log.Printf("hydra: %s couldn't be tried: %v", j.key, m.err)
+		m.gameTried = readPiece(g.plan, j.key, js)
+	}
+	if len(m.picture) > 0 {
+		if at := filepath.Join(g.dir, fmt.Sprintf("%s-%d-%s.jpg", j.key, j.try, randomID(4))); os.WriteFile(at, m.picture, 0o600) == nil {
+			m.at = at
+		}
+		m.picture = nil
+	}
+	return m
+}
+
+// says is what came of a piece, for its row. again is how often it went back.
+func (m *gameMade) says(again int) string {
+	if !usable(m.gameTried) {
+		if len(m.faults) == 0 {
+			return "couldn't be tried"
+		}
+		return "can't be used yet: " + m.faults[0].plain()
+	}
+	s := "works"
+	if again > 0 {
+		s += ", " + map[int]string{1: "sent back once", 2: "sent back twice"}[min(again, 2)]
+		if again > 2 {
+			s = fmt.Sprintf("works, sent back %d times", again)
+		}
+	}
+	if n := len(m.faults); n > 0 {
+		s += ", " + countOf(n, "fault left", "faults left") + ": " + m.faults[0].plain()
+	}
+	return s
+}
+
+// plain is a fault in the person's words.
+func (f gameFault) plain() string {
+	kind, what, _ := strings.Cut(f.key, " ")
+	if s := map[string]string{"no": "there's no code in the answer", "breaks": "it breaks", "hangs": "it never comes to an end", "forbidden": "it does what only the frame may", "sample": "it's a copy of the example",
+		"none": "it never appears", "silent": "it never shoots", "harmless": "it never hits anything", "does": "it doesn't do what it should", "moves": "it moves otherwise than planned", "attacks": "it attacks otherwise than planned",
+		"shoots": "it shoots otherwise than planned", "drowns": "it's hard to see in its world", "unfair": "it hits too often", "large": "it's too large to jump over", "dark": "it's too dark", "plain": "it has few details",
+		"still": "it hardly moves", "too": "it shoots too often", "unpainted": "a part of it isn't painted", "slow": "it takes too much work", "away": "it can't be hit for long", "quiet": "it does nothing for long", "near": "it comes too near"}[kind]; s != "" {
+		return s
+	}
+	switch {
+	case kind == "lacks" && what != "":
+		return "the picture “" + what + "” is missing"
+	case what != "" && slices.Contains([]string{"picture", "small", "cut", "size"}, kind):
+		return map[string]string{"picture": "a picture can't be drawn", "small": "a picture is too small", "cut": "a picture is cut off", "size": "a picture has the wrong size"}[kind]
+	}
+	return kind
+}
+
+// readPiece looks at a piece without trying it: is there code, does it make what it should, does it leave the page alone.
+func readPiece(p *gamePlan, key, js string) (r gameTried) {
+	kind, id := gamePieceOf(key)
+	t := &gameTrial{plan: p, key: key, kind: kind, id: id, js: js, lines: strings.Split(js, "\n")}
+	switch {
+	case js == "":
+		t.bad("no code", 0, "There is no complete code block with %s(…) in the answer. It was missing or cut off.", kind)
+		return gameTried{faults: t.faults}
+	case !regexp.MustCompile(`\b` + kind + `\s*\(`).MatchString(js):
+		t.bad("no call", 0, "It never calls %s", gameCall(kind, id))
+	case alikeSample(js, kind) > .45:
+		t.bad("sample", 0, "It repeats the sample. The sample only shows the form: make the piece that was asked for.")
+	}
+	t.forbidden()
+	return gameTried{faults: t.faults, stage: 2}
+}
+
+// ---------- the better of several ----------
+
+// pick has models that see compare the pieces made several times, in pairs of pictures.
+func (g *gameWork) pick() {
+	several := map[string][]*gameMade{}
+	var pairs []gamePair
+	g.mu.Lock()
+	for key, all := range g.made {
+		least := len(all[0].faults)
+		for _, m := range all {
+			least = min(least, len(m.faults))
+		}
+		ok := slices.DeleteFunc(slices.Clone(all), func(m *gameMade) bool { return m.at == "" || least == 0 && len(m.faults) > 0 })
+		if len(ok) < 2 {
+			continue
+		}
+		slices.SortFunc(ok, func(a, b *gameMade) int { return a.try - b.try })
+		several[key] = ok
+	}
+	g.mu.Unlock()
+	keys := []string{}
+	for k := range several {
+		keys = append(keys, k)
+	}
+	rank := func(k string) int {
+		kind, _ := gamePieceOf(k)
+		return slices.Index([]string{"hero", "boss", "world", "shop", "monster"}, kind)
+	}
+	slices.SortFunc(keys, func(a, b string) int { return 100*(rank(a)-rank(b)) + strings.Compare(a, b) })
+	for _, k := range keys {
+		for a := range several[k] {
+			for b := a + 1; b < len(several[k]); b++ {
+				pairs = append(pairs, gamePair{k, a, b})
+			}
+		}
+	}
+	sees := slices.ContainsFunc(g.there(), func(on hydraLane) bool { return on.sees })
+	if len(pairs) == 0 || !sees {
+		g.l.phase("pick", 0, "")
+		g.l.phaseOver("pick")
+		return
+	}
+	g.l.phase("pick", 2*len(pairs), "")
+	defer g.l.phaseOver("pick")
+	points := g.prefer("pick", pairs, func(on hydraLane) bool { return on.sees }, time.Minute, func(p gamePair, a, b int) hydraPrompt {
+		kind, _ := gamePieceOf(p.what)
+		all := several[p.what]
+		return hydraPrompt{Title: g.plan.titleOf(p.what) + ": which is better", Pics: g.numbered(all[a].at, all[b].at),
+			Words: fmt.Sprintf(gameLookWords, g.plan.titleOf(p.what)+": "+g.plan.whatOf(p.what), gameSees[kind])}
+	})
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, k := range keys {
+		best := several[k][0]
+		for i, m := range several[k] {
+			if n, was := points[k][i], points[k][slices.Index(several[k], best)]; n > was || n == was && len(m.faults) < len(best.faults) {
+				best = m
+			}
+		}
+		g.made[k] = []*gameMade{best}
+	}
+}
+
+// numbered is two pictures by the names number-1 and number-2, as the question calls them.
+func (g *gameWork) numbered(one, two string) (out []string) {
+	dir, err := os.MkdirTemp(g.dir, "pair-*")
+	if err != nil {
+		return []string{one, two}
+	}
+	for i, p := range []string{one, two} {
+		at := filepath.Join(dir, fmt.Sprintf("number-%d.jpg", i+1))
+		if b, err := os.ReadFile(p); err != nil || os.WriteFile(at, b, 0o600) != nil {
+			return []string{one, two}
+		}
+		out = append(out, at)
+	}
+	return out
+}
