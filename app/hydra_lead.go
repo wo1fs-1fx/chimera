@@ -50,6 +50,7 @@ type hydraLead struct {
 	req    chatReq // the message as it was sent; Better: keep improving
 	goal   string  // its words
 	before string  // the chat so far, for whoever plans ("" at its start)
+	filed  string  // its words with those of its file, where that holds a list (hydra_alike.go)
 	title  string  // what the run is called, once somebody has said
 	ctx    context.Context
 	stop   context.CancelFunc

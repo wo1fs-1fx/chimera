@@ -1,0 +1,999 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Hydra's way with the same job for many things that are there (hydra_alike.go): a message that's a pile is done by all
+// computers, and shows as a run. That a pile is known, cut, handed out, checked and put together as it should be is
+// tested in hydra_pile_test.go and hydra_pile_run_test.go. Here: what a run shows of it, and which messages become one.
+
+// alikeSends sends a message with Hydra on, and waits until its reply is written, or has become a run.
+func alikeSends(t *testing.T, a *App, req chatReq) *generation {
+	t.Helper()
+	req.Hydra = true
+	gen, err := a.gens.Start(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hereUntil(t, "the reply is written, or a run", func() bool { return !a.gens.writes(gen) })
+	return gen
+}
+
+// alikeSteps is a run's steps, in short: "Mails 1 to 3 | done | 3 of 3".
+func alikeSteps(r *LongRun, phase string) (out []string) {
+	for _, st := range r.Steps {
+		if st.Phase == phase {
+			out = append(out, st.Title+" | "+st.Status+" | "+st.Says)
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int { return naturally(a, b) })
+	return out
+}
+
+func naturally(a, b string) int {
+	switch {
+	case natLess(a, b):
+		return -1
+	case natLess(b, a):
+		return 1
+	}
+	return 0
+}
+
+// A message with 24 mails becomes a run: a step for each part, on the computer that has it, with a chat that holds what was
+// asked and answered. The mails stand in the reply, in their order, and the chats of the steps in no list.
+func TestHydraDoesAPileAsARun(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop", "Attic")
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} { return after(150 * time.Millisecond) } // so that all of them have their share
+	}
+	gen := alikeSends(t, a, chatReq{Message: pileMails(24)})
+	if gen.final == nil || !gen.final.Hydra {
+		t.Fatalf("it didn't become a run: %+v", gen.final)
+	}
+	s, r := hydraDone(t, a, gen.sessionID)
+	if r.Title != "Customer mails" || r.Kind != "hydra-alike" || r.State != "done" || r.Says != "All 24 mails are done." {
+		t.Fatalf("the run: %q %q %q %q", r.Title, r.Kind, r.State, r.Says)
+	}
+	if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, upTo(24)) {
+		t.Errorf("the reply has the mails %v", ns)
+	}
+	var names []string
+	for _, p := range r.Phases {
+		names = append(names, fmt.Sprintf("%s %d %v", p.Name, p.Of, p.Began != nil && p.Ended != nil))
+	}
+	if !slices.Equal(names, []string{"The 24 mails 8 true", "Put together 0 true"}) {
+		t.Errorf("its phases: %q", names)
+	}
+	if len(r.Steps) != 8 {
+		t.Fatalf("%d steps: %q", len(r.Steps), alikeSteps(r, "parts"))
+	}
+	did := map[string]int{}
+	for _, st := range r.Steps {
+		did[st.Device]++
+		c, err := a.sessions.Get(st.Chat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.Messages) != 2 || c.StepOf != s.ID || c.Title != st.Title || !strings.Contains(c.Messages[0].Content, "You do one part of a pile") || !strings.Contains(c.Messages[0].Content, "Your part is 3 of the 24 mails") {
+			t.Fatalf("%s: its chat is %+v", st.Title, c)
+		}
+		ns := theMails(t, c.Messages[1].Content)
+		if want := fmt.Sprintf("Mails %d to %d", ns[0], ns[2]); st.Title != want || st.Status != "done" || st.Says != "3 of 3" || st.Tokens != 9 || st.Model != "mid:14b" || st.Ended == nil {
+			t.Errorf("%s: %+v", want, st)
+		}
+		if m := c.Messages[1]; m.Status != "" || m.GenID != "" || m.Device != st.Device {
+			t.Errorf("%s: its answer is %+v", st.Title, m)
+		}
+	}
+	questions := 0
+	for name, o := range by {
+		questions += len(o.was("question"))
+		if n := len(o.was("part")); did[name] == 0 || did[name] != n {
+			t.Errorf("%s was asked for %d parts, and the run has %v", name, n, did)
+		}
+		for _, q := range o.was() {
+			if think := map[string]string{"question": "false", "part": "low"}[q.kind]; q.think != think || q.window != 32768 { // these have to be worked out, the model says
+				t.Errorf("a %s with thinking %q in a window of %d", q.kind, q.think, q.window)
+			}
+		}
+	}
+	if questions != 2 { // is it one, and what can be tested
+		t.Errorf("%d questions", questions)
+	}
+	if l := a.sessions.List(); len(l) != 1 || l[0].ID != s.ID || !l[0].Hydra {
+		t.Errorf("the list: %v", titlesOf(l))
+	}
+}
+
+// What a program finds wrong goes back in the same chat, and the step says how many were mended. While a part is being done
+// its words can be read as they come, and what's done so far stands under the block.
+func TestWhatGoesBackShowsInTheStepsChat(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	seen, go1 := make(chan bool, 9), make(chan struct{})
+	var once sync.Once
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} {
+			if q.kind == "back" {
+				seen <- true
+				return go1
+			}
+			return after(30 * time.Millisecond)
+		}
+		o.begins = func(q pileAsked) string {
+			if q.kind == "back" {
+				return "```json\n[" // its first words, and then it takes its time
+			}
+			return ""
+		}
+		o.says = func(q pileAsked) string {
+			if q.kind == "part" && slices.Contains(q.things, 5) { // it leaves one out, and one goes wrong
+				rest := slices.DeleteFunc(slices.Clone(q.things), func(n int) bool { return n == 5 })
+				return mailsOf(rest, `"mail": 6, "order": "A-006", "case": "return"`, `"mail": 6, "order": "A-006", "case": "refund"`)
+			}
+			return ""
+		}
+	}
+	defer once.Do(func() { close(go1) })
+	gen := alikeSends(t, a, chatReq{Message: pileMails(16)})
+	<-seen
+	hereUntil(t, "the others are done, and the words of the one that goes on are seen", func() bool {
+		s, err := a.sessions.Get(gen.sessionID)
+		if err != nil || !strings.HasPrefix(s.Messages[1].Content, "```json\n[\n{\"mail\": 1,") || strings.Contains(s.Messages[1].Content, `"mail": 5,`) {
+			return false
+		}
+		r, now := longRunOf(s), a.runNow(s.ID)
+		for _, st := range r.Steps {
+			if st.Status == "running" && st.Turns == 2 && now[st.Chat].Doing == "writing" && strings.HasPrefix(now[st.Chat].Says, "```json [") {
+				return true
+			}
+		}
+		return false
+	})
+	once.Do(func() { close(go1) })
+	s, r := hydraDone(t, a, gen.sessionID)
+	if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, upTo(16)) || r.Says != "All 16 mails are done, 2 of them after a program had sent them back." {
+		t.Fatalf("%v, %q", ns, r.Says)
+	}
+	i := slices.IndexFunc(r.Steps, func(st RunStep) bool { return st.Turns == 2 })
+	if i < 0 {
+		t.Fatalf("no step went on: %+v", r.Steps)
+	}
+	st := r.Steps[i]
+	c, err := a.sessions.Get(st.Chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Messages) != 4 || !strings.HasSuffix(st.Says, ", 2 mended") || !strings.HasPrefix(c.Messages[2].Content, "A program has read your answers and found this:\n- Mail 5 is missing.\n- Mail 6: \"case\" is \"refund\"") || !strings.Contains(c.Messages[3].Content, `"mail": 5,`) {
+		t.Errorf("%q, %+v", st.Says, c.Messages)
+	}
+	if st.Tokens != 18 || st.Status != "done" {
+		t.Errorf("%+v", st)
+	}
+}
+
+// A quick computer does a slow one's part too, as a step of its own, and the slow one's says that it was called off. The
+// run doesn't wait for that computer to hear so.
+func TestASlowOnesPartIsDoneTwiceInTheRun(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop", "Attic")
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	for name, o := range by {
+		o.waits = func(q pileAsked) chan struct{} {
+			if name == "Attic" && q.kind == "part" {
+				return never
+			}
+			return after(30 * time.Millisecond)
+		}
+	}
+	began := time.Now()
+	gen := alikeSends(t, a, chatReq{Message: pileMails(24)})
+	s, r := hydraDone(t, a, gen.sessionID)
+	if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, upTo(24)) || r.State != "done" || time.Since(began) > 15*time.Second {
+		t.Fatalf("%s after %s: %v", r.State, time.Since(began), ns)
+	}
+	slow := slices.IndexFunc(r.Steps, func(st RunStep) bool { return st.Device == "Attic" })
+	if slow < 0 || r.Steps[slow].Status != "stopped" {
+		t.Fatalf("the slow one's: %q", alikeSteps(r, "parts"))
+	}
+	again := slices.IndexFunc(r.Steps, func(st RunStep) bool { return st.Title == r.Steps[slow].Title && st.Device != "Attic" })
+	if again < 0 || r.Steps[again].Status != "done" || r.Steps[again].Chat == r.Steps[slow].Chat || len(r.Steps) != 9 {
+		t.Errorf("done by somebody else: %q", alikeSteps(r, "parts"))
+	}
+	if n := len(a.gens.ofRun(s.ID)); n != 0 {
+		t.Errorf("%d are still being written", n)
+	}
+}
+
+// A go that's called off ends in the run at once. Its computer may take a while to hear so, and be reading a long text.
+func TestAGoThatsCalledOffEndsAtOnce(t *testing.T) {
+	a, _ := toolsApp(t, newToolsOllama(t))
+	s := a.sessions.New()
+	s.Messages = []SessionMessage{{Role: "user", Content: "Answer them."}, {Role: "assistant", LongRun: &LongRun{Hydra: true, State: "working", Began: time.Now()}}}
+	if err := a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	p := madePile(t, pileMails(12), pileYes)
+	h := &alikeRun{l: &hydraLead{app: a, run: s.ID}, r: &pileRun{p: p}, at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
+	g := &pileGo{part: &pilePart{}, things: []int{0, 1, 2}}
+	g.ctx, g.stop = context.WithCancel(t.Context())
+	h.asks(g, pileMessages(p, g.things))
+	h.hears(g, genEvent{Type: "queued"})
+	if now, _ := a.sessions.Get(s.ID); len(longRunOf(now).Steps) != 0 {
+		t.Error("it shows before any computer has it")
+	}
+	h.hears(g, genEvent{Type: "assigned", DeviceName: "Attic", Model: "mid:14b"})
+	h.hears(g, genEvent{Type: "delta", Content: "Half a wo"})
+	g.stop()
+	over := make(chan bool)
+	go func() { h.open.Wait(); close(over) }()
+	select {
+	case <-over:
+	case <-time.After(5 * time.Second):
+		t.Fatal("it's still open")
+	}
+	h.hears(g, genEvent{Type: "delta", Content: "rd"}) // it comes too late
+	h.hears(g, genEvent{Type: "assigned", DeviceName: "Laptop"})
+	now, err := a.sessions.Get(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := longRunOf(now).Steps
+	if len(st) != 1 || st[0].Status != "stopped" || st[0].Device != "Attic" || st[0].Title != "Mails 1 to 3" {
+		t.Fatalf("%+v", st)
+	}
+	if c, err := a.sessions.Get(st[0].Chat); err != nil || c.Messages[1].Status != "cancelled" || c.Messages[1].Content != "Half a wo" {
+		t.Errorf("%+v, %v", c, err)
+	}
+}
+
+// Stop keeps what's done, in order, and says how many are there.
+func TestAPileInARunThatsStopped(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	never := make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} {
+			if q.kind == "part" && q.things[0] > 6 { // the first two are done, 1 to 3 and 4 to 6
+				return never
+			}
+			return nil
+		}
+	}
+	gen := alikeSends(t, a, chatReq{Message: pileMails(18)})
+	id := gen.sessionID
+	hereUntil(t, "the first parts are done, and two are under way", func() bool {
+		s, err := a.sessions.Get(id)
+		if err != nil {
+			return false
+		}
+		done, at := 0, 0
+		for _, st := range longRunOf(s).Steps {
+			if st.Status == "done" && st.Says != "" {
+				done++
+			} else if st.Status == "running" {
+				at++
+			}
+		}
+		return done == 2 && at == 2
+	})
+	if err := a.stopRun(id); err != nil {
+		t.Fatal(err)
+	}
+	s, r := hydraDone(t, a, id)
+	if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, upTo(6)) || r.State != "stopped" || r.Says != "Stopped: 6 of the 18 mails are here." {
+		t.Errorf("%s: %v, %q", r.State, ns, r.Says)
+	}
+	for _, st := range r.Steps {
+		if st.Status == "running" {
+			t.Errorf("%s still runs", st.Title)
+		}
+	}
+	if r.phase("join").Began != nil {
+		t.Error("it says it was put together")
+	}
+}
+
+// What nobody gets done, and what still breaks a rule, stands under the block's title.
+func TestWhatIsMissingStandsInTheBlock(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} { return after(20 * time.Millisecond) }
+		o.says = func(q pileAsked) string {
+			if q.kind != "part" && q.kind != "back" {
+				return ""
+			}
+			rest := slices.DeleteFunc(slices.Clone(q.things), func(n int) bool { return n == 7 }) // never the 7th
+			long := strings.Repeat("word ", 95)
+			return mailsOf(rest, "About A-002: yes.", "About A-002: "+long) + "\n"
+		}
+	}
+	goal := strings.Replace(pileMails(16), "- \"refund\"", "- \"reply\": at most 80 words\n- \"refund\"", 1)
+	gen := alikeSends(t, a, chatReq{Message: goal})
+	s, r := hydraDone(t, a, gen.sessionID)
+	want := slices.DeleteFunc(upTo(16), func(n int) bool { return n == 7 })
+	if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, want) || r.State != "done" {
+		t.Fatalf("%s: %v", r.State, ns)
+	}
+	if r.Says != `1 of the 16 mails has no answer: 7. The tries at it came to nothing. Mail 2 still breaks a rule: "reply" has 97 words, and 80 are the most.` {
+		t.Errorf("the block says %q", r.Says)
+	}
+	if of := alikeSteps(r, "parts"); !slices.ContainsFunc(of, func(s string) bool { return strings.HasPrefix(s, "Mail 7 | done | 0 of 1") }) {
+		t.Errorf("the steps: %q", of)
+	}
+}
+
+// What's wanted about all of them together is a step of its own, after the others.
+func TestWhatsWantedAboutAllIsAPhase(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for _, o := range by {
+		o.says = func(q pileAsked) string {
+			if q.kind == "question" {
+				return strings.Replace(pileYes, `"also": ""`, `"also": "a line with how much money goes back in all"`, 1)
+			}
+			return ""
+		}
+	}
+	gen := alikeSends(t, a, chatReq{Message: pileMails(16) + "\nEnd with a line: how much money goes back in all."})
+	s, r := hydraDone(t, a, gen.sessionID)
+	if !strings.HasSuffix(s.Messages[1].Content, "\n```\n\nAll in all: fine.") || r.State != "done" {
+		t.Errorf("%s: %s", r.State, s.Messages[1].Content)
+	}
+	about, parts := alikeSteps(r, "about"), r.phase("parts")
+	if !slices.Equal(about, []string{"A line with how much money goes back in all | done | "}) || r.phase("about").Began.Before(*parts.Ended) {
+		t.Errorf("%q, the parts ended %v and it began %v", about, parts.Ended, r.phase("about").Began)
+	}
+}
+
+// A computer that gives several answers at once has as many parts, and one that comes in the middle takes some too.
+func TestAPilesPartsGoToEveryPlace(t *testing.T) {
+	h, a, by := pileNet(t, "Studio")
+	a.updateConfig(func(c *Config) { c.MaxSlots = 3 })
+	hereUntil(t, "it takes three at once", func() bool { signal1(a.node.beatNow); return a.places(false) == 3 })
+	at, came := make(chan bool, 40), make(chan struct{})
+	by["Studio"].waits = func(q pileAsked) chan struct{} {
+		if q.kind != "part" {
+			return nil
+		}
+		at <- true
+		return came // none of its parts is done before the other one has one
+	}
+	gen := alikeSends(t, a, chatReq{Message: pileMails(40)})
+	for range 3 {
+		<-at
+	}
+	late := newPileOllama(t)
+	var once sync.Once
+	late.waits = func(q pileAsked) chan struct{} { once.Do(func() { close(came) }); return nil }
+	hereJoin(t, h, a.config().HubAddress, "late", "Late", &hereOllama{srv: late.srv}, 0)
+	hereUntil(t, "it's known that it came", func() bool { signal1(a.node.beatNow); return a.places(false) == 4 })
+	s, r := hydraDone(t, a, gen.sessionID)
+	if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, upTo(40)) || r.State != "done" || len(late.was("part")) == 0 {
+		t.Fatalf("%s: %v, %q", r.State, ns, alikeSteps(r, "parts"))
+	}
+}
+
+// A computer that leaves in the middle gives its part back: another one goes on with it, in the same step.
+func TestAComputerLeavesInTheMiddleOfAPile(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	never, has := make(chan struct{}), make(chan []int, 9)
+	t.Cleanup(func() { close(never) })
+	by["Laptop"].waits = func(q pileAsked) chan struct{} {
+		if q.kind != "part" {
+			return nil
+		}
+		has <- q.things
+		return never
+	}
+	by["Studio"].waits = func(q pileAsked) chan struct{} { return after(60 * time.Millisecond) }
+	pileSecond = time.Hour // nobody does it over beside it
+	gen := alikeSends(t, a, chatReq{Message: pileMails(24)})
+	its := <-has
+	by["Laptop"].app.node.Disconnect("now")
+	s, r := hydraDone(t, a, gen.sessionID)
+	if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, upTo(24)) || r.State != "done" {
+		t.Fatalf("%s: %v", r.State, ns)
+	}
+	title := fmt.Sprintf("Mails %d to %d", its[0], its[len(its)-1])
+	i := slices.IndexFunc(r.Steps, func(st RunStep) bool { return st.Title == title })
+	if i < 0 || r.Steps[i].Device != "Studio" || r.Steps[i].Status != "done" || r.Steps[i].Says != fmt.Sprintf("%d of %d", len(its), len(its)) {
+		t.Errorf("%s: %+v", title, r.Steps)
+	}
+	if c, err := a.sessions.Get(r.Steps[i].Chat); err != nil || len(c.Messages) != 2 || c.Messages[1].Device != "Studio" || !slices.Equal(theMails(t, c.Messages[1].Content), its) {
+		t.Errorf("its chat: %+v, %v", c, err)
+	}
+}
+
+// Of a computer that gives several answers at once, one free place is enough to do a slow one's part over: it needn't be done
+// with its own first.
+func TestAFreePlaceDoesASlowOnesPart(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Attic")
+	a.updateConfig(func(c *Config) { c.MaxSlots = 3 })
+	hereUntil(t, "it takes three at once", func() bool { signal1(a.node.beatNow); return a.places(false) == 4 })
+	never, over := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(never) })
+	var mu sync.Mutex
+	slow := []int{}
+	by["Attic"].waits = func(q pileAsked) chan struct{} {
+		if q.kind != "part" {
+			return nil
+		}
+		mu.Lock()
+		slow = q.things
+		mu.Unlock()
+		return never
+	}
+	by["Studio"].waits = func(q pileAsked) chan struct{} {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case q.kind != "part":
+			return nil
+		case len(slow) > 0 && slices.Equal(q.things, slow): // the slow one's part: now its own last one may end
+			close(over)
+			return nil
+		case slices.Contains(q.things, 40):
+			return over
+		}
+		return after(30 * time.Millisecond)
+	}
+	began := time.Now()
+	gen := alikeSends(t, a, chatReq{Message: pileMails(40)})
+	s, r := hydraDone(t, a, gen.sessionID)
+	if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, upTo(40)) || r.State != "done" || time.Since(began) > 12*time.Second {
+		t.Fatalf("%s after %s: %v, %q", r.State, time.Since(began), ns, alikeSteps(r, "parts"))
+	}
+}
+
+// Twelve parts for four computers, and more for five: with fewer the last one of a slow computer is what all wait for.
+func TestThreePartsForEach(t *testing.T) {
+	p := madePile(t, pileMails(96), pileYes)
+	p.each = alikeEach
+	for places, want := range map[int]int{4: 12, 5: 16, 11: 32} {
+		if n := len(p.cut(places)); n != want {
+			t.Errorf("%d parts for %d", n, places)
+		}
+	}
+}
+
+// One computer in no network does as many parts at once as its model gives answers. Where it gives one, it writes all of it
+// in one go, as without Hydra, unless that's more than a reply holds.
+func TestAPileOnThisComputerAlone(t *testing.T) {
+	for _, c := range []struct {
+		places, mails int
+		run           bool
+	}{{3, 40, true}, {1, 40, false}, {1, 140, true}, {3, 9, false}} {
+		t.Run(fmt.Sprintf("%d at once, %d mails", c.places, c.mails), func(t *testing.T) {
+			quickPile(t)
+			hydraSeatsHere(t, c.places)
+			o := newPileOllama(t)
+			a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+			t.Cleanup(a.engines.StopAll)
+			a.sysMu.Lock()
+			a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
+			a.sysMu.Unlock()
+			a.ollama.check()
+			o.waits = func(q pileAsked) chan struct{} { return after(20 * time.Millisecond) }
+			o.says = func(q pileAsked) string {
+				if q.kind == "question" {
+					return strings.Replace(pileYes, `"hard": true`, `"hard": false`, 1)
+				}
+				return ""
+			}
+			gen := alikeSends(t, a, chatReq{Message: pileMails(c.mails), Model: "mid:14b", Here: true})
+			s, r := hydraDone(t, a, gen.sessionID)
+			if (r != nil) != c.run {
+				t.Fatalf("a run: %v, %+v", r != nil, s.Messages[1])
+			}
+			if !c.run {
+				if m := s.Messages[1]; m.Content != "A piece." || m.Hydra != "it's little enough for one computer" {
+					t.Errorf("%+v", m)
+				}
+				return
+			}
+			if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, upTo(c.mails)) || !r.Steps[0].Local {
+				t.Errorf("%v", ns)
+			}
+			for _, q := range o.was("part") {
+				if q.think != "false" {
+					t.Errorf("there's nothing to work out, and it thinks: %q", q.think)
+				}
+			}
+		})
+	}
+}
+
+// The model the person picked does the parts wherever it's lent. A computer without it takes part with its own.
+func TestThePickedModelDoesThePile(t *testing.T) {
+	quickPile(t)
+	h := helperTestHub(t)
+	srv := httptest.NewServer(h.routes())
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	hub := srv.URL
+	two := []string{hereModel("quick:14b", "14B", 9), hereModel("picked:14b", "14B", 9)}
+	own, others := newPileOllama(t, two...), newPileOllama(t)
+	a := hereJoin(t, h, hub, "s", "Studio", &hereOllama{srv: own.srv}, 0)
+	a.perf.Record("quick:14b", ChatStats{EvalCount: 2000, EvalDuration: 10e9})
+	a.perf.Record("picked:14b", ChatStats{EvalCount: 300, EvalDuration: 10e9})
+	a.ollama.check()
+	hereJoin(t, h, hub, "l", "Laptop", &hereOllama{srv: others.srv}, 0)
+	hereUntil(t, "both lend", func() bool {
+		signal1(a.node.beatNow)
+		return a.places(false) == 2 && len(a.node.othersModels()) == 1
+	})
+	for _, o := range []*pileOllama{own, others} {
+		o.waits = func(q pileAsked) chan struct{} { return after(60 * time.Millisecond) }
+	}
+	for _, picked := range []string{"picked:14b", ""} {
+		gen := alikeSends(t, a, chatReq{Message: pileMails(24), Model: picked})
+		_, r := hydraDone(t, a, gen.sessionID)
+		if r == nil {
+			t.Fatal("no run")
+		}
+		for _, st := range r.Steps {
+			if want := map[string]string{"Studio": firstOf(picked, "quick:14b"), "Laptop": "mid:14b"}[st.Device]; st.Model != want {
+				t.Errorf("%q picked: %s was done by %s on %s", picked, st.Title, st.Model, st.Device)
+			}
+		}
+	}
+}
+
+// The asking computer's own model, which it doesn't lend, does parts too, and its step in the run isn't taken for a chat of
+// somebody who needs this computer now: it would give way to itself.
+func TestThisComputersOwnModelInARun(t *testing.T) {
+	quiet := filepath.Join(t.TempDir(), "sys.json")
+	if err := os.WriteFile(quiet, []byte(`{"os":"macOS","arch":"arm64","chip":"Apple M3 Ultra","ram_gb":96,"cores":28,"load":{"gpu":3,"cpu":3,"mem":30}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHIMERA_SYSINFO", quiet)
+	quickPile(t)
+	look := ownLook
+	ownLook = 20 * time.Millisecond
+	t.Cleanup(func() { ownLook = look })
+	h := helperTestHub(t)
+	srv := httptest.NewServer(h.routes())
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	own, others := newPileOllama(t, hereModel("big:40b", "40B", 40), hereModel("hydra:1.0", "4B", 3)), newPileOllama(t)
+	a := hereJoin(t, h, srv.URL, "s", "Studio", &hereOllama{srv: own.srv}, 20)
+	hereJoin(t, h, srv.URL, "w", "Worker", &hereOllama{srv: others.srv}, 0)
+	hereUntil(t, "both ask for work, and it's known what they lend", func() bool {
+		signal1(a.node.beatNow)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.waiters) == 2 && len(a.node.othersModels()) == 1
+	})
+	for _, o := range []*pileOllama{own, others} {
+		o.waits = func(q pileAsked) chan struct{} { return after(200 * time.Millisecond) }
+	}
+	gen := alikeSends(t, a, chatReq{Message: pileMails(24)})
+	s, r := hydraDone(t, a, gen.sessionID)
+	if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, upTo(24)) || r.State != "done" {
+		t.Fatalf("%s: %v", r.State, ns)
+	}
+	here := 0
+	for _, st := range r.Steps {
+		if st.Device == "Studio" && st.Model == "big:40b" && st.Local && st.Status == "done" && st.Says != "" {
+			here++
+		}
+	}
+	own.mu.Lock()
+	defer own.mu.Unlock()
+	if here == 0 || own.off > 0 {
+		t.Errorf("%d were done here, and %d called off: %q", here, own.off, alikeSteps(r, "parts"))
+	}
+}
+
+// With "Keep improving" a pile's programs are run, and what one stops with goes back to its model, in the step's chat.
+func TestKeepImprovingRunsAPilesPrograms(t *testing.T) {
+	py := findPython()
+	if runtime.GOOS != "darwin" || !checkSandboxOK() || py == "" {
+		t.Skip("needs macOS's sandbox and a Python")
+	}
+	for _, better := range []bool{true, false} {
+		quickPile(t)
+		hydraSeatsHere(t, 2)
+		o := newPileOllama(t)
+		a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+		t.Cleanup(a.engines.StopAll)
+		a.updateConfig(func(c *Config) { c.CheckResults = true })
+		a.tools.mu.Lock()
+		a.tools.ext["python"] = ToolInfo{ID: "python", Have: true, Path: py, Version: "Python 3.13"}
+		a.tools.mu.Unlock()
+		a.sysMu.Lock()
+		a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
+		a.sysMu.Unlock()
+		a.ollama.check()
+		o.says = func(q pileAsked) string {
+			if q.kind == "question" {
+				return `{"why": "each is a function of its own", "pile": true, "list": "A", "title": "Nine functions", "one": "function", "many": "functions", "answer": "a function and its test", "form": "code", "words": 40}`
+			}
+			var b strings.Builder
+			for _, n := range q.things {
+				sum := n + 1
+				if n == 4 && q.kind == "part" { // it's mended when its model hears of it
+					sum = 99
+				}
+				fmt.Fprintf(&b, "[[%d]]\n```python\ndef add_%d(x):\n    \"\"\"Adds %d.\"\"\"\n    y = %d\n    z = x + y\n    return z\n\nassert add_%d(1) == %d\n```\n", n, n, n, n, n, sum)
+			}
+			return b.String()
+		}
+		gen := alikeSends(t, a, chatReq{Message: "Write each of these in Python with an assert:\n" + lots(1, 9, "@. a function that adds @\n"), Model: "mid:14b", Here: true, Better: better})
+		s, r := hydraDone(t, a, gen.sessionID)
+		if r == nil || r.State != "done" || strings.Count(s.Messages[1].Content, "def add_") != 9 {
+			t.Fatalf("%+v\n%s", r, s.Messages[1].Content)
+		}
+		if wrong := strings.Contains(s.Messages[1].Content, "== 99"); wrong == better || strings.Contains(r.Says, "sent them back") != better {
+			t.Errorf("keep improving: %v, a wrong one stands: %v, %q", better, wrong, r.Says)
+		}
+	}
+}
+
+// ---------- which messages become one ----------
+
+// No list, and nobody is asked whether it's a pile. With one that's no pile, that wants something made up or looked up, or
+// whose model says nothing that can be read, the next question decides. None of them becomes a pile.
+func TestWhichMessagesAreAPile(t *testing.T) {
+	recipe := "Bread for eight.\n\n" + lots(1, 9, "@. Do step @ and wait.\n")
+	for name, c := range map[string]struct {
+		say, question string
+		asked         int
+	}{
+		"no list":            {"Write three texts about spring, summer and autumn, a page each, for our newsletter.", "", 0},
+		"no pile":            {recipe, `{"why": "the steps belong together", "pile": false}`, 1},
+		"to be made up":      {"Rules:\n" + lots(1, 9, "@. Rule @ holds.\n") + "\nWrite 24 quiz questions by them.", `{"pile": true, "list": "new", "one": "question", "many": "questions", "form": "text", "words": 60}`, 1},
+		"to be looked up":    {"A table with the size and the age of each of these towns:\n" + lots(1, 40, "- Town T@\n"), `{"pile": true, "list": "A", "one": "town", "many": "towns", "form": "table", "fields": ["town", "size", "age"], "words": 40, "needs": "web"}`, 2},
+		"nobody can read it": {pileMails(24), "Dear customer,", 2},
+		"with its tools":     {"Rename these files, the date first:\n" + lots(1, 40, "- letter @ of May.pdf\n"), `{"pile": true, "list": "A", "one": "file", "many": "files", "form": "text", "words": 40, "needs": "computer"}`, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, a, by := pileNet(t, "Studio", "Laptop")
+			for _, o := range by {
+				o.says = func(q pileAsked) string {
+					if q.kind == "question" {
+						return c.question
+					}
+					return `{"way": "one", "why": "One text."}`
+				}
+			}
+			gen := alikeSends(t, a, chatReq{Message: c.say})
+			s, r := hydraDone(t, a, gen.sessionID)
+			n := 0
+			for _, o := range by {
+				n += len(o.was("question"))
+				if len(o.was("part")) > 0 {
+					t.Error("it was done as a pile")
+				}
+			}
+			if why := s.Messages[1].Hydra; r != nil || n != c.asked || why != map[bool]string{true: alikeByTools, false: "One text."}[name == "with its tools"] {
+				t.Errorf("a run: %v, asked %d times, %q", r != nil, n, why)
+			}
+		})
+	}
+}
+
+// Whether it's a pile is asked in the words the long tasks have, with the request's rules whole, also where they're a longer
+// list: what the model doesn't see, no program checks. After a yes, in the same conversation, it's asked for all that can be
+// tested, and what it finds then takes the place of what it named at first. Where that comes to nothing it's a pile all the same.
+func TestTheQuestionsAboutAPile(t *testing.T) {
+	rule := "@. Rule @ is a long one, and it says what the shop does when a customer writes about something that has come late, or broken, or not at all, or in a color that nobody has asked for, and by whom it's answered then, in 60 words at most and with “Yours, Acme” below.\n"
+	goal := "Answer these mails by the rules, as JSON: {\"mail\": 1, \"order\": \"A-1\", \"reply\": \"…\"}\n\n# Rules\n\n" + lots(1, 10, rule) + "\n# Mails\n\n" + lots(1, 40, "## Mail @\n\nWhere's my order A-@? I've been at home all week, and nobody has rung the bell. My neighbor hasn't seen anybody either.\n\n")
+	lists := listsIn(goal)
+	const yes = `{"pile": true, "list": "B", "title": "Mails", "one": "mail", "many": "mails", "form": "objects", "fields": ["mail", "order", "reply"], "words": 60, "checks": [{"field": "reply", "most_words": 60}]}`
+	for name, c := range map[string]struct {
+		more  string
+		rules int
+	}{
+		"it names three":                  {`{"checks": [{"field": "reply", "most_words": 60}, {"field": "reply", "has": "Yours, Acme"}, {"field": "reply", "names": "order"}], "needs": "nothing"}`, 3},
+		"it makes one up":                 {`{"checks": [{"field": "reply", "has": "Tern & Fell"}], "needs": "nothing"}`, 1},
+		"nobody can read it":              {`Sure! Here they are.`, 1},
+		"it doesn't come through at all":  {"", 1},
+		"it leaves the first one out now": {`{"checks": [], "needs": "nothing"}`, 1},
+	} {
+		var said []submitReq
+		p, why := alikeOf(taskReq{Goal: goal}, lists, true, func(q submitReq) (string, error) {
+			if said = append(said, q); len(said) == 1 {
+				return yes, nil
+			}
+			if c.more == "" {
+				return "", errors.New("the computer is gone")
+			}
+			return c.more, nil
+		})
+		if p == nil || len(p.things) != 40 || len(p.rules) != c.rules || len(said) != 2 {
+			t.Fatalf("%s: %+v %s, asked %d times", name, p, why, len(said))
+		}
+		first, then := said[0].Messages, said[1].Messages
+		if n := strings.Count(first[1].Content, " is a long one,"); n != 10 || strings.Contains(first[1].Content, "## Mail 20") || !strings.Contains(first[1].Content, "[… 36 more like these …]") || !strings.HasSuffix(first[1].Content, pileAskEnd) {
+			t.Errorf("%d rules, and\n%s", n, middleOut(first[1].Content, 3000, 1500))
+		}
+		if len(then) != 4 || then[1].Content != first[1].Content || then[2].Content != yes || then[3].Content != fmt.Sprintf(alikeMore, alikeWeb) || said[1].NeedCtx < said[0].NeedCtx {
+			t.Errorf("then it's asked %+v", then[2:])
+		}
+	}
+	if old := pileQuestion(taskReq{Goal: goal}, lists, "").Messages[1].Content; strings.Count(old, " is a long one,") != 4 {
+		t.Error("a long task is asked in other words than ever")
+	}
+}
+
+// While it's being done the text says of a gap that it may still be filled, and in the end that it won't be.
+func TestAGapWhileItsBeingDone(t *testing.T) {
+	p := madePile(t, "Shorten each.\n\n"+lots(1, 12, "@. A long line, number @\n"), `{"pile": true, "list": "A", "one": "line", "many": "lines", "form": "text", "words": 90}`)
+	got := map[int]pileAnswer{0: {text: "One."}, 4: {text: "Five."}}
+	for yet, want := range map[string]string{" yet": "1. One.\n\n*2 to 4 have no answer yet.*\n\n5. Five.", "": "1. One.\n\n*2 to 4 have no answer.*\n\n5. Five."} {
+		if p.yet = yet; p.join(got) != want {
+			t.Errorf("%q: %q", yet, p.join(got))
+		}
+	}
+	p.yet = " yet"
+	if end := (&pileRun{p: p, got: got}).does(t.Context()); !strings.Contains(end.text, "*2 to 4 have no answer.*") {
+		t.Errorf("in the end: %q", end.text)
+	}
+}
+
+// Kept off the web nobody can look anything up, so the question isn't put.
+func TestAPileKeptOffTheWeb(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	gen := alikeSends(t, a, chatReq{Message: pileMails(24), NoWeb: true})
+	if _, r := hydraDone(t, a, gen.sessionID); r == nil || r.State != "done" {
+		t.Fatalf("%+v", r)
+	}
+	n := 0
+	for _, o := range by {
+		for _, q := range o.was("question") {
+			if n++; strings.Contains(q.msgs[len(q.msgs)-1].Content, "search the web") {
+				t.Error("it's asked about the web")
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d questions", n)
+	}
+}
+
+// Stop while it's still asked whether it's a pile: nothing is begun.
+func TestAPileStoppedWhileItsAsked(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	never, asked := make(chan struct{}), make(chan bool, 4)
+	t.Cleanup(func() { close(never) })
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} { asked <- true; return never }
+	}
+	gen, err := a.gens.Start(chatReq{Message: pileMails(24), Hydra: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-asked
+	if err := a.gens.Cancel(gen.id); err != nil {
+		t.Fatal(err)
+	}
+	hereUntil(t, "it has ended", func() bool { return !a.gens.writes(gen) })
+	s, _ := a.sessions.Get(gen.sessionID)
+	if m := s.Messages[1]; m.Status != "cancelled" || m.LongRun != nil {
+		t.Errorf("%+v", m)
+	}
+	for _, o := range by {
+		if len(o.was()) > 1 || len(o.was("part")) > 0 {
+			t.Errorf("after Stop: %v", o.was())
+		}
+	}
+}
+
+// ---------- the list in a file ----------
+
+// People give a pile as a file. One text file with a list in it counts as if the list stood in the message. Several files,
+// a picture, a folder, a long file or one without a list stay with one computer, and nobody is asked.
+func TestThePileInAFile(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name, words string) SessionMessage {
+		full := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(words), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return SessionMessage{Role: "user", AttachedIn: dir, Attached: []AttachedFile{{Path: name, Bytes: int64(len(words))}}}
+	}
+	mails := pileMails(24)
+	rows := "id,from,text\n" + lots(1, 20, "@,Customer @,\"Hello,\n\nmy order A-@ is late | again.\nBest\"\n")
+	lines := "id;text\n" + lots(1, 20, "@;Thing @ is broken\n")
+	l := &hydraLead{goal: "Answer each by our rules."}
+	for name, c := range map[string]struct {
+		asked      SessionMessage
+		has, kinds string
+	}{
+		"a text":                     {put("mails.md", mails), "Answer each by our rules.\n\nThe attached file mails.md:\n~~~markdown\nAnswer these customer mails", "numbers 9, rows 28, numbers 24"},
+		"with fences of its own":     {put("list.txt", "~~~\nx\n~~~\n"+lots(1, 9, "@. Do @.\n")), "\n~~~~text\n~~~\nx", "numbers 9"},
+		"rows, a line each":          {put("things.csv", lines), "\n~~~csv\nid;text\n1;Thing 1 is broken", "lines 20"},
+		"rows of several lines":      {put("mails.csv", rows), "\n~~~markdown\n| id | from | text |\n|---|---|---|\n| 1 | Customer 1 | Hello,<br><br>my order A-1 is late \\| again.<br>Best |", "rows 20"},
+		"JSON":                       {put("mails.json", `{"mails": [`+strings.TrimSuffix(lots(1, 12, `{"id": @, "text": "Hello @"},`), ",")+`]}`), "\n~~~json\n{\"mails\": [", "objects 12"},
+		"as an older program writes": {put("old.txt", "\xff\xfeA\x00\n\x00B\x00\n\x00C\x00\n\x00D\x00\n\x00E\x00\n\x00F\x00\n\x00G\x00\n\x00H\x00\n\x00"), "~~~text\nA\nB\nC", "lines 8"},
+		"a program":                  {put("page.html", mails), "", ""},
+		"no list":                    {put("letter.txt", "Dear all,\n\nwe're closed on Monday.\n"), "", ""},
+		"too long":                   {put("long.txt", lots(1, 1000, "@. "+strings.Repeat("word ", 70)+"\n")), "", ""},
+		"of a folder":                {put("mails/mails.md", mails), "", ""},
+		"none":                       {SessionMessage{Role: "user"}, "", ""},
+	} {
+		got := l.withFile(c.asked)
+		if (got == "") != (c.has == "") || !strings.Contains(got, c.has) {
+			t.Errorf("%s: %q", name, middleOut(got, 300, 100))
+		}
+		var kinds []string
+		for _, x := range listsIn(got) {
+			kinds = append(kinds, fmt.Sprintf("%s %d", x.Kind, len(x.Items)))
+		}
+		if s := strings.Join(kinds, ", "); s != c.kinds {
+			t.Errorf("%s: the lists are %q", name, s)
+		}
+	}
+	two := put("a.txt", mails)
+	two.Attached = append(two.Attached, put("b.txt", mails).Attached...)
+	if got := l.withFile(two); got != "" {
+		t.Error("two files count as one")
+	}
+	if got := (&hydraLead{}).withFile(put("all.md", mails)); got != strings.TrimRight(mails, "\n") {
+		t.Errorf("without a word beside it: %q", middleOut(got, 200, 100))
+	}
+}
+
+// A message with such a file goes the whole way, and the file's words stand in what each part gets. When it's no pile, one
+// computer does it: no other way can take a file.
+func TestAMessageWithAFileBecomesAPile(t *testing.T) {
+	quickPile(t)
+	hydraSeatsHere(t, 3)
+	o := newPileOllama(t)
+	inner := o.srv.Config.Handler
+	o.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/show" {
+			w.Write([]byte(`{"capabilities":["completion","thinking","tools"],"model_info":{"qwen3.context_length":131072}}`))
+			return
+		}
+		inner.ServeHTTP(w, r)
+	})
+	t.Setenv("HOME", t.TempDir())
+	a := NewApp(t.TempDir(), 0, 0, o.srv.URL)
+	t.Cleanup(a.engines.StopAll)
+	a.sysMu.Lock()
+	a.sys = SysInfo{OS: "macOS", Arch: "arm64", Chip: "Apple M3 Ultra", RAMGB: 96, Cores: 28}
+	a.sysMu.Unlock()
+	a.ollama.check()
+	goal := pileMails(24)
+	cut := strings.Index(goal, "# The rules")
+	file := filepath.Join(t.TempDir(), "mails.md")
+	if err := os.WriteFile(file, []byte(goal[cut:]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, pile := range []bool{true, false} {
+		o.says = func(q pileAsked) string {
+			if q.kind == "question" && !pile {
+				return `{"why": "one text", "pile": false}`
+			}
+			return ""
+		}
+		at, err := a.uploadOf(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := len(o.was())
+		gen := alikeSends(t, a, chatReq{Message: strings.TrimSpace(goal[:cut]), Model: "mid:14b", Here: true, ToolsOn: true, Attachments: []chatAttachment{at}})
+		s, r := hydraDone(t, a, gen.sessionID)
+		if !pile {
+			if r != nil || s.Messages[1].Hydra != "it goes with a file" || len(o.was())-before != 2 {
+				t.Errorf("no pile: %+v, asked %v", s.Messages[1], o.was()[before:])
+			}
+			continue
+		}
+		if r == nil || r.State != "done" {
+			t.Fatalf("%+v, %+v", r, s.Messages[1])
+		}
+		if ns := theMails(t, s.Messages[1].Content); !slices.Equal(ns, upTo(24)) {
+			t.Errorf("the reply has the mails %v", ns)
+		}
+		for _, q := range o.was("part") {
+			if said := q.msgs[1].Content; !strings.Contains(said, "The attached file mails.md:\n~~~markdown\n# The rules") || !strings.Contains(said, "[Here stand the 24 mails. Yours are below.]") {
+				t.Fatalf("a part was asked\n%s", said)
+			}
+		}
+	}
+}
+
+// ---------- with a real model ----------
+
+// alikeAsks are made-up messages with a list in them, beside the 67 of testdata/pile_requests.json: facts that somebody has
+// to look up, things to be done and not written, and an agenda, a recipe, the wishes for a page, notes and a to-do list, which
+// belong together.
+var alikeAsks = []struct{ kind, say string }{
+	{"look up", "Make me a table of these towns with the number of people, the area in square kilometers and the year the university was founded: Bergen, Ghent, Porto.\n\n- Bergen\n- Ghent\n- Porto\n- Ljubljana\n- Aarhus\n- Valencia\n- Trieste\n- Tartu\n- Galway\n- Graz\n- Turku\n- Utrecht"},
+	{"look up", "I'm planning a hiking summer. For each of these mountains I need the height, the country and the year it was first climbed, as a table:\n1. Mont Blanc\n2. Matterhorn\n3. Triglav\n4. Zugspitze\n5. Ben Nevis\n6. Mount Olympus\n7. Teide\n8. Etna\n9. Galdhøpiggen\n10. Rysy"},
+	{"look up", "Where's the source of each of these rivers, how long is it, and which sea does it end in?\n\nRhine\nDanube\nElbe\nLoire\nEbro\nPo\nVistula\nOder\nTagus\nRhône\nThames"},
+	{"look up", "The opening hours of the town hall and its phone number in each of these towns please, one line each:\n* Bergen\n* Ghent\n* Porto\n* Graz\n* Turku\n* Tartu\n* Galway\n* Aarhus\n* Split\n* Lyon"},
+	{"look up", "| planet | moons | hours a day has | distance to the sun |\n|---|---|---|---|\n| Mercury | | | |\n| Venus | | | |\n| Earth | | | |\n| Mars | | | |\n| Jupiter | | | |\n| Saturn | | | |\n| Uranus | | | |\n| Neptune | | | |\n\nFill in the empty columns."},
+	{"pile", "Which of these reviews are angry? For each one: angry or not, what it's about in two words, and a reply of 40 words that offers help.\n\n1. The kettle leaks since day one, and nobody answers the phone.\n2. Lovely blue, arrived quickly.\n3. Third time I write to you! Where is my parcel?\n4. The lid doesn't fit, a pity.\n5. My mother loves it.\n6. Broke after a week. Never again.\n7. Good value.\n8. The manual is only in Dutch.\n9. You charged me twice!\n10. Perfect for camping.\n11. It smells of plastic.\n12. Works as it should."},
+	{"pile", "Translate these notes to our guests into French and Spanish, polite form:\n\n- Breakfast is from 7 to 10 in the winter garden.\n- Please leave your key at the desk when you go out.\n- The pool is closed for cleaning until noon.\n- Dogs are welcome everywhere but in the restaurant.\n- The last shuttle to the station leaves at 22:15.\n- We change the towels when you put them on the floor.\n- Quiet hours are from 22:00 to 7:00.\n- The sauna needs a booking a day ahead.\n- There is a charger for cars behind the barn.\n- Checkout is at 11, later if you ask us."},
+	{"pile", "Our price list:\n\n| Code | Item | Price |\n|---|---|---|\n| A1 | Mug | 9.50 |\n| A2 | Plate | 14.00 |\n| A3 | Bowl | 12.00 |\n| A4 | Teapot | 39.00 |\n\nWrite the confirmation for each of these orders, three sentences, with the items by name and the total. Look the prices up in the list.\n\n1. Sam, 2 x A1 and 1 x A4\n2. Alex, 6 x A2\n3. Mia, 1 x A3\n4. Noor, 4 x A1, 4 x A2\n5. Ben, 2 x A4\n6. Lea, 3 x A3 and 3 x A2\n7. Tom, 1 x A1\n8. Ida, 12 x A2\n9. Kim, 2 x A3, 1 x A4\n10. Jon, 5 x A1"},
+	{"look up", "What does a ticket for the swimming pool cost this year in each of these towns, for a grown-up and for a child?\n- Bergen\n- Ghent\n- Porto\n- Ljubljana\n- Aarhus\n- Valencia\n- Trieste\n- Tartu\n- Galway\n- Graz"},
+	{"do", "Rename these files in my Downloads folder so that the date comes first, like 2026-03-04 letter.pdf:\n\n- letter 4 March 2026.pdf\n- invoice Acme 12 Feb 2026.pdf\n- scan 2 Jan 2026.pdf\n- contract 30 Nov 2025.pdf\n- photo pass 7 March 2026.jpg\n- ticket 9 March 2026.pdf\n- letter 11 March 2026.pdf\n- receipt 1 Feb 2026.pdf\n- insurance 15 Dec 2025.pdf\n- plan 20 Feb 2026.pdf"},
+	{"do", "How big is each of these folders, and when was something in it last changed?\n- ~/Documents/Taxes\n- ~/Documents/Letters\n- ~/Pictures/2025\n- ~/Pictures/2026\n- ~/Movies\n- ~/Music\n- ~/Desktop/Shop\n- ~/Desktop/Old\n- ~/Downloads\n- ~/Projects"},
+	{"do", "Read each of these files and tell me in a sentence what's in it:\n1. notes/monday.md\n2. notes/tuesday.md\n3. notes/shop.md\n4. notes/ideas.md\n5. notes/garden.md\n6. notes/trip.md\n7. notes/books.md\n8. notes/calls.md\n9. notes/wishes.md"},
+	{"no", "Agenda for Monday's meeting, please check whether an hour is enough and what should come first:\n1. Numbers of the last quarter\n2. New colleague starts in the shop\n3. The leaking roof\n4. Summer party\n5. Who takes over the newsletter\n6. Prices for next year\n7. Complaints about the parking lot\n8. Holidays\n9. Anything else"},
+	{"no", "Is this recipe right for 24 people instead of 8? Give me the whole recipe with the new amounts.\n\n- 1 kg flour\n- 700 g water\n- 20 g salt\n- 5 g yeast\n- 30 g olive oil\n- 200 g olives\n- 2 sprigs of rosemary\n- a pinch of sugar\n- coarse salt for the top"},
+	{"no", "Make a landing page for my bicycle repair shop. It needs:\n- a big picture at the top\n- opening hours\n- a price list\n- a map\n- a form to book a repair\n- three reviews\n- a button to call\n- our Instagram pictures\n- a page in English and one in German\n- a dark footer"},
+	{"no", "Notes from the call with the supplier. Sum them up in five sentences for my boss:\n\n- Price goes up 4 % in May\n- They want us to order pallets, not boxes\n- New contact is Alex\n- Delivery takes 9 days now, was 6\n- They had a fire in the small hall\n- The blue ones are out until June\n- Payment in 30 days stays\n- They can print our logo, 200 pieces at least\n- Next call on the 14th"},
+	{"no", "My to-do list. Put it in the order I should do it today, I have from 9 to 17:\n\n- call the bank before noon\n- buy stamps\n- finish the slides for tomorrow\n- lunch with Sam at 12:30\n- answer the landlord\n- water the plants\n- book the train\n- pick up the parcel, post closes at 16\n- 20 minutes of running\n- pay the electricity bill"},
+}
+
+// What a real model says of them all, with the words of Hydra's own question: CHIMERA_TEST_ALIKE="http://127.0.0.1:11434
+// qwen4:35b-a3b", with "only" behind it for those above.
+func TestTheAlikeQuestionForReal(t *testing.T) {
+	at := strings.Fields(os.Getenv("CHIMERA_TEST_ALIKE"))
+	if len(at) < 2 {
+		t.Skip("CHIMERA_TEST_ALIKE names no Ollama and model")
+	}
+	c := NewOllamaClient(at[0])
+	type one struct{ name, want, say string }
+	var all []one
+	for i, x := range alikeAsks {
+		all = append(all, one{fmt.Sprintf("%s %d", x.kind, i+1), x.kind, x.say})
+	}
+	if len(at) < 3 {
+		for _, k := range pileCases(t) {
+			want := "no"
+			if k.Pile && !k.Made {
+				want = "pile"
+			}
+			all = append(all, one{k.Name, want, k.Goal})
+		}
+	}
+	right := 0
+	for _, x := range all {
+		lists := longestLists(listsIn(x.say))
+		if len(lists) == 0 {
+			if x.want == "pile" {
+				t.Errorf("%s: no list", x.name)
+			}
+			right++
+			continue
+		}
+		var said string
+		began := time.Now()
+		p, why := alikeOf(taskReq{Goal: x.say}, lists, true, func(q submitReq) (string, error) {
+			var b strings.Builder
+			options := map[string]any{"num_ctx": 32768}
+			maps.Copy(options, q.Options)
+			_, err := c.ChatStreamTurn(context.Background(), at[1], q.Messages, chatTurn{Think: q.Think, KeepAlive: "15m", Options: options}, func(s, _ string) { b.WriteString(s) })
+			said = b.String()
+			return said, err
+		})
+		got := "no"
+		if p != nil {
+			got = "pile"
+		} else if why == "it wants facts from the web" {
+			got = "look up"
+		} else if why == alikeByTools {
+			got = "do"
+		}
+		ok := got == x.want
+		if ok {
+			right++
+		}
+		raw := fieldsRead(said)
+		b, _ := json.Marshal(map[string]any{"pile": raw["pile"], "needs": raw["needs"], "hard": raw["hard"], "form": raw["form"], "words": raw["words"]})
+		t.Logf("%-5v %-24s wanted %-8s got %-8s %4.1f s  %s  %s", ok, x.name, x.want, got, time.Since(began).Seconds(), b, why)
+	}
+	t.Logf("%d of %d right", right, len(all))
+}

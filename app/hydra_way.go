@@ -46,7 +46,7 @@ func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, histo
 		return nil, why
 	}
 	gen.emit(genEvent{Type: "status", Reason: "Hydra looks at how your computers do this best…"})
-	if way, why := l.alike(ctx, gen); way != nil || ctx.Err() != nil {
+	if way, why := l.alike(ctx, gen); way != nil || why != "" || ctx.Err() != nil { // a why alone: one computer does it
 		return way, why
 	}
 	if !mayBeMore(l.goal) {
@@ -62,6 +62,7 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		asked = s.Messages[n]
 	}
 	called := slices.DeleteFunc(slices.Clone(asked.Skills), func(name string) bool { return name == "pixel-art" })
+	l.filed = l.withFile(asked) // a list in a file counts as if it stood in the message (hydra_alike.go)
 	switch {
 	case s.StepOf != "":
 		return "it's a step of a run"
@@ -69,7 +70,7 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "it's a message of Chimera's own"
 	case gen.edit != nil || l.req.Edits:
 		return "it's a change to the page that's here"
-	case len(l.req.Attachments) > 0 || len(l.req.Images) > 0 || len(asked.Attached) > 0:
+	case l.filed == "" && (len(l.req.Attachments) > 0 || len(l.req.Images) > 0 || len(asked.Attached) > 0):
 		return "it goes with files"
 	case len(s.WorkIn) > 0:
 		return "it works in an open program"

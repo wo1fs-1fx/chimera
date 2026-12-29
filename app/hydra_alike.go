@@ -1,8 +1,550 @@
 package main
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
 
-// Hydra's way with the same job for many things that are there: a pile (hydra_pile.go), shown as a run.
+// Hydra's way with the same job for many things that are there, like 96 mails to answer by the same rules (hydra_way.go).
+// How such a pile is known, cut, handed out, checked, sent back and put in a row is the work of hydra_pile.go and the files
+// beside it, as for the long tasks it was made for. What a message with Hydra on needs besides is here: when somebody is
+// asked whether it's a pile (alike), the file its things may stand in (withFile), and how it shows (alikeRun): as a run with
+// a step for each go at a part, with a chat of its own.
+//
+// The parts aren't shared out by hydraShare. They go where the network's host sends them, as a long task's do: it knows who
+// is free, who came and who left, and how many answers each computer gives at once.
 
-// alike is the way for a message that's a pile, nil for any other.
-func (l *hydraLead) alike(ctx context.Context, gen *generation) (*hydraWay, string) { return nil, "" }
+const (
+	alikeTime  = 90 * time.Second // for the question whether it's a pile: whoever takes longer is busy with something else
+	alikeEach  = 3                // parts for each computer: twelve for four, so that the last one of a slow computer holds nobody up
+	alikeAlone = pileWindow / 2   // tokens the answers come to at least where only one can be written at a time: fewer fit into one reply
+	alikeFile  = 300 << 10        // bytes of a file that's read for its list
+	alikeWhole = 4000             // characters of a list that the question shows whole: the rules may be one
+)
+
+// alike is the way for a message that's a pile. nil for any other: that goes on to the next question, or, when there's a
+// why, to one computer.
+func (l *hydraLead) alike(ctx context.Context, gen *generation) (*hydraWay, string) {
+	goal, no := firstOf(l.filed, l.goal), ""
+	if l.filed != "" {
+		no = "it goes with a file"
+	}
+	lists := longestLists(listsIn(goal))
+	if len(lists) == 0 {
+		return nil, no // nobody is even asked
+	}
+	req := taskReq{SessionID: l.run, Goal: goal, Private: l.req.Private, Loop: l.req.Better}
+	s, err := l.app.sessions.Get(l.run)
+	if err != nil {
+		return nil, no
+	}
+	if n := len(s.Messages) - 2; n > 0 {
+		req.history = buildHistory(s.Messages[:n])
+	}
+	p, why := l.pileIn(ctx, gen, req, lists, !l.req.NoWeb && !s.NoWeb)
+	if p == nil {
+		if why == alikeByTools {
+			return nil, why // nor does any other way have them
+		}
+		if why != "" && ctx.Err() == nil {
+			log.Printf("hydra: that's no pile: %s", why)
+		}
+		return nil, no
+	}
+	p.each, p.yet = alikeEach, " yet"
+	h := &alikeRun{l: l, r: l.app.tasks.newPileRun(l.run, req, p, l.alone), at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
+	h.r.seen, h.r.like = h, l.lent(l.req.Model)
+	places := h.r.places()
+	if n := len(p.things); n*p.perThing() < pileMadeLeast || places < 2 && n*p.perAnswer() < alikeAlone {
+		return nil, "it's little enough for one computer"
+	}
+	return &hydraWay{id: "alike", name: p.title, phases: h.phases, work: h.work}, p.summary(len(h.r.parts), places)
+}
+
+// alikeMore follows a yes, in the same conversation. The question itself stays as the long tasks have it: with these words in it
+// a contract's twelve paragraphs were a pile, too. What a program can test brings the most (of 96 mails 85 were right, and 93
+// once it had sent back those without their order number, Dec 27 2026), and a model that isn't told so names half of it.
+const alikeMore = `It's a pile, then. Before the parts are handed out, go through the request once more and reply with this JSON only:
+{"checks": [every rule that the request makes for an answer, also where its rules are a list of their own, that fits one of the four forms: one_of, most_words, has, names. When a text has to name a number or an amount that stands in another field, that's "names", one for each such field. 8 at most, [] when there are none],
+ "needs": what it takes to do the job for one of them, beside this request and its file, one of these words:
+   "nothing" when all it takes is there, also when one has to find it there, and for a reply, a translation, a summary, a kind, a made-up text or a program,
+   "computer" when it isn't done with writing an answer: files or folders on the person's computer are to be read, renamed, moved, made or changed, a program is to be run, or something is to be sent%s}`
+
+// alikeWeb is the third word, where the web may be used. What such answers need is found there, a row at a time
+// (hydra_table.go), and not remembered.
+const alikeWeb = `,
+   "web" when the answers are facts about real things in the world that stand nowhere in the request, so that somebody would have to search the web for each: prices of today, sizes, years, addresses`
+
+// pileIn asks the chat's model whether a message is a pile of one of its lists, and gives it when it's one that's done here.
+func (l *hydraLead) pileIn(ctx context.Context, gen *generation, req taskReq, lists []textList, web bool) (*pile, string) {
+	on, ok := l.best()
+	if !ok {
+		return nil, "no computer is there to ask"
+	}
+	ctx, stop := context.WithTimeout(ctx, alikeTime)
+	defer stop()
+	return alikeOf(req, lists, web, func(q submitReq) (string, error) {
+		q.Model, q.Target, q.Prefer, q.TaskWork, q.Purpose = on.model, on.device, "", false, "Hydra: how to do it"
+		var said strings.Builder
+		ev := l.app.gens.promptOn(ctx, gen, q, on.here, func(ev genEvent) {
+			switch ev.Type {
+			case "queued", "requeued", "replay":
+				said.Reset()
+				said.WriteString(ev.Content)
+			case "delta":
+				said.WriteString(ev.Content)
+			}
+		})
+		if ev.Type != "done" {
+			return "", errors.New(firstOf(ev.Error, "the question was called off"))
+		}
+		return said.String(), nil
+	})
+}
+
+// alikeByTools is why one computer renames forty files: no part of a pile has tools.
+const alikeByTools = "it's work on this computer, not only writing"
+
+// alikeOf puts the question of the long tasks (pileOf), and gives the pile that comes of the answer when it's one for Hydra:
+// of things that are there, and whose answers only have to be written. Else why it isn't.
+func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (string, error)) (*pile, string) {
+	n, asked := countAsked(req.Goal)
+	q, said := pileQuestionOf(req, lists, asked, pileOutlineOf(req.Goal, lists, alikeWhole)), ""
+	p, why, err := pileOf(req, lists, n, asked, q, func(q submitReq) (string, error) {
+		text, err := ask(q)
+		said = text
+		return text, err
+	})
+	switch {
+	case err != nil:
+		return nil, err.Error()
+	case p == nil:
+		return nil, why
+	case p.made:
+		return nil, "its things are to be made up" // in pieces (hydra_pieces.go)
+	}
+	also := ""
+	if web {
+		also = alikeWeb
+	}
+	q.Messages = append(slices.Clone(q.Messages), ChatMessage{Role: "assistant", Content: said}, ChatMessage{Role: "user", Content: fmt.Sprintf(alikeMore, also)})
+	q.NeedCtx = max(q.NeedCtx, historyTokens(q.Messages)+pileAskRoom)
+	more, err := ask(q)
+	if err != nil {
+		return p, "" // it's one all the same
+	}
+	raw := fieldsRead(more)
+	var needs flexText
+	_ = json.Unmarshal(raw["needs"], &needs)
+	switch strings.ToLower(strings.TrimSpace(string(needs))) {
+	case "web":
+		if web {
+			return nil, "it wants facts from the web"
+		}
+	case "computer":
+		return nil, alikeByTools
+	}
+	if says, ok := readPileSays(fmt.Sprintf(`{"pile": true, "checks": %s}`, raw["checks"])); ok {
+		if rules := pileRules(says.Rules, p.common, p.fields, p.number); len(rules) > len(p.rules) {
+			p.rules = rules
+		}
+	}
+	return p, ""
+}
+
+// lenders is the computers of the network that may take parts now.
+func (l *hydraLead) lenders() []DeviceView {
+	_, _, _, snap := l.app.node.view(true)
+	if snap == nil || !l.app.askHub(false) {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(snap.Devices), func(d DeviceView) bool {
+		return !d.Lending || d.Draining || !d.runsModels() || l.req.Private && !sameOwner(d.Owner, l.app.config().Owner)
+	})
+}
+
+// lent is the model the person picked, when somebody lends it: whoever has it does the parts with that one. One that's only
+// here nobody else could be asked for, and this computer takes parts with it by itself (takeHere).
+func (l *hydraLead) lent(model string) string {
+	if _, engine := engineID(model); engine {
+		return ""
+	}
+	has := func(d DeviceView) bool {
+		return slices.ContainsFunc(d.Models, func(m ModelInfo) bool { return normModel(m.Name) == normModel(model) })
+	}
+	if all := l.lenders(); len(all) > 0 && !slices.ContainsFunc(all, has) {
+		return ""
+	}
+	return model
+}
+
+// alone is how many parts this computer does at once when there's nobody to hand them to: as many answers as its model
+// gives. 0 while somebody lends.
+func (l *hydraLead) alone() int {
+	m, ok := l.app.bestLocalModel("", nil, "part", l.lent(l.req.Model))
+	if !ok || len(l.lenders()) > 0 {
+		return 0
+	}
+	return hydraPlacesHere(m)
+}
+
+// ---------- the list in a file ----------
+
+// alikeFiles are the files whose words may be a list, with what the fence around them says.
+var alikeFiles = map[string]string{".txt": "text", ".text": "text", ".md": "markdown", ".markdown": "markdown", ".csv": "csv", ".tsv": "tsv", ".json": "json", ".jsonl": "jsonl"}
+
+// withFile is the message with the words of its file under it, as if the person had pasted them: people give such a pile as
+// a file more often than in the message. "" when it goes with several files, a folder, one of another kind or a long one,
+// or no list stands in it.
+func (l *hydraLead) withFile(asked SessionMessage) string {
+	if len(asked.Attached) != 1 || len(asked.Files) > 0 {
+		return ""
+	}
+	f := asked.Attached[0]
+	ext := strings.ToLower(path.Ext(f.Path))
+	lang, ok := alikeFiles[ext]
+	if !ok || strings.Contains(f.Path, "/") || f.Bytes > alikeFile {
+		return ""
+	}
+	words, err := fileText(filepath.Join(asked.AttachedIn, f.Path))
+	if err != nil {
+		return ""
+	}
+	if ext == ".csv" || ext == ".tsv" {
+		if table := longCells(words); table != "" {
+			words, lang = table, "markdown"
+		}
+	}
+	if words = strings.TrimRight(words, "\n"); len(listsIn(words)) == 0 {
+		return ""
+	}
+	if l.goal == "" { // what's to be done stands in the file as well
+		return words
+	}
+	fence := codeFence(words)
+	return fmt.Sprintf("%s\n\nThe attached file %s:\n%s%s\n%s\n%s", l.goal, firstOf(f.Name, f.Path), fence, lang, words, fence)
+}
+
+// longCells is a file of rows as a table in Markdown, where a line doesn't hold a row each or more than a line can be: mails
+// and reviews are saved with their line breaks. "" for a file that can be read line by line.
+func longCells(text string) string {
+	long := slices.ContainsFunc(strings.Split(text, "\n"), func(l string) bool { return len(l) > pileLineIs })
+	rows := slices.DeleteFunc(csvCells(strings.TrimRight(text, "\n"), func(s string, _ bool) madeCell {
+		return madeCell{text: strings.TrimSpace(s), kind: 't'}
+	}), func(r []madeCell) bool {
+		return !slices.ContainsFunc(r, func(c madeCell) bool { return c.text != "" })
+	})
+	if !long && !slices.ContainsFunc(rows, func(r []madeCell) bool {
+		return slices.ContainsFunc(r, func(c madeCell) bool { return strings.Contains(c.text, "\n") })
+	}) || len(rows) < 2 || len(rows[0]) < 2 {
+		return ""
+	}
+	var b strings.Builder
+	for i, r := range rows {
+		for k := range rows[0] {
+			cell := ""
+			if k < len(r) {
+				cell = strings.ReplaceAll(strings.ReplaceAll(r[k].text, "|", `\|`), "\n", "<br>")
+			}
+			b.WriteString("| " + cell + " ")
+		}
+		if b.WriteString("|\n"); i == 0 {
+			b.WriteString(strings.Repeat("|---", len(rows[0])) + "|\n")
+		}
+	}
+	return b.String()
+}
+
+// ---------- what's wrong in the end ----------
+
+// wrongLocked is the answers that are there and still break a rule a program can test, with what's to be said of each.
+// Programs that stop when they're run are told of by themselves (stillStops).
+func (r *pileRun) wrongLocked() (bad []int, said []string) {
+	for i := range r.p.things {
+		a, ok := r.got[i]
+		if !ok || a.fails != "" {
+			continue
+		}
+		if b, s := r.p.faults([]int{i}, map[int]pileAnswer{i: a}, &r.watch); len(b) > 0 {
+			bad, said = append(bad, i), append(said, s[0])
+		}
+	}
+	return bad, said
+}
+
+// ---------- the run ----------
+
+// alikeRun shows a pile as a run of Hydra's (pileSeen).
+type alikeRun struct {
+	l *hydraLead
+	r *pileRun
+
+	mu    sync.Mutex // after pileRun.mu, where both are held
+	at    map[*pileGo]*alikeGo
+	backs []*alikeGo   // whose answers went back, each time
+	sent  map[int]bool // the things whose answers did
+	why   string       // why the first go came to nothing that did
+	over  bool         // nothing more is shown
+	open  sync.WaitGroup
+}
+
+func (h *alikeRun) phases(*hydraLead) []RunPhase {
+	p := h.r.p
+	all := []RunPhase{{ID: "parts", Name: fmt.Sprintf("The %s %s", fmtNum(len(p.things)), p.many), Of: len(h.r.parts)}}
+	if p.also != "" {
+		all = append(all, RunPhase{ID: "about", Name: "About all of them", Of: 1})
+	}
+	return append(all, RunPhase{ID: "join", Name: "Put together"})
+}
+
+func (h *alikeRun) work(l *hydraLead) hydraEnd {
+	l.phase("parts", 0, "")
+	end := h.r.does(l.ctx)
+	h.mu.Lock()
+	h.over = true
+	h.mu.Unlock()
+	h.open.Wait() // whoever was called off a moment ago has its row say so
+	switch {
+	case end.stopped:
+		return hydraEnd{Text: end.text, Says: end.note}
+	case end.text == "":
+		return hydraEnd{Why: strings.TrimSpace(end.note + " " + h.why)}
+	}
+	l.phase("join", 0, "")
+	return hydraEnd{Text: end.text, Says: h.says(end)}
+}
+
+// says is the line under the block's title in the end: what's missing or still wrong, else that all of it is there.
+func (h *alikeRun) says(end pileEnd) string {
+	p, note := h.r.p, end.note
+	h.r.mu.Lock()
+	bad, said := h.r.wrongLocked()
+	h.r.mu.Unlock()
+	switch {
+	case len(bad) == 1:
+		note += " " + strings.Replace(said[0], ":", " still breaks a rule:", 1)
+	case len(bad) > 1:
+		note += fmt.Sprintf(" %s %s still break a rule: %s. The first: %s", fmtNum(len(bad)), p.many, p.fewNames(bad), strings.TrimPrefix(said[0], p.call(bad[0])+": "))
+	}
+	if note != "" {
+		return strings.TrimSpace(note)
+	}
+	note = fmt.Sprintf("All %s %s are done", fmtNum(len(p.things)), p.many)
+	if n := len(h.sent); n > 0 {
+		note += fmt.Sprintf(", %s of them after a program had sent them back", fmtNum(n))
+	}
+	return note + "."
+}
+
+// saves puts what's done so far under the block, in order: it's there to be read, and to be kept if Chimera closes now.
+func (h *alikeRun) saves() {
+	h.r.mu.Lock()
+	text := h.r.p.join(h.r.got)
+	h.r.mu.Unlock()
+	if err := h.l.app.changeRun(h.l.run, func(r *LongRun, m *SessionMessage) error {
+		if r.State != "working" {
+			return errRunOver
+		}
+		m.Content = text
+		return nil
+	}); err != nil && !errors.Is(err, errRunOver) {
+		h.l.app.logRun(h.l.run, err)
+	}
+}
+
+// alikeGo is a go at a part as the run shows it: a step with a chat of its own. What goes back to its model goes on in it.
+type alikeGo struct {
+	h     *alikeRun
+	stop  func()
+	phase string
+	title string
+
+	mu    sync.Mutex
+	words string      // the message that goes out
+	chat  string      // its chat, once a computer has had it
+	gen   *generation // what's being written in it now
+	note  string
+	off   bool // it was called off
+
+	sent map[int]bool // the things whose answers went back, and how many are still wrong (alikeRun.mu)
+	left int
+}
+
+func (h *alikeRun) asks(g *pileGo, msgs []ChatMessage) {
+	h.mu.Lock()
+	st := h.at[g]
+	if st == nil {
+		p := h.r.p
+		st = &alikeGo{h: h, stop: g.stop, phase: "about", title: upperFirst(shortLine(p.also, 100)), sent: map[int]bool{}}
+		if g.part != nil {
+			st.phase, st.title = "parts", p.partTitle(g.things)
+		}
+		h.at[g] = st
+		context.AfterFunc(g.ctx, st.calledOff)
+	}
+	h.mu.Unlock()
+	words := msgs[len(msgs)-1].Content
+	if len(msgs) == 2 { // what it's told before the request is a piece of what was asked
+		words = msgs[0].Content + "\n\n" + words
+	}
+	st.mu.Lock()
+	st.words = words
+	st.mu.Unlock()
+}
+
+func (h *alikeRun) hears(g *pileGo, ev genEvent) {
+	if st := h.of(g); st != nil {
+		st.hears(ev)
+	}
+}
+
+func (h *alikeRun) of(g *pileGo) *alikeGo {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.at[g]
+}
+
+func (h *alikeRun) back(g *pileGo, bad []int, _ []string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := h.at[g]
+	for _, i := range bad {
+		h.sent[i], st.sent[i] = true, true
+	}
+	st.left = len(bad)
+	h.backs = append(h.backs, st)
+	return len(h.backs) - 1
+}
+
+func (h *alikeRun) cameBack(at int, left []int) {
+	h.mu.Lock()
+	h.backs[at].left = len(left)
+	h.mu.Unlock()
+}
+
+// went puts a few words behind a go's row: how many of its things have an answer, and how many were mended.
+func (h *alikeRun) went(g *pileGo, got map[int]pileAnswer, why string) func() {
+	n := 0
+	for _, i := range g.things {
+		if a, ok := got[i]; ok && a.whole() {
+			n++
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := h.at[g]
+	if delete(h.at, g); n == 0 && h.why == "" {
+		h.why = why
+	}
+	said := fmt.Sprintf("%d of %d", n, len(g.things))
+	if mended := len(st.sent) - st.left; mended > 0 {
+		said += fmt.Sprintf(", %d mended", mended)
+	}
+	return func() {
+		st.calledOff() // nothing more comes of it
+		if st.chat != "" {
+			h.l.says(st.chat, said)
+		}
+	}
+}
+
+// hears passes on what comes from a go's computer. Its step begins once one has it: until then there's nothing to see.
+func (st *alikeGo) hears(ev genEvent) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	switch {
+	case ev.Type == "done" || ev.Type == "error" || ev.Type == "cancelled":
+		st.endsLocked(ev)
+	case st.off:
+	case st.gen != nil:
+		st.gen.emit(ev)
+	case ev.Type == "assigned":
+		st.beginsLocked(ev)
+	case ev.Type == "note":
+		st.note = ev.Reason
+	}
+}
+
+// calledOff ends what's being written at once: the computer it was at may take a while to hear so.
+func (st *alikeGo) calledOff() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.off = true
+	st.endsLocked(genEvent{Type: "cancelled"})
+}
+
+func (st *alikeGo) beginsLocked(ev genEvent) {
+	h := st.h
+	h.mu.Lock()
+	if h.over {
+		h.mu.Unlock()
+		return
+	}
+	h.open.Add(1)
+	h.mu.Unlock()
+	gen, err := h.l.app.gens.stepShows(st.chat, runStepReq{Run: h.l.run, Phase: st.phase, Title: st.title, Doing: "writing"}, st.words, st.stop)
+	if err != nil {
+		if h.open.Done(); !errors.Is(err, errRunOver) {
+			h.l.app.logRun(h.l.run, err)
+		}
+		return
+	}
+	st.gen, st.chat = gen, gen.sessionID
+	if st.note != "" {
+		gen.emit(genEvent{Type: "note", Reason: st.note})
+	}
+	gen.emit(ev)
+}
+
+func (st *alikeGo) endsLocked(ev genEvent) {
+	gen, g := st.gen, st.h.l.app.gens
+	if gen == nil {
+		return
+	}
+	st.gen = nil
+	gen.emit(ev)
+	g.saveResult(gen)
+	g.forgetLater(gen)
+	st.h.open.Done()
+}
+
+// stepShows begins a reply in a step's chat ("": a new one) that isn't asked for here: whoever does gives what comes back to
+// its emit, and stop calls that off.
+func (g *GenManager) stepShows(chat string, step runStepReq, words string, stop func()) (*generation, error) {
+	a, now := g.app, time.Now()
+	if err := a.stepOK(&step); err != nil {
+		return nil, err
+	}
+	s := a.sessions.New()
+	id := firstOf(chat, s.ID)
+	gen := &generation{id: randomID(6), sessionID: id, run: step.Run, part: true, status: "running", subs: map[chan genEvent]struct{}{}, cancelFn: stop}
+	gen.onStep = func(ev genEvent) { go a.stepOn(step.Run, id, ev) }
+	says := []SessionMessage{{Role: "user", Content: words, At: now}, {Role: "assistant", At: now, Status: "pending", GenID: gen.id}}
+	g.mu.Lock() // before the chat is saved, as in Start
+	g.gens[gen.id] = gen
+	g.mu.Unlock()
+	var err error
+	if chat == "" {
+		s.StepOf, s.Title, s.Named, s.NoNotes, s.NoWeb, s.Messages = step.Run, shortLine(step.Title, 160), true, true, true, says
+		err = a.sessions.Save(s)
+	} else {
+		s, err = a.sessions.Update(chat, func(s *Session) { s.Messages = append(s.Messages, says...) })
+	}
+	if err != nil {
+		g.mu.Lock()
+		delete(g.gens, gen.id)
+		g.mu.Unlock()
+		return nil, err
+	}
+	a.stepBegins(step.Run, id, &step, s.Title, lastAsked(s.Messages))
+	return gen, nil
+}
