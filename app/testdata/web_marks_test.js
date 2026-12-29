@@ -119,6 +119,14 @@ function load({ still = false } = {}) {
   same([...M.mkWho.keys()].length, 2, "a mark whose panel is there is kept"); M.page.all = []; M.page.now += 70000; M.drawMarks();
   same(M.mkWho.size, 0, "and forgotten a minute after its message has gone");
 }
+{ // A block opened again after it was minimized for a while, with its computer at something new by then.
+  const M = load(), msg = {}, row = (doing, st) => M.markHTML("job:a", st, "#e2b062", doing, true);
+  M.page.canvas(row("", "waiting"), msg); M.playMarks();
+  M.page.now += 5000; M.page.all = [];
+  const cv = M.page.canvas(row("writing", "running"), msg);
+  let why = ""; try { M.playMarks(); } catch (e) { why = e.message; }
+  same([why, cv.blocks > 0], ["", true], "a mark that was out of sight begins what's new now, not in the future");
+}
 {
   const M = load({ still: true }), a = M.page.canvas(M.markHTML("job:a", "running", "#e2b062", "thinking", true));
   M.playMarks();

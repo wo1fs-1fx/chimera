@@ -337,7 +337,7 @@ function drawMarks(now = performance.now()) {
     }
   }
   for (const w of new Set(shown.map(([, w]) => w))) {
-    if (now - w.seen > 1000) w.since += now - w.seen; // it goes on where it was
+    if (now - w.seen > 1000) w.since = Math.min(now, w.since + now - w.seen); // it goes on where it was, or begins now with something new
     w.seen = now;
     w.grid = mkLook(w, now);
     if (!w.inks) w.inks = w.hues.map(mkInks);
