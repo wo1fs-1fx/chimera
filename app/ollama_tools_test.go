@@ -37,6 +37,8 @@ type toolsOllama struct {
 	small []string
 	less  string
 	left  int // replies whose reader went before their end
+	// What a message is answered with once its replies are used up, whoever asks first ("": ok).
+	answers func(said string) string
 }
 
 // toolsReply is one answer: its lines, or an error with its status. wait holds it up before each line after the first.
@@ -153,6 +155,10 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 			next := toolsSay("ok")
 			if len(o.replies) > 0 {
 				next, o.replies = o.replies[0], o.replies[1:]
+			} else if by := o.answers; by != nil {
+				o.mu.Unlock()
+				next = toolsSay(firstOf(by(lastOf(req)), "ok"))
+				o.mu.Lock()
 			}
 			o.mu.Unlock()
 			if next.then != nil {

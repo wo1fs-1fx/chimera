@@ -42,6 +42,8 @@ type SessionMessage struct {
 	// Offline: this reply was written Offline (chatReq.Offline), so rating it sends nothing to the
 	// network's hub (sendFeedback). Replies from before Dec 20 2026 don't say.
 	Offline bool `json:"offline,omitempty"`
+	// Hydra: why one computer wrote this reply although Hydra was on (hydra_way.go).
+	Hydra string `json:"hydra,omitempty"`
 
 	Rating     int         `json:"rating,omitempty"`
 	RatingNote string      `json:"rating_note,omitempty"`

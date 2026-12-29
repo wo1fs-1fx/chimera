@@ -87,6 +87,8 @@ type genEvent struct {
 	// A question for the person ("ask"; none: it's answered, or over) from a tool that reaches past the
 	// chat's folder (permit.go).
 	Ask *Ask `json:"ask,omitempty"`
+	// Hydra, with "done": the reply has become a run of all your computers, which its chat has now (hydra_lead.go).
+	Hydra bool `json:"hydra,omitempty"`
 	// Undos are what the reply it's written in place of had changed in files ("started"; SessionMessage.Undos).
 	Undos []fileChange `json:"undos,omitempty"`
 
@@ -149,6 +151,7 @@ type generation struct {
 	jobs       bool           // its chat's jobs on the other computers were its to hand out and collect (engine_tools_jobs.go)
 	waits      bool           // its model has nothing to do until something it asked for is made (engine_tools_reach.go)
 	undos      []fileChange   // SessionMessage.Undos
+	hydra      string         // why one computer writes it, with Hydra on (hydra_way.go)
 	// The question it has open for the person (permit.go): one at a time, and none any more once one of its
 	// questions went unanswered.
 	ask     *openAsk
@@ -237,6 +240,10 @@ type chatReq struct {
 	// Orchestra: the model that answers plans first and has pieces made by the other computers, Heads and tools, then
 	// builds from them (orchestra_chat.go). Only while the settings have the orchestrator on.
 	Orchestra bool `json:"orchestra,omitempty"`
+	// Hydra: Chimera looks how your computers do it best, and has all of them do what's better cut up (hydra_lead.go).
+	// Better, with it: more tries and repairs, which take longer.
+	Hydra  bool `json:"hydra,omitempty"`
+	Better bool `json:"better,omitempty"`
 	// Step: the message is a step of a long run, whose chat shows it (long_run.go). A later message in the step's chat
 	// goes on with it.
 	Step *runStepReq `json:"step,omitempty"`
@@ -395,6 +402,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if m.Status == "pending" && (g.Get(m.GenID) != nil || g.app.tasks.Get(m.TaskID) != nil) {
 			return nil, errors.New("a reply is still being written in this chat")
 		}
+	}
+	if g.app.hydraLeads(sess.ID) {
+		return nil, errors.New("your computers are still at work on this chat's last message: stop that first, or send this one in a new chat")
 	}
 	userAt := time.Now()
 	var kept SessionMessage   // the message answered again, or changed: it keeps its files
@@ -902,38 +912,45 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// Words that ask for a model of the chat to be of another material, where the reply would come from a model without
 	// tools (model_above.go).
 	covers := gen.tools == nil && user.By == "" && len(called) == 0 && len(req.Attachments) == 0 && !req.Edits && !pageChange
+	var write func()
 	switch {
 	case img != nil:
-		go func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }()
+		write = func() { giveWay(); g.runPlugin(gen, req, text, img, imgData, nil) }
 	case isEngine: // a model of this computer's own, outside Ollama: never through the network
-		go g.runEngine(gen, engine, history, prep, run)
+		write = func() { g.runEngine(gen, engine, history, prep, run) }
 	case len(programs) > 0 && gen.tools != nil: // it's to be done in the open program: no Head takes it
-		go func() { giveWay(); g.run(gen, req, history) }()
+		write = func() { giveWay(); g.run(gen, req, history) }
 	case onePicture && req.Model == "" && len(called) == 0:
-		go func() {
+		write = func() {
 			giveWay()
 			compactFirst()
 			g.runPicturesOrHead(gen, req, text, history, user.Attached[0], user.AttachedIn)
-		}()
+		}
 	case req.Model == "" && len(called) == 0 && gen.pics == nil: // "Best available": a Head may be the best available
-		go func() {
+		write = func() {
 			giveWay()
 			if covers && g.coverFirst(gen, req, text) {
 				return
 			}
 			compactFirst()
 			g.runWordsOrHead(gen, req, text, history, lastPic, lastWords, lastSong)
-		}()
+		}
 	default:
-		go func() {
+		write = func() {
 			giveWay()
 			if covers && g.coverFirst(gen, req, text) {
 				return
 			}
 			compactFirst()
 			g.run(gen, req, history)
-		}()
+		}
 	}
+	go func() {
+		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, text, history) { // all your computers do it (hydra_lead.go)
+			return
+		}
+		write()
+	}()
 	return gen, nil
 }
 
@@ -1942,7 +1959,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 	gen.mu.Lock()
 	again := gen.unsaved != nil
 	content, thinking, meta, note := gen.content.String(), gen.thinking.String(), gen.meta, gen.note
-	files, plugin, stepID := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID
+	files, plugin, stepID, hydra := append([]SessionFile(nil), gen.files...), gen.plugin, gen.stepID, gen.hydra
 	rounds, roomLine, pageCheck := append([]ToolRound(nil), gen.rounds...), gen.roomLine, gen.pageCheck
 	pictures, drawn, jobs, makers := append([]ReplyPicture(nil), gen.pictures...), gen.drawn, gen.jobs, atRest(gen.helpers.makers)
 	surface := gen.surface
@@ -2000,6 +2017,7 @@ func (g *GenManager) saveResult(gen *generation, then ...SessionMessage) {
 				m.Model = meta.Model
 			}
 			m.Device, m.Owner, m.Local, m.Note = meta.DeviceName, meta.Owner, meta.Local, note
+			m.Hydra = hydra
 			m.Tokens, m.TokPerSec, m.Credits, m.Free = final.Tokens, final.TokPerSec, final.Credits, final.Free
 			m.ThinkSecs, m.WaitSecs, m.Cut = final.ThinkSecs, final.WaitSecs, final.DoneReason == "length" && !final.Circles
 			if final.PromptTokens > 0 {

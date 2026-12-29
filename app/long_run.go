@@ -527,6 +527,7 @@ func (a *App) endRun(id, state string) error {
 // stopRun ends a run and every reply its steps are at: whoever leads it hears of it with the next step it begins.
 func (a *App) stopRun(id string) error {
 	err := a.endRun(id, "stopped")
+	a.hydraStops(id)
 	for _, gen := range a.gens.ofRun(id) {
 		_ = a.gens.Cancel(gen.id)
 	}
@@ -724,7 +725,6 @@ func (a *App) logRun(id string, err error) {
 // ---------- the doors ----------
 
 func (a *App) longRunRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/hydra", a.handleHydra) // a message for all your computers (hydra_lead.go)
 	fail := func(w http.ResponseWriter, err error) {
 		switch {
 		case errors.Is(err, os.ErrNotExist):

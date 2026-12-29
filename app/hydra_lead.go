@@ -1,194 +1,235 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
-	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
-// Hydra, the switch (web/hydra.js): on, all your computers work on a message, off, one model answers (the user's wish, Dec
-// 28 2026: "maybe we retired the hydra planner model and make 'hydra' more the swarm toggle"). This is what leads the work,
-// in Chimera itself, where a script over /api/runs did it before:
+// Hydra, the switch (web/hydra.js): on, Chimera looks at each message first and says how your computers do it best
+// (hydra_way.go). Most of them one computer does best, and then the reply is written as it is without Hydra. The others
+// are cut up, and here is what leads them. (The user's wish, Dec 28 2026: "maybe we retired the hydra planner model and
+// make 'hydra' more the swarm toggle"; and their yes the day after.) Until then scripts did all of this over /api/runs.
 //
-//  1. The chat's own model cuts it into pieces that don't need each other, and says what all of them keep to.
-//  2. Whoever is free takes the next piece. One that came back empty or broken goes to another computer.
-//  3. With "Keep improving" it reads what came, says what's wrong with which piece, and those are written again.
-//  4. A program puts the pieces under one another. Nobody writes all of it out again: that was what made a long task slow.
+// What the ways share is here: the computers that take part (hydraLanes), a prompt to one of them (ask), which is a step of
+// the run with a chat of its own (long_run.go), and the run's beginning and end. How a pile of jobs is shared out is in
+// hydra_share.go. The ways themselves:
 //
-// It shows as a long run (long_run.go), on the reply to the message, in the chat it was sent in: each piece is a step with
-// a chat of its own. Long tasks (hydra.go) stay for the chats and scripts that have them.
+//	hydra_pieces.go  texts that need nothing from each other: a model cuts, a program puts them together
+//	hydra_alike.go   the same job for many things that are there (the piles of hydra_pile.go)
+//	hydra_table.go   a table with a row for each of many things, looked up on the web
+//	hydra_game.go    a pixel game with worlds, monsters and weapons, and more of them later
+//	hydra_tried.go   what one computer built is tried out by a program, which sends back what breaks
 //
-//	POST /api/hydra  a chat's message (chatReq), and better: true to keep improving → {id}, its chat
-//
-// A DRAFT: the words of its three prompts have never been in front of a real model.
+// A run shows on the reply to the message, in the chat it was sent in. Long tasks (hydra.go) stay for the chats and
+// scripts that have them.
 
-type hydraAsk struct {
-	chatReq
-	Better bool `json:"better"`
-}
-
-const (
-	hydraPieces = 12    // the most a message is cut into
-	hydraTries  = 2     // how often a piece is given out
-	hydraRounds = 3     // of improving, at most
-	hydraReads  = 60000 // characters of all the pieces together for whoever goes over them
-)
-
-// hydraLane is a computer that takes pieces, one at a time, and the model it does them with.
+// hydraLane is a computer that takes work, and the model it does it with. One that gives several answers at once is there
+// once for each (seat).
 type hydraLane struct {
 	device, name, model string
-	params              float64
-	here                bool // it isn't lent: it runs here, outside the network
+	seat                int
+	params, speed       float64 // the model's size, and about how many tokens a second it writes there
+	sees                bool    // it can be shown pictures
+	here                bool    // it isn't lent: it runs here, outside the network
 }
 
-type hydraPiece struct {
-	Title string `json:"title"`
-	Ask   string `json:"ask"`
+func (l hydraLane) key() string { return fmt.Sprintf("%s %v %d", l.device, l.here, l.seat) }
 
-	n     int    // its place in the result
-	chat  string // where it was written
-	text  string
-	why   string // why it isn't there
-	tries int
-	not   string // the computer it came to nothing on
-}
-
-type hydraCut struct {
-	Title  string        `json:"title"`
-	How    string        `json:"how"`
-	Keep   string        `json:"keep"` // what every piece keeps to
-	Pieces []*hydraPiece `json:"pieces"`
-}
-
+// hydraLead leads a message's run.
 type hydraLead struct {
 	app    *App
-	run    string // the chat
-	req    hydraAsk
-	goal   string
-	before string // the chat so far, for whoever cuts
-	noWeb  bool
-	lead   hydraLane
-	lanes  []hydraLane
-	cut    hydraCut
+	run    string  // the chat
+	req    chatReq // the message as it was sent; Better: keep improving
+	goal   string  // its words
+	before string  // the chat so far, for whoever plans ("" at its start)
+	title  string  // what the run is called, once somebody has said
+	ctx    context.Context
+	stop   context.CancelFunc
 
-	send func(on hydraLane, phase, title, doing, chat, words string) (SessionMessage, string, error) // ask, but in a test
+	lanes func() []hydraLane                                                        // who is there now (hydraLanes)
+	send  func(ctx context.Context, on hydraLane, q hydraPrompt) (hydraSaid, error) // ask, but in a test
 }
 
-// startHydra puts the message and its run into the chat, a new one when it has none yet, and has the work begun.
-func (a *App) startHydra(req hydraAsk) (*Session, error) {
-	goal := strings.TrimSpace(req.Message)
-	_, engine := engineID(req.Model)
-	switch {
-	case goal == "":
-		return nil, errors.New("type a message first")
-	case req.Offline:
-		return nil, errors.New("Hydra has your other computers work too, and Offline leaves them out: switch one of the two off")
-	case engine:
-		return nil, errors.New("that model is an engine, which answers by itself for now: pick one of Ollama's, or switch Hydra off")
-	case len(req.Attachments) > 0 || len(req.Images) > 0:
-		return nil, errors.New("pictures and files don't go with Hydra yet: switch it off to send this one")
-	}
-	started, mine := a.gens.oneStart(req.SessionID)
-	defer started()
-	var s *Session
-	if req.SessionID != "" {
-		if have, err := a.sessions.Get(req.SessionID); err == nil {
-			s = have
-		}
-	}
-	switch {
-	case !mine:
-		return nil, startedMeanwhile(s)
-	case s == nil && req.SessionID != "":
-		return nil, errors.New("can't find that chat")
-	}
-	if s == nil {
-		s = a.sessions.New()
-		if req.Group != "" && a.sessions.HasGroup(req.Group) {
-			s.Group = req.Group
-		}
-		if f, err := cleanChatFolder(req.Folder); err == nil {
-			s.Folder = f
-		}
-		s.NoNotes, s.Docs, s.NoWeb = req.NoNotes, a.docs.validIDs(req.Docs), req.NoWeb
-		s.CompactEvery, s.ToolsOn = compactEveryOK(req.CompactEvery), req.ToolsOn
-	}
-	if r := longRunOf(s); r != nil && r.State == "working" && a.hydraLeads(s.ID) {
-		return nil, errors.New("your computers are still at work on this chat's last message: stop that first, or send this one in a new chat")
-	}
-	for _, m := range s.Messages {
-		if m.Status == "pending" && (a.gens.Get(m.GenID) != nil || a.tasks.Get(m.TaskID) != nil) {
-			return nil, errors.New("a reply is still being written in this chat")
-		}
-	}
-	l := &hydraLead{app: a, run: s.ID, req: req, goal: goal, noWeb: s.NoWeb, lanes: a.hydraLanes(req.Private, req.Model)}
-	if len(l.lanes) == 0 {
-		return nil, errors.New("there's no model to work with: this computer's Ollama has none, and no other computer is lending")
-	}
-	l.send, l.lead = l.ask, hydraBest(l.lanes)
-	if req.Model != "" {
-		l.lead = hydraLane{device: req.Target, model: req.Model, here: req.Here}
-	}
-	if h := buildHistory(s.Messages); len(h) > 0 {
-		l.before = strings.TrimSuffix(contextBlock(h), "The task:\n")
-	}
-	now := time.Now()
-	run := &LongRun{Hydra: true, Title: "Hydra", State: "working", Began: now, Phases: []RunPhase{{ID: "cut", Name: "Cut into pieces", Of: 1}, {ID: "pieces", Name: "The pieces"}}}
-	if req.Better {
-		for n := 1; n <= hydraRounds; n++ {
-			run.Phases = append(run.Phases, RunPhase{ID: improvePhase(n), Name: fmt.Sprintf("Improve it, round %d", n)})
-		}
-	}
-	run.Phases = append(run.Phases, RunPhase{ID: "join", Name: "Put together"})
-	if len(s.Messages) == 0 || s.Title == "New chat" {
-		s.Title = titleFrom(goal)
-	}
-	s.Messages = append(s.Messages, SessionMessage{Role: "user", Content: goal, At: now}, SessionMessage{Role: "assistant", At: now, LongRun: run})
-	a.startOlder(s, now)
-	a.hydraGoing.Store(s.ID, true) // before anybody reads the chat: a run that nobody leads reads as one Chimera was closed on
-	if err := a.sessions.Save(s); err != nil {
-		a.hydraGoing.Delete(s.ID)
-		return nil, err
-	}
-	go l.work()
-	return s, nil
+// hydraPrompt is one message to one computer: a step of the run.
+type hydraPrompt struct {
+	Phase, Title, Doing string // its row (runStepReq)
+	Chat                string // the chat it goes on in; "" begins a new one
+	Words               string
+	Pics                []string      // pictures that go with it, files on this computer: only to a lane that sees
+	Think               bool          // a little; nobody thinks otherwise
+	Web                 bool          // it may look something up first, as a chat's own messages do
+	Most                time.Duration // an answer that takes longer is called off; hydraMost when 0
 }
 
-func improvePhase(n int) string { return fmt.Sprintf("improve %d", n) }
+type hydraSaid struct {
+	Text string
+	Chat string
+	Msg  SessionMessage
+}
+
+// hydraEnd is what came of a run.
+type hydraEnd struct {
+	Text string // the reply's words; "" when nothing came of it
+	Says string // the line under the block's title
+	Why  string // why nothing came of it
+}
+
+const hydraMost = 8 * time.Minute // for one answer
+
+var errHydraLong = errors.New("it took too long")
+
+// ---------- from a message to a run ----------
+
+// hydraTakes looks at a message sent with Hydra on, and has all computers do it when that's better. Then its reply has
+// become the run that shows them at work, and nothing more is written here. Otherwise it's written as without Hydra.
+func (g *GenManager) hydraTakes(gen *generation, req chatReq, text string, history []ChatMessage) bool {
+	a := g.app
+	s, err := a.sessions.Get(gen.sessionID)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gen.mu.Lock()
+	gone := gen.cancelled
+	gen.cancelFn = cancel
+	gen.mu.Unlock()
+	if gone {
+		return false
+	}
+	l := a.newHydraLead(gen.sessionID, req, text)
+	if n := len(s.Messages) - 2; n > 0 {
+		if h := buildHistory(s.Messages[:n]); len(h) > 0 {
+			l.before = strings.TrimSuffix(contextBlock(h), "The task:\n")
+		}
+	}
+	way, why := l.pick(ctx, gen, s, history)
+	gen.mu.Lock()
+	gone = gen.cancelled
+	if way == nil {
+		gen.hydra = why
+	}
+	gen.mu.Unlock()
+	return !gone && way != nil && g.becomesRun(gen, l, way, why)
+}
+
+func (a *App) newHydraLead(chat string, req chatReq, text string) *hydraLead {
+	l := &hydraLead{app: a, run: chat, req: req, goal: strings.TrimSpace(text)}
+	l.ctx, l.stop = context.WithCancel(context.Background())
+	l.lanes = func() []hydraLane { return a.hydraLanes(req.Private, req.Model) }
+	l.send = l.ask
+	return l
+}
+
+// becomesRun puts a run in the place of the reply that was going to be written, and has the work begun.
+func (g *GenManager) becomesRun(gen *generation, l *hydraLead, way *hydraWay, why string) bool {
+	a, now := g.app, time.Now()
+	run := &LongRun{Hydra: true, Kind: "hydra-" + way.id, Title: firstOf(l.title, way.name), Says: shortLine(why, 300), State: "working", Began: now, Phases: way.phases(l)}
+	a.runTimes().usual(run.Kind, run.Phases)
+	a.hydraGoing.Store(l.run, l) // before anybody reads the chat: a run that nobody leads reads as one Chimera was closed on
+	there := false
+	_, err := a.sessions.Update(l.run, func(s *Session) {
+		for i := range s.Messages {
+			if m := &s.Messages[i]; m.GenID == gen.id {
+				*m = SessionMessage{Role: "assistant", At: now, LongRun: run, Undos: m.Undos}
+				there = true
+			}
+		}
+	})
+	if err != nil || !there {
+		a.hydraGoing.Delete(l.run)
+		return false
+	}
+	gen.mu.Lock()
+	gen.kept = true // there's nothing of it to save
+	gen.mu.Unlock()
+	gen.emit(genEvent{Type: "done", Hydra: true})
+	g.forgetLater(gen)
+	go l.lead(way)
+	return true
+}
+
+func (l *hydraLead) lead(way *hydraWay) {
+	defer l.app.hydraGoing.Delete(l.run)
+	defer l.app.underWay("your computers are at work on “" + titleFrom(l.goal) + "”")()
+	defer l.stop()
+	l.over(way.work(l))
+}
 
 // hydraLeads is whether a chat's run is being led now.
 func (a *App) hydraLeads(chat string) bool { _, ok := a.hydraGoing.Load(chat); return ok }
 
-// hydraLanes is the computers that take pieces, one for each piece they can do at a time: those that lend, or this one
-// when nobody does. Each has the chat's model when it's there, else its biggest that fits.
+// hydraStops has whoever leads a chat's run stop.
+func (a *App) hydraStops(chat string) {
+	if v, ok := a.hydraGoing.Load(chat); ok {
+		if l, ok := v.(*hydraLead); ok {
+			l.stop()
+		}
+	}
+}
+
+func (l *hydraLead) stopped() bool { return l.ctx.Err() != nil }
+
+// ---------- who takes part ----------
+
+// hydraLanes is the computers that take work now, each with the chat's model where it's there, else its biggest: those
+// that lend, once for each answer they give at a time, and this one, lending or not. An engine that's up here has this
+// computer's graphics chip to itself, and one whose person needs it now is left out while there are others.
 func (a *App) hydraLanes(private bool, want string) (lanes []hydraLane) {
+	cfg := a.config()
 	_, _, _, snap := a.node.view(true)
-	if snap != nil && a.config().Joined() {
+	engine, mine, busy := a.engines.AnyRunning(), false, false
+	if snap != nil && cfg.Joined() {
 		for _, d := range snap.Devices {
-			if !d.Lending || d.Draining || !d.OllamaOK || d.GivesWay || private && !sameOwner(d.Owner, a.config().Owner) {
+			me := d.ID == cfg.DeviceID
+			if me {
+				busy = d.GivesWay
+			}
+			if !d.Online || !d.Lending || d.Draining || !d.OllamaOK || d.GivesWay || me && engine || private && !sameOwner(d.Owner, cfg.Owner) {
 				continue
 			}
 			if m, ok := hydraModel(d.Models, want); ok {
-				for range clampInt(d.Slots, 1, 4) {
-					lanes = append(lanes, hydraLane{device: d.ID, name: d.Name, model: m.Name, params: m.ParamsB})
+				mine = mine || me
+				n := max(d.Slots, 1)
+				if m.Places > 0 { // more would only wait for each other there
+					n = min(n, m.Places)
 				}
+				lanes = append(lanes, hydraSeats(hydraLane{device: d.ID, name: d.Name}, m, n)...)
 			}
 		}
 	}
-	if len(lanes) == 0 {
-		if m, ok := hydraModel(a.annotate(a.ollama.State().Models), want); ok {
-			lanes = []hydraLane{{name: a.config().DeviceName, model: m.Name, params: m.ParamsB, here: true}}
-		}
+	if mine || engine && len(lanes) > 0 || busy && len(lanes) > 0 {
+		return lanes
+	}
+	if m, ok := hydraModel(a.annotate(a.ollama.State().Models), want); ok {
+		lanes = append(lanes, hydraSeats(hydraLane{name: cfg.DeviceName, here: true}, m, hydraPlacesHere(m))...)
 	}
 	return lanes
 }
 
-// hydraModel is the model a computer does pieces with.
+const hydraSeatsMost = 4 // at one computer
+
+// hydraPlacesHere is how many answers at once a model gives here (a test's own).
+var hydraPlacesHere = func(m ModelInfo) int { return m.Places }
+
+func hydraSeats(l hydraLane, m ModelInfo, n int) (seats []hydraLane) {
+	l.model, l.params, l.speed, l.sees = m.Name, m.ParamsB, m.Speed(), m.HasCap("vision")
+	for i := range clampInt(n, 1, hydraSeatsMost) {
+		l.seat = i
+		seats = append(seats, l)
+	}
+	return seats
+}
+
+// hydraModel is the model a computer works with.
 func hydraModel(models []ModelInfo, want string) (best ModelInfo, ok bool) {
 	for _, m := range models {
 		if !m.ForChat() || !autoPick(m) || m.Engine || m.Remote != "" || m.Fault != "" || m.Fits == "too_big" {
@@ -204,60 +245,157 @@ func hydraModel(models []ModelInfo, want string) (best ModelInfo, ok bool) {
 	return best, ok
 }
 
-// hydraBest is who cuts when the chat names no model: the computer with the biggest.
-func hydraBest(lanes []hydraLane) hydraLane {
-	return slices.MaxFunc(lanes, func(x, y hydraLane) int { return int(x.params*10) - int(y.params*10) })
+// best is who plans: the chat's own model where it was picked, else the computer with the biggest, the quickest of those.
+func (l *hydraLead) best() (hydraLane, bool) {
+	lanes := l.lanes()
+	if len(lanes) == 0 {
+		return hydraLane{}, false
+	}
+	score := func(x hydraLane) float64 {
+		s := x.params + min(x.speed, 900)/1000
+		if l.req.Model != "" && normModel(x.model) == normModel(l.req.Model) {
+			s += 1e6
+			if x.device == l.req.Target || x.here && l.req.Here {
+				s += 1e6
+			}
+		}
+		return s
+	}
+	return slices.MaxFunc(lanes, func(x, y hydraLane) int { return int(1000*score(x)) - int(1000*score(y)) }), true
 }
 
-// ---------- the work ----------
+func (l *hydraLead) there(on hydraLane) bool {
+	return slices.ContainsFunc(l.lanes(), func(o hydraLane) bool { return o.device == on.device && o.here == on.here })
+}
 
-func (l *hydraLead) work() {
-	a := l.app
-	defer a.hydraGoing.Delete(l.run)
-	defer a.underWay("your computers are at work on “" + titleFrom(l.goal) + "”")()
-	if err := l.cutUp(); err != nil {
-		l.over("", "It couldn't be cut into pieces: "+sentence(err.Error()))
-		return
+// ---------- a prompt ----------
+
+// ask has a computer answer one prompt, in a chat of its own or the one that goes on, and waits for it. An answer that's
+// no use to anybody any more (ctx) is called off.
+func (l *hydraLead) ask(ctx context.Context, on hydraLane, q hydraPrompt) (said hydraSaid, err error) {
+	said.Chat = q.Chat
+	if err := ctx.Err(); err != nil {
+		return said, err
 	}
-	pieces := l.cut.Pieces
-	l.phase("pieces", len(pieces), l.cut.How)
-	l.share("pieces", pieces, l.askPiece)
-	if l.req.Better {
-		for n := 1; n <= hydraRounds && !l.stopped() && l.better(n); n++ {
+	g := l.app.gens
+	req := chatReq{SessionID: q.Chat, Message: q.Words, Model: on.model, Target: on.device, Here: on.here, Private: l.req.Private, Thinking: "off", Detail: "off",
+		NoWeb: l.req.NoWeb || !q.Web, NoNotes: true, Step: &runStepReq{Run: l.run, Phase: q.Phase, Title: q.Title, Doing: q.Doing}}
+	if q.Think {
+		req.Thinking = "low"
+	}
+	for _, p := range q.Pics {
+		at, err := l.app.uploadOf(p)
+		if err != nil {
+			return said, err
+		}
+		req.Attachments = append(req.Attachments, at)
+	}
+	gen, err := g.Start(req)
+	if err != nil {
+		return said, err
+	}
+	said.Chat = gen.sessionID
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		for g.writes(gen) {
+			_, ch := gen.Subscribe()
+			if ch == nil { // written, and not in its chat yet
+				time.Sleep(20 * time.Millisecond)
+				continue
+			}
+			for range ch { // closed at its end
+			}
+		}
+	}()
+	most := q.Most
+	if most == 0 {
+		most = hydraMost
+	}
+	late, look := time.NewTimer(most), time.NewTicker(hydraLook)
+	defer late.Stop()
+	defer look.Stop()
+	var away time.Time
+	over := ctx.Done()
+	call := func(off error) { // it's called off, for that reason
+		if err == nil {
+			err, over = off, nil
+			_ = g.Cancel(gen.id)
 		}
 	}
-	text, lost := joinPieces(pieces)
-	if text == "" && !l.stopped() {
-		l.over("", "None of the pieces came back. "+sentence(pieces[0].why))
-		return
+	for going := true; going; {
+		select {
+		case <-written:
+			going = false
+		case <-over:
+			call(ctx.Err())
+		case <-late.C:
+			call(errHydraLong)
+		case <-look.C:
+			if l.there(on) {
+				away = time.Time{}
+			} else if away.IsZero() {
+				away = time.Now()
+			} else if time.Since(away) > hydraGone {
+				call(errHydraAway)
+			}
+		}
 	}
-	says := ""
-	if len(lost) > 0 {
-		says = "Not there: " + andList(lost) + "."
+	s, gerr := l.app.sessions.Get(gen.sessionID)
+	if gerr != nil || len(s.Messages) == 0 {
+		return said, errors.New("its chat is gone")
 	}
-	l.over(text, says)
+	said.Msg = s.Messages[len(s.Messages)-1]
+	said.Text = strings.TrimSpace(said.Msg.Content)
+	switch {
+	case err != nil:
+	case said.Msg.Status == "cancelled":
+		err = errRunOver // somebody stopped it in its own chat
+	case said.Msg.Status != "":
+		err = errors.New(firstOf(said.Msg.Error, "it didn't come through"))
+	}
+	return said, err
 }
 
-func (l *hydraLead) stopped() bool {
-	s, err := l.app.sessions.Get(l.run)
-	r := longRunOf(orNone(s, err))
-	return r == nil || r.State != "working"
-}
-
-func orNone(s *Session, err error) *Session {
+// uploadOf readies a file on this computer to go with a message, as the page's files are.
+func (a *App) uploadOf(path string) (at chatAttachment, err error) {
+	from, err := os.Open(path)
 	if err != nil {
-		return &Session{}
+		return at, err
 	}
-	return s
+	defer from.Close()
+	if err := os.MkdirAll(a.uploadDir(), 0o700); err != nil {
+		return at, err
+	}
+	at = chatAttachment{Upload: randomID(12), Path: filepath.Base(path)}
+	to, err := os.OpenFile(filepath.Join(a.uploadDir(), at.Upload), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return at, err
+	}
+	_, err = io.Copy(to, from)
+	if cerr := to.Close(); err == nil {
+		err = cerr
+	}
+	return at, err
 }
 
-// phase says how many prompts a phase takes, and what the block has under its title meanwhile.
+// writes is whether a reply is still being written, or not in its chat yet.
+func (g *GenManager) writes(gen *generation) bool {
+	return len(g.going(func(x *generation) bool { return x == gen })) > 0
+}
+
+// ---------- the run's block ----------
+
+// phase says that a phase begins, how many steps it takes (0: not known), and what the block has under its title
+// meanwhile ("": as it was).
 func (l *hydraLead) phase(id string, of int, says string) {
 	_ = l.app.changeRun(l.run, func(r *LongRun, _ *SessionMessage) error {
 		if r.State != "working" {
 			return errRunOver
 		}
-		r.begin(id, "", time.Now()).Of = of
+		if p := r.begin(id, "", time.Now()); of > 0 {
+			p.Of = of
+		}
 		if says != "" {
 			r.Says = shortLine(says, 300)
 		}
@@ -265,59 +403,22 @@ func (l *hydraLead) phase(id string, of int, says string) {
 	})
 }
 
-// over ends the run with what came of it: text is empty when nothing did. One that was stopped keeps what's done.
-func (l *hydraLead) over(text, says string) {
-	stopped := l.stopped()
-	if err := l.app.tellRun(l.run, func(r *LongRun, m *SessionMessage) error {
-		if m.Content = text; says != "" {
-			r.Says = shortLine(says, 300)
-		}
-		if now := time.Now(); !stopped && text != "" {
-			r.begin("join", "", now).Ended = &now
+// phaseOver ends a phase whose number of steps nobody could say.
+func (l *hydraLead) phaseOver(id string) {
+	_ = l.app.changeRun(l.run, func(r *LongRun, _ *SessionMessage) error {
+		if p, now := r.phase(id), time.Now(); p != nil && p.Began != nil && p.Ended == nil {
+			p.Ended = &now
 		}
 		return nil
-	}); err != nil {
-		l.app.logRun(l.run, err)
-	}
-	if stopped {
-		return
-	}
-	state := "done"
-	if text == "" {
-		state = "stopped"
-	}
-	if err := l.app.endRun(l.run, state); err != nil && !errors.Is(err, errRunOver) {
-		l.app.logRun(l.run, err)
-	}
+	})
 }
 
-// ask has a computer answer one prompt, in a chat of its own or the one that goes on, and waits for it.
-func (l *hydraLead) ask(on hydraLane, phase, title, doing, chat, words string) (SessionMessage, string, error) {
-	g := l.app.gens
-	gen, err := g.Start(chatReq{SessionID: chat, Message: words, Model: on.model, Target: on.device, Here: on.here, Private: l.req.Private, Thinking: "off", NoWeb: l.noWeb,
-		NoNotes: true, Step: &runStepReq{Run: l.run, Phase: phase, Title: title, Doing: doing}})
-	if err != nil {
-		return SessionMessage{}, chat, err
+// named gives the run its title: the message stands right above it, so its first words again would say nothing.
+func (l *hydraLead) named(title string) {
+	if title = shortLine(strings.TrimSpace(title), 60); title != "" {
+		l.title = title
+		_ = l.app.changeRun(l.run, func(r *LongRun, _ *SessionMessage) error { r.Title = title; return nil })
 	}
-	for g.writes(gen) {
-		_, ch := gen.Subscribe()
-		if ch == nil { // written, and not in its chat yet
-			time.Sleep(20 * time.Millisecond)
-			continue
-		}
-		for range ch { // closed at its end
-		}
-	}
-	s, err := l.app.sessions.Get(gen.sessionID)
-	if err != nil || len(s.Messages) == 0 {
-		return SessionMessage{}, gen.sessionID, errors.New("its chat is gone")
-	}
-	return s.Messages[len(s.Messages)-1], gen.sessionID, nil
-}
-
-// writes is whether a reply is still being written, or not in its chat yet.
-func (g *GenManager) writes(gen *generation) bool {
-	return len(g.going(func(x *generation) bool { return x == gen })) > 0
 }
 
 // says puts a few words behind a step's row.
@@ -330,274 +431,39 @@ func (l *hydraLead) says(chat, words string) {
 	})
 }
 
-// ---------- cutting it up ----------
-
-const hydraCutWords = `Several computers are going to work on the request below at the same time. Cut it into pieces for them.
-
-- No piece may need another one: each is written by somebody who sees the request, what every piece keeps to, and their own piece, and nothing else.
-- Give 2 to %d pieces of about the same size. More than one thing of a kind (texts, mails, sections, questions) go into several pieces.
-- A program puts the pieces under one another in your order. Nobody goes over the whole again, so together they have to be the answer.
-- Give one single piece when it's a short question, or when the result is one program, one page or one picture: those come out better from one hand.
-- "keep" is what makes them fit together: the language, the tone, the form and length of each, the names and numbers they share.
-
-Answer with this JSON and nothing else:
-{"title": "the whole of it in two to five words", "how": "one plain sentence on how it's cut", "keep": "what every piece keeps to", "pieces": [{"title": "a few words", "ask": "what this piece is, in full"}]}
-%s
-The request:
-%s`
-
-func (l *hydraLead) cutUp() error {
-	l.phase("cut", 1, "")
-	before := ""
-	if l.before != "" {
-		before = "\n" + l.before
+// brings puts what was made into the chat's folder and shows it under the block, again with each better version.
+func (l *hydraLead) brings(folder string, show ...string) {
+	if err := l.app.runBrings(context.Background(), l.run, runBrought{Folder: folder, Show: show}); err != nil {
+		l.app.logRun(l.run, err)
 	}
-	m, chat, err := l.send(l.lead, "cut", "How to cut it", "thinking", "", fmt.Sprintf(hydraCutWords, hydraPieces, before, l.goal))
-	if err == nil && m.Status == "" && !readCut(m.Content, &l.cut) {
-		m, chat, err = l.send(l.lead, "cut", "How to cut it", "thinking", chat, "That can't be read. Answer with the JSON alone, in the form I gave.")
-	}
-	switch {
-	case err != nil:
-		return err
-	case m.Status != "":
-		return errors.New(firstOf(m.Error, "it was stopped"))
-	}
-	if len(l.cut.Pieces) == 0 && !readCut(m.Content, &l.cut) {
-		log.Printf("hydra: %s gave no pieces that can be read, so one computer does all of it", l.lead.model)
-		l.cut = hydraCut{Pieces: []*hydraPiece{{}}}
-	}
-	if len(l.cut.Pieces) == 1 { // the request itself, in its own words
-		l.cut.How = "One computer does all of it: it's best from one hand."
-		l.cut.Pieces[0].Title, l.cut.Pieces[0].Ask = titleFrom(l.goal), ""
-	}
-	for i, p := range l.cut.Pieces {
-		p.n = i + 1
-	}
-	l.says(chat, countOf(len(l.cut.Pieces), "piece", "pieces"))
-	if title := shortLine(strings.TrimSpace(l.cut.Title), 60); title != "" { // your message stands right above it: its first words again say nothing
-		_ = l.app.changeRun(l.run, func(r *LongRun, _ *SessionMessage) error { r.Title = title; return nil })
-	}
-	return nil
 }
 
-// readCut reads the pieces out of a model's answer.
-func readCut(answer string, cut *hydraCut) bool {
-	var c hydraCut
-	if !extractJSON(answer, &c) {
-		return false
-	}
-	c.Pieces = slices.DeleteFunc(c.Pieces, func(p *hydraPiece) bool { return p == nil || strings.TrimSpace(p.Ask) == "" })
-	if len(c.Pieces) == 0 {
-		return false
-	}
-	if len(c.Pieces) > hydraPieces { // what's left over goes with the last, so nothing is lost
-		last := c.Pieces[hydraPieces-1]
-		for _, p := range c.Pieces[hydraPieces:] {
-			last.Ask += "\n\nAnd: " + p.Ask
+// over ends the run with what came of it. One that was stopped keeps what's done.
+func (l *hydraLead) over(end hydraEnd) {
+	stopped := l.stopped()
+	made := false
+	if err := l.app.tellRun(l.run, func(r *LongRun, m *SessionMessage) error {
+		if end.Text != "" {
+			m.Content = end.Text
 		}
-		c.Pieces = c.Pieces[:hydraPieces]
-	}
-	for i, p := range c.Pieces {
-		p.Title = shortLine(firstOf(strings.TrimSpace(p.Title), fmt.Sprintf("Piece %d", i+1)), 80)
-	}
-	*cut = c
-	return true
-}
-
-// ---------- the pieces ----------
-
-// share has the computers do the pieces: whoever is free takes the next. One that came to nothing is given out once more,
-// to another computer as long as one is at work.
-func (l *hydraLead) share(phase string, todo []*hydraPiece, words func(*hydraPiece) string) {
-	var mu sync.Mutex
-	freed, busy, queue := sync.NewCond(&mu), 0, slices.Clone(todo)
-	next := func(on hydraLane) *hydraPiece {
-		mu.Lock()
-		defer mu.Unlock()
-		for {
-			if i := slices.IndexFunc(queue, func(p *hydraPiece) bool { return p.not != on.device || p.not == "" || busy == 0 }); i >= 0 {
-				p := queue[i]
-				queue = slices.Delete(queue, i, i+1)
-				busy++
-				return p
-			}
-			if busy == 0 {
-				return nil
-			}
-			freed.Wait() // one that's at work may still come to nothing
+		if made = m.Content != "" || r.Made > 0; !made && !stopped {
+			r.Says = shortLine(sentence(firstOf(end.Why, end.Says, "nothing came of it")), 300)
+		} else if end.Says != "" {
+			r.Says = shortLine(end.Says, 300)
 		}
+		return nil
+	}); err != nil {
+		l.app.logRun(l.run, err)
 	}
-	var wg sync.WaitGroup
-	for _, on := range l.lanes {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for p := next(on); p != nil; p = next(on) {
-				m, chat, err := l.send(on, phase, p.Title, "writing", p.chat, words(p))
-				why := pieceFault(m)
-				if err != nil {
-					why = err.Error()
-				}
-				mu.Lock()
-				busy--
-				p.tries++
-				if why == "" {
-					p.chat, p.text, p.why = chat, strings.TrimSpace(m.Content), ""
-				} else if p.why = why; errors.Is(err, errRunOver) || m.Status == "cancelled" {
-					queue = nil // stopped
-				} else if p.tries < hydraTries {
-					p.not = on.device
-					queue = append(queue, p)
-				}
-				freed.Broadcast()
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-}
-
-// pieceFault is what a program can see is wrong with a piece without reading it, "" when it may stand.
-func pieceFault(m SessionMessage) string {
-	switch {
-	case m.Status == "cancelled":
-		return "it was stopped"
-	case m.Status != "":
-		return firstOf(m.Error, "it didn't come through")
-	case strings.TrimSpace(m.Content) == "":
-		return "it came back empty"
-	}
-	open := false
-	for _, line := range strings.Split(m.Content, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
-			open = !open
-		}
-	}
-	if open {
-		return "it breaks off in the middle of its code"
-	}
-	return ""
-}
-
-func (l *hydraLead) askPiece(p *hydraPiece) string {
-	before := ""
-	if l.before != "" {
-		before = l.before + "\n"
-	}
-	if p.Ask == "" { // all of it
-		return before + l.goal
-	}
-	return fmt.Sprintf(`%sSeveral computers work on the request below, each on one piece. A program puts the pieces under one another.
-
-The request:
-%s
-
-What every piece keeps to:
-%s
-
-Your piece is number %d of %d, "%s":
-%s
-
-Write your piece alone, ready to stand between the others: no greeting, no word about pieces, nothing that belongs to another one.`, before, l.goal, l.cut.Keep, p.n, len(l.cut.Pieces), p.Title, p.Ask)
-}
-
-// joinPieces is the pieces in their order, and the titles of those that aren't there.
-func joinPieces(pieces []*hydraPiece) (text string, lost []string) {
-	var out []string
-	for _, p := range pieces {
-		if p.text == "" {
-			lost = append(lost, p.Title)
-			continue
-		}
-		out = append(out, p.text)
-	}
-	return strings.Join(out, "\n\n"), lost
-}
-
-// ---------- keep improving ----------
-
-const hydraLookWords = `Several computers each wrote a piece of the answer to the request below. Read it as the person who asked would, and say what has to be better: something asked for that's missing or wrong, two pieces that say different things or the same thing twice. Leave out what is only a matter of taste.
-
-Answer with this JSON and nothing else, with "fix" empty when it's good as it is:
-{"fix": [{"piece": 2, "what": "what's wrong with this piece and what it should be instead"}]}
-
-The request:
-%s
-
-What every piece keeps to:
-%s
-
-%s`
-
-// better is one round: the chat's model reads all of it, and the pieces it finds something in are written again, each in
-// the chat it was written in. false when there's nothing more to do.
-func (l *hydraLead) better(n int) bool {
-	id := improvePhase(n)
-	l.phase(id, 0, "")
-	m, chat, err := l.send(l.lead, id, "What could be better", "reading", "", fmt.Sprintf(hydraLookWords, l.goal, l.cut.Keep, l.numbered()))
-	var said struct {
-		Fix []struct {
-			Piece int    `json:"piece"`
-			What  string `json:"what"`
-		} `json:"fix"`
-	}
-	if err != nil || m.Status != "" || !extractJSON(m.Content, &said) {
-		return false
-	}
-	what := map[int]string{}
-	for _, f := range said.Fix {
-		if w := strings.TrimSpace(f.What); w != "" && f.Piece >= 1 && f.Piece <= len(l.cut.Pieces) {
-			what[f.Piece] = strings.TrimSpace(what[f.Piece] + "\n" + w)
-		}
-	}
-	var todo []*hydraPiece
-	for _, p := range l.cut.Pieces {
-		if what[p.n] != "" {
-			p.tries, p.not = 0, ""
-			todo = append(todo, p)
-		}
-	}
-	if len(todo) == 0 {
-		l.says(chat, "nothing more")
-		return false
-	}
-	l.says(chat, countOf(len(todo), "thing", "things")+" to mend")
-	l.phase(id, 1+len(todo), "")
-	l.share(id, todo, func(p *hydraPiece) string {
-		if p.chat == "" { // it never came: from the start
-			return l.askPiece(p) + "\n\nSee to this as well:\n" + what[p.n]
-		}
-		return "Somebody read all the pieces together, and yours has to be better in this:\n" + what[p.n] + "\n\nWrite your whole piece again with that put right, and nothing else."
-	})
-	return true
-}
-
-// numbered is the pieces for whoever reads all of them, the longest cut when they're too much together.
-func (l *hydraLead) numbered() string {
-	sizes := make([]int, len(l.cut.Pieces))
-	for i, p := range l.cut.Pieces {
-		sizes[i] = len(p.text)
-	}
-	most := pieceCap(sizes, hydraReads)
-	var b strings.Builder
-	for _, p := range l.cut.Pieces {
-		fmt.Fprintf(&b, "## Piece %d: %s\n%s\n\n", p.n, p.Title, truncate(firstOf(p.text, "(it isn't there)"), most))
-	}
-	return b.String()
-}
-
-// ---------- the door ----------
-
-func (a *App) handleHydra(w http.ResponseWriter, r *http.Request) {
-	var req hydraAsk
-	if err := readJSON(r, &req, 4<<20); err != nil {
-		writeErr(w, 400, "bad request")
+	if stopped {
 		return
 	}
-	s, err := a.startHydra(req)
-	if err != nil {
-		writeErr(w, 409, refusedWords(err))
-		return
+	state := "done"
+	if !made {
+		state = "stopped"
+		log.Printf("hydra: %s", firstOf(end.Why, "nothing came of it"))
 	}
-	writeJSON(w, 200, map[string]string{"id": s.ID})
+	if err := l.app.endRun(l.run, state); err != nil && !errors.Is(err, errRunOver) {
+		l.app.logRun(l.run, err)
+	}
 }

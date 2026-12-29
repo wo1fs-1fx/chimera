@@ -1,0 +1,176 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// How a message is done best when Hydra is on (hydra_lead.go). What the tests of Dec 27 to 29 2026 said: many separate
+// pieces are cut up, and what comes is richer and there sooner; one coherent thing (a website, a report, a story) is made
+// by one computer, and cut into parts it took four times as long and came out poorer. So most messages stay with one.
+//
+// A program says what it can by itself (fromOneHand, mayBeMore). For the rest the chat's own model gets one short
+// question, with thinking off, and anything but a clear answer means one computer.
+
+// hydraWay is a way your computers can do a message together.
+type hydraWay struct {
+	id, name string // its name is the run's title until there's a better one
+	when     string // what it's right for, for the question
+	phases   func(l *hydraLead) []RunPhase
+	work     func(l *hydraLead) hydraEnd
+}
+
+// hydraWays are those a model may pick. A pile of things that are there already is known by its lists (alike).
+func (l *hydraLead) hydraWays(s *Session) []*hydraWay {
+	ways := []*hydraWay{hydraPiecesWay(), hydraTableWay(), hydraGameWay()}
+	if l.req.NoWeb || s.NoWeb {
+		ways = slices.DeleteFunc(ways, func(w *hydraWay) bool { return w.id == "table" })
+	}
+	if len(l.lanes()) < 2 { // one after the other it's no quicker, and nobody sees the whole
+		ways = slices.DeleteFunc(ways, func(w *hydraWay) bool { return w.id == "pieces" })
+	}
+	if w := hydraMoreGameWay(l.app, s); w != nil {
+		ways = append(ways, w)
+	}
+	return ways
+}
+
+// pick says how the message is done: nil for one computer, with why in words for the person ("": nothing to say).
+func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, history []ChatMessage) (*hydraWay, string) {
+	if why := l.fromOneHand(gen, s); why != "" {
+		return nil, why
+	}
+	gen.emit(genEvent{Type: "status", Reason: "Hydra looks at how your computers do this best…"})
+	if way, why := l.alike(ctx, gen); way != nil || ctx.Err() != nil {
+		return way, why
+	}
+	if !mayBeMore(l.goal) {
+		return nil, "it's one thing, so one computer does it"
+	}
+	return l.askWay(ctx, gen, s, history)
+}
+
+// fromOneHand is why a message goes to one computer without asking anybody, "" when that isn't clear.
+func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
+	asked := SessionMessage{}
+	if n := len(s.Messages) - 2; n >= 0 {
+		asked = s.Messages[n]
+	}
+	called := slices.DeleteFunc(slices.Clone(asked.Skills), func(name string) bool { return name == "pixel-art" })
+	switch {
+	case s.StepOf != "":
+		return "it's a step of a run"
+	case asked.By != "":
+		return "it's a message of Chimera's own"
+	case gen.edit != nil || l.req.Edits:
+		return "it's a change to the page that's here"
+	case len(l.req.Attachments) > 0 || len(l.req.Images) > 0 || len(asked.Attached) > 0:
+		return "it goes with files"
+	case len(s.WorkIn) > 0:
+		return "it works in an open program"
+	case len(called) > 0:
+		return "/" + called[0] + " is made in one go"
+	case len(l.lanes()) == 0:
+		return "no other computer is there for it"
+	}
+	return ""
+}
+
+// severalWords are what a message has that may be more than one thing. It's only for short ones: a long one is always asked
+// about.
+var severalWords = regexp.MustCompile(`(?i)\d|\b(each|every|all|several|many|some|both|different|various|list|table|catalog(ue)?|collection|series|set|pack|game|worlds?|levels?|monsters?|weapons?|boss(es)?|dozen|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty|thirty|forty|fifty|hundred)\b`)
+
+const oneLiner = 160 // characters
+
+// mayBeMore is whether a message may be more than one thing to make.
+func mayBeMore(goal string) bool {
+	return len(goal) > oneLiner || severalWords.MatchString(goal)
+}
+
+// ---------- the question ----------
+
+const hydraWayWords = `Several computers stand ready, each with a model like you. Look at the request below and say how it is done best.
+
+%s
+If you aren't sure, it's "one".
+
+Answer with this JSON and nothing else:
+{"way": "one", "why": "one short plain sentence that says why, for the person who asked"}
+%s
+The request:
+%s`
+
+const hydraOneWhen = `one computer does all of it. That's right for nearly everything: a question, a talk, an explanation, advice, a letter, a story, an essay, a report, a comparison, a plan for a trip or a party, a program, a script, a web page, an app, a dashboard, a small game, a picture, a scene, a change to something that's there. Whatever has to fit together as one thing comes out better from one hand`
+
+const hydraWayTime = 45 * time.Second // the answer has a few words: whoever takes longer is busy with something else
+
+// askWay asks the chat's model.
+func (l *hydraLead) askWay(ctx context.Context, gen *generation, s *Session, history []ChatMessage) (*hydraWay, string) {
+	const unsure = "it's best from one hand"
+	on, ok := l.best()
+	ways := l.hydraWays(s)
+	if !ok || len(ways) == 0 {
+		return nil, unsure
+	}
+	need := historyTokens(history) + 2048 // the window the reply itself will have, so the model isn't loaded twice
+	req := submitReq{Model: on.model, Target: on.device, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: need + l.app.thinkingRoom(l.req, need),
+		Messages: []ChatMessage{{Role: "user", Content: l.wayQuestion(ways)}}, Options: map[string]any{"num_predict": 200, "temperature": 0}, Purpose: "Hydra: how to do it"}
+	ctx, stop := context.WithTimeout(ctx, hydraWayTime)
+	defer stop()
+	var said strings.Builder
+	ev := l.app.gens.promptOn(ctx, gen, req, on.here, func(ev genEvent) {
+		switch ev.Type {
+		case "queued", "requeued", "replay":
+			said.Reset()
+			said.WriteString(ev.Content)
+		case "delta":
+			said.WriteString(ev.Content)
+		}
+	})
+	if ev.Type != "done" {
+		return nil, unsure
+	}
+	id, why := readWay(said.String())
+	for _, w := range ways {
+		if w.id == id {
+			return w, firstOf(why, "It's many separate things, so all your computers take part.")
+		}
+	}
+	return nil, firstOf(why, unsure)
+}
+
+func (l *hydraLead) wayQuestion(ways []*hydraWay) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\"one\": %s.\n", hydraOneWhen)
+	for _, w := range ways {
+		fmt.Fprintf(&b, "%q: %s.\n", w.id, w.when)
+	}
+	before := ""
+	if l.before != "" {
+		before = "\n" + l.before
+	}
+	return fmt.Sprintf(hydraWayWords, b.String(), before, truncate(l.goal, 12_000))
+}
+
+var wayRe = regexp.MustCompile(`(?i)"way"\s*:\s*"([a-z]+)"`)
+
+// readWay reads the answer: also one whose JSON was cut off.
+func readWay(answer string) (id, why string) {
+	var a struct{ Way, Why string }
+	if !extractJSON(answer, &a) || a.Way == "" {
+		if m := wayRe.FindStringSubmatch(answer); m != nil {
+			a.Way = m[1]
+		}
+	}
+	return strings.ToLower(strings.TrimSpace(a.Way)), shortLine(strings.TrimSpace(a.Why), 200)
+}
+
+// readJSONOf reads a model's answer that was to be JSON alone, whatever stands around it.
+func readJSONOf(answer string, into any) bool {
+	return extractJSON(answer, into) || json.Unmarshal([]byte(strings.TrimSpace(answer)), into) == nil
+}
