@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -1081,6 +1082,19 @@ func TestASmallModelIsToldToWorkInBlender(t *testing.T) {
 	}
 	if newProgramLoop("Build a table.", []string{"read_file"}) != nil {
 		t.Error("a chat that works in no program is watched for one")
+	}
+}
+
+// The page's part: the switch, what it says when it can't be used, and the port (web/programs.js).
+func TestThePageHasASwitchForBlender(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no Node here")
+	}
+	if out, err := exec.Command(node, "testdata/web_programs_test.js").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	} else {
+		t.Log(strings.TrimSpace(string(out)))
 	}
 }
 

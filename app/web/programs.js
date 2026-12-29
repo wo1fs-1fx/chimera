@@ -1,0 +1,124 @@
+"use strict";
+
+/* Programs you have open that a chat's model can work in (programs_chat.go), Blender the first. Session → Connectors has a
+   switch for each, "Work in Blender", under Let it use this computer. It's the chat's own, and a new chat starts with it off,
+   whatever the last one had. It's there only where the program's own server for this (MCP) is on this computer. Settings,
+   Advanced, has the port the program listens on. Loaded after app.js and tools.js, whose functions it uses. */
+
+const programs = { list: null, at: 0, busy: false, timer: 0 };
+
+async function loadPrograms() {
+  if (programs.busy) return;
+  programs.busy = true;
+  const was = JSON.stringify(programs.list);
+  try { programs.list = (await api("GET", "/api/programs")).programs || []; } catch { /* asked again later */ }
+  programs.busy = false;
+  programs.at = Date.now();
+  drawProgramsSettings();
+  if (JSON.stringify(programs.list) !== was) railSoon();
+}
+
+// Nothing tells Chimera that a program was opened or closed, so it's asked every few seconds, but only while the switch of
+// one can be seen.
+function watchPrograms() {
+  const here = (programs.list || []).some((p) => p.server);
+  clearTimeout(programs.timer);
+  if (Date.now() - programs.at > (here ? 4000 : 60000)) loadPrograms();
+  if (here) programs.timer = setTimeout(() => {
+    const sec = $("#rs-connectors");
+    if (view === "chat" && rail.open && awake() && (!sec || sec.open)) loadPrograms().then(watchPrograms);
+  }, 5000);
+}
+
+// The programs the open chat works in, or the one the next message makes, by their ids. One counts once it's switched on for
+// models too: a yes is for its server where it was then.
+const chatWorkIn = () => { const s = railSess(); return s ? s.work_in || [] : chat.workIn || []; };
+const chatPrograms = () => (programs.list || []).filter((p) => p.on && chatWorkIn().includes(p.id));
+
+// Their tools' names, for a model that can have them.
+const programNames = (eng) => (eng && eng.tools ? chatPrograms().flatMap((p) => p.tools || []) : []);
+// What a model does with one, for Session's list; null for another tool.
+function programWords(name) {
+  const p = (programs.list || []).find((x) => (x.does || {})[name] || (x.tools || []).includes(name));
+  return p ? [(p.does || {})[name] || `works in ${p.name}`, p.open] : null;
+}
+// What those it's still to get will add to each of its requests: a chat that has begun with some has them in its own count.
+function programTokens(cs) {
+  const has = ((cs && cs.start && cs.start.programs) || []).map((x) => x.id);
+  return chatPrograms().reduce((n, p) => n + (has.includes(p.id) ? 0 : p.tokens || 1500), 0);
+}
+
+// ---------- the switch ----------
+function programsSwitchHTML(eng, task) {
+  if (task) return "";
+  watchPrograms();
+  return (programs.list || []).filter((p) => p.server || chatWorkIn().includes(p.id)).map((p) => programRow(p, eng)).join("");
+}
+function programRow(p, eng) {
+  const on = p.on && chatWorkIn().includes(p.id), t = eng ? null : toolsModel(), picked = pickedModel(), name = esc(p.name);
+  const best = ((S && S.ollama_tools) || {}).best;
+  const other = best ? ` ${esc(shortModel(best))} can: pick it in Model.` : "";
+  let can = true, note = "";
+  if (!p.server) [can, note] = [false, `${name}'s own server for this (MCP) isn't on this computer any more.`];
+  else if (!eng && picked.device) [can, note] = [false, "It's for models on this computer: the one you've picked runs on another."];
+  else if (eng && !eng.tools) [can, note] = [false, `${esc(eng.name)} can't use tools here.${other}`];
+  else if (t && t.why) [can, note] = [false, `${esc(shortModel(t.name))} ${esc(t.why)}.${other}`];
+  else if (!eng && !t) [can, note] = [false, `It takes a model on this computer that can use tools.${other}`];
+  else if (!p.open) note = `<span class="warn">${name} isn't open, or its MCP add-on is off.</span> Open it, and switch the add-on on in its Preferences, under Add-ons.`;
+  else {
+    const who = eng ? esc(eng.name) : picked.model ? esc(shortModel(t.name)) : `Best available, ${esc(shortModel(t.name))} here,`;
+    note = on ? `${who} sees what's in the scene you have open by itself, and asks you before it changes anything there.`
+      : `${who} can then see what's in the scene you have open, and build in it once you say yes.`;
+    if (t && t.small) note += " Small models often get this wrong: look at what it made.";
+  }
+  return `<div class="rail-group"><label class="check rail-doc" title="Kept with this chat. A new chat starts with it off."><input type="checkbox" data-work-in="${esc(p.id)}"${on ? " checked" : ""}${!can && !on ? " disabled" : ""}><span>Work in ${name}</span></label><p class="rail-note">${note}</p></div>`;
+}
+
+// setWorkIn has the open chat, or the one the next message makes, work in a program or not. Switching it on is your yes to
+// the program for models here, too.
+async function setWorkIn(id, on) {
+  const s = railSess(), was = chatWorkIn(), now = [...was.filter((x) => x !== id), ...(on ? [id] : [])];
+  try {
+    if (s) {
+      await api("PATCH", `/api/sessions/${encodeURIComponent(s.id)}`, { work_in: now });
+      s.work_in = now;
+      await loadSessFields(s.id); // what it starts with is another
+    } else {
+      if (on && !(programs.list || []).some((p) => p.id === id && p.on)) programs.list = (await api("POST", `/api/programs/${encodeURIComponent(id)}`, { on: true })).programs || programs.list;
+      chat.workIn = now;
+    }
+    if (on) await loadPrograms(); // it's switched on for models now
+  } catch (e) { toast(e.message, true); }
+  const box = $("#rail-connectors");
+  if (box) box._html = ""; // drawn again as it stands, or the switch would stay as it was pressed
+  refreshPickers(); // the files button, the window line and Session go by it
+}
+
+// ---------- Settings, Advanced ----------
+const programsHTML = (list) => `<h2 class="section-title">Programs your chats can work in</h2>
+    <p class="fine">A chat works in one once you switch that on in it (Session → Connectors). Chimera reaches the program through its MCP add-on, on the port the add-on listens on: change it here only if you've changed it in the program's own preferences.</p>
+    ${list.map((p) => `<label class="row"><span>${esc(p.name)}'s port</span><input class="field" type="number" min="1024" max="65535" step="1" data-program-port="${esc(p.id)}" value="${p.port}"></label>`).join("")}`;
+
+function drawProgramsSettings() {
+  const box = $("#settings-programs");
+  if (!box) return;
+  const list = (programs.list || []).filter((p) => p.server && p.usual_port);
+  box.hidden = !list.length;
+  if (!box.contains(document.activeElement)) setHTML(box, list.length ? programsHTML(list) : "");
+}
+function renderProgramsSettings() {
+  if (view === "settings" && Date.now() - programs.at > 5000) loadPrograms();
+  drawProgramsSettings();
+}
+
+document.addEventListener("change", async (e) => {
+  const sw = e.target.closest && e.target.closest("[data-work-in]"), port = e.target.closest && e.target.closest("[data-program-port]");
+  if (sw) { setWorkIn(sw.dataset.workIn, sw.checked); return; }
+  if (!port) return;
+  try {
+    programs.list = (await api("POST", `/api/programs/${encodeURIComponent(port.dataset.programPort)}`, { port: Number(port.value) || 0 })).programs || programs.list;
+    toast("Saved");
+  } catch (err) { toast(err.message, true); }
+  const p = (programs.list || []).find((x) => x.id === port.dataset.programPort);
+  if (p) port.value = p.port;
+});

@@ -26,15 +26,18 @@ function toolsModel() {
 }
 
 // toolsEngine is that model as one of the engines (engines.go's EngineView, as far as the page uses one), when the
-// chat has its tools on and it can use them; null otherwise.
+// chat has its tools on and it can use them; null otherwise. A chat that works in an open program with those off has it as
+// one too, with none of Chimera's own tools (only_programs; programs.js).
 function toolsEngine() {
-  const t = chatTools() ? toolsModel() : null;
+  const only = !chatTools() && typeof chatPrograms === "function" && chatPrograms().length > 0;
+  const t = only || chatTools() ? toolsModel() : null;
   if (!t || t.why) return null;
   const v = S.ollama_tools, caps = t.m.caps || [], sees = caps.includes("vision"), levels = ollamaThinkLevels(t.m);
+  const own = only ? { tool_names: [], tool_tokens: 0, note_tokens: 260, only_programs: true }
+    : { tool_names: sees ? v.see_names : v.names, tool_tokens: sees ? v.see_tokens : v.tokens, note_tokens: sees ? v.see_note_tokens : v.note_tokens };
   return { id: `ollama:${t.name}`, ollama: true, model: `here:${t.name}`, name: shortModel(t.name), status: "ready", idle_minutes: 0,
     context: t.window, running_context: t.window, max_context: t.window, context_steps: [], thinking: levels, default_thinking: t.m.think_default || "",
-    tools: true, tool_set: v.set, tool_names: sees ? v.see_names : v.names, tool_tokens: sees ? v.see_tokens : v.tokens, note_tokens: sees ? v.see_note_tokens : v.note_tokens,
-    sees, see_max: 6, picture_tokens: 1026 };
+    tools: true, tool_set: v.set, ...own, sees, see_max: 6, picture_tokens: 1026 };
 }
 
 // ---------- the switch ----------
