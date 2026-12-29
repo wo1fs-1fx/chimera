@@ -1,10 +1,10 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"regexp"
 	"slices"
@@ -65,7 +65,6 @@ type tableLimit struct {
 const (
 	tableColumnsMost = 12
 	tableRepairs     = 2 // how often what a program finds goes back
-	tablePlanTime    = 12 * time.Minute
 	tablePlanTokens  = 2600
 )
 
@@ -114,58 +113,56 @@ const tablePlanBack = `A program read your answer. This is wrong with it:
 %s
 Write the whole JSON once more with this put right and everything else as it was, and nothing else.`
 
-// tablePlanned has the best computer say what goes into the table. again is what was wrong with the plan before, for
-// another one.
+// tablePlanned has somebody say what goes into the table, the best one there is, and the next where that one breaks off.
+// again is what was wrong with the plan before, for another one.
 func (l *hydraLead) tablePlanned(again string) (*tablePlan, error) {
-	best, ok := l.best()
-	if !ok {
-		return nil, errors.New("no computer is there for it")
-	}
 	l.phase("columns", 1, "")
 	before := again
 	if chat := firstOf(l.lately, l.before); chat != "" {
 		before = "\n" + chat + "\n" + before
 	}
 	words := fmt.Sprintf(tablePlanWords, time.Now().Format("January 2, 2006"), truncate(l.goal, 8000), before)
-	job := hydraJob[*tablePlan]{Key: "plan", Fit: func(on hydraLane) bool { return 10*on.params >= 9*best.params }}
-	job.Do = func(ctx context.Context, on hydraLane) (*tablePlan, error) {
-		q := hydraPrompt{Phase: "columns", Title: "What goes into the table", Doing: "thinking", Words: words, Most: answerTime(on, tablePlanTokens), Tokens: tablePlanTokens}
-		var kept *tablePlan
-		least := 0
-		for turn := 0; ; turn++ {
-			said, err := l.send(ctx, on, q)
-			if err != nil && !errors.Is(err, errHydraLong) { // one that went on and on may have it in what it wrote
-				if kept != nil && ctx.Err() == nil {
-					break
-				}
-				return nil, err
-			}
-			p, bad := readTablePlan(said.Text, l.goal)
-			if err != nil && p == nil {
-				return nil, err
-			}
-			if p != nil && (kept == nil || len(bad) < least) {
-				kept, least = p, len(bad)
-			}
-			if kept != nil {
-				l.says(said.Chat, countOf(len(kept.Columns), "column", "columns"))
-			}
-			if len(bad) == 0 || turn == tableRepairs {
-				break
-			}
-			l.says(said.Chat, countOf(len(bad), "thing", "things")+" to put right")
-			q.Chat, q.Words = said.Chat, fmt.Sprintf(tablePlanBack, "- "+strings.Join(bad[:min(len(bad), 10)], "\n- "))
+	why := errors.New("no computer is there for it")
+	for _, on := range firstFew(l.planners(), 3) {
+		p, err := l.tablePlannedBy(on, words)
+		if p != nil {
+			return p, nil
 		}
-		if kept == nil {
+		if why = err; l.stopped() || errors.Is(err, errHydraTold) {
+			return nil, errors.New("it was stopped")
+		}
+		log.Printf("hydra: %s on %s didn't say what goes into the table: %v", on.model, on.name, err)
+	}
+	return nil, why
+}
+
+func (l *hydraLead) tablePlannedBy(on hydraLane, words string) (kept *tablePlan, err error) {
+	q := hydraPrompt{Phase: "columns", Title: "What goes into the table", Doing: "thinking", Notes: true, Words: words, Most: answerTime(on, tablePlanTokens), Tokens: tablePlanTokens}
+	least := 0
+	for turn := 0; ; turn++ {
+		said, err := l.send(l.ctx, on, q)
+		if err != nil && !errors.Is(err, errHydraLong) { // one that went on and on may have it in what it wrote
+			if kept != nil && !l.stopped() && !errors.Is(err, errHydraTold) {
+				return kept, nil
+			}
+			return nil, err
+		}
+		p, bad := readTablePlan(said.Text, l.goal)
+		if p != nil && (kept == nil || len(bad) < least) {
+			kept, least = p, len(bad)
+		}
+		if kept != nil {
+			l.says(said.Chat, countOf(len(kept.Columns), "column", "columns"))
+		}
+		if kept == nil && (err != nil || turn == tableRepairs) {
 			return nil, errors.New("nobody could say what goes into it")
 		}
-		return kept, nil
+		if len(bad) == 0 || turn == tableRepairs {
+			return kept, nil
+		}
+		l.says(said.Chat, countOf(len(bad), "thing", "things")+" to put right")
+		q.Chat, q.Words = said.Chat, fmt.Sprintf(tablePlanBack, "- "+strings.Join(bad[:min(len(bad), 10)], "\n- "))
 	}
-	p := hydraShare(l, hydraPool{Until: time.Now().Add(tablePlanTime)}, []hydraJob[*tablePlan]{job})["plan"]
-	if p == nil {
-		return nil, errors.New("nobody could say what goes into it")
-	}
-	return p, nil
 }
 
 // answerTime is how long an answer of so many tokens may take on a computer, with a minute and a half for a model that's

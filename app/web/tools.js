@@ -15,11 +15,11 @@ function chatTools() {
 }
 
 // The model in Ollama here that the next message goes to, with what Chimera says of its tools ({m, name, window, why,
-// small}); null for an engine, a long task, another computer's model or no model. With Best available it's the one
+// small}); null for an engine, another computer's model or no model. With Best available it's the one
 // that's used when tools are on.
 function toolsModel() {
   const v = S && S.ollama_tools, sel = $("#sel-model").value;
-  if (!v || engineFor(sel) || hydraOn()) return null;
+  if (!v || engineFor(sel)) return null;
   const p = pickedModel(sel), name = p.device ? "" : p.model || (offline() ? "" : v.best);
   const m = name && ollamaModels().find((x) => x.name === name), has = m && v.models[name]; // of one still coming up, too
   return has ? { m, name, window: has.window || 0, why: has.why || "", small: !!has.small } : null;

@@ -58,8 +58,7 @@ function programTokens(cs) {
 }
 
 // ---------- the switch ----------
-function programsSwitchHTML(eng, task) {
-  if (task) return "";
+function programsSwitchHTML(eng) {
   watchPrograms();
   return (programs.list || []).filter((p) => !p.of && (p.server || inOwnWay(p.id) || chatWorkIn().includes(p.id))).map((p) => programRow(p, eng)).join("");
 }

@@ -21,10 +21,10 @@ def main():
         b = br.new_page(viewport={"width": 1280, "height": 900})
         b.goto("http://127.0.0.1:%d/" % ht.B_UI)
         b.click("button.mode[data-view=models]")
-        row = b.locator(".pick", has_text="Hydra 1.0")
+        row = b.locator(".pick", has_text="Small helper")
         row.wait_for(timeout=15000)
         b.screenshot(path=os.path.join(ht.WORK, "ui_B_models_before.png"))
-        check("UI 1. B's Models page offers Hydra 1.0 from the host", row.locator("button[data-act=get-helper]").count() == 1, row.inner_text())
+        check("UI 1. B's Models page offers the small helper from the host", row.locator("button[data-act=get-helper]").count() == 1, row.inner_text())
         row.locator("button[data-act=get-helper]").click()
         t0 = time.time()
         while time.time() - t0 < 60 and "Installed" not in row.inner_text():
@@ -41,14 +41,15 @@ def main():
         a = br.new_page(viewport={"width": 1280, "height": 900})
         a.goto("http://127.0.0.1:%d/" % ht.A_UI)
         a.click("button.mode[data-view=models]")
-        arow = a.locator(".pick", has_text="Hydra 1.0")
+        arow = a.locator(".pick", has_text="Small helper")
         arow.wait_for(timeout=15000)
         check("UI 5. the host's Models page says it's installed and shared", "Installed, shared" in arow.inner_text(), arow.inner_text())
         a.click("button.mode[data-view=chat]")
-        a.fill("#prompt", "Write a short guide to brewing green and black tea")
-        a.check("#chk-task")
-        a.check("#chk-loop")
-        a.click("#btn-send")
+        # no button starts a long task any more: as a script does, and its card is as it was
+        a.evaluate("""() => { fetch("/api/task", { method: "POST", headers: { "X-Chimera": "1", "Content-Type": "application/json" },
+          body: JSON.stringify({ goal: "Write a short guide to brewing green and black tea", loop: true }) }); }""")
+        a.wait_for_function("() => { loadSessions(); return chat.sessions.length > 0 && !!chat.sessions[0].pending; }", timeout=20000)
+        a.evaluate("() => openSession(chat.sessions[0].id)")
         foot = a.locator(".plan-foot")
         t0 = time.time()
         while time.time() - t0 < 90 and not (foot.count() and "reviewed on" in foot.first.inner_text()):

@@ -234,10 +234,13 @@ func (r *tableRun) says(in []*tableThing) []string {
 		}
 		return all[:min(len(all), 5)]
 	}
-	best, _ := r.l.best()
-	job := hydraJob[[]string]{Key: "says", Fit: func(on hydraLane) bool { return 10*on.params >= 7*best.params }}
+	best := r.l.planners()
+	if len(best) == 0 {
+		return nil
+	}
+	job := hydraJob[[]string]{Key: "says", Fit: func(on hydraLane) bool { return 10*on.params >= 7*best[0].params }}
 	job.Do = func(ctx context.Context, on hydraLane) ([]string, error) {
-		q := hydraPrompt{Phase: "page", Title: "What the table shows", Doing: "writing", Tokens: 500, Words: fmt.Sprintf(tableSaysWords, truncate(r.p.message, 1500), strings.TrimSpace(counted.String()), strings.TrimSpace(rows.String()), len(facts), min(len(facts)+1, len(lines)))}
+		q := hydraPrompt{Phase: "page", Title: "What the table shows", Doing: "writing", Notes: true, Tokens: 500, Words: fmt.Sprintf(tableSaysWords, truncate(r.p.message, 1500), strings.TrimSpace(counted.String()), strings.TrimSpace(rows.String()), len(facts), min(len(facts)+1, len(lines)))}
 		said, err := r.ask(ctx, on, q)
 		if err != nil {
 			return nil, err

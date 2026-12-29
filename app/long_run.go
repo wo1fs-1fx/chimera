@@ -297,28 +297,44 @@ func phaseIDOr(kind string) string {
 
 // changeRun changes a run in its chat. fn says whether anything did.
 func (a *App) changeRun(id string, fn func(r *LongRun, m *SessionMessage) error) error {
-	return changeRunBy(a.sessions.Update, id, fn)
+	return changeRunBy(a.sessions.Update, id, "", fn)
 }
 
 // tellRun is changeRun for whoever leads it: what's said of one that's over leaves its chat where it is in the list.
 func (a *App) tellRun(id string, fn func(r *LongRun, m *SessionMessage) error) error {
 	if s, err := a.sessions.Get(id); err == nil {
 		if r := longRunOf(s); r != nil && r.State != "working" {
-			return changeRunBy(a.sessions.Edit, id, fn)
+			return changeRunBy(a.sessions.Edit, id, "", fn)
 		}
 	}
 	return a.changeRun(id, fn)
 }
 
-func changeRunBy(save func(string, func(*Session)) (*Session, error), id string, fn func(r *LongRun, m *SessionMessage) error) error {
+// runMessage is the message with a chat's newest run, as longRunOf has it, or with the newest one that has a step: one of an
+// earlier run in whose chat somebody writes on stays that run's.
+func runMessage(s *Session, step string) (newest *SessionMessage) {
+	for i := len(s.Messages) - 1; i >= 0; i-- {
+		m := &s.Messages[i]
+		if m.LongRun == nil {
+			continue
+		}
+		if step == "" || m.LongRun.step(step) != nil {
+			return m
+		}
+		if newest == nil {
+			newest = m
+		}
+	}
+	return newest
+}
+
+// changeRunBy changes the run that step has runMessage find: "" for the newest.
+func changeRunBy(save func(string, func(*Session)) (*Session, error), id, step string, fn func(r *LongRun, m *SessionMessage) error) error {
 	var why error
 	found := false
 	_, err := save(id, func(s *Session) {
-		for i := len(s.Messages) - 1; i >= 0; i-- { // the newest, as longRunOf
-			if m := &s.Messages[i]; m.LongRun != nil {
-				found, why = true, fn(m.LongRun, m)
-				return
-			}
+		if m := runMessage(s, step); m != nil {
+			found, why = true, fn(m.LongRun, m)
 		}
 	})
 	switch {
@@ -351,7 +367,11 @@ func (a *App) stepOK(req *runStepReq) error {
 // stepBegins has a step begun: a new one, or the one its chat has already, when that goes on. from is how many messages
 // the chat had before.
 func (a *App) stepBegins(run, chat string, req *runStepReq, title string, from int) {
-	err := a.changeRun(run, func(r *LongRun, _ *SessionMessage) error {
+	in := chat
+	if req != nil { // whoever leads a run means the one that's going
+		in = ""
+	}
+	err := changeRunBy(a.sessions.Update, run, in, func(r *LongRun, _ *SessionMessage) error {
 		now := time.Now()
 		st := r.step(chat)
 		if st == nil || req.another(st) {
@@ -395,7 +415,7 @@ func lastAsked(msgs []SessionMessage) int {
 
 // stepOn says which computer has a step, as soon as one does.
 func (a *App) stepOn(run, chat string, ev genEvent) {
-	_ = a.changeRun(run, func(r *LongRun, _ *SessionMessage) error {
+	_ = changeRunBy(a.sessions.Update, run, chat, func(r *LongRun, _ *SessionMessage) error {
 		if st := r.step(chat); st != nil && st.Status == "running" {
 			st.Device, st.Local, st.Model = firstOf(ev.DeviceName, st.Device), ev.Local, firstOf(ev.Model, st.Model)
 		}
@@ -405,7 +425,7 @@ func (a *App) stepOn(run, chat string, ev genEvent) {
 
 // stepEnds puts a step's light where its reply left it.
 func (a *App) stepEnds(run, chat string, m SessionMessage) {
-	_ = a.changeRun(run, func(r *LongRun, _ *SessionMessage) error {
+	_ = changeRunBy(a.sessions.Update, run, chat, func(r *LongRun, _ *SessionMessage) error {
 		if st := r.step(chat); st != nil {
 			endStep(st, m)
 			r.over(st.Phase, *st.Ended)
@@ -435,7 +455,7 @@ func endStep(st *RunStep, m SessionMessage) {
 // settleRun is a run as a window gets it: a step whose reply nobody writes any more (Chimera was closed meanwhile) isn't
 // at work, whatever its row said last.
 func (a *App) settleRun(chat string, r *LongRun) {
-	if r.Hydra && r.State == "working" && !a.hydraLeads(chat) {
+	if r.Hydra && r.State == "working" && !a.hydraLeadsRun(chat, r) {
 		r.State, r.Says = "stopped", "Interrupted: Chimera was closed while your computers were at work on this."
 		if r.Ended == nil {
 			end := r.Began
@@ -501,10 +521,13 @@ func (g *GenManager) runsGoing() map[string]bool {
 	return out
 }
 
-// endRun closes a run: done, or stopped.
-func (a *App) endRun(id, state string) error {
+// endRun closes a run: done, or stopped. last is what's still said of it with that, also when it has been stopped already.
+func (a *App) endRun(id, state string, last ...func(r *LongRun, m *SessionMessage)) error {
 	var ended *LongRun
-	err := a.changeRun(id, func(r *LongRun, _ *SessionMessage) error {
+	err := a.changeRun(id, func(r *LongRun, m *SessionMessage) error {
+		for _, say := range last {
+			say(r, m)
+		}
 		if r.State != "working" {
 			return errRunOver
 		}
@@ -531,7 +554,9 @@ func (a *App) stopRun(id string) error {
 	err := a.endRun(id, "stopped")
 	a.hydraStops(id)
 	for _, gen := range a.gens.ofRun(id) {
-		_ = a.gens.Cancel(gen.id)
+		if gen.led { // not what you write on yourself in one of its steps
+			_ = a.gens.Cancel(gen.id)
+		}
 	}
 	return err
 }
