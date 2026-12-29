@@ -33,8 +33,9 @@ const (
 	layerThing = "thing"
 
 	layersMost   = 7    // more would only hide each other
-	layerKeyed   = 50.0 // how much of a strong colour a point has, at least, to be backdrop
+	layerKeyed   = 45.0 // how much of a strong colour a point has, at least, to be backdrop: some paint pure magenta as violet
 	layerKeyArea = 0.06 // and how much of a picture that has to be
+	layerVeil    = 0.08 // more than this of it half there, and it isn't a flat colour that was painted, but a sky
 )
 
 // layersChat says whether one of these skills makes its pages of painted layers.
@@ -103,7 +104,9 @@ func forLayers(asks []assetAsk) []assetAsk {
 		a.Kind, a.Shelf, a.Material, a.Style = kindPicture, "", "", firstOf(a.Style, style)
 	}
 	bands, n := 0, 0
-	for _, a := range out {
+	night := slices.ContainsFunc(out, func(a assetAsk) bool { return byNight.MatchString(a.Look + " " + a.Style) })
+	for i, a := range out {
+		out[i].Lamps = a.Layer != layerBack && (night || givesLight(a.Look))
 		if a.Layer == layerBand {
 			bands++
 		}
@@ -130,20 +133,24 @@ func standsAlone(kind string) bool {
 // ---------- what the picture tool is asked ----------
 
 var (
-	pinkThing  = regexp.MustCompile(`(?i)\b(pink\w*|rose|roses|magenta|fuchsia|neon|sunset|sunrise|dawn|dusk|blossoms?|cherry|coral|flamingos?|heather|lavender|lilac|violet|purple|mauve|orchids?|crimson|aurora)\b`)
+	pinkThing  = regexp.MustCompile(`(?i)\b(pink\w*|rose|roses|magenta|fuchsia|neon|blossoms?|cherry|coral|flamingos?|heather|lavender|lilac|violet|purple|mauve|orchids?|crimson|aurora)\b`)
 	greenThing = regexp.MustCompile(`(?i)\b(green\w*|emerald|jade|lime|moss\w*|grass\w*|meadows?|forests?|woods?|jungle|trees?|pines?|firs?|palms?|ferns?|leaf|leaves|ivy|swamp|reeds?|bush(?:es)?|hedges?|hills?|gardens?|aurora)\b`)
+	// blueLand is a layer that's blue at least in part: water, snow, and all that's seen from afar or by night.
+	blueLand = regexp.MustCompile(`(?i)\b(blue\w*|azure|turquoise|teal|cyan|sapphire|cobalt|indigo|navy|water\w*|seas?|oceans?|lakes?|rivers?|harbou?rs?|bays?|waves?|ice|icy|frozen|snow\w*|nights?|midnight|moon\w*|dusk|dawn|twilight|evening|haze|hazy|mist\w*|fog\w*)\b`)
 )
 
-// layerColour is the strong colour a layer is drawn on, by name: one that its words have nothing of.
-func layerColour(a assetAsk) string {
+// layerColour is the strong colour a layer is drawn on, and how that's said: one that its words have nothing of. Magenta comes
+// first: hardly any land has some of it, also at sunset, since the sky is a layer of its own. Blue comes last: evening land and
+// water are bluish, and picture tools paint it weakly. A layer of all three goes on green, which is the strongest against its own.
+func layerColour(a assetAsk) (key *colourKey, said string) {
 	words := a.Look + " " + a.Style
 	switch pink, green := pinkThing.MatchString(words), greenThing.MatchString(words); {
 	case !pink:
-		return "pure magenta background (#FF00FF)"
-	case !green:
-		return "bright green background (#00FF00)"
+		return &colourKey{magenta: true}, "pure magenta background (#FF00FF)"
+	case green && !blueLand.MatchString(words):
+		return &colourKey{}, "bright blue background (#0050FF)"
 	}
-	return "bright blue background (#0050FF)"
+	return &colourKey{green: true}, "bright green background (#00FF00)"
 }
 
 // layerWords is what the picture tool is asked for a layer. What isn't to be there stays unnamed: naming a sky to a picture
@@ -153,7 +160,8 @@ func layerWords(a assetAsk) (string, map[string]any) {
 		return pageWords(a)
 	}
 	wh := pictureShapes[a.Shape]
-	look, on := a, layerColour(a)
+	look := a
+	_, on := layerColour(a)
 	if a.Layer == layerThing {
 		look.Look = strings.TrimRight(a.Look, ". ") + ", seen whole with a margin around it, centred"
 	} else {
@@ -184,23 +192,33 @@ func lowerShare(size float64) string {
 // ---------- cutting it out ----------
 
 // cutLayer is a layer without its backdrop, cropped to what's left: a band keeps its whole width, since it goes from edge
-// to edge. how says by what it was cut: "colour", "even" (one even backdrop) or "fade" (it had none, so its top fades out).
+// to edge. how says by what it was cut: "colour", "clouds" (by its colour as well, which wasn't flat), "even" (another even
+// backdrop) or "fade" (it had none, so its top fades out).
 func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error) {
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", fmt.Errorf("the picture can't be read: %w", err)
 	}
 	b := src.Bounds()
-	if b.Dx() < 64 || b.Dy() < 64 || b.Dx()*b.Dy() > 64<<20 {
+	in := max(b.Dx(), b.Dy()) / keyFrame // along a strong colour there may be a frame of a few noisy points
+	if b.Dx()-2*in < 64 || b.Dy()-2*in < 64 || b.Dx()*b.Dy() > 64<<20 {
 		return nil, "", errors.New("the picture is an odd size")
 	}
-	in := max(b.Dx(), b.Dy()) / keyFrame // along a strong colour there may be a frame of a few noisy points
 	img = image.NewNRGBA(image.Rect(0, 0, b.Dx()-2*in, b.Dy()-2*in))
 	draw.Draw(img, img.Bounds(), src, b.Min.Add(image.Pt(in, in)), draw.Src)
 	w, h := img.Rect.Dx(), img.Rect.Dy()
 	var solid []float64
-	if key, most := layerKeyOf(img); key != nil {
+	key, _ := layerColour(a)
+	if most := paintedOn(img, key); most > 0 {
 		solid, how = unkey(img, key, most), "colour"
+		if veiled(solid, w, h) > layerVeil {
+			how = "clouds"
+			if a.Layer == layerBand { // they'd hang in the air, cut off straight at the picture's edge
+				for i, f := range fadeAbove(w, h, 1-a.Size) {
+					solid[i] *= f
+				}
+			}
+		}
 	} else if solid = offEven(img, a.Layer == layerThing); solid != nil {
 		how = "even"
 	} else if a.Layer == layerThing {
@@ -209,15 +227,17 @@ func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error)
 		solid, how = fadeAbove(w, h, 1-a.Size), "fade"
 	}
 	dropSpecks(solid, w, h)
-	box, left := image.Rectangle{Min: image.Point{w, h}}, 0.0
+	box, left := image.Rectangle{Min: image.Point{w, h}}, 0
 	for i, s := range solid {
 		img.Pix[4*i+3] = to8(255 * s)
-		left += s
+		if s >= 0.5 {
+			left++
+		}
 		if x, y := i%w, i/w; s >= keySolid {
 			box = image.Rect(min(box.Min.X, x), min(box.Min.Y, y), max(box.Max.X, x+1), max(box.Max.Y, y+1))
 		}
 	}
-	if left < 0.01*float64(w*h) {
+	if left*100 < w*h { // thin mist leaves a little everywhere, and nothing that's really there
 		return nil, "", errors.New("nothing was left after cutting out the backdrop")
 	}
 	if a.Layer == layerBand {
@@ -228,27 +248,49 @@ func cutLayer(data []byte, a assetAsk) (img *image.NRGBA, how string, err error)
 	return out, how, nil
 }
 
-// layerKeyOf is the strong colour a good part of a picture has, and how much of it that part has in the middle (nil: none).
-func layerKeyOf(img *image.NRGBA) (*colourKey, float64) {
-	n := img.Rect.Dx() * img.Rect.Dy()
-	var best *colourKey
+// paintedOn is how much of its colour a picture's flat part has, in the middle, when it was painted on it as asked (0: it
+// wasn't). It goes by that colour alone: a wide green meadow or dark water has more of its own than the magenta above it has
+// room. A part of the picture is enough, since one may look out through an arch. But half of all paintings have a good deal of
+// blue, so that has to be along the top as well: of 900 paintings with skies of their own none is taken for one on magenta or
+// green, and 17 for one on blue.
+func paintedOn(img *image.NRGBA, key *colourKey) float64 {
+	w, n := img.Rect.Dx(), img.Rect.Dx()*img.Rect.Dy()
+	at := func(i int) float64 {
+		return key.in(float64(img.Pix[4*i]), float64(img.Pix[4*i+1]), float64(img.Pix[4*i+2]))
+	}
 	var has []float64
-	for _, k := range []*colourKey{{magenta: true}, {green: true}, {}} {
-		var in []float64
-		for i := 0; i < n; i += 3 {
-			if v := k.in(float64(img.Pix[4*i]), float64(img.Pix[4*i+1]), float64(img.Pix[4*i+2])); v >= layerKeyed {
-				in = append(in, v)
-			}
-		}
-		if len(in) > len(has) {
-			best, has = k, in
+	for i := 0; i < n; i += 3 {
+		if v := at(i); v >= layerKeyed {
+			has = append(has, v)
 		}
 	}
-	if float64(len(has)) < layerKeyArea*float64(n)/3 {
-		return nil, 0
+	top := 0
+	for x := range w {
+		if at(x) >= layerKeyed {
+			top++
+		}
+	}
+	if float64(len(has)) < layerKeyArea*float64(n)/3 || *key == (colourKey{}) && 2*top < w {
+		return 0
 	}
 	slices.Sort(has)
-	return best, has[len(has)/2]
+	return has[len(has)/2]
+}
+
+// veiled is how much of a picture is half there once its backdrop is off, but for what's only a rim: the clouds of a sky that
+// was painted where a flat colour was asked for.
+func veiled(solid []float64, w, h int) float64 {
+	const by = 4 // further in than any rim
+	half := func(i int) bool { return solid[i] > 0.05 && solid[i] < 0.9 }
+	n := 0
+	for y := by; y < h-by; y++ {
+		for x := by; x < w-by; x++ {
+			if i := y*w + x; half(i) && half(i-by) && half(i+by) && half(i-by*w) && half(i+by*w) {
+				n++
+			}
+		}
+	}
+	return float64(n) / float64(w*h)
 }
 
 // unkey says how much of each point is the layer's, by how much of the key it has against how much the backdrop has there,
@@ -279,14 +321,16 @@ func unkey(img *image.NRGBA, key *colourKey, most float64) []float64 {
 		s := 1 - key.in(at(i))/max(layerKeyed/2, key.in(br, bg, bb))
 		own[i], solid[i] = min(1, max(0.1, s)), min(1, max(0, (s-0.12)/0.76)) // a flat colour is never quite flat, and paint never quite pure
 	}
-	for _, piece := range pieces(solid, w, h) { // what's partly there with no backdrop in it is a violet coat, not a gap
-		clear := 0
+	// What's partly there with no backdrop in it is a violet coat, not a gap. A small place that's mostly gone somewhere is one
+	// all the same: between two leaves the backdrop is seldom seen quite clear.
+	for _, piece := range pieces(solid, w, h) {
+		clear, least := 0, 1.0
 		for _, i := range piece {
-			if solid[i] < 0.05 {
+			if least = min(least, solid[i]); solid[i] < 0.05 {
 				clear++
 			}
 		}
-		if clear*8 < len(piece) {
+		if clear*8 < len(piece) && (least > 0.4 || len(piece) > n/1000) {
 			for _, i := range piece {
 				solid[i], own[i] = 1, 1
 			}
@@ -462,15 +506,30 @@ func layerMade(made assetMade, redrawn bool) (out assetMade, again bool, err err
 	if out.Data, err = encodePNG(img); err != nil {
 		return out, false, err
 	}
-	out.MIME, out.Facts.Pixels, out.Facts.Lights = "image/png", [2]int{img.Rect.Dx(), img.Rect.Dy()}, lightsIn(img)
+	out.MIME, out.Facts.Pixels = "image/png", [2]int{img.Rect.Dx(), img.Rect.Dy()}
+	if out.Lamps {
+		out.Facts.Lights = lightsIn(img)
+	}
 	if out.Layer == layerBand {
 		out.Facts.Edge = edgeOf(img)
 	}
-	if how == "fade" {
+	switch {
+	case how == "fade", how == "clouds" && out.Layer == layerBand:
 		out.Warning = "It was painted with a background of its own, so its upper part fades out."
+	case how == "clouds":
+		out.Warning = "It was painted with a background of its own, and some of that may still be round it."
 	}
 	return out, false, nil
 }
+
+// Lamps are looked for where something in a layer gives light, and in every layer of a painting by night, when windows are lit
+// without a word. Bright leaves in a garden in the morning aren't any: seven of 24 plants had some that blinked.
+var (
+	moreLights = regexp.MustCompile(`(?i)\b(?:lights|(?:street|head|tail|flood|search|port|fairy|signal|traffic|gas|fire|candle)-?light|lamp\w*|streetlamps?|bonfires?|shining|beacons?|bulbs?)\b`)
+	byNight    = regexp.MustCompile(`(?i)\b(?:nights?|nightfall|night-?time|midnight|moonlit|moonlight|after dark|dusk|evening|twilight)\b`)
+)
+
+func givesLight(look string) bool { return shinesRe.MatchString(look) || moreLights.MatchString(look) }
 
 // edgeOf is a band's upper edge: for each 24th of its width how far down the picture it begins, from 0 (at its top) to z (not
 // at all). By that a page puts the middle of its land where it belongs, however high a mast sticks up, and finds the gap
@@ -561,8 +620,8 @@ func lightsIn(img *image.NRGBA) (out []layerLight) {
 	}
 	var spots []spot
 	for i, l := range light {
-		if x := float64(i%w) / float64(w); !whole[i] || l < 120 || cols[i][0] < cols[i][2]+45 || x < 0.03 || x > 0.97 { // the moon on water isn't a lamp, nor is a pale wall
-			continue
+		if x := float64(i%w) / float64(w); !whole[i] || l < 120 || cols[i][0] < cols[i][2]+45 || cols[i][1] > cols[i][0] || x < 0.03 || x > 0.97 {
+			continue // the moon on water isn't a lamp, nor is a pale wall or a sunlit leaf
 		}
 		round, n, top := 0.0, 0, true
 		for y := max(0, i/w-lightReach); y <= min(h-1, i/w+lightReach); y++ {

@@ -67,16 +67,18 @@ func band(size float64) assetAsk {
 func TestALayerIsCutOutByItsBackdropsColour(t *testing.T) {
 	const w, h = 480, 270
 	for _, c := range []struct {
-		what string
-		on   func(x, y int) color.NRGBA
-		coat color.NRGBA
+		what, look string
+		on         func(x, y int) color.NRGBA
+		coat       color.NRGBA
 	}{
-		{"on magenta, a violet coat", litOn(w, h, 230, 20, 225), color.NRGBA{120, 70, 125, 255}},
-		{"on a dull magenta", litOn(w, h, 190, 60, 180), color.NRGBA{90, 40, 40, 255}},
-		{"on green, a mossy coat", litOn(w, h, 30, 220, 40), color.NRGBA{70, 120, 60, 255}},
-		{"on blue", litOn(w, h, 10, 80, 240), color.NRGBA{80, 84, 130, 255}},
+		{"on magenta, a violet coat", "a hill", litOn(w, h, 230, 20, 225), color.NRGBA{120, 70, 125, 255}},
+		{"on the violet a picture tool makes of it", "a hill", litOn(w, h, 187, 118, 195), color.NRGBA{90, 40, 40, 255}},
+		{"on green, a mossy coat", "a neon sign", litOn(w, h, 30, 220, 40), color.NRGBA{70, 120, 60, 255}},
+		{"on blue", "a violet meadow", litOn(w, h, 10, 80, 240), color.NRGBA{80, 84, 130, 255}},
 	} {
-		img, how, err := cutLayer(layerDrawn(t, w, h, c.on, c.coat), band(.5))
+		a := band(.5)
+		a.Look = c.look
+		img, how, err := cutLayer(layerDrawn(t, w, h, c.on, c.coat), a)
 		if err != nil || how != "colour" {
 			t.Errorf("%s: cut by %q, %v", c.what, how, err)
 			continue
@@ -97,6 +99,127 @@ func TestALayerIsCutOutByItsBackdropsColour(t *testing.T) {
 				t.Errorf("%s: at %v it's %v, not %v", c.what, p, got, want)
 			}
 		}
+	}
+}
+
+// painted is a picture made point by point.
+func painted(w, h int, at func(x, y int) color.NRGBA) []byte {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for i := range w * h {
+		img.SetNRGBA(i%w, i/w, at(i%w, i/w))
+	}
+	data, _ := encodePNG(img)
+	return data
+}
+
+// mixed is much of one colour over another.
+func mixed(over, under color.NRGBA, much float64) color.NRGBA {
+	mix := func(a, b uint8) uint8 { return to8(float64(a)*much + float64(b)*(1-much)) }
+	return color.NRGBA{mix(over.R, under.R), mix(over.G, under.G), mix(over.B, under.B), 255}
+}
+
+// A layer of thin mist, or one the picture tool forgot to paint, leaves nothing that's really there. It's refused: the empty
+// cut-out was looked through for lamps past its end, which took all of Chimera down (the review of Dec 29 2026).
+func TestALayerWithHardlyAnythingOnIt(t *testing.T) {
+	const w, h = 480, 270
+	flat := color.NRGBA{238, 22, 232, 255}
+	for most := 10; most <= 60; most += 2 {
+		pic := painted(w, h, func(x, y int) color.NRGBA {
+			fx, fy := float64(x)/w, float64(y)/h
+			return mixed(color.NRGBA{236, 238, 240, 255}, flat, max(0, float64(most)/100*math.Sin((fy-0.45)*math.Pi/0.55)*(0.6+0.4*math.Sin(fx*17+3*fy))))
+		})
+		for _, layer := range []string{layerBand, layerThing} {
+			a := band(.4)
+			a.Layer, a.Look, a.Lamps = layer, "a thin bank of mist under a lamp", true
+			if _, again, err := layerMade(assetMade{assetAsk: a, Picture: pic}, false); !again || err != nil {
+				t.Errorf("mist of %d %% as a %s isn't painted once more: %v", most, layer, err)
+			}
+			if m, _, err := layerMade(assetMade{assetAsk: a, Picture: pic}, true); most < 50 && err == nil {
+				t.Errorf("mist of %d %% is a %s of %v", most, layer, m.Facts.Pixels)
+			}
+		}
+	}
+	for _, size := range [][2]int{{64, 6400}, {150, 7600}, {9000, 180}, {60, 60}, {70, 66}} { // a frame is taken off, and nothing's left
+		if _, _, err := cutLayer(painted(size[0], size[1], func(x, y int) color.NRGBA { return flat }), band(.4)); err == nil {
+			t.Errorf("a picture of %v points", size)
+		}
+	}
+}
+
+// A layer is taken off the colour it was asked for on, whatever else there's much of in it: a meadow over more than half of the
+// picture went, and the magenta above it stayed. One may look out through it. And between leaves no violet is left.
+func TestALayerIsCutOutByTheColourItWasAskedForOn(t *testing.T) {
+	const w, h = 480, 270
+	flat := litOn(w, h, 187, 118, 195)
+	for what, land := range map[string]color.NRGBA{"a green meadow": {86, 150, 58, 255}, "a jungle": {50, 125, 45, 255}, "dark water at night": {25, 50, 110, 255}} {
+		a := band(.7)
+		a.Look = what
+		img, how, err := cutLayer(painted(w, h, func(x, y int) color.NRGBA {
+			if y < h*3/10 {
+				return flat(x, y)
+			}
+			return mixed(color.NRGBA{0, 0, 0, 255}, land, 0.1+0.1*math.Sin(float64(x)/9)*math.Cos(float64(y)/7))
+		}), a)
+		if err != nil || how != "colour" || abs(img.Rect.Dy()-(h*7/10-4)) > 1 {
+			t.Errorf("%s: cut by %q to %v, %v", what, how, img, err)
+			continue
+		}
+		if c := img.NRGBAAt(200, 100); c.A != 255 || c.R > c.G {
+			t.Errorf("%s is %v", what, c)
+		}
+	}
+
+	arch, how, err := cutLayer(painted(w, h, func(x, y int) color.NRGBA {
+		if fx, fy := float64(x)/w-.5, float64(y)/h; math.Abs(fx) < .3 && fy > .2 && fy < .9 {
+			return flat(x, y)
+		}
+		return color.NRGBA{70, 62, 56, 255}
+	}), band(.9))
+	if err != nil || how != "colour" || arch.NRGBAAt(arch.Rect.Dx()/2, arch.Rect.Dy()/2).A != 0 || arch.NRGBAAt(arch.Rect.Dx()/2, 3).A != 255 {
+		t.Errorf("an arch one looks out through: cut by %q, %v", how, err)
+	}
+
+	// Blue is in half of all paintings, so there it has to be along the top.
+	violet := band(.5)
+	violet.Look = "a violet meadow"
+	blue := func(from float64) []byte {
+		return painted(w, h, func(x, y int) color.NRGBA {
+			if float64(y)/h > from != (from > .5) {
+				return color.NRGBA{20, 90, 240, 255}
+			}
+			return color.NRGBA{uint8(90 + x*7%60), 60, uint8(80 + y*5%40), 255}
+		})
+	}
+	if _, how, err := cutLayer(blue(.55), violet); how != "colour" || err != nil {
+		t.Errorf("a violet meadow under a flat blue: cut by %q, %v", how, err)
+	}
+	if _, how, _ := cutLayer(blue(.45), violet); how != "fade" {
+		t.Errorf("a violet meadow by blue water, under a sky of its own: cut by %q", how)
+	}
+
+	// Leaves with gaps of a few points, through which the backdrop is never seen quite clear.
+	leaf := color.NRGBA{70, 120, 50, 255}
+	bush, _, err := cutLayer(painted(w, h, func(x, y int) color.NRGBA {
+		if y < 100 {
+			return flat(x, y)
+		} else if u, v := x%16-9, y%16-9; abs(u) < 3 && abs(v) < 3 {
+			return mixed(flat(x, y), leaf, 0.85-0.1*float64(abs(u)+abs(v)))
+		}
+		return leaf
+	}), band(.6))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear := 0
+	for i := 0; i < len(bush.Pix); i += 4 {
+		if c := bush.Pix[i : i+4]; c[3] > 40 && min(int(c[0]), int(c[2])) > int(c[1])+10 {
+			t.Fatalf("between the leaves there's %v", c)
+		} else if c[3] < 120 {
+			clear++
+		}
+	}
+	if clear < 1000 {
+		t.Errorf("only %d points between the leaves are seen through", clear)
 	}
 }
 
@@ -125,24 +248,27 @@ func TestALayersRimKeepsItsColour(t *testing.T) {
 	}
 }
 
-// A tool that paints a sky of its own is asked once more. After that one even backdrop is taken off, and any other fades out;
-// a thing by itself that can't be cut out is left out.
+// A tool that paints a sky of its own is asked once more, also when that has the colour it was asked for. After that one even
+// backdrop is taken off, and any other fades out; a thing by itself that can't be cut out is left out.
 func TestALayerWithABackdropOfItsOwn(t *testing.T) {
 	const w, h = 480, 270
 	dusk := func(x, y int) color.NRGBA { // clouds
 		v := 90 + 60*math.Sin(float64(x)/23)*math.Cos(float64(y)/17)
 		return color.NRGBA{to8(v), to8(v * .9), to8(v * .8), 255}
 	}
+	pinkSky := func(x, y int) color.NRGBA { // magenta above, and pale clouds in it
+		return mixed(color.NRGBA{250, 215, 228, 255}, color.NRGBA{200, 70, 190, 255}, max(0, 0.45+0.6*math.Sin(float64(x)/31)*math.Cos(float64(y)/19)))
+	}
 	for _, c := range []struct {
 		what, how string
 		on        func(x, y int) color.NRGBA
-	}{{"white", "even", litOn(w, h, 235, 235, 235)}, {"clouds", "fade", dusk}} {
+	}{{"white", "even", litOn(w, h, 235, 235, 235)}, {"grey clouds", "fade", dusk}, {"a sky of magenta clouds", "clouds", pinkSky}} {
 		pic := layerDrawn(t, w, h, c.on, color.NRGBA{90, 40, 40, 255})
 		if _, again, err := layerMade(assetMade{assetAsk: band(.5), Picture: pic}, false); !again || err != nil {
 			t.Errorf("%s: painted once more: %v %v", c.what, again, err)
 		}
 		m, again, err := layerMade(assetMade{assetAsk: band(.5), Picture: pic}, true)
-		if again || err != nil || m.MIME != "image/png" || (m.Warning != "") != (c.how == "fade") {
+		if again || err != nil || m.MIME != "image/png" || strings.Contains(m.Warning, "its upper part fades out") != (c.how != "even") {
 			t.Errorf("%s, the second time: %v %v %s %q", c.what, again, err, m.MIME, m.Warning)
 			continue
 		}
@@ -168,7 +294,7 @@ func TestALayerWithABackdropOfItsOwn(t *testing.T) {
 	}
 }
 
-// What's measured in a layer: its lamps at night and none by day, its outline, and the air's colour in the sky.
+// What's measured in a layer: its lamps, its outline, and the air's colour in the sky.
 func TestWhatIsMeasuredInALayer(t *testing.T) {
 	const w, h = 960, 540
 	img, _, err := cutLayer(layerDrawn(t, w, h, litOn(w, h, 230, 20, 225), color.NRGBA{90, 40, 40, 255}), band(.5))
@@ -183,13 +309,31 @@ func TestWhatIsMeasuredInALayer(t *testing.T) {
 	if !regexp.MustCompile(`^[0-9a-z]{24}$`).MatchString(edge) || edge[0] < 'a' || edge[0] > 'f' || edge[12] < 'a' {
 		t.Errorf("its edge: %s", edge)
 	}
-	for i := range img.Pix {
-		if i%4 != 3 {
-			img.Pix[i] = uint8(min(255, int(img.Pix[i])+130))
+	// By day nothing glows, however bright and warm; and a sunlit leaf, which has more green than red, isn't a lamp at any time.
+	spot := func(land, bright color.NRGBA) []layerLight {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for i := range w * h {
+			c := land
+			if x, y := i%w, i/w; abs(x-400) < 12 && abs(y-300) < 12 {
+				c = bright
+			} else if abs(x-400) < 90 && abs(y-300) < 90 {
+				c = color.NRGBA{60, 60, 50, 255}
+			}
+			img.SetNRGBA(i%w, i/w, c)
 		}
+		return lightsIn(img)
 	}
-	if lights := lightsIn(img); len(lights) != 0 {
-		t.Errorf("by day: %+v", lights)
+	lamp, night, day := color.NRGBA{255, 200, 110, 255}, color.NRGBA{40, 50, 44, 255}, color.NRGBA{150, 150, 130, 255}
+	if at := spot(night, lamp); len(at) != 1 {
+		t.Errorf("at night: %+v", at)
+	}
+	if at := spot(day, lamp); len(at) != 0 {
+		t.Errorf("by day: %+v", at)
+	}
+	for what, c := range map[string]color.NRGBA{"a sunlit leaf": {223, 255, 149, 255}, "a white wall in the moon": {236, 234, 226, 255}} {
+		if at := spot(night, c); len(at) != 0 {
+			t.Errorf("%s: %+v", what, at)
+		}
 	}
 	sky := image.NewNRGBA(image.Rect(0, 0, 64, 64))
 	for i := range 64 * 64 {
@@ -201,6 +345,41 @@ func TestWhatIsMeasuredInALayer(t *testing.T) {
 	}
 	if got := airOf(sky); got != "#786e64" {
 		t.Errorf("the air is %s", got)
+	}
+}
+
+// Lamps are looked for where a layer's words speak of light, and in all layers of a painting by night.
+func TestWhereLampsAreLookedFor(t *testing.T) {
+	of := func(list ...[2]string) string {
+		asks := []assetAsk{{Name: "sky", Kind: kindSky, Look: "a wide sky"}}
+		for i, l := range list {
+			asks = append(asks, assetAsk{Name: string(rune('a' + i)), Kind: kindPicture, Look: l[0], Style: l[1]})
+		}
+		s := ""
+		for _, a := range forLayers(asks) {
+			s += map[bool]string{true: "+", false: "-"}[a.Lamps]
+		}
+		return s
+	}
+	for want, list := range map[string][][2]string{
+		"---":  {{"a garden in the morning, a willow", "gouache, soft sunlight"}, {"a fern in full daylight", ""}},
+		"-+-":  {{"a street with lamp posts", ""}, {"a wet pavement", ""}},
+		"-+++": {{"a row of old houses", "oil, at night"}, {"a quay", ""}, {"a fence", ""}},
+		"-+":   {{"a village with its lights on", ""}},
+		"-++":  {{"a moonlit wood", ""}, {"a hut", ""}},
+	} {
+		if got := of(list...); got != want {
+			t.Errorf("%v: %s, not %s", list, got, want)
+		}
+	}
+	const w, h = 960, 540
+	pic := layerDrawn(t, w, h, litOn(w, h, 230, 20, 225), color.NRGBA{90, 40, 40, 255})
+	for _, lamps := range []bool{true, false} {
+		a := band(.5)
+		a.Lamps = lamps
+		if m, _, err := layerMade(assetMade{assetAsk: a, Picture: pic}, false); err != nil || (len(m.Facts.Lights) > 0) != lamps {
+			t.Errorf("looked for: %v, found %+v, %v", lamps, m.Facts.Lights, err)
+		}
 	}
 }
 
@@ -236,7 +415,9 @@ func TestWhatAPaintingInLayersAsksFor(t *testing.T) {
 
 // What the picture tool is asked: a colour the layer has nothing of, and no word of what isn't to be there.
 func TestALayersWords(t *testing.T) {
-	for look, on := range map[string]string{"a row of old houses": "magenta", "a neon sign over a bar": "green", "a meadow at sunset": "blue", "cherry trees": "blue", "a green hill": "magenta"} {
+	for look, on := range map[string]string{"a row of old houses": "magenta", "a neon sign over a bar": "green", "cherry trees": "blue", "a green hill": "magenta",
+		"a meadow at sunset": "magenta", "woods and hills at dusk": "magenta", "blue water with reeds at dawn": "magenta", // its sky is another layer
+		"roses by a hedge": "blue", "roses by a hedge at a lake": "green"} { // blue only for what has none
 		a := band(.5)
 		a.Look, a.Style = look+". No text.", "oil painting, calm"
 		words, opts := assetPicture(a)
