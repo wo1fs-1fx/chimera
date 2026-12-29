@@ -222,15 +222,33 @@ func (s *ProgramStore) adds(p *outsideProgram) (names []string, tokens int) {
 	return names, size / 3 // as estimateTokens counts
 }
 
-// forChat are the tools a chat gets: the program's first ones, those that speak of what its message is about, and those that
-// fill up what's left.
-func (p *outsideProgram) forChat(tools []mcpTool, said map[string]bool) []mcpTool {
-	out := p.fitting(tools, said)
-	for _, n := range p.Then {
-		i := slices.IndexFunc(tools, func(t mcpTool) bool { return t.Name == n })
-		if i >= 0 && len(out) < programToolsMost && !slices.ContainsFunc(out, func(t mcpTool) bool { return t.Name == n }) {
-			out = append(out, tools[i])
+// forChat are the tools a chat gets: the program's first ones, those its first message asks for (programWords.For), those that
+// fill up what's left, and where a server hasn't those, what else speaks of the same things. A word that stands in a tool's
+// name isn't enough for one that Chimera knows: a room with a window isn't about Blender's.
+func (p *outsideProgram) forChat(tools []mcpTool, said map[string]bool) (out []mcpTool) {
+	add := func(t mcpTool) {
+		if len(out) < programToolsMost && !slices.ContainsFunc(out, func(o mcpTool) bool { return o.Name == t.Name }) {
+			out = append(out, t)
 		}
+	}
+	named := func(names []string) {
+		for _, n := range names {
+			if i := slices.IndexFunc(tools, func(t mcpTool) bool { return t.Name == n }); i >= 0 {
+				add(tools[i])
+			}
+		}
+	}
+	named(p.First)
+	for _, t := range tools {
+		if slices.ContainsFunc(p.Tools[t.Name].For, func(words string) bool {
+			return !slices.ContainsFunc(strings.Fields(words), func(w string) bool { return !said[w] })
+		}) {
+			add(t)
+		}
+	}
+	named(p.Then)
+	for _, t := range p.fitting(tools, said) {
+		add(t)
 	}
 	return out
 }

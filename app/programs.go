@@ -64,7 +64,7 @@ type outsideProgram struct {
 	PortIn   string   // the variable its server reads that from ("": it can't be told another)
 	About    []string // words of a request that's about such work
 	First    []string // the tools that are offered first
-	Then     []string // and those that fill up what a chat gets, when no others fit its first message
+	Then     []string // and those that fill up what a chat gets, when its first message asks for no others (programWords.For)
 	Looks    []string // those that only look, and take no path of the person's
 	Never    []string // those that aren't used
 	Leaves   string   // the name of the folder it leaves files in that it hands on, wherever that is ("": none)
@@ -93,6 +93,7 @@ type programWords struct {
 	Now  string            // the reply's status while it runs
 	Did  string            // the page's line once it has: {name} is what the call gave for name
 	Does string            // for Session: what a model can do with it
+	For  []string          // a chat gets it when its first message has these words, all of one of them ("missing files")
 }
 
 // ownPrograms are the programs Chimera knows. Blender's tools as of its server 1.0.1 (Dec 26 2026).
