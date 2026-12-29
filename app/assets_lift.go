@@ -86,12 +86,47 @@ type aLift struct {
 // liftThing cuts the thing that a picture is about out of it. How sure macOS is of it is said also when that's too little
 // (errUnsure).
 func liftThing(ctx context.Context, data []byte) (l aLift, err error) {
+	picture, masks, sure, err := liftMasks(ctx, data)
+	if l.sure = sure; err == nil {
+		l.plain, l.clear, err = lifted(picture, masks)
+	}
+	return l, err
+}
+
+// whatStandsOut is, for each thing that stands out in a picture, how much of each point is that thing's, whether macOS is sure of it or
+// not: of a small thing in a wide scene it never is, and yet cuts it out well (48 paintings, Dec 29 2026; assets_layers_own.go has
+// measures of its own).
+func whatStandsOut(ctx context.Context, img *image.NRGBA) (things [][]float64, err error) {
+	data, err := encodePNG(img)
+	if err != nil {
+		return nil, err
+	}
+	_, masks, _, err := liftMasks(ctx, data)
+	if errors.Is(err, errNoThing) {
+		return nil, nil
+	} else if err != nil && !errors.Is(err, errUnsure) {
+		return nil, err
+	}
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	for _, m := range masks {
+		r, much := m.Bounds(), make([]float64, w*h)
+		for i := range much {
+			much[i] = float64(color.GrayModel.Convert(m.At(r.Min.X+i%w*r.Dx()/w, r.Min.Y+i/w*r.Dy()/h)).(color.Gray).Y) / 255
+		}
+		things = append(things, much)
+	}
+	return things, nil
+}
+
+// liftMasks has macOS look for what stands out in a picture. masks shows each such thing, on the picture as macOS worked on it. Where
+// it isn't sure of them they're there as well, with errUnsure.
+func liftMasks(ctx context.Context, data []byte) (picture image.Image, masks []image.Image, sure float64, err error) {
 	if !canLift() {
-		return l, errNoLift
+		return nil, nil, 0, errNoLift
 	}
 	dir, err := os.MkdirTemp("", "chimera-lift-*")
 	if err != nil {
-		return l, err
+		return nil, nil, 0, err
 	}
 	defer os.RemoveAll(dir)
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
@@ -100,32 +135,34 @@ func liftThing(ctx context.Context, data []byte) (l aLift, err error) {
 	in, script := filepath.Join(dir, "in"), filepath.Join(dir, "lift.js")
 	for file, b := range map[string][]byte{in: data, script: []byte(liftScript)} {
 		if err := os.WriteFile(file, b, 0o600); err != nil {
-			return l, err
+			return nil, nil, 0, err
 		}
 	}
 	c := &converting{ctx: ctx, dir: dir}
 	out, err := c.program(liftTime, nil, "osascript", "-l", "JavaScript", script, in, dir, strconv.Itoa(liftMost))
 	if err != nil {
-		return l, err
+		return nil, nil, 0, err
 	}
-	n := 0
-	if n, l.sure, err = liftSaid(string(out)); err != nil {
-		return l, err
+	return masksIn(dir, string(out))
+}
+
+// masksIn reads what the script left in its folder, by what it says of it.
+func masksIn(dir, out string) (picture image.Image, masks []image.Image, sure float64, err error) {
+	n, sure, said := liftSaid(out)
+	if said != nil && !errors.Is(said, errUnsure) {
+		return nil, nil, sure, said
 	}
-	picture, err := pngFile(filepath.Join(dir, "picture.png"))
-	if err != nil {
-		return l, err
+	if picture, err = pngFile(filepath.Join(dir, "picture.png")); err != nil {
+		return nil, nil, sure, err
 	}
-	var masks []image.Image
 	for k := range n {
 		m, err := pngFile(filepath.Join(dir, fmt.Sprintf("mask%d.png", k)))
 		if err != nil {
-			return l, err
+			return nil, nil, sure, err
 		}
 		masks = append(masks, m)
 	}
-	l.plain, l.clear, err = lifted(picture, masks)
-	return l, err
+	return picture, masks, sure, said
 }
 
 // liftSaid reads what the script says of a picture: how many things stand out in it, and how sure macOS is of them.
