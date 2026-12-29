@@ -176,13 +176,14 @@ func TestHydraStoppedKeepsWhatIsDone(t *testing.T) {
 	a, o := switchApp(t)
 	a.hydraPlaces = func(ModelInfo) int { return 2 }
 	begun := make(chan bool, 3)
+	waits, _ := heldUp(t)
 	o.next(toolsSay(inPieces), toolsSay(threePieces))
 	o.answers = func(said string) string {
 		if strings.Contains(said, "Write about spring") {
 			return "Buds."
 		}
 		begun <- true
-		time.Sleep(5 * time.Second)
+		waits()
 		return "Heat."
 	}
 	gen := hydraSends(t, a, chatReq{Message: seasons})

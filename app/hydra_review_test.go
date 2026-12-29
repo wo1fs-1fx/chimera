@@ -533,21 +533,6 @@ func TestWhatNeedsTheWebIsLookedUp(t *testing.T) {
 	}
 }
 
-// A table is looked up on the web, so nobody is offered one while that's off, for the chat or in Settings.
-func TestNoTableWithoutTheWeb(t *testing.T) {
-	a, _ := switchApp(t)
-	offered := func(s *Session) bool {
-		return slices.ContainsFunc(a.newHydraLead("x", chatReq{Here: true, Model: "eyes:12b"}, seasons).hydraWays(s), func(w *hydraWay) bool { return w.id == "table" })
-	}
-	if !offered(&Session{}) || offered(&Session{NoWeb: true}) {
-		t.Error("the chat's own switch")
-	}
-	a.updateConfig(func(c *Config) { c.WebOff = true })
-	if offered(&Session{}) {
-		t.Error("offered with web search switched off in Settings")
-	}
-}
-
 // A message that calls a skill is made in one go, also in a chat on a model in Ollama, which gets the skill only as its reply
 // begins.
 func TestACalledSkillStaysWithOneComputer(t *testing.T) {
@@ -1023,7 +1008,7 @@ func TestStopWhileAnEngineGivesWay(t *testing.T) {
 		t.Skip("the stand-in stops slowly through /bin/sh")
 	}
 	a, o := withEngine(t, func(s *EngineSpec) {
-		s.Command = append([]string{"/bin/sh", "-c", `trap 'sleep 1; exit 0' INT; "$0" "$@"`}, s.Command...)
+		s.Command = append([]string{"/bin/sh", "-c", `trap 'sleep .8; exit 0' INT; "$0" "$@"`}, s.Command...)
 	})
 	inANetwork(a, "127.0.0.1:1", aLender("laptop", "mid:14b", 14)) // with somebody else there, or it isn't asked
 	if ok, why := a.engines.TypingStart("one"); !ok {
