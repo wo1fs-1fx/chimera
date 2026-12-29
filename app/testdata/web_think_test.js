@@ -35,14 +35,23 @@ eq(ollamaThinkLevels(null), [], "no model");
 // with the last model's level still in it.
 let twins = false; // Romulus & Remus
 const els = { "#chk-private": {}, "#sel-think": { value: "low" }, "#think-wrap": { hidden: false } };
-const chatBody = new Function("$", "pickedModel", "engineFor", "offline", "chat", "twinsOn", fn("chatBody") + "\nreturn chatBody;")(
-  (q) => els[q], () => ({ model: "engine:big" }), (m) => m.startsWith("engine:"), () => false, { current: "c1" }, () => twins);
+let hydra = false, better = false; // the switch and its option
+const chatBody = new Function("$", "pickedModel", "engineFor", "offline", "chat", "twinsOn", "hydraOn", "hydraBetter", fn("chatBody") + "\nreturn chatBody;")(
+  (q) => els[q], () => ({ model: "engine:big" }), (m) => m.startsWith("engine:"), () => false, { current: "c1" }, () => twins, () => hydra, () => better);
 eq(chatBody({}).thinking, "low", "an engine's level");
 els["#think-wrap"].hidden = true;
 eq(chatBody({}).thinking, "", "an engine without levels gets none");
 eq(chatBody({}).twins, undefined, "Romulus & Remus aren't asked for by themselves");
 twins = true;
 eq(chatBody({}).twins, true, "and are with their switch on");
+// Hydra only adds its two words: the rest goes as it does without it, to an engine as well.
+els["#think-wrap"].hidden = false;
+const plain = chatBody({ message: "Twelve poems", attachments: [{ upload: "u" }] });
+eq(["hydra" in plain, "better" in plain], [false, false], "off, nothing of it is sent");
+hydra = true;
+eq(chatBody({ message: "Twelve poems", attachments: [{ upload: "u" }] }), { ...plain, hydra: true, better: false }, "on, the same message says so");
+better = true;
+eq(chatBody({ regenerate: true }), { session_id: "c1", model: "engine:big", target: "", private: false, regenerate: true, thinking: "low", twins: true, hydra: true, better: true }, "also one that's written again, with its option");
 
 console.log(`${checks - fails}/${checks} checks passed`);
 if (fails) process.exit(1);

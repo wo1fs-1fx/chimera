@@ -18,11 +18,13 @@ const LR_QUIET = 600;     // seconds without a prompt at work before the block s
 const LR_SHOWN = 40;      // how many prompts of a step stand there at first, the newest: a run has had 569 in one
 let lrTimer = 0, lrBeat = 0;
 
-// lrUi is what's open in a run's block. folded: null as long as nobody has said: then a run that's done is one line.
+// lrUi is what's open in a run's block. folded: null as long as nobody has said: then a run that's done is one line, unless
+// a step stands open in it.
 function lrUi(run) {
   if (!lrUis.has(run)) lrUis.set(run, { folded: null, steps: new Set(), prompts: new Set(), whole: new Set(), all: new Set() });
   return lrUis.get(run);
 }
+const lrFolded = (ui, r) => (ui.folded === null ? r.state === "done" && !ui.steps.size : ui.folded);
 
 // ---------- the numbers ----------
 const lrMs = (t) => (t ? Date.parse(t) || 0 : 0);
@@ -195,14 +197,14 @@ async function lrLoad(id) {
 const lrFresh = (s) => { const x = lrRead.get(s.chat); return x === null || (!!x && lrOver(s) && x.at >= lrMs(s.ended) + 1500); };
 
 // ---------- the computers ----------
-// lrWho is the computers of a run in the order they came to it, each with what it's at.
+// lrWho is the computers of a run in the order they came to it, each with what it's at, and at how many things at once.
 function lrWho(r) {
   const who = new Map();
   for (const s of r.steps || []) {
     if (!s.device) continue;
-    if (!who.has(s.device)) who.set(s.device, { name: s.device, device: s.device, model: s.model, local: s.local, done: 0, tokens: 0, at: null });
+    if (!who.has(s.device)) who.set(s.device, { name: s.device, device: s.device, model: s.model, local: s.local, done: 0, tokens: 0, at: null, once: 0 });
     const w = who.get(s.device);
-    if (s.status === "running") { w.at = s; w.model = s.model || w.model; } else if (s.status === "done") { w.done++; w.tokens += s.tokens || 0; }
+    if (s.status === "running") { w.at = s; w.once++; w.model = s.model || w.model; } else if (s.status === "done") { w.done++; w.tokens += s.tokens || 0; }
   }
   return [...who.values()];
 }
@@ -215,19 +217,23 @@ function lrComputers(r, now = {}, bs = lrBlocks(r)) {
     const s = live ? w.at : null, n = s && now[s.chat], doing = s ? lrDoing(s, n) : "";
     h += helperRowHTML("lr:" + w.name, !live ? "done" : s ? "running" : "waiting", lrHue(w), helperWho(w.name, w.model), {
       name: s ? name(s) : "", words: !live ? plural(w.done, "prompt") : s ? LR_DOES[doing] || "working" : "free", live, doing, began: s ? lrMs(s.began) : 0, mark: live ? undefined : { still: "rest" },
-      does: s ? s.title : live ? "Waits for the next step" : `${w.tokens ? `${fmtNum(w.tokens)} tokens` : "Its part is done"}`,
+      does: s ? s.title + (w.once > 1 ? `, and ${w.once - 1} more` : "") : live ? "Waits for the next step" : w.tokens ? `${fmtNum(w.tokens)} tokens` : w.done ? "Its part is done" : r.state === "stopped" ? "Called off" : "Nothing came of it",
       fact: live ? `${w.done} done` : "" }, "");
   }
   return h;
 }
 
 // ---------- on the page ----------
-// lrPut changes a part of the block only where it's different. Who goes by keyboard keeps their place.
-function lrPut(box, html, key = html) {
+// lrPut changes a part of the block only where it's different. Who goes by keyboard keeps their place, and stays, a thing
+// in it that isn't part of that, isn't touched: words marked in it stay marked.
+function lrPut(box, html, key = html, stays = null) {
   if (box._html === key) return false;
   const on = document.activeElement, had = on && box.contains(on) && on.matches(":focus-visible") && Object.entries(on.dataset)[0];
   box._html = key;
-  box.innerHTML = html;
+  if (stays && stays.parentElement === box) {
+    for (const x of [...box.childNodes]) if (x !== stays) x.remove();
+    stays.insertAdjacentHTML("beforebegin", html);
+  } else box.innerHTML = html;
   const b = had && [...box.querySelectorAll("button")].find((x) => x.dataset[had[0]] === had[1]);
   if (b) b.focus({ preventScroll: true });
   return true;
@@ -255,7 +261,7 @@ function lrLine(r, now = {}) {
 function lrDraw(el, m) {
   const r = m.long_run, run = lrRunOf(el), plan = $(".plan", el), live = r.state === "working", now = Date.now(), ui = lrUi(lrKey(el, r)), at = (lrNow.get(run) || {}).steps || {};
   if (!plan) return;
-  const folded = ui.folded === null ? r.state === "done" : ui.folded, bs = lrBlocks(r);
+  const folded = lrFolded(ui, r), bs = lrBlocks(r);
   if (!$(".lr-in", plan)) plan.innerHTML = '<div class="plan-head"><span class="lr-logo" aria-hidden="true" hidden></span><div class="lr-head"></div></div><div class="lr-in"><p class="plan-summary" hidden></p><ol class="steps"></ol><div class="helpers lr-who" hidden></div></div>';
   plan.hidden = false;
   el.classList.add("long-run");
@@ -271,7 +277,7 @@ function lrDraw(el, m) {
       const open = ui.steps.has(b.id);
       li.className = b.stands;
       const box = li._box;
-      if (lrPut(li, lrStepHTML(r, b, i, open, now)) && box) li.append(box);
+      lrPut(li, lrStepHTML(r, b, i, open, now), undefined, box);
       if (!open) { if (box) { box.remove(); li._box = null; } return; }
       if (!box) li.append(li._box = lrDiv("lr-prompts")());
       lrPrompts(li._box, b, ui, at);
@@ -341,33 +347,126 @@ async function lrLook() {
   if (live.length) lrWatch();
 }
 
-// fillLongRun fills a run's message: the block, and under it what it came to, which is drawn once for each version: a page
-// that plays there goes on playing while the block above it changes.
+// lrStop ends a run, from its block or, for one Hydra leads, from the message box.
+async function lrStop(run) {
+  if (!confirm("Stop this run? What its computers are writing now ends, and nothing more is begun. What's done stays here.")) return;
+  try { await api("POST", `/api/runs/${encodeURIComponent(run)}/stop`); } catch (e) { toast(e.message, true); }
+}
+
+// ---------- what it came to, under the block ----------
+// fillLongRun fills a run's message: the block, and under it its words, its pages and its files. Each of the three is drawn
+// again only when it's another, so a page that plays there goes on while the block above it changes.
 function fillLongRun(el, m) {
   setNote(el, m.note);
   lrDraw(el, m);
-  const body = $(".body", el), tools = $(".msg-tools", el), r = m.long_run, held = afterWeb(el, m);
-  const key = JSON.stringify([m.content || "", r.made || 0, r.state === "working", held, (m.files || []).map((f) => [f.id, f.was || ""])]);
-  if (el._lrMade !== key) {
-    const on = new Set($$(".pagefile", body).filter((x) => x.dataset.shown).map((x) => x.dataset.pagePath)); // one you had it show stays, as it is now
-    el._lrMade = key;
-    body.innerHTML = (m.content ? md(m.content) : "") + pagesHTML(m, held) + filesHTML(m);
-    for (const x of $$(".pagefile", body)) if (on.has(x.dataset.pagePath) && x.dataset.preview === "manual") { x.dataset.shown = "1"; showPreview(x); }
-    watchPreviews(body);
-    watchModels(body);
-  }
-  tools.hidden = !m.content;
+  const body = $(".body", el), tools = $(".msg-tools", el), r = m.long_run, held = afterWeb(el, m), live = r.state === "working";
+  if (!body._parts) { body._parts = [1, 2, 3].map(lrDiv()); body.replaceChildren(...body._parts); body.classList.add("lr-made"); }
+  const [said, pages, files] = body._parts, key = JSON.stringify([pagesWritten(m), r.made || 0, live, held]);
+  lrWords(said, m.content || "", live);
+  if (pages._key !== key) { pages._key = key; lrPages(pages, m, held); }
+  lrFiles(files, m);
+  tools.hidden = !m.content || live;
   $('[data-msg-act="regen"]', tools).hidden = true;
   $(".meta", el).textContent = "";
 }
 
+// lrWords has the run's words stand there as a written reply's do. They may come a piece at a time while the others are still
+// written (hydra_pieces.go): then what's there already stays as it is, with what's marked or opened in it, and only what's
+// new is put after it. live: more may come.
+function lrWords(box, words, live) {
+  if (box._words !== words) {
+    const fresh = lrDiv()(), was = box._said || [];
+    fresh.innerHTML = words && md(words);
+    box._words = words;
+    box._said = [...fresh.children].map((x, i) => {
+      const html = x.outerHTML, old = was[i];
+      if (old && old.html === html) return old;
+      if (old) old.x.replaceWith(x); else box.append(x);
+      return { x, html };
+    });
+    for (const old of was.slice(box._said.length)) old.x.remove();
+    watchPreviews(box);
+    watchModels(box);
+  }
+  const caret = $(".caret", box), last = live && words && box._said.length ? box._said[box._said.length - 1].x : null;
+  if (!last) { if (caret) caret.remove(); return; }
+  const at = last.tagName === "P" ? last : box;
+  if (!caret || caret.parentElement !== at || caret !== at.lastChild) at.append(caret || Object.assign(document.createElement("span"), { className: "caret" }));
+}
+// lrSaid is how much the run at the chat's end has said so far (livePlace).
+const lrSaid = () => { const el = $$("#messages > .msg").pop(), m = el && el._m; return m && m.long_run ? (m.content || "").length : 0; };
+
+// lrHands is whether somebody has their hands on what stands in a part: a page or a 3D model they've gone into (_used, or it has
+// the keys), that fills the screen, or whose panel is open; a film or a song that plays; a model that's open in the editor.
+function lrHands(part) {
+  const full = document.fullscreenElement, frames = $$("iframe", part);
+  return frames.some((f) => f._used || f === document.activeElement) || !!(full && part.contains(full)) || !!$(".pseudo-full", part) || !!$(".pt-panel", part)
+    || $$("audio, video", part).some((v) => !v.paused) || !!(edit3d && edit3d.what && edit3d.what.file && $$("[data-file]", part).some((x) => x.dataset.file === edit3d.what.file));
+}
+// A page tells when somebody has gone into it (page_tools.js): a tap on a phone gives it no focus one could see from here.
+window.addEventListener("message", (e) => {
+  const f = e.data && e.data.type === "chimera-used" && $$(".long-run .lr-made iframe").find((x) => x.contentWindow === e.source);
+  if (f) f._used = true;
+});
+
+// lrPages has the run's pages stand there, each as it was made last. Until Dec 29 2026 a newer version took the place of
+// the one before whatever one was doing in it: a game went back to its start in the middle of a jump. Now a page nobody has
+// touched is loaded again, and one that somebody is in goes on, with the newer one a click away.
+function lrPages(box, m, held) {
+  const made = m.long_run.made || 0, newer = box._made !== undefined && box._made !== made, holder = lrDiv()(), had = new Map([...box.children].map((x) => [x.dataset.pagePath, x]));
+  box._made = made;
+  holder.innerHTML = pagesHTML(m, held);
+  let at = box.firstElementChild;
+  for (const x of [...holder.children]) {
+    const was = had.get(x.dataset.pagePath);
+    if (!was) { box.insertBefore(x, at); continue; }
+    had.delete(x.dataset.pagePath);
+    at = was.nextElementSibling; // it stays where it is: moved, its page would begin anew
+    const head = $(".pagefile-head", x), stopped = was.dataset.shown && !$(".preview", was) && !$('[data-code-act="preview"]', head); // (held.js)
+    $(".pagefile-head", was).replaceWith(head);
+    if (stopped) head.insertAdjacentHTML("beforeend", '<button type="button" class="btn small quiet" data-code-act="preview">Show it</button>');
+    was.dataset.preview = x.dataset.preview;
+    if (newer) lrNewer(was);
+  }
+  for (const x of had.values()) if (!lrHands(x)) x.remove(); // it isn't among them any more
+  watchPreviews(box);
+}
+// lrNewer: a newer version of this page is in the chat's folder. One that isn't open yet, or stands still on a phone, begins
+// with it anyway.
+function lrNewer(x) {
+  const f = $("iframe", x), bar = $(".preview-bar", x);
+  if (!f || f.dataset.parked !== undefined) return;
+  if (!lrHands(x)) { showAgain(f); return; }
+  if (bar && !$(".lr-newer", bar)) bar.insertAdjacentHTML("afterbegin", lrNewerHTML("A newer version is here."));
+}
+const lrNewerHTML = (words) => `<span class="lr-newer"><span>${words}</span><button type="button" class="btn small" data-lr-newer>Show it</button></span>`;
+// lrTook: a page is loaded again, by whatever button: it's the newest then, and nobody has touched it yet.
+function lrTook(f) {
+  const x = f.closest(".pagefile"), offer = x && $(".lr-newer", x);
+  f._used = false;
+  if (offer) offer.remove();
+}
+// lrFiles is the same for its pictures, 3D models, films and songs, all of them at once.
+function lrFiles(box, m, now = false) {
+  const key = JSON.stringify((m.files || []).map((f) => [f.id, f.was || ""]));
+  if (box._key === key) return;
+  if (!now && box._key !== undefined && lrHands(box)) {
+    if (!$(".lr-newer", box)) box.insertAdjacentHTML("afterbegin", `<div>${lrNewerHTML("Newer files are here.").replace("Show it", "Show them")}</div>`);
+    return;
+  }
+  box._key = key;
+  box.innerHTML = filesHTML(m);
+  watchModels(box);
+}
+
 const lrFlip = (set, x) => (set.has(x) ? set.delete(x) : set.add(x));
-document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest && ev.target.closest("[data-lr-run], .long-run .plan button, .long-run .lr-who summary");
+document.addEventListener("click", (ev) => {
+  const t = ev.target.closest && ev.target.closest("[data-lr-run], [data-lr-newer], .long-run .plan button, .long-run .lr-who summary");
   if (!t) return;
   const el = t.closest(".msg"), d = t.dataset;
   if (d.lrRun !== undefined) { openSession(d.lrRun); return; }
   if (!el || !el._m || !el._m.long_run) return;
+  if (d.lrNewer !== undefined) { const x = t.closest(".pagefile"); if (x) showAgain($("iframe", x)); else lrFiles($(".body", el)._parts[2], el._m, true); return; }
   const r = el._m.long_run, run = lrRunOf(el), ui = lrUi(lrKey(el)), keys = t.matches(":focus-visible");
   let to = null;
   if (t.matches("summary")) { // a computer: the prompt it's at, or the last one it had
@@ -377,7 +476,7 @@ document.addEventListener("click", async (ev) => {
     ui.steps.add(b.id);
     ui.prompts.add(lrId(s));
     to = lrId(s);
-  } else if (d.lrFold !== undefined) ui.folded = !(ui.folded === null ? r.state === "done" : ui.folded);
+  } else if (d.lrFold !== undefined) ui.folded = !lrFolded(ui, r);
   else if (d.lrStep) lrFlip(ui.steps, d.lrStep);
   else if (d.lrAll) ui.all.add(d.lrAll);
   else if (d.lrWhole) ui.whole.add(d.lrWhole);
@@ -386,11 +485,8 @@ document.addEventListener("click", async (ev) => {
     const g = lrBlocks(r).flatMap(lrRows).find((x) => x.some((s) => lrId(s) === d.lrPrompt)) || [], open = g.some((s) => ui.prompts.has(lrId(s)));
     for (const s of g) if (open) ui.prompts.delete(lrId(s));
     if (!open) ui.prompts.add(d.lrPrompt);
-  } else if (d.lrStop !== undefined) {
-    if (!confirm("Stop this run? What its computers are writing now ends, and nothing more is begun. What's done stays here.")) return;
-    try { await api("POST", `/api/runs/${encodeURIComponent(run)}/stop`); } catch (e) { toast(e.message, true); }
-    return;
-  } else return;
+  } else if (d.lrStop !== undefined) { lrStop(run); return; }
+  else return;
   lrDraw(el, el._m);
   lrReadOpen(el);
   if (to) {

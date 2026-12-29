@@ -491,7 +491,7 @@ async function syncOpenChat(sid = chat.current, again = false) {
   }
   if (!sess || liveSending() || streamSeq !== seq) { liveLater("open", lost ? 1500 : 500); return; }
   if (live.shown !== sid) { openSession(sid); return; } // it couldn't be opened a moment ago: the page still shows the one before
-  if (chat.stream ? live.again : chat.busy) detachStream(); // busy without one: another window follows the reply (liveLetGo)
+  if (chat.stream ? live.again : chat.busy && chat.busy.kind !== "run") detachStream(); // busy without one: another window follows the reply (liveLetGo), unless it's a run
   live.again = false;
 
   const box = $("#messages"), msgs = sess.messages || [], following = chat.stream && chat.busy ? chat.busy.id : "";
@@ -532,6 +532,7 @@ async function syncOpenChat(sid = chat.current, again = false) {
   if (added || changed || JSON.stringify(had.compact || null) !== JSON.stringify(sess.compact || null)) drawCompacted(sess);
   if (added) liveCited(box);
   syncRegen();
+  hydraBusy(); // all your computers began on its last message, or are done with it
   place(added);
   focus();
   if (chat.vmcPendingFor === sid || looks(had.vmc) !== looks(sess.vmc)) { vmcChatOpened(sess); vmcRefill(); }
@@ -587,7 +588,7 @@ function liveArrived(all, came) {
 const LIVE_ASKED = ["by", "content", "files", "attached", "notes_line", "skills", "style", "edit_line", "doc_hits", "web_queries", "vmc_line", "vmc_pictures"];
 const liveSome = (v) => (v === undefined || v === "" || (Array.isArray(v) && !v.length) ? null : v);
 function liveDiff(was, m) {
-  if (was.role !== m.role || (was.by || "") !== (m.by || "")) return ["new"];
+  if (was.role !== m.role || (was.by || "") !== (m.by || "") || !!was.long_run !== !!m.long_run) return ["new"]; // the last: a reply that has become a run (hydra.js)
   const say = (x, keys) => JSON.stringify(keys.map((k) => liveSome(x[k])));
   if (m.role !== "assistant") return say(was, LIVE_ASKED) === say(m, LIVE_ASKED) ? [] : ["new"];
   // A reply's id goes as it's saved, when its time becomes that of its end; a long task keeps its own.
@@ -606,7 +607,7 @@ function liveDiff(was, m) {
 }
 function liveFacts(m) {
   const w = runWords(m);
-  return JSON.stringify([m.note || "", metaText(m), w.title, w.facts, m.page_check || null, m.vmc_round || 0, liveSome(m.makers), liveSome(m.undos), m.edits || "", m.edits_failed || "", (m.rounds || []).length, (m.thinking || "").length]);
+  return JSON.stringify([m.note || "", metaText(m), m.hydra || "", w.title, w.facts, m.page_check || null, m.vmc_round || 0, liveSome(m.makers), liveSome(m.undos), m.edits || "", m.edits_failed || "", (m.rounds || []).length, (m.thinking || "").length]);
 }
 // Two versions of a reply that differ in their code blocks alone.
 function liveCodeOnly(a, b) {
@@ -629,7 +630,7 @@ function liveTake(el, m, i) {
     el.replaceWith(fresh);
     return "new";
   }
-  if ((has("words") && liveWriting(el)) || ((has("words") || has("code")) && liveShowing(el))) return "held";
+  if ((has("words") && liveWriting(el)) || ((has("words") || has("code")) && !m.long_run && liveShowing(el))) return "held"; // (a run leaves what's in use under it standing by itself, long-run.js, and its end mustn't wait: Stop would stay)
   const was = el._m, note = has("rating") && liveNoting(el) ? { rating: was.rating, rating_sent: was.rating_sent, rating_note: was.rating_note } : null;
   if (has("rating") && !note && (was.rating || 0) !== (m.rating || 0)) { was._rateMsg = ""; was._noteDone = false; }
   liveAdopt(was, m);
@@ -666,17 +667,20 @@ function liveCited(box) {
   }
 }
 // Your place in the chat. At its end (within 120 px, as while a reply is written) it stays there; further up, the
-// first message that begins in sight keeps its place, whatever changed above it (or the one that fills the window).
+// first message that begins in sight keeps its place, whatever changed above it (or the one that fills the window). So it
+// does when a run's words came on (long-run.js): those come a whole piece at a time, and whoever read the last one would
+// have lost their place.
 function livePlace(box) {
-  const end = box.scrollHeight - box.scrollTop - box.clientHeight, { top, bottom } = box.getBoundingClientRect();
+  const end = box.scrollHeight - box.scrollTop - box.clientHeight, said = lrSaid(), { top, bottom } = box.getBoundingClientRect();
   const all = $$(":scope > .msg", box).map((x) => [x, x.getBoundingClientRect()]);
   const [el] = all.find(([, r]) => r.top >= top && r.top < bottom - 20) || all.find(([, r]) => r.bottom > top + 1) || [];
   const at = el ? el.getBoundingClientRect().top : 0, idx = el ? el.dataset.index : "";
   return (added) => {
-    if (end < 120) { box.scrollTop = box.scrollHeight - box.clientHeight - (added ? 0 : end); return; }
+    const more = !added && lrSaid() !== said;
+    if (end < 120 && !more) { box.scrollTop = box.scrollHeight - box.clientHeight - (added ? 0 : end); return; }
     const now = el && (el.isConnected ? el : $(`:scope > .msg[data-index="${idx}"]`, box));
     if (now) box.scrollTop += now.getBoundingClientRect().top - at;
-    if (added) $("#to-bottom").hidden = false;
+    if (added || (more && box.scrollHeight - box.scrollTop - box.clientHeight >= 120)) $("#to-bottom").hidden = false;
   };
 }
 // The open chat isn't there any more: deleted in another window, on a phone, or from its folder. What's typed in

@@ -166,6 +166,19 @@ CHATS = [
 ]
 
 
+# Hydra's run (app/hydra_pieces.go): how the price list is cut, and its texts.
+CUT = {"title": "Price list texts", "keep": "English, warm and plain. No exclamation marks.", "pattern": "### Its name\n…. …. $…",
+       "pieces": [{"title": t, "things": names, "ask": "Write the texts for " + t.lower() + "."} for t, names in (("Sourdough and rye", ["Sourdough loaf", "Seeded rye"]), ("Croissant and cinnamon roll", ["Butter croissant", "Cinnamon roll"]),
+                  ("Almond tart and apple cake", ["Almond tart", "Apple cake"]), ("Pumpkin loaf and soda bread", ["Pumpkin loaf", "Soda bread"]), ("Coffee and hot chocolate", ["Coffee", "Hot chocolate"]))]}
+TEXTS = {
+    "Sourdough and rye": "### Sourdough loaf\nIt rises for a day and a night, so the crust sings when you cut it. Good for four days, if it lasts that long. $7.00\n\n### Seeded rye\nDense, dark and full of sunflower seeds. It likes soup, cheese and a quiet evening. $6.50",
+    "Croissant and cinnamon roll": "### Butter croissant\nThree days of folding, twenty minutes in the oven. Come before nine, they go first. $3.75\n\n### Cinnamon roll\nBrown sugar, cinnamon and a little too much icing. One is enough for two, in theory. $4.25",
+    "Almond tart and apple cake": "### Almond tart\nGround almonds in a short, crisp case. It keeps its shape in a coat pocket. $4.50\n\n### Apple cake\nApples from the garden behind the shop, cut thick. Best on the day after. $4.00",
+    "Pumpkin loaf and soda bread": "### Pumpkin loaf\nThis month's special, with toasted pecans on top. Orange all the way through. $5.50\n\n### Soda bread\nNo yeast, no waiting, one hour from flour to table. We bake it when it rains. $5.00",
+    "Coffee and hot chocolate": "### Coffee\nFrom a roaster two streets away, ground when you order. Strong, unless you ask. $3.00\n\n### Hot chocolate\nReal chocolate, melted into milk, not a powder. It comes with a spoon for a reason. $3.75",
+}
+
+
 def job_of(body):
     sys_msg = next((m["content"] for m in body.get("messages", []) if m["role"] == "system"), "")
     for prefix, job in (("You are Hydra, the planner", "planner"), ("You are Hydra's reviewer", "reviewer"),
@@ -283,6 +296,17 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write((json.dumps({"model": m["name"], "message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop", "eval_count": n, "eval_duration": int(n / m["tps"] * 1e9),
                                       "prompt_eval_count": 900, "prompt_eval_duration": 90000000, "total_duration": seconds * 10**9, "load_duration": 40000000}) + "\n").encode())
 
+    def at_pace(self, m, text, reads, writes):
+        """Words that come as fast as they're wanted to."""
+        time.sleep(reads)
+        for i in range(0, len(text), 8):
+            self.wfile.write((json.dumps({"model": m["name"], "message": {"role": "assistant", "content": text[i:i + 8]}, "done": False}) + "\n").encode())
+            self.wfile.flush()
+            time.sleep(writes * 8 / len(text))
+        n = len(text) // 4
+        self.wfile.write((json.dumps({"model": m["name"], "message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop", "eval_count": n, "eval_duration": int(n / m["tps"] * 1e9),
+                                      "prompt_eval_count": 600, "prompt_eval_duration": 90000000, "total_duration": int((reads + writes) * 1e9), "load_duration": 40000000}) + "\n").encode())
+
     def chat(self, body):
         m = next((x for x in MODELS if x["name"] == body.get("model")), MODELS[0])
         self.send_response(200)
@@ -291,6 +315,14 @@ class H(BaseHTTPRequestHandler):
         if not body.get("messages"):  # a load or unload request
             self.wfile.write((json.dumps({"model": m["name"], "done": True, "done_reason": "unload"}) + "\n").encode())
             return
+        said = str(body["messages"][-1].get("content") or "")
+        if "Several computers stand ready, each with a model like you" in said:
+            return self.at_pace(m, json.dumps({"way": "pieces", "why": "Ten separate texts that only stand under one another."}), .5, .5)
+        if "Several computers are going to work on the request below" in said:
+            return self.at_pace(m, json.dumps(CUT), 1, 1)
+        piece = re.search(r'Your piece is number (\d+) of \d+, "([^"]+)"', said)
+        if piece:
+            return self.at_pace(m, TEXTS[piece[2]], 1, 2 + 3 * int(piece[1]) % 7)
         slow = re.search(r"\(takes (\d+) seconds\)", str(body["messages"][-1].get("content") or ""))
         if slow:
             return self.slowly(m, int(slow[1]))

@@ -1,12 +1,19 @@
 // What the tabs over a page's preview work with (page_tools.go, web/page-tabs.js), first in the page they show: it puts
 // the effects of /fx on the page's picture, tells which 3D models its scene holds, and makes them larger or smaller while
 // one looks (c3d-sizes.js). Only messages from the chat around it count, and all it tells is whether there's a picture, the
-// names, counts and small pictures of the models, and what's set.
+// names, counts and small pictures of the models, what's set, and that somebody has gone into the page.
 (() => {
   if (window.__chimeraTools || parent === window) return; const mine = document.currentScript;
   const T = window.__chimeraTools = { models: given }, scenes = new Set(), id = Math.random().toString(36).slice(2); // a page loaded again is another
   const say = (o) => { try { parent.postMessage({ type: "chimera-tools", id, ...o }, "*"); } catch (e) { /* nobody there */ } };
   let C = null, THREE = null, Loader = null, api = null, renderer = null, soon = 0, asked = false;
+
+  // ---- somebody plays, types or reads on in it: a newer version that a run brings waits for a click then (web/long-run.js)
+  let used = false, rolled = -Infinity;
+  const use = (e) => { if (used || !e.isTrusted) return; used = true; try { parent.postMessage({ type: "chimera-used" }, "*"); } catch (err) { /* nobody there */ } };
+  for (const on of ["pointerdown", "keydown", "input"]) addEventListener(on, use, { capture: true, passive: true });
+  for (const on of ["wheel", "touchmove"]) addEventListener(on, () => { rolled = performance.now(); }, { capture: true, passive: true });
+  addEventListener("scroll", (e) => { if (performance.now() - rolled < 800) use(e); }, { capture: true, passive: true });
 
   // ---- the scene: three.js tells whoever has this name of each scene and renderer it makes
   try {

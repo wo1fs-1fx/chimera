@@ -9,7 +9,7 @@ const check = (what, ok, more) => { n++; if (!ok) { bad++; console.log("FAIL " +
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const on = {}, sent = [], said = [], timers = [];
 const node = (o) => ({ addEventListener() {}, contains: () => false, focus() {}, hidden: false, checked: false, open: true, value: "", ...o });
-const els = { "#sel-model": node({}), "#chk-task": node({}), "#task-wrap": node({ hidden: true }), "#prompt": node({}), "#cmd-chips": node({}), "#rs-connectors": node({}), "#rail-connectors": node({ _html: "as it was" }), "#settings-programs": node({ hidden: true }) };
+const els = { "#sel-model": node({}), "#prompt": node({}), "#cmd-chips": node({}), "#rs-connectors": node({}), "#rail-connectors": node({ _html: "as it was" }), "#settings-programs": node({ hidden: true }) };
 let answer = () => ({}), sess = null, rails = 0, pickers = 0, clock = 1e6, awake = true;
 const blender = (more) => ({ id: "blender", name: "Blender", server: "/x/blender-mcp", on: false, open: true, port: 9876, usual_port: 9876, does: { blender_list_objects: "lists what's in the scene", execute_blender_code: "runs scripts, asking you first" }, ...more });
 const ctx = vm.createContext({ esc, console, URLSearchParams, Date: { now: () => clock }, clearTimeout() { timers.length = 0; }, setTimeout: (f, ms) => { timers.push([f, ms]); return timers.length; },
@@ -26,7 +26,7 @@ const ctx = vm.createContext({ esc, console, URLSearchParams, Date: { now: () =>
       models: { "tiny:4b": { window: 65536, small: true }, "eyes:12b": { window: 32768 }, "plain<b>:30b": { why: "can't use tools" } } } } });
 for (const f of ["tools.js", "programs.js", "programs-own.js"]) vm.runInContext(web(f), ctx);
 vm.runInContext("Object.assign(this, { programs, loadPrograms, chatWorkIn, chatPrograms, programsAwaited, programNames, programWords, programTokens, programsSwitchHTML, setWorkIn, renderProgramsSettings, toolsEngine })", ctx);
-const box = (eng, task) => ctx.programsSwitchHTML(eng, task);
+const box = (eng) => ctx.programsSwitchHTML(eng);
 const pick = (v) => { els["#sel-model"].value = v; };
 const change = async (sel, el) => { for (const f of on.change) await f({ target: { ...el, closest: (q) => (q === sel ? el : null) } }); await settle(); };
 const settle = () => new Promise((r) => setImmediate(r));
@@ -46,7 +46,6 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   await ctx.loadPrograms();
   let h = box();
   check("the switch is there, and off", /<input type="checkbox" data-work-in="blender"><span>Work in Blender<\/span>/.test(h) && h.includes("tiny:4b can then see what's in the scene you have open, and build in it once you say yes. Small models often get this wrong"), h);
-  check("not for a long task", box(undefined, true) === "");
   check("it's looked at again every few seconds while it can be seen", timers.length === 1 && timers[0][1] === 5000, timers.map((t) => t[1]));
   sent.length = 0; clock += 5000; awake = false;
   await timers[0][0](); await settle();

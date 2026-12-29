@@ -565,6 +565,9 @@ func (a *App) compactPartOf(sess *Session, keep int, by compactBy) (compactPart,
 			return compactPart{}, errors.New("a reply is still being written in this chat: compact it when that's done")
 		}
 	}
+	if a.hydraLeads(sess.ID) {
+		return compactPart{}, errors.New("your computers are still at work in this chat: compact it when they're done")
+	}
 	if keep < 0 {
 		keep = compactKeepDefault
 	}

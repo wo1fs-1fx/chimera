@@ -20,6 +20,7 @@ WISHES = ["Could you keep two sourdough loaves for Saturday?", "Is the pumpkin l
 NAMES = ["Alex", "Nora", "Sam", "Ines", "Tom", "Mina", "Leo", "Ruth"]
 PILE = ("Answer these 40 mails to our bakery, each in one to three friendly sentences, by these rules: we open at 7, we keep an order for a day, and we never promise a discount.\n\n"
         + "\n".join("## Mail %d\n\n%s %s\n" % (n, WISHES[n % 5], NAMES[n * 3 % 8]) for n in range(1, 41)))
+PRICES = "Write the price list texts for our bakery: sourdough loaf, seeded rye, butter croissant, cinnamon roll, almond tart, apple cake, pumpkin loaf, soda bread, coffee and hot chocolate. Two sentences and the price for each."
 QUESTION = "What's the difference between a CPU and a GPU? Two sentences, please."
 
 SCRUB = r"""(() => {
@@ -49,16 +50,22 @@ def open_view(c, view, size, at=A):
     time.sleep(1.5)
 
 
-def type_and_send(c, text, long_task=False, device=None):
+def long_task(c, goal):
+    """No button starts a long task any more (Hydra, the switch, took its place): a script does, and its card is as it was."""
+    c.eval("fetch('/api/task', {method: 'POST', headers: {'X-Chimera': '1', 'Content-Type': 'application/json'}, body: JSON.stringify({goal: %s})}); 0" % json.dumps(goal))
+    c.until("(() => { loadSessions(); return chat.sessions.length > 0 && !!chat.sessions[0].pending; })()", 20, "the long task's chat")
+    c.eval("openSession(chat.sessions[0].id).then(() => 1)", wait=True)
+
+
+def type_and_send(c, text, device=None):
     c.eval("document.querySelector('#btn-new-chat').click()")
     time.sleep(0.8)
     # The model picker lists each computer's models under its name: the first model of the chosen
-    # computer, or Best available (a long task must not be pinned to one computer)
+    # computer, or Best available
     c.eval("""(() => { const s = document.querySelector('#sel-model'); const want = %s;
       const g = want ? [...s.querySelectorAll('optgroup')].find(g => g.label.includes(want)) : null;
       s.value = g && g.querySelector('option') ? g.querySelector('option').value : ''; s.dispatchEvent(new Event('change', {bubbles: true})); })()""" % json.dumps(device or ""))
-    c.eval("""(() => { const ta = document.querySelector('#prompt'); ta.focus(); ta.value = %s; ta.dispatchEvent(new Event('input', {bubbles: true}));
-      const t = document.querySelector('#chk-task'); if (%s && !t.checked) t.click(); })()""" % (json.dumps(text), "true" if long_task else "false"))
+    c.eval("""(() => { const ta = document.querySelector('#prompt'); ta.focus(); ta.value = %s; ta.dispatchEvent(new Event('input', {bubbles: true})); })()""" % json.dumps(text))
     time.sleep(0.4)
     c.eval("document.querySelector('#btn-send').click()")
 
@@ -99,7 +106,7 @@ def press(c, js):
 def pile(c, done=False):
     """A long task that is a pile: its card while three computers are at it, and with done once it's over, opened."""
     c.resize(W, 900)
-    type_and_send(c, PILE, long_task=True)
+    long_task(c, PILE)
     c.until("(() => { const p = document.querySelector('#messages .plan'); return !!p && /put right/.test(p.innerText) && p.querySelectorAll('.pile-who li').length === 3 && p.querySelectorAll('.pile-light .led.pulse').length === 3; })()", 60, "a pile with three computers at it")
     c.eval("(() => { const m = document.querySelector('#messages'); m.scrollTop = m.scrollHeight; })()")
     time.sleep(0.3)
@@ -114,6 +121,21 @@ def pile(c, done=False):
         time.sleep(0.5)
         c.shot(os.path.join(OUT, "pile-done.png"))
         print("done:", c.eval("document.querySelector('#messages .plan').innerText").replace("\n", " | ")[:900])
+
+
+def hydra(c):
+    """A message sent with Hydra on that all three computers work on, while its first texts can be read already."""
+    switch = "(() => { const t = document.querySelector('#chk-hydra'); if (t.checked !== %s) t.click(); })()"
+    c.eval(switch % "true")
+    c.resize(W, 1010)
+    type_and_send(c, PRICES, device="MacBook Pro")
+    c.until("(() => { const r = document.querySelector('#messages .long-run'); return !!r && r._m.content.length > 200 && r.querySelectorAll('.helper.st-running').length >= 2; })()", 60, "the first texts")
+    c.eval("(() => { const m = document.querySelector('#messages'); m.scrollTop = 0; })()")
+    time.sleep(0.5)
+    c.shot(os.path.join(OUT, "hydra.png"))
+    print("hydra:", c.eval("document.querySelector('#messages .plan').innerText").replace("\n", " | ")[:600])
+    c.until("document.querySelector('#messages .long-run')._m.long_run.state === 'done'", 60, "the finished run")
+    c.eval(switch % "false")
 
 
 def long_run(c):
@@ -247,9 +269,10 @@ def run(out):
         c.until("!document.querySelector('.plan-board')", 5, "the board to go")
         print("plan ok")
 
-        # 6. a long task, as a person would start it
+        # 6. a long task, as a script starts one, and Hydra's run
+        hydra(c)
         c.resize(W, 820)
-        type_and_send(c, GOAL, long_task=True)
+        long_task(c, GOAL)
         mid = ("(() => { const t = document.querySelector('#messages').innerText; return t.includes('Working') && (t.match(/\\bOn \\S/g) || []).length >= 3 && t.includes('tokens'); })()")
         try:
             c.until(mid, 40, "a mid-run frame with three computers")
