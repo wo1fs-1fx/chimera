@@ -593,6 +593,44 @@ func TestAServerStartedOutsideWithPlaces(t *testing.T) {
 	}
 }
 
+// Its Context slider goes on meaning something, as far as that server goes: the page and its chats have what it's set to.
+func TestTheSliderOfAServerStartedOutside(t *testing.T) {
+	a, log := placesApp(t, 1, 2, func(s *EngineSpec) { s.Context, s.Command = 65536, []string{"/nonexistent/should-not-run"} })
+	spec, _ := a.engines.Spec("many")
+	outside := exec.Command(os.Args[0], "-test.run=^TestFakePlacesServer$", "--", "fake-places", strconv.Itoa(spec.Port), log, "-c", "131072", "-np", "2")
+	outside.Env = append(os.Environ(), "LLAMA_ARG_KV_UNIFIED=1")
+	if err := outside.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { outside.Process.Kill(); outside.Wait() })
+	waitUntil(t, "it to be up", func() bool { return portBusy(spec.Port) })
+	long := strings.Repeat("All work and no play makes a long chat. ", 6000) + "write 3" // 80,000 tokens or so, as Chimera counts them
+	for _, c := range []struct {
+		set, has int
+		ends     string
+	}{
+		{0, 65536, "This chat is too long for Many's 64K-token window."}, // as it's found
+		{131072, 131072, ""},
+		{32768, 32768, "This chat is too long for Many's 32K-token window."},
+		{262144, 131072, ""}, // more than it has
+	} {
+		if c.set > 0 {
+			if _, err := a.engines.SetContext("many", c.set); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if f := begins(a, "many", long, nil).ends(t); f.Error != c.ends || c.ends == "" && f.Type != "done" {
+			t.Errorf("set to %d: a chat of 80,000 tokens ended as %s %q", c.set, f.Type, f.Error)
+		}
+		if v := engineView(t, a, "many"); v.Context != c.has || !v.External || v.Places != 2 || !v.Shares {
+			t.Errorf("set to %d: the page has %d, %d places, shared %v", c.set, v.Context, v.Places, v.Shares)
+		}
+		if l := a.engines.Lent(); len(l) != 1 || l[0].CtxMax != c.has {
+			t.Errorf("set to %d: the network hears of %+v", c.set, l)
+		}
+	}
+}
+
 // More steps at once, set while replies wait, let more of them on at once.
 func TestStepsAtOnceChangeWhileRepliesWait(t *testing.T) {
 	a, log := placesApp(t, 3, 2, nil)

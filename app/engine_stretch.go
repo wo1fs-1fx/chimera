@@ -226,6 +226,15 @@ func keptKey(spec EngineSpec, model string) string {
 	return visionKey(spec, model) + "|" + strings.Join(spec.Command, " ")
 }
 
+// gives is the window a chat gets on e's server as it runs now (with m.mu held), 0 when that isn't known. One that was started
+// outside Chimera keeps its own, whatever the engine is set to since; a chat takes no more of it than that.
+func (e *engine) gives() int {
+	if e.external && e.ctx > 0 {
+		return min(e.ctx, e.spec.context())
+	}
+	return e.ctx
+}
+
 // keptLocked is an engine with the windows a chat gets on its server (with m.mu held).
 func (m *EngineManager) keptLocked(s EngineSpec) EngineSpec {
 	if e := m.engines[s.ID]; e != nil && e.external && e.ctx > 0 { // one started outside Chimera, as long as that's up

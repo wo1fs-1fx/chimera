@@ -249,8 +249,8 @@ func (m *EngineManager) runningWindowLocked(id string) int {
 		return 0
 	}
 	if e.external {
-		if e.ctx > 0 { // its own word
-			return e.ctx
+		if w := e.gives(); w > 0 {
+			return w
 		}
 		return e.spec.context()
 	}

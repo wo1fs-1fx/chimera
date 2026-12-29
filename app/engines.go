@@ -472,7 +472,7 @@ type engine struct {
 	lentAt    time.Time     // when one of those last used it
 	hereAt    time.Time     // when this computer last used it itself
 	begun     int           // the window its server was started with (0: not Chimera's, or not running)
-	ctx       int           // and what a chat gets of it, by its own word (0: not running, or not Chimera's and it's as it's set)
+	ctx       int           // and what a chat may have of it, by its own word (gives; 0: not running, or not Chimera's and it doesn't say)
 	slots     int           // how many replies its server works on at once, by its own word (engine_places.go; under two: one)
 	pool      int           // and the tokens they share
 	told      toldPlaces    // the same as it said when it last started, for the page: that stays when it stops
@@ -2517,7 +2517,7 @@ func (m *EngineManager) launch(ctx context.Context, e *engine, spec EngineSpec, 
 			}
 			// What it gives a chat and how many it works on at once count too. Nobody knows what those share: as much as one gets.
 			if e.slots = 1; says.window > 0 {
-				e.ctx, e.pool = min(says.window, spec.context()), says.window
+				e.ctx, e.pool = says.window, says.window
 				if !spec.onePlace() {
 					e.slots = max(says.places, 1)
 				}
@@ -3952,8 +3952,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		if err == nil {
 			m.mu.Lock()
-			if e.ctx > 0 {
-				win = e.ctx
+			if w := e.gives(); w > 0 {
+				win = w
 			}
 			m.mu.Unlock()
 			write := func(ctx context.Context, sum []ChatMessage, maxTokens int) (string, error) {
@@ -4062,7 +4062,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			return genEvent{Type: "error", Error: err.Error()}
 		}
 		m.mu.Lock()
-		if window = e.ctx; window <= 0 {
+		if window = e.gives(); window <= 0 {
 			window = spec.context() // a server started outside Chimera: the one it's set to
 		}
 		m.mu.Unlock()
@@ -4217,7 +4217,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			return err
 		}
 		m.mu.Lock()
-		window, adopted = e.ctx, e.external
+		window, adopted = e.gives(), e.external
 		if window <= 0 {
 			window = spec.context()
 		}
@@ -5030,8 +5030,8 @@ func (m *EngineManager) request(ctx context.Context, e *engine, s *seat, spec En
 		if saysTooLong(string(msg)) { // it counts its tokens itself: more than Chimera had counted
 			m.mu.Lock()
 			window := m.keptLocked(spec).context()
-			if e.ctx > 0 {
-				window = e.ctx
+			if w := e.gives(); w > 0 {
+				window = w
 			}
 			m.mu.Unlock()
 			return part, &genEvent{Type: "error", Error: fmt.Sprintf("This chat is too long for %s's %s-token window, its server says. Compact it (Session → Context), or start a new chat.", spec.Name, fmtK(window))}
