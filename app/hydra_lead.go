@@ -41,12 +41,14 @@ type hydraLane struct {
 	owner               string
 	params, speed       float64 // the model's size, and about how many tokens a second it writes there
 	loaded              bool
+	room                int  // the longest text it takes, in tokens; 0: nobody knows
 	sees                bool // it can be shown pictures
 	here                bool // it isn't lent: it runs here, outside the network
 }
 
-func (l hydraLane) key() string      { return fmt.Sprintf("%s %v %d", l.device, l.here, l.seat) }
-func (l hydraLane) computer() string { return fmt.Sprintf("%s %v", l.device, l.here) }
+func (l hydraLane) key() string           { return fmt.Sprintf("%s %v %d", l.device, l.here, l.seat) }
+func (l hydraLane) holds(tokens int) bool { return l.room <= 0 || l.room >= tokens }
+func (l hydraLane) computer() string      { return fmt.Sprintf("%s %v", l.device, l.here) }
 
 // hydraLead leads a message's run.
 type hydraLead struct {
@@ -68,6 +70,8 @@ type hydraLead struct {
 
 	lanes func() []hydraLane                                                        // who is there now (hydraLanes)
 	send  func(ctx context.Context, on hydraLane, q hydraPrompt) (hydraSaid, error) // ask, but in a test
+	// prompt sends the short questions before the run (throughTheNetwork, but in a test).
+	prompt func(ctx context.Context, gen *generation, r hydraRoute, req submitReq, hear func(genEvent)) genEvent
 }
 
 // hydraPrompt is one message to one computer: a step of the run.
@@ -193,7 +197,7 @@ func (a *App) newHydraLead(chat string, req chatReq, text string) *hydraLead {
 	l.ctx, l.stop = context.WithCancel(context.Background())
 	who := req.hydraAsker()
 	l.lanes = func() []hydraLane { return a.hydraLanes(who) }
-	l.send = l.ask
+	l.send, l.prompt = l.ask, l.throughTheNetwork
 	return l
 }
 
@@ -315,7 +319,7 @@ func (a *App) hydraLanes(q hydraAsker) []hydraLane {
 	if _, _, _, snap := a.node.view(true); snap != nil && a.askHub(false) { // with the host out of reach nobody gets anything
 		devices = snap.Devices
 	}
-	here := hydraHere{up: a.engines.AnyRunning(), runs: a.engines.Running, models: a.annotate(a.ollama.State().Models), places: a.hydraPlaces}
+	here := hydraHere{up: a.engines.AnyRunning(), runs: a.engines.GoesOn, models: a.annotate(a.ollama.State().Models), places: a.hydraPlaces}
 	return hydraLanesOf(devices, cfg, here, q)
 }
 
@@ -416,7 +420,7 @@ func tooSmallBeside(params, top float64) bool {
 const hydraSeatsMost = 4 // at one computer
 
 func hydraSeats(l hydraLane, m ModelInfo, n int) (seats []hydraLane) {
-	l.model, l.params, l.speed, l.loaded, l.sees = m.Name, m.ParamsB, m.Speed(), m.Loaded, m.HasCap("vision")
+	l.model, l.params, l.speed, l.loaded, l.room, l.sees = m.Name, m.ParamsB, m.Speed(), m.Loaded, m.CtxMax, m.HasCap("vision")
 	for i := range clampInt(n, 1, hydraSeatsMost) {
 		l.seat = i
 		seats = append(seats, l)
@@ -468,10 +472,12 @@ func (l *hydraLead) planners() []hydraLane {
 }
 
 // there is whether a computer can still bring the answer it's writing: also one that takes nothing new, since it finishes what
-// it's at before it goes.
+// it's at before it goes. This one is in the list one way or the other, as its lending is switched on and off.
 func (l *hydraLead) there(on hydraLane) bool {
-	return on.here || slices.ContainsFunc(l.lanes(), func(o hydraLane) bool { return o.computer() == on.computer() }) ||
-		slices.ContainsFunc(l.app.node.devices(), func(d DeviceView) bool { return d.ID == on.device && d.Online && d.Draining })
+	own := l.app.config().DeviceID
+	same := func(o hydraLane) bool { return o.computer() == on.computer() || on.here && o.device == own }
+	finishes := func(d DeviceView) bool { return d.ID == on.device && d.Online && d.Draining }
+	return slices.ContainsFunc(l.lanes(), same) || slices.ContainsFunc(l.app.node.devices(), finishes)
 }
 
 // ---------- a prompt ----------

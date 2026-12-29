@@ -65,7 +65,8 @@ type hydraGo struct {
 type hydraWork[T any] struct {
 	hydraJob[T]
 	tries, aways int
-	not          []string // the computers it came to nothing on
+	tried        time.Time // when the last try that counts came to nothing
+	not          []string  // the computers it came to nothing on
 	goes         []*hydraGo
 	done, over   bool
 }
@@ -302,7 +303,9 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 		j.aways++
 		p.lanes = slices.DeleteFunc(slices.Clone(p.lanes), func(o hydraLane) bool { return o.device == g.on.device && o.here == g.on.here }) // until it's looked again who is there
 	default:
-		j.tries++
+		if time.Since(g.at) >= hydraRefuse || time.Since(j.tried) >= hydraRests { // refused by everybody in the same moment, it came to nothing once
+			j.tries, j.tried = j.tries+1, time.Now()
+		}
 		if !slices.Contains(j.not, g.on.device) {
 			j.not = append(j.not, g.on.device)
 		}
