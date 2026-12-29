@@ -116,6 +116,36 @@ func (p *JobPaceStore) recordLocked(d DeviceView, m ModelInfo) (string, jobPace)
 	return key, r
 }
 
+// soloPace is how fast a job is written while its computer's engine writes nothing else (engine_places.go). Beside others its
+// speed says nothing of its computer, least of all while the engine reads a long text for one of them: a token comes every few
+// seconds then.
+type soloPace struct {
+	at   time.Time // when the newest of its words came, zero when the engine was at others as well
+	secs float64
+	size int // characters
+}
+
+// came is told of words of the job that have just come, as its engine writes so many replies at once.
+func (p *soloPace) came(at time.Time, size, replies int) {
+	if replies > 1 {
+		p.at = time.Time{}
+		return
+	}
+	if !p.at.IsZero() {
+		p.secs += at.Sub(p.at).Seconds()
+		p.size += size
+	}
+	p.at = at
+}
+
+// tokS is the tokens a second that makes, 0 when there was too little of it to tell.
+func (p *soloPace) tokS() float64 {
+	if p.secs < jobSlowLook.Seconds() {
+		return 0
+	}
+	return float64(p.size) / 3 / p.secs
+}
+
 // learn folds a job that came back into what's known of d's model m: its seconds all in, and how
 // fast it wrote (0: not known). One that answered with nothing counts jobWasted longer, as the
 // hub's worker steps count one (noteWorkerStepLocked). One that wrote far slower than m lists is

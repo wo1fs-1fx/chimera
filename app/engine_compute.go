@@ -40,8 +40,9 @@ func (n *Node) stepKeep(a *Assignment) string {
 	return a.KeepAlive
 }
 
-// windowFullRe is what llama.cpp's server says to all it's writing for when the window they share has no room for another token.
-var windowFullRe = regexp.MustCompile(`(?i)context size has been exceeded`)
+// windowFullRe is what llama.cpp's server says to all it's writing for when the window they share has no room for another token. It
+// tries with half as many of them at a time first, and one that drafts (MTP) stumbles over that: the second words.
+var windowFullRe = regexp.MustCompile(`(?i)context size has been exceeded|speculative batch index \S+ is not inside`)
 
 // ask has an engine's server answer. One whose graphics chip had no room to compute, and that hadn't begun to write, is
 // started anew after what sat idle beside it has been let go, and asked once more. Every reply it was writing hears that at
@@ -65,13 +66,18 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, s *seat, spec Engine
 		anewLocked := func() bool {
 			return e.cmd != nil && e.cmd != asked && e.status == "ready" && !e.stuck && e.ctx == window
 		}
-		room := s.room
-		_, err := s.at.solo(ctx, s, func() company {
-			if !anewLocked() {
-				return company{}
+		// One that had the server to itself, since the middle of its chat is summed up, say, has it so again.
+		room, itself := s.room, s.alone
+		var beside func() company
+		if !itself {
+			beside = func() company {
+				if !anewLocked() {
+					return company{}
+				}
+				return m.companyLocked(e, room)
 			}
-			return m.companyLocked(e, room)
-		}, func(short bool) { status(waitsFor(spec.Name, short)) })
+		}
+		_, err := s.at.solo(ctx, s, beside, func(short bool) { status(waitsFor(spec.Name, short)) })
 		m.mu.Lock()
 		anew := anewLocked()
 		m.mu.Unlock()
@@ -84,7 +90,9 @@ func (m *EngineManager) ask(ctx context.Context, e *engine, s *seat, spec Engine
 			return part, &genEvent{Type: "cancelled", Local: true}
 		}
 		if err == nil {
-			s.at.share(s, room)
+			if !itself {
+				s.at.share(s, room)
+			}
 			status("Asking " + spec.Name + " once more…")
 			if part, failed = m.askOnce(ctx, e, s, spec, body, tools, adopted, status, emit, complete); failed == nil || !part.noRoom {
 				return part, failed

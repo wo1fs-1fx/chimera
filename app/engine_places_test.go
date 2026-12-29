@@ -195,6 +195,29 @@ func TestWhoGoesOnAServerNext(t *testing.T) {
 		t.Fatal("this computer's own goes beside a step for another")
 	}
 
+	// The same while it waits for want of room, or for the server to itself: one of this computer's own that fits goes before it, for
+	// a while. Another step for others doesn't.
+	for what, wants := range map[string]int{"for want of room": 8000, "for the server to itself": 0} {
+		placePassed = was
+		p = line()
+		writes := come(p, true, 3000)
+		share(p, writes, 3000)
+		waits, behind, mine := come(p, true, wants), come(p, true, 100), come(p, false, 1000)
+		if on(waits) || on(behind) || !on(mine) {
+			t.Fatalf("a step waits %s: one of this computer's own that fits should be on, a step that came later not", what)
+		}
+		placePassed = 0
+		if again := come(p, false, 1000); on(again) {
+			t.Fatalf("a step has waited long enough %s, and was passed again", what)
+		}
+		if p.leave(writes.s); on(waits) || on(behind) {
+			t.Fatalf("a step that waited %s went beside one of this computer's own", what)
+		}
+		if p.leave(mine.s); !on(waits) {
+			t.Fatalf("the step that waited %s is next", what)
+		}
+	}
+
 	// One that's stopped as it waits is out of the line, and lets those behind it go.
 	p = line()
 	a = come(p, true, 1000)
@@ -360,13 +383,37 @@ func TestTheTimeSharedIsCounted(t *testing.T) {
 	}
 }
 
+// What a server says it holds counts for more than a text's length does: what a reply reads is put right by it, and its answer
+// keeps the room it had, as far as there is.
+func TestWhatAServerHoldsCounts(t *testing.T) {
+	p, ctx := &places{mu: &sync.Mutex{}}, context.Background()
+	a, b := &seat{end: func() {}, reads: 1000}, &seat{end: func() {}, reads: 1000}
+	p.join(ctx, a, nil, nil)
+	p.keep(ctx, a, company{2, 10000, 3000}, nil, nil)
+	defer a.asks()()
+	if a.weigh(1200); a.reads != 1000 || a.room != 3000 {
+		t.Errorf("about as much as was counted: it reads %d, %d kept", a.reads, a.room)
+	}
+	if a.weigh(2500); !a.more(0) || a.reads != 2500 || a.room != 4500 {
+		t.Errorf("by itself: it reads %d, %d kept", a.reads, a.room)
+	}
+	p.join(ctx, b, func() company { return company{2, 10000, 3000} }, nil)
+	defer b.asks()()
+	if b.weigh(2500 + 4500); !b.more(0) || b.reads != 4500 || b.room != 5500 { // all there is
+		t.Errorf("beside it: it reads %d, %d kept", b.reads, b.room)
+	}
+	if b.weigh(2500 + 4500 + 600); b.more(0) || b.room != 5500 {
+		t.Errorf("more than there is: it goes on, with %d kept", b.room)
+	}
+}
+
 // ---------- with a server ----------
 
 // TestFakePlacesServer is not a test: it's a stand-in for llama.cpp's server with several places, run as an engine's command:
-// "… -- fake-places <port> <log> -c <window> -np <places> [old|silent]". What it says of itself is as llama-server says it (GET
+// "… -- fake-places <port> <log> -c <window> -np <places> [old|silent|drafts]". What it says of itself is as llama-server says it (GET
 // /props and /slots of Dec 2026). Its places share its window when LLAMA_ARG_KV_UNIFIED says so, else each has a part ("old":
 // it doesn't know the variable; "silent": it says nothing of its window and places). When what they hold together is more than
-// its window every reply on it ends, as with the real one. It writes down when each request begins and ends, and how many it
+// its window every reply on it ends, as with the real one ("drafts": in the words of one that drafts tokens). It writes down when each request begins and ends, and how many it
 // was at then. What a request has it do is in its newest message: "write 40 every 5" (pieces, milliseconds), "until <file>"
 // (it writes until that's there), "die <file>" (then it ends by itself), "noroom <file>" (then its chip has no room to compute,
 // for nobody on it, until it's started again), "full <file>" (then its window has no room, for nobody on it).
@@ -379,6 +426,10 @@ func TestFakePlacesServer(t *testing.T) {
 	window, _ := strconv.Atoi(args[4])
 	n, _ := strconv.Atoi(args[6])
 	shares := os.Getenv("LLAMA_ARG_KV_UNIFIED") == "1" && how != "old"
+	full := "Context size has been exceeded."
+	if how == "drafts" {
+		full = "post_decode() failed: speculative batch index 9 is not inside the current sub-batch [0, 8)"
+	}
 	each := window
 	if !shares {
 		each = (window/n + 255) / 256 * 256
@@ -499,7 +550,7 @@ func TestFakePlacesServer(t *testing.T) {
 			time.Sleep(2 * time.Millisecond)
 		}
 		if p.holds = prompt; shares && held() > window {
-			all("Context size has been exceeded.")
+			all(full)
 		}
 		if stuck {
 			all("Compute error.")
@@ -554,7 +605,7 @@ func TestFakePlacesServer(t *testing.T) {
 					mu.Unlock()
 				case strings.Contains(words, "full "):
 					mu.Lock()
-					all("Context size has been exceeded.")
+					all(full)
 					mu.Unlock()
 				default:
 					pieces = i
@@ -575,13 +626,13 @@ func TestFakePlacesServer(t *testing.T) {
 			p.wrote++
 			p.holds++
 			most = max(most, at)
-			full := shares && held() > window
-			if full {
-				all("Context size has been exceeded.")
+			tooMuch := shares && held() > window
+			if tooMuch {
+				all(full)
 			}
 			over := !shares && p.holds >= each || p.wrote >= req.Most
 			mu.Unlock()
-			if full {
+			if tooMuch {
 				continue
 			}
 			send(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": fmt.Sprintf("w%d ", i)}}}})
@@ -1059,10 +1110,23 @@ func TestAWindowTheyShareThatIsFull(t *testing.T) {
 // A server that finds its window full ends all it's writing, with these words. Then those here are written anew one after the
 // other, and a step whose words have gone out ends as one by itself does: with what the server said, once.
 func TestAServerThatEndsThemAllForWantOfRoom(t *testing.T) {
-	for name, places := range map[string]int{"two on it": 2, "one on it": 1} {
+	for name, c := range map[string]struct {
+		places int
+		how    string
+		says   string
+	}{
+		"two on it":              {2, "", "Context size has been exceeded."},
+		"one on it":              {1, "", "Context size has been exceeded."},
+		"two on one that drafts": {2, "drafts", "post_decode() failed: speculative batch index 9 is not inside the current sub-batch [0, 8)"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			a, log := placesApp(t, places, 2, nil)
+			places := c.places
+			a, log := placesApp(t, places, 2, func(s *EngineSpec) {
+				if c.how != "" {
+					s.Command = append(s.Command, c.how)
+				}
+			})
 			dir := t.TempDir()
 			now, end := filepath.Join(dir, "now"), filepath.Join(dir, "end")
 			step := begins(a, "many", "step full "+now, nil)
@@ -1072,7 +1136,7 @@ func TestAServerThatEndsThemAllForWantOfRoom(t *testing.T) {
 				mine.writes(t)
 			}
 			os.WriteFile(now, nil, 0o644)
-			if f := step.ends(t); f.Type != "error" || f.Error != "Many: Context size has been exceeded." || step.wrote() < 1 {
+			if f := step.ends(t); f.Type != "error" || f.Error != "Many: "+c.says || step.wrote() < 1 {
 				t.Errorf("the step: %+v with %d pieces", f, step.wrote())
 			}
 			waitUntil(t, "this computer's own to write", func() bool { return countEvents(placesLog(t, log), "begin") == places+1 && mine.wrote() > 0 })
@@ -1119,6 +1183,30 @@ func TestATextFullOfFiguresCountsAsItsServerCountsIt(t *testing.T) {
 	}
 }
 
+// Also when it's the first that takes more than its length says: whoever comes after it is let on by what its server holds, not by a
+// guess, or the window would be full as that one's text is read, and the server would end them both.
+func TestWhoeverComesIsLetOnByWhatTheServerHolds(t *testing.T) {
+	for name, lent := range map[string]bool{"a reply here": false, "a step for another computer": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, log := placesApp(t, 2, 2, nil)
+			end := filepath.Join(t.TempDir(), "end")
+			table := begins(a, "many", "FIGURES "+strings.Repeat("1 2 3 4 5 6 7 8 9 0 ", 2200)+"until "+end, &engineRun{Lent: lent, MaxTokens: 5000}) // 44,000 there, a third of that by its length
+			table.writes(t)
+			next := begins(a, "many", strings.Repeat("All work and no play makes a long chat. ", 2000)+"write 5", &engineRun{Lent: lent, MaxTokens: 5000}) // 20,000 there
+			waitUntil(t, "the next to wait", func() bool { return strings.Contains(next.says(), "there isn't room for this one beside it yet…") })
+			table.writesOn(t)
+			if n := countEvents(placesLog(t, log), "begin"); n != 1 {
+				t.Errorf("%d began", n)
+			}
+			os.WriteFile(end, nil, 0o644)
+			if f, g := table.ends(t), next.ends(t); f.Type != "done" || g.Type != "done" || next.wrote() != 5 || len(table.notes)+len(next.notes) != 0 {
+				t.Errorf("the two: %+v %q, %+v %q", f, table.notes, g, next.notes)
+			}
+		})
+	}
+}
+
 // This computer's own replies aren't slowed by steps for others: such a step waits until they're done, also while more of them
 // come. One of its own goes on beside the steps that are being written, at once.
 func TestStepsForOthersWaitForThisComputersOwnReplies(t *testing.T) {
@@ -1147,6 +1235,29 @@ func TestStepsForOthersWaitForThisComputersOwnReplies(t *testing.T) {
 	os.WriteFile(end, nil, 0o644)
 	if f, g := mine.ends(t), other.ends(t); f.Type != "done" || g.Type != "done" {
 		t.Fatalf("%+v, %+v", f, g)
+	}
+}
+
+// Nor do they stand behind a step for another computer that has to wait since there's no room for it: one that fits is written at
+// once, beside the step that's under way. The one that waits is next.
+func TestThisComputersOwnGoBeforeAStepThatWaits(t *testing.T) {
+	a, log := placesApp(t, 2, 2, func(s *EngineSpec) { s.Context = 32768 }) // as on a laptop
+	end := filepath.Join(t.TempDir(), "end")
+	step := begins(a, "many", "step until "+end, &engineRun{Lent: true})
+	step.writes(t)
+	other := begins(a, "many", "other write 3", &engineRun{Lent: true})
+	waitUntil(t, "the second step to wait", func() bool { return strings.Contains(other.says(), "there isn't room for this one beside it yet…") })
+	mine := begins(a, "many", "mine write 3", &engineRun{MaxTokens: 2000})
+	if f := mine.ends(t); f.Type != "done" || mine.beside != 2 || mine.wrote() != 3 {
+		t.Errorf("this computer's own: %+v, one of %d; it said %q", f, mine.beside, mine.says())
+	}
+	step.writesOn(t)
+	os.WriteFile(end, nil, 0o644)
+	if f, g := step.ends(t), other.ends(t); f.Type != "done" || g.Type != "done" {
+		t.Errorf("the steps: %+v, %+v", f, g)
+	}
+	if l := placesLog(t, log); countEvents(l, "begin") != 3 || mostAtOnce(l) != 2 || countEvents(l, "start") != 1 {
+		t.Errorf("%d began, %d at once, %d starts", countEvents(l, "begin"), mostAtOnce(l), countEvents(l, "start"))
 	}
 }
 

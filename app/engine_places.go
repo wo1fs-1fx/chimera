@@ -15,8 +15,9 @@ package main
 //
 // Whatever starts a server, stops it, starts it again, moves a chat to another version of its model or sums up its middle
 // has the server to itself meanwhile. Who came first goes first, so nobody who needs that is passed by for ever; one that
-// was on the server and had to get off it stands where it came. And a step for another computer never goes on beside a reply
-// of this computer's own, which would be written more slowly for it: its person is waiting.
+// was on the server and had to get off it stands where it came. But the person at this computer is waiting: a step for another
+// computer never goes on beside a reply of this one's own, which would be written more slowly for it, and one that waits lets
+// those by for a while (placePassed).
 
 import (
 	"context"
@@ -39,8 +40,8 @@ const (
 // placeWeighs is how long a server may take to say what it holds as an answer begins beside others.
 const placeWeighs = 2 * time.Second
 
-// placePassed is for how long replies of this computer's own may go before a step for another computer that waits until those
-// on the server are done. After that they stand behind it. A variable, for tests.
+// placePassed is for how long replies of this computer's own may go before a step for another computer that waits: until others
+// of its own are done, say, or for want of room. After that they stand behind it. A variable, for tests.
 var placePassed = 2 * time.Minute
 
 // places is who is on an engine's server, or on the one of its model's versions that's up, and who waits for it.
@@ -188,27 +189,31 @@ func (p *places) wait(ctx context.Context, s *seat, say func(short bool)) error 
 	}
 }
 
-// nextLocked lets on whoever may go now, in the order they came. Nobody goes before one that can't yet, but for this: steps
-// for other computers that wait until the replies of this computer's own are done let more of those by for a while.
+// nextLocked lets on whoever may go now, in the order they came. Nobody goes before one that can't yet, but for this: a step for
+// another computer that waits, for whatever reason, lets replies of this computer's own by for a while.
 func (p *places) nextLocked() {
+	stands := false // such a step does: those that came after it don't go before it
 	for i := 0; i < len(p.line); {
 		s := p.line[i]
 		was := s.short
-		switch {
-		case p.letsLocked(s):
+		if stands && s.lent {
+			s.short = false
+		} else if p.letsLocked(s) {
 			p.line = slices.Delete(p.line, i, i+1)
 			p.on = append(p.on, s)
 			close(s.let)
 			continue
-		case s.short != was:
+		}
+		if s.short != was {
 			select {
 			case s.news <- struct{}{}:
 			default:
 			}
 		}
-		if !s.lent || !p.oursLocked() || time.Since(s.since) > placePassed {
+		if !s.lent || time.Since(s.since) > placePassed {
 			return
 		}
+		stands = true
 		i++
 	}
 }
@@ -321,7 +326,8 @@ func (p *places) togetherLocked() time.Duration {
 }
 
 // weigh is told what the server holds, by its own count, as it has read what it was asked for s: Chimera goes by a text's length,
-// and one full of figures takes far more. What there is more than was counted is put down to s, whose text is the newest there.
+// and one full of figures takes far more. What there is more than was counted is put down to s, whose text is the newest there, and
+// as much more is kept for it, as far as there is. Also when nobody is beside it yet: whoever comes is let on by that.
 func (s *seat) weigh(holds int) {
 	p := s.at
 	p.mu.Lock()
@@ -329,9 +335,14 @@ func (s *seat) weigh(holds int) {
 	for _, o := range p.on {
 		holds -= o.takes
 	}
-	if holds > placeSpare {
-		s.reads += holds
+	if holds <= placeSpare {
+		return
 	}
+	s.reads += holds
+	if len(p.on) > 1 {
+		holds = min(holds, max(p.pool-p.keptLocked(), 0))
+	}
+	s.room += holds
 }
 
 // beside is how many replies the server is at now, s among them (0: only s).
@@ -413,6 +424,13 @@ func (m *EngineManager) companyLocked(e *engine, wants int) company {
 		c.most = min(max(e.slots, 1), m.app.config().MaxSlots)
 	}
 	return c
+}
+
+// takesSeveral says whether engine e's server may write others beside a reply that's on it.
+func (m *EngineManager) takesSeveral(e *engine) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.companyLocked(e, 0).most > 1
 }
 
 // upLocked is the version of engine id's model whose server is up with a window of need tokens (with m.mu held), for a reply

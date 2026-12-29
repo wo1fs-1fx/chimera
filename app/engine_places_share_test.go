@@ -415,6 +415,42 @@ func TestAServerThatDiesWhileAReplyAsksSomething(t *testing.T) {
 	}
 }
 
+// A chat that waits for its person's yes has its part of the window kept, though its server does nothing for it just then. Another
+// that writes a long page beside it comes to the end of what's left. It's written anew once that one is done, and is whole.
+func TestALongPageBesideAReplyThatAsksSomething(t *testing.T) {
+	a, _, folder, chat := toolChats(t, 2, func(s *EngineSpec) { s.Context = 65536 })
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "plan.md"), []byte("the plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asks := chat("use read_file ~/plan.md", nil)
+	waitUntil(t, "it to ask", func() bool { return len(a.gens.asking()) == 1 })
+	page := chat("use page 27000", nil)
+	said := statusesOf(page)
+	waitUntil(t, "the page to come to the end of its room, or to its own", func() bool {
+		page.mu.Lock()
+		defer page.mu.Unlock()
+		return page.final != nil || strings.Contains(said(), "this step is written anew after them…")
+	})
+	asks.mu.Lock()
+	id := asks.ask.ask.ID
+	asks.mu.Unlock()
+	if err := asks.answer(id, AskAnswer{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if r := savedReply(t, a, asks); r.Status != "" || !strings.Contains(r.Content, "Tool said: [`~/plan.md`") {
+		t.Errorf("the one that asked: %q %q %q", r.Status, r.Error, r.Content)
+	}
+	r := savedReply(t, a, page)
+	if r.Status != "" || r.Cut || len(r.Rounds) != 1 || !strings.Contains(r.Note, "so Chimera had 1 step of it written anew, by itself.") {
+		t.Errorf("the page: %q %q, cut %v, %d rounds, %.80q, note %q; it said %s", r.Status, r.Error, r.Cut, len(r.Rounds), r.Content, r.Note, said())
+	}
+	if b, err := os.ReadFile(filepath.Join(folder, "page.html")); err != nil || !strings.HasPrefix(string(b), "<!doctype html>p0 p1 ") || !strings.HasSuffix(strings.TrimSpace(string(b)), " p26999") {
+		t.Errorf("its page, %d bytes: %v", len(b), err)
+	}
+}
+
 // A server that had no room to compute is started again by whoever comes next, but not under a reply that's still on it, its
 // tools at work or a question open: that one goes on, and has it started again itself when it comes to that.
 func TestAStuckServerIsntStartedAgainUnderAReply(t *testing.T) {
@@ -487,6 +523,34 @@ func TestASummaryIsWrittenWithNothingBesideIt(t *testing.T) {
 	}
 }
 
+// Its chip has no room to compute as the middle of a chat is summed up: the server is started again, the summary is written, and
+// then the message is answered. It has the server to itself all the while, also one with places for several.
+func TestNoRoomToComputeAsAChatIsSummedUp(t *testing.T) {
+	was := freeBesideWait
+	freeBesideWait = 10 * time.Millisecond
+	defer func() { freeBesideWait = was }()
+	for _, places := range []int{1, 3} {
+		a, log, _, chat := toolChats(t, places, func(s *EngineSpec) { s.Context = 65536 })
+		id := ""
+		for _, m := range []string{"Message one: plan a small game.", "Message two: the hero is a fox.", "Message three: the level is a forest."} {
+			gen := chat(m+" "+strings.Repeat("The fox runs through the forest and jumps over a mossy log. ", 60), func(r *chatReq) { r.SessionID = id })
+			savedReply(t, a, gen)
+			id = gen.sessionID
+		}
+		if err := os.WriteFile(log+".noroom", nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		server := a.engines.program("fake")
+		sums := chat("Message four: add a score.", func(r *chatReq) { r.SessionID, r.Compact = id, true })
+		if r := savedReply(t, a, sums); r.Status != "" || r.Content != "Hello there." || !r.Compacted {
+			t.Errorf("%d places: %q %q %q, compacted %v, note %q", places, r.Status, r.Error, r.Content, r.Compacted, r.Note)
+		}
+		if a.engines.program("fake") == server || fileExists(log+".noroom") {
+			t.Errorf("%d places: it wasn't started again", places)
+		}
+	}
+}
+
 // A server started outside Chimera is asked what it is as well: how much a chat gets there, and how many it has places for.
 func TestAServerStartedOutsideWithPlaces(t *testing.T) {
 	a, log := placesApp(t, 1, 4, func(s *EngineSpec) { s.Command = []string{"/nonexistent/should-not-run"} })
@@ -526,6 +590,44 @@ func TestAServerStartedOutsideWithPlaces(t *testing.T) {
 	defer a.engines.mu.Unlock()
 	if e := a.engines.engines["many"]; e.ctx != 0 || e.slots != 0 || e.pool != 0 {
 		t.Errorf("let go of, it still counts with %d, %d, %d", e.ctx, e.slots, e.pool)
+	}
+}
+
+// Its Context slider goes on meaning something, as far as that server goes: the page and its chats have what it's set to.
+func TestTheSliderOfAServerStartedOutside(t *testing.T) {
+	a, log := placesApp(t, 1, 2, func(s *EngineSpec) { s.Context, s.Command = 65536, []string{"/nonexistent/should-not-run"} })
+	spec, _ := a.engines.Spec("many")
+	outside := exec.Command(os.Args[0], "-test.run=^TestFakePlacesServer$", "--", "fake-places", strconv.Itoa(spec.Port), log, "-c", "131072", "-np", "2")
+	outside.Env = append(os.Environ(), "LLAMA_ARG_KV_UNIFIED=1")
+	if err := outside.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { outside.Process.Kill(); outside.Wait() })
+	waitUntil(t, "it to be up", func() bool { return portBusy(spec.Port) })
+	long := strings.Repeat("All work and no play makes a long chat. ", 6000) + "write 3" // 80,000 tokens or so, as Chimera counts them
+	for _, c := range []struct {
+		set, has int
+		ends     string
+	}{
+		{0, 65536, "This chat is too long for Many's 64K-token window."}, // as it's found
+		{131072, 131072, ""},
+		{32768, 32768, "This chat is too long for Many's 32K-token window."},
+		{262144, 131072, ""}, // more than it has
+	} {
+		if c.set > 0 {
+			if _, err := a.engines.SetContext("many", c.set); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if f := begins(a, "many", long, nil).ends(t); f.Error != c.ends || c.ends == "" && f.Type != "done" {
+			t.Errorf("set to %d: a chat of 80,000 tokens ended as %s %q", c.set, f.Type, f.Error)
+		}
+		if v := engineView(t, a, "many"); v.Context != c.has || !v.External || v.Places != 2 || !v.Shares {
+			t.Errorf("set to %d: the page has %d, %d places, shared %v", c.set, v.Context, v.Places, v.Shares)
+		}
+		if l := a.engines.Lent(); len(l) != 1 || l[0].CtxMax != c.has {
+			t.Errorf("set to %d: the network hears of %+v", c.set, l)
+		}
 	}
 }
 
@@ -607,30 +709,97 @@ func TestWhoeverAsksHearsHowManyAreWrittenAtOnce(t *testing.T) {
 	}
 }
 
-// A job's pace is its computer's only when it had that to itself. Beside others it's a part of it: it isn't kept, and a computer is
-// too slow only when all it wrote together is.
+// A job's pace is its computer's only when it had that to itself. Beside others it's a part of it, and next to nothing while the
+// engine reads a long text for one of them: it isn't kept, and the computer isn't taken for too slow. What the job wrote by itself
+// meanwhile counts, once there's enough of that.
 func TestAJobBesideOthersSaysNothingOfItsComputersPace(t *testing.T) {
 	d := DeviceView{ID: "b", Name: "a gaming laptop"}
 	m := ModelInfo{Name: "many", TokS: 80, CtxMax: 65536}
 	for _, c := range []struct {
-		among int
-		tokS  float64
-		slow  bool
-	}{{0, 15, true}, {0, 30, false}, {4, 15, false}, {4, 4, true}} {
+		among      int
+		tokS, solo float64
+		slow       bool
+		kept       float64
+	}{{0, 15, 0, true, 15}, {0, 30, 0, false, 30}, {4, 15, 0, false, 0}, {2, 0.3, 0, false, 0}, {2, 40, 15, true, 15}, {2, 15, 70, false, 70}} {
 		a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 		ej := &engineJobs{app: a}
-		j := &remoteJob{Name: "x", state: "running"}
+		j := &remoteJob{Name: "x", state: "running", soloTokS: c.solo}
 		ej.amid(j, c.among)
 		ej.amid(j, 1) // later by itself: its speed is over all of it
 		ej.watchPace(j, d, m, c.tokS)
 		if _, slow := a.jobPaceOf().slowNow(d, m); slow != c.slow {
-			t.Errorf("%v tokens a second, one of %d, against %v listed: too slow %v", c.tokS, c.among, m.TokS, slow)
+			t.Errorf("%v tokens a second, one of %d, %v by itself, against %v listed: too slow %v", c.tokS, c.among, c.solo, m.TokS, slow)
 		}
 		if j.liveTokS != c.tokS {
 			t.Errorf("it's shown as writing %v a second", j.liveTokS)
 		}
-		if got, want := j.alone(c.tokS), map[bool]float64{true: c.tokS, false: 0}[c.among == 0]; got != want {
-			t.Errorf("one of %d: kept as %v a second, want %v", c.among, got, want)
+		if got := j.alone(c.tokS); got != c.kept {
+			t.Errorf("one of %d: kept as %v a second, want %v", c.among, got, c.kept)
+		}
+	}
+	// By itself for a minute and a half, beside another for five, by itself for a minute: that's two and a half at 20 tokens a second.
+	var p soloPace
+	at := time.Now()
+	for _, c := range []struct {
+		secs, size, replies int
+	}{{90, 60, 0}, {300, 1, 2}, {60, 60, 1}} {
+		p.came(at, 6, c.replies)
+		for range c.secs {
+			at = at.Add(time.Second)
+			p.came(at, c.size, c.replies)
+		}
+		if got, want := p.tokS(), map[int]float64{60: 20}[c.secs]; round1(got) != want { // before that it's too little to tell
+			t.Errorf("after %d seconds more: %v tokens a second, want %v", c.secs, got, want)
+		}
+		at = at.Add(time.Second)
+	}
+}
+
+// The same as a job is followed: at a crawl beside others it stays where it is, and its computer goes on getting jobs. Crawling by
+// itself it goes to another computer, however it was before.
+func TestACrawlBesideOthersMovesNoJob(t *testing.T) {
+	qwen := ModelInfo{Name: "qwen4:35b", ParamsB: 35, CtxMax: 65536, Caps: []string{"completion"}, TokS: 400}
+	wasLook := jobSlowLook // first, so it's put back only once the bench's jobs are over
+	jobSlowLook = 150 * time.Millisecond
+	t.Cleanup(func() { jobSlowLook = wasLook })
+	for name, alone := range map[string]bool{"beside others": false, "and then by itself": true} {
+		laptop, other := pc("a", "a gaming laptop", qwen), pc("b", "a small laptop", qwen)
+		ts, b := newJobBench(t, laptop, other)
+		ts.app.jobPace.learn(other, qwen, 900, 380, false) // the other has been slower to finish: the first goes first
+		b.say = func(submitReq, int) genEvent {
+			return genEvent{Type: "done", Content: "Reviewed.", Tokens: 50, TokPerSec: 380}
+		}
+		inner := askRunPrompt
+		askRunPrompt = func(a *App, ctx context.Context, r submitReq, emit func(genEvent)) genEvent {
+			if r.Target != "a" {
+				return inner(a, ctx, r, emit)
+			}
+			emit(genEvent{Type: "assigned", Model: "m-a"})
+			for i := 0; i < 40 || alone; i++ { // about 50 tokens a second, an eighth of what it lists
+				select {
+				case <-ctx.Done():
+					return genEvent{Type: "cancelled"}
+				case <-time.After(20 * time.Millisecond):
+				}
+				ev := genEvent{Type: "delta", Content: fmt.Sprintf("w%d ", i%10)}
+				if i < 40 {
+					ev.Beside = 2
+				}
+				emit(ev)
+			}
+			return genEvent{Type: "done", Tokens: 40, TokPerSec: 50}
+		}
+		if res, _, bad := toolCall(t, ts, "start_jobs", `{"jobs":[{"name":"critic","task":"Review it."}]}`); bad {
+			t.Fatal(res)
+		}
+		res, _, _ := toolCall(t, ts, "job_results", `{"wait_seconds":20}`)
+		askRunPrompt = inner
+		want := map[bool]string{false: "critic: done by m-a on a gaming laptop", true: "critic: done by m-b on a small laptop"}[alone]
+		if !strings.Contains(res, want) {
+			t.Errorf("%s: %s", name, res)
+		}
+		if r, slow := ts.app.jobPace.slowNow(laptop, qwen); slow != alone || alone && (r.SlowTokS <= 0 || r.SlowTokS > 100) {
+			t.Errorf("%s: held out %v, %+v", name, slow, r)
 		}
 	}
 }

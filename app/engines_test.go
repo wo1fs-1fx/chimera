@@ -178,6 +178,11 @@ func TestFakeEngineServer(t *testing.T) {
 		if ms, _ := req["messages"].([]any); len(ms) > 0 {
 			if first, _ := ms[0].(map[string]any); first["role"] == "system" {
 				if c, _ := first["content"].(string); strings.HasPrefix(c, "You summarize the middle of a chat") {
+					if os.Remove(logPath+".noroom") == nil { // its chip has no room for that, once
+						stuck.Store(true)
+						send(map[string]any{"error": map[string]any{"code": 500, "message": "Compute error.", "type": "server_error"}})
+						return
+					}
 					kw, _ := req["chat_template_kwargs"].(map[string]any)
 					off := kw != nil && kw["enable_thinking"] == false
 					delta("content", fmt.Sprintf("## Goal\nKeep the long chat going (summed up with thinking off: %v).\n\n## Completed actions\n%s", off,
@@ -438,6 +443,23 @@ func TestFakeEngineServer(t *testing.T) {
 						calls = append(calls, one("asset_status", map[string]any{"wait_seconds": 60}))
 					}
 				}
+			}
+			if f := strings.Fields(words); len(f) == 3 && f[0] == "use" && f[1] == "page" && len(since) == 0 { // "use page <pieces>": it writes a page of so many pieces
+				call := func(tc map[string]any) {
+					send(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{tc}}}}})
+				}
+				delta("content", "I'll write the page now.")
+				call(map[string]any{"index": 0, "id": "page", "type": "function", "function": map[string]any{"name": "write_file", "arguments": `{"path": "page.html", "content": "<!doctype html>`}})
+				n, _ := strconv.Atoi(f[2])
+				for i := range n {
+					if r.Context().Err() != nil {
+						return
+					}
+					call(map[string]any{"index": 0, "function": map[string]any{"arguments": fmt.Sprintf("p%d ", i)}})
+				}
+				call(map[string]any{"index": 0, "function": map[string]any{"arguments": `"}`}})
+				stop("tool_calls", n)
+				return
 			}
 			if len(calls) > 0 {
 				delta("content", "Let me look.")
