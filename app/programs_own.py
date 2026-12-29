@@ -325,11 +325,11 @@ def rendered(scene, layer):
 
     def walk(l):
         if not l.exclude and not l.collection.hide_render and not l.indirect_only:
-            live.add(l.collection)
+            live.update(l.collection.objects)  # (asked for its collections, each object looks through all that's in every one)
             for c in l.children:
                 walk(c)
     walk(layer.layer_collection)
-    return [o for o in scene.objects if not o.hide_render and any(c in live for c in o.users_collection)]
+    return [o for o in scene.objects if not o.hide_render and o in live]
 
 
 def digest():
@@ -715,12 +715,18 @@ def named(of, scene):
     every, some = list(scene.objects), [p for p in re.split(r"\s*[,;]\s*|\s+and\s+", of.strip()) if p]
     if len(some) > 1 and not any(o.name.lower() == want for o in every):  # several of them
         return [o for p in some for o in named(p, scene) or []]
-    for test in (lambda o: o.name.lower() == want, lambda o: any(c.name.lower() == want for c in o.users_collection),
+    inside = {o for c in (*bpy.data.collections, scene.collection) if c.name.lower() == want for o in c.objects}  # (asked one by one, each looks through all there are)
+    for test in (lambda o: o.name.lower() == want, lambda o: o in inside,
                  lambda o: re.sub(r"[\W_]+", " ", o.name.lower()).startswith(re.sub(r"[\W_]+", " ", want)), lambda o: words(want) and words(want) <= words(o.name)):
         got = [o for o in every if test(o)]
         if got:
-            for o in list(got):  # and what hangs on them
-                got += [c for c in o.children_recursive if c not in got]
+            hang, seen = {}, set(got)
+            for o in bpy.data.objects:
+                hang.setdefault(o.parent, []).append(o)
+            for o in got:  # and what hangs on them, and on that
+                more = [c for c in hang.get(o, ()) if c not in seen]
+                seen.update(more)
+                got += more
             return got
     close = difflib.get_close_matches(of, [o.name for o in every], 5, 0.4)
     raise Told("There's nothing called \"%s\" in the scene." % of[:60] + (" Did you mean " + ", ".join(close) + "?" if close else " blender_list_objects lists what's there."))

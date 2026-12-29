@@ -166,3 +166,30 @@ func TestASceneThatsSavedWhileAScriptRuns(t *testing.T) {
 		}
 	}
 }
+
+// The scene is saved before it's looked over. When its Blender is lost in that, the chat goes on from what was saved, and the model isn't
+// told that nothing of it is there. And ten thousand things are looked over, and found by name, in a moment.
+func TestABlenderThatsLostAsTheSceneIsLookedOver(t *testing.T) {
+	use := realOwnBlender(t)
+	o := newToolsOllama(t)
+	a, send := toolsApp(t, o)
+	use(a)
+	was := ownAsideMost
+	t.Cleanup(func() { ownAsideMost = was })
+	ownAsideMost = 5 * time.Second
+	o.next(callsTool("execute_blender_code", bpyCall("import bpy, time, chimera_own\nbpy.ops.mesh.primitive_cube_add()\nbpy.context.object.name = 'House'\nchimera_own.digest = lambda: time.sleep(60)")), callsTool("blender_list_objects", `{}`), toolsSay("There."))
+	sess, reply := send(chatReq{Message: "Build a house.", Model: "eyes:12b", Here: true, WorkIn: []string{ownBlenderID}})
+	calls := roundCalls(reply)
+	if s := calls[0].Result; strings.Contains(s, "nothing of this one is in it") || strings.Contains(s, "couldn't be saved") || !strings.Contains(s, "The scene is saved with that in it") {
+		t.Errorf("what the model hears: %s", s)
+	}
+	if !strings.Contains(calls[1].Result, "House") || sess.OwnScene == nil || sess.OwnScene.Name != "scene" || thingsIn(sess.Folder)["scene-2.blend"] || len(reply.Files) != 1 {
+		t.Errorf("it goes on without it: %s\n%+v, %v, %+v", calls[1].Result, sess.OwnScene, thingsIn(sess.Folder), reply.Files)
+	}
+	o.next(callsTool("execute_blender_code", bpyCall("import bpy\nme = bpy.data.objects['House'].data\nfor i in range(10000):\n    o = bpy.data.objects.new('Brick', me)\n    o.location = (3 * (i % 100), 3 * (i // 100), 0)\n    bpy.context.collection.objects.link(o)")), callsTool("execute_blender_code", bpyCall("import bpy, time, chimera_own\nt = time.time()\nprint(len(chimera_own.named('Bric', bpy.context.scene)), time.time() - t < 3)")), toolsSay("Bricks."))
+	_, reply = send(chatReq{SessionID: sess.ID, Message: "Ten thousand bricks.", Model: "eyes:12b", Here: true})
+	calls = roundCalls(reply)
+	if calls[0].Error || !strings.Contains(calls[0].Result, "It made 10,000 objects") || !strings.Contains(calls[1].Result, "10000 True") {
+		t.Errorf("%.1f s: %s\n%.1f s: %s", calls[0].Secs, calls[0].Result, calls[1].Secs, calls[1].Result)
+	}
+}

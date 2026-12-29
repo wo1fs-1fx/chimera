@@ -434,7 +434,7 @@ type ownAfter struct {
 }
 
 func (ts *toolSet) ownScript(ctx context.Context, b *ownBlender, p *outsideProgram, t ProgramTool, w programWords, args orchArgs, couldnt string) (string, string, bool) {
-	had, unsaved := thingsIn(b.folder), b.unsaved
+	had, was, unsaved := thingsIn(b.folder), leftAs(b.folder, b.name+".blend"), b.unsaved
 	b.unsaved = true
 	said, err := b.call(ctx, t.Name, args, ownCallMost)
 	if err != nil {
@@ -457,6 +457,12 @@ func (ts *toolSet) ownScript(ctx context.Context, b *ownBlender, p *outsideProgr
 	}
 	var x ownAfter
 	if err := b.ask(ctx, &x, ownAsideMost, "after", !bad); err != nil {
+		if now := leftAs(b.folder, b.name+".blend"); now != "" && now != was { // it's saved before anything else (after in programs_own.py)
+			b.saved, b.unsaved, ts.blender.changed = true, false, true
+			ts.ownKeep(b, had)
+			return tell + ts.ownMeanwhile(b, had) + "\nThe scene is saved with that in it, but it couldn't be looked over (" + strings.TrimSuffix(shortLine(err.Error(), 160), ".") + "). Don't do this once more: go on from there. If the scene holds thousands of things, make them fewer, or join them into one.",
+				shown + ", and the scene couldn't be looked over after it", true
+		}
 		words, _, _ := ownWrong(err, couldnt)
 		return tell + "\nThe scene couldn't be saved after it. " + words + ts.ownMeanwhile(b, had), shown + ", and the scene couldn't be saved", true
 	}
@@ -889,7 +895,7 @@ func (ts *toolSet) leaveBlender() {
 		return
 	}
 	ts.say("Leaving the scene as a 3D model too…")
-	ctx, cancel := context.WithTimeout(context.Background(), ownAsideMost)
+	ctx, cancel := context.WithTimeout(context.Background(), ownStartMost+ownAsideMost) // it may have to be started first
 	defer cancel()
 	b, leave, _, err := ts.ownBlender(ctx, p, false)
 	if err != nil {
