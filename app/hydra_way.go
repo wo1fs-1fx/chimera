@@ -158,11 +158,11 @@ var (
 )
 
 // hydraWaySoon is when a free computer is asked as well (shorter in a test).
-var hydraWaySoon = 12 * time.Second
+var hydraWaySoon = 15 * time.Second
 
 // asking gives a way to ask short questions of the chat's model, just as the reply will be asked for: on the same computer and
 // in the same window, so that nothing is loaded twice. Where the chat's model is an engine, which reads for long and may not
-// even be up, another computer is asked. And when nobody has begun to answer after a moment, since that computer is busy, one
+// even be up, another computer is asked. And when the answer isn't there after a moment, since that computer is busy, one
 // that's free is asked as well, and the first answer counts: on Dec 29 2026 a pile of mails waited six minutes for a busy
 // Mac Studio beside two idle computers, and then one computer did it all. nil when nobody is there. over ends it.
 func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage, need int) (ask func(q submitReq) (string, bool), over func()) {
@@ -187,9 +187,9 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 			said string
 			ok   bool
 		}
-		got, begun := make(chan answer, 2), make(chan struct{}, 2)
+		got := make(chan answer, 2)
 		one := func(r hydraRoute) {
-			said, ok := l.askOn(ctx, gen, r, q, func() { begun <- struct{}{} })
+			said, ok := l.askOn(ctx, gen, r, q)
 			got <- answer{said, ok}
 		}
 		go one(first)
@@ -201,8 +201,6 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 				if waits--; a.ok {
 					return a.said, true
 				}
-			case <-begun:
-				soon.Stop()
 			case <-soon.C:
 				if on, ok := l.freeBeside(first.at); ok {
 					waits++
@@ -226,7 +224,7 @@ type hydraRoute struct {
 }
 
 // askOn asks one question by one route. Nobody waits long for a word: only while a model is loaded that the reply needs too.
-func (l *hydraLead) askOn(ctx context.Context, gen *generation, r hydraRoute, q submitReq, begun func()) (string, bool) {
+func (l *hydraLead) askOn(ctx context.Context, gen *generation, r hydraRoute, q submitReq) (string, bool) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	late := time.AfterFunc(hydraWayTime, stop)
@@ -245,9 +243,6 @@ func (l *hydraLead) askOn(ctx context.Context, gen *generation, r hydraRoute, q 
 			said.Reset()
 			said.WriteString(ev.Content)
 		case "delta":
-			if said.Len() == 0 {
-				begun()
-			}
 			said.WriteString(ev.Content)
 			late.Reset(hydraWayTime) // it's at work on it, and what's said of a pile takes longer than a word or two
 		}
