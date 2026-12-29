@@ -593,12 +593,22 @@ func (c *tableColumn) about(line string) bool {
 	})
 }
 
-var newestRe = regexp.MustCompile(`(?i)\b(?:newest|latest|most recent|current|up to date|last (?:full |complete )?(?:calendar )?year)\b`)
+var (
+	newestRe = regexp.MustCompile(`(?i)\b(?:newest|latest|most recent(?:ly)?|current(?:ly)?|up[- ]to[- ]date|last (?:full |complete )?(?:calendar )?year|neuest\w*|aktuell\w*|jüngst\w*)\b`)
+	yearlyRe = regexp.MustCompile(`(?i)\b(?:(?:a|per|each|every) year|yearly|annual(?:ly)?|pro Jahr|im Jahr|jährlich\w*)\b`)
+)
+
+// wantsNewest is whether of several years' figures the newest is meant: the plan says so, or it's one of each year, and no
+// year is named.
+func (c *tableColumn) wantsNewest() bool {
+	says := strings.Join([]string{c.Name, c.Asked, c.Unit, c.Counts}, " ")
+	return c.Kind == tableNumber && !yearRe.MatchString(says) && (newestRe.MatchString(c.Counts) || yearlyRe.MatchString(says))
+}
 
 // newer is a line with a figure of the same from a later year than the cell's, 0 when there's none or the column doesn't
 // want the newest. One page says how many came in 2024, a list beside it how many in 2025.
 func (c *tableColumn) newer(cell tableCell, lines []tableLine) (line int, says string) {
-	if c.Kind != tableNumber || !newestRe.MatchString(c.Counts) {
+	if !c.wantsNewest() {
 		return 0, ""
 	}
 	of := func(text string) (year int, figure string) { // the latest year that stands with one of its figures

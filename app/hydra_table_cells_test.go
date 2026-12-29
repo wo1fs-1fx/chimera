@@ -290,7 +290,16 @@ func TestWhatAPageSaysWithAFigure(t *testing.T) {
 
 // One page says how many came in 2024, a list beside it how many in 2025: a column that wants the newest is told of it.
 func TestANewerFigureOnAnotherLine(t *testing.T) {
-	c := aColumn(tableNumber, "Visitors", "visitors a year")
+	c := aColumn(tableNumber, "Visitors", "visitors")
+	for _, x := range []struct {
+		asked, counts string
+		want          bool
+	}{{"", "the most recently available full calendar year", true}, {"how many people come a year", "all who came", true}, {"", "everybody who ever came", false}, {"how many people came a year", "those of 2019", false}} {
+		if c.Asked, c.Counts = x.asked, x.counts; c.wantsNewest() != x.want {
+			t.Errorf("%+v", x)
+		}
+	}
+	c.Asked, c.Counts = "", ""
 	lines := []tableLine{{"Name: Cedar | Founded: 1919 | Recreation visitors (2025): 1,967,367 | Area (2026): 35,835 acres", "a"}, {"Visitors: 2,498,075 (in 2024)", "b"}, {"It was made larger in 2026 by 300 acres.", "b"}}
 	cell := tableCell{Value: "2,498,075", Words: lines[1].text}
 	if n, _ := c.newer(cell, lines); n != 0 {
