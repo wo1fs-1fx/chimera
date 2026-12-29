@@ -93,7 +93,7 @@ Answer with this JSON and nothing else:
  "lists": ["what an encyclopedia would call a list of them"],
  "searches": ["a web search that finds lists of them"]}
 
-- belongs and out: only what the message says, and what its words mean to anybody. One to four each. Make up no condition of your own: whatever it turns away would be missing.
+- belongs and out: only what the message says, and what its words mean to anybody. One to four each. Make up no condition of your own: whatever it turns away would be missing. Where there are doubtful ones, say how it is with them, so that nobody has to decide it alone: those only partly in a place, closed ones, new versions of an old one.
 - columns: one for each thing the message wants to know, in its order, and none it doesn't ask for. A thing's name and a link to its page are there without a column. If the message doesn't say what it wants to know, take the three to five facts people ask first about such things, and leave "asked" empty.
 - kind is one of these: "words" (a few), "number", "year", "date", "yes/no", "one of" (then "of" has the answers there are), "quote" (a sentence of the page's own, copied).
 - unit: only for a number, what it's measured in or what it counts, one for all rows, like "grams", "US dollars" or "visitors a year".
@@ -102,7 +102,7 @@ Answer with this JSON and nothing else:
 - many: how many rows the message asks for. 0 when it wants all there are, or doesn't say.
 - subject: "AI models" or "software" if that's what the rows are, else "other".
 - limits: only where the message itself sets a number, a year or a day for one of the columns, like {"column": "Weight", "least": null, "most": 500, "asked": "under 500 grams"}. Otherwise [].
-- first: only where the message wants those that come first by a figure, a year or a day, like "the twenty largest lakes" or "the five oldest bridges": the name of the column that decides it, and "most" or "least" of it ("least" of the year for the oldest). That column is there even if the message doesn't ask for it, with "asked" empty. Otherwise leave "column" empty.
+- first: only where the message wants those that come first by a figure, a year or a day, like "the twenty largest lakes" or "the five oldest bridges": the name of the column that decides it, and "most" or "least" of it ("least" of the year for the oldest). If the message asks for that figure anyway, it's that column, and no second one with the same in it. If it doesn't, the column is there all the same, with "asked" empty. Whether something is among the first isn't for "belongs" or "out": the figures of all decide it in the end. Otherwise leave "column" empty.
 - corners: three to six parts that make up all of them together, so that people who each think of one part forget none: by place, by time, by maker or by kind, like "those in the north" or "those from before 1950". Name no single things there.
 - lists and searches: two to four each. The lists as the English Wikipedia calls them, so in English whatever language the message is in.
 Write in the language of the message, but "kind" and "subject" as they stand here.
@@ -463,6 +463,9 @@ func (p *tablePlan) tidy() {
 		}
 		p.Row = sentence(p.Row)
 	}
+	if n, err := p.Many.Int64(); err == nil && n > 0 && n <= 1000 && slices.Contains(countsIn(p.message), int(n)) {
+		p.many = int(n)
+	}
 	p.One = line(articleRe.ReplaceAllString(strings.TrimSpace(p.One), ""), 40)
 	for _, all := range [][]string{p.Belongs, p.Out} { // an example there misleads whoever goes by it
 		for i, s := range all {
@@ -470,13 +473,14 @@ func (p *tablePlan) tidy() {
 		}
 	}
 	p.Belongs, p.Out = lines(p.Belongs, 8, 160), lines(p.Out, 8, 160)
+	if p.many > 0 { // that it's among the twelve nobody can say who reads about one
+		among := func(s string) bool { return slices.Contains(countsIn(s), p.many) }
+		p.Belongs, p.Out = slices.DeleteFunc(p.Belongs, among), slices.DeleteFunc(p.Out, among)
+	}
 	for i, s := range p.Lists {
 		p.Lists[i] = listOnRe.ReplaceAllString(s, "")
 	}
 	p.Corners, p.Lists, p.Searches = lines(p.Corners, 6, 100), lines(p.Lists, 5, 100), lines(p.Searches, 5, 120)
-	if n, err := p.Many.Int64(); err == nil && n > 0 && n <= 1000 && slices.Contains(countsIn(p.message), int(n)) {
-		p.many = int(n)
-	}
 	asked := slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return c != nil && strings.TrimSpace(c.Asked) != "" })
 	var cols []*tableColumn
 	for _, c := range p.Columns {
@@ -643,6 +647,14 @@ func (p *tablePlan) frame() string {
 		b.WriteString("\nIt doesn't: " + strings.Join(p.Out, "; "))
 	}
 	return b.String()
+}
+
+// later is what somebody who reads about one thing is told where only so many go into the table.
+func (p *tablePlan) later() string {
+	if p.many == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" Only %d go into the table in the end, and that's decided when all have been read: it's no reason to say no here.", p.many)
 }
 
 // wanted is which of all there are a table of so many has.

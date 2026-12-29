@@ -117,6 +117,7 @@ func (r *tableRun) most(things []*tableThing) []*tableThing {
 // finish writes the last version, with a few sentences on what the table shows.
 func (r *tableRun) finish() hydraEnd {
 	l := r.l
+	r.oneColumn()
 	in, out := r.rows()
 	in = r.chosen(in, &out)
 	if len(in) == 0 {

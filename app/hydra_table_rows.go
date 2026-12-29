@@ -106,7 +106,7 @@ One thing that may belong in it is "%s". Here is what the web says about it, lin
 <<<
 %s>>>
 
-First say whether it belongs. Then answer each column from these lines alone: nothing you know from elsewhere, nothing worked out, nothing guessed. Write an answer as it stands there, a number with what it's measured in, and behind it in brackets the number of the line it stands in. If the lines only have it a little differently than a column wants it (a weight with the battery where one without is asked for, the figure of an older year), take that: the table shows what the page says with it. Where no line says it, write NOT THERE.
+First say whether it belongs.%s Then answer each column from these lines alone: nothing you know from elsewhere, nothing worked out, nothing guessed. Write an answer as it stands there, a number with what it's measured in, and behind it in brackets the number of the line it stands in. If the lines only have it a little differently than a column wants it (a weight with the battery where one without is asked for, the figure of an older year), take that: the table shows what the page says with it. Where no line says it, write NOT THERE.
 
 THE COLUMNS
 %s
@@ -408,7 +408,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 	}
 	long := 250 + 90*len(cols) // tokens
 	q := hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Most: answerTime(on, long), Tokens: long,
-		Words: fmt.Sprintf(tableRowWords, r.p.frame(), t.name, numberedLines(lines, r.titles(t)), strings.Join(want, "\n"), strings.Join(form, "\n"))}
+		Words: fmt.Sprintf(tableRowWords, r.p.frame(), t.name, numberedLines(lines, r.titles(t)), r.p.later(), strings.Join(want, "\n"), strings.Join(form, "\n"))}
 	said, err := r.ask(ctx, on, q)
 	if err != nil {
 		return told, err
@@ -921,6 +921,56 @@ func (r *tableRun) beyond(t *tableThing) string {
 		}
 	}
 	return ""
+}
+
+// oneColumn takes out a column with the same figure as another one in every row: a plan now and then has one thing twice.
+func (r *tableRun) oneColumn() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.p
+	for k := len(p.Columns) - 1; k > 0; k-- {
+		for i := range k {
+			if a, b := p.Columns[i], p.Columns[k]; a.Kind != tableNumber || b.Kind != tableNumber || a.Unit != b.Unit {
+				continue
+			}
+			both, alike := 0, 0
+			for _, t := range r.things {
+				if t.belongs && !t.cells[i].empty() && !t.cells[k].empty() {
+					if both++; t.cells[i].Value == t.cells[k].Value {
+						alike++
+					}
+				}
+			}
+			if both < 4 || alike < both {
+				continue
+			}
+			keep, gone := i, k
+			if slices.ContainsFunc(nameTokens(p.Columns[i].Name), func(w string) bool { return p.kind[w] }) { // "Deepest lake" beside "Depth"
+				keep, gone = k, i
+			}
+			for _, t := range r.things {
+				if t.cells[keep].empty() {
+					t.cells[keep] = t.cells[gone]
+				}
+				t.cells = slices.Delete(t.cells, gone, gone+1)
+			}
+			p.Columns = slices.Delete(slices.Clone(p.Columns), gone, gone+1)
+			at := func(k int) int {
+				if k == gone {
+					k = keep
+				}
+				if k > gone {
+					k--
+				}
+				return k
+			}
+			p.order, p.rank = at(p.order), at(p.rank)
+			for _, x := range p.Limits {
+				x.col = at(x.col)
+			}
+			break
+		}
+	}
 }
 
 // double is the row a thing is the same as, under another name: all they both have is alike, down to the page.

@@ -342,6 +342,11 @@ func TestThePlanOfATable(t *testing.T) {
 	if p, bad = readTablePlan(strings.Replace(oldest, `"column": "Founded"`, `"column": "Name"`, 1), parkMessage); len(bad) != 2 || p.rank != -1 { // and then the year is one nobody asked for
 		t.Errorf("%v: %+v", bad, p)
 	}
+	// That something is among so many nobody can say who reads about one.
+	many := strings.NewReplacer(`"many": 0`, `"many": 12`, `"it is a national park", `, `"it is a national park", "it ranks among the twelve oldest", `, `"national monuments"`, `"national monuments", "one that isn't among the 12 oldest"`).Replace(parkPlan)
+	if p, _ = readTablePlan(many, strings.Replace(parkMessage, "all", "the twelve oldest", 1)); p.many != 12 || len(p.Belongs) != 2 || len(p.Out) != 1 || !strings.Contains(p.later(), "Only 12 go into the table in the end") {
+		t.Errorf("%d: %q %q", p.many, p.Belongs, p.Out)
+	}
 	for in, want := range map[string]string{"One national park in Norland, its name, and three things the message asks about it.": "Each row is one national park in Norland.", "Each row is one national park in Norland, as the message names it, with its size": "Each row is one national park in Norland.",
 		"Jede Zeile ist ein Park in Norland": "Jede Zeile ist ein Park in Norland.", "Each row is one national park in Norland, Westland or Eastland": "Each row is one national park in Norland, Westland or Eastland."} {
 		if p, _ = readTablePlan(strings.Replace(parkPlan, "Each row is one national park in Norland or Westland.", in, 1), parkMessage+" Eastland"); p.Row != want {

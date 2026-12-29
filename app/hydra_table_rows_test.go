@@ -84,6 +84,39 @@ func TestFiguresFarFromAllOthers(t *testing.T) {
 	}
 }
 
+// A plan that has one thing twice: the column goes, and with it nothing that only that one had.
+func TestAColumnThatSaysTheSameAsAnother(t *testing.T) {
+	make := func(second []float64) *tableRun {
+		p := &tablePlan{message: "the four deepest lakes with their greatest depth, area and length", One: "lake", Many: "4", Columns: []*tableColumn{
+			{Name: "Deepest lake", Kind: tableNumber, Unit: "feet"}, {Name: "Area", Kind: tableNumber, Unit: "acres"}, {Name: "Depth", Kind: tableNumber, Unit: "feet"}, {Name: "Length", Kind: tableNumber, Unit: "feet"}}}
+		p.First.Column = "Deepest lake"
+		p.tidy()
+		r := &tableRun{l: &hydraLead{}, p: p}
+		for i, x := range []float64{900, 800, 700, 600, 500} {
+			r.things = append(r.things, aRow(fmt.Sprint("Lake ", i), aFigure(x), aFigure(40), aFigure(second[i]), aFigure(9000)))
+		}
+		r.things[4].cells[2] = tableCell{}
+		return r
+	}
+	r := make([]float64{900, 800, 700, 600, 0})
+	r.oneColumn()
+	names := []string{}
+	for _, c := range r.p.Columns {
+		names = append(names, c.Name)
+	}
+	if strings.Join(names, ", ") != "Area, Depth, Length" || r.p.rank != 1 || r.p.order != 1 || len(r.things[4].cells) != 3 || r.things[4].cells[1].Value != "500" || r.things[0].cells[2].Value != "9,000" {
+		t.Errorf("%v, by column %d, %+v", names, r.p.rank, r.things[4].cells)
+	}
+	in, out := r.rows()
+	if in = r.chosen(in, &out); len(in) != 4 || in[0].name != "Lake 0" || len(out) != 1 || out[0].why != "Depth: 500, and 4 others come before it" {
+		t.Errorf("%d rows, left out %+v", len(in), out)
+	}
+	r = make([]float64{900, 800, 700, 599, 0}) // one differs: they aren't the same
+	if r.oneColumn(); len(r.p.Columns) != 4 {
+		t.Error("a column is gone that says something else")
+	}
+}
+
 // Of more than were asked for those that were named most are in it, but none that says next to nothing while others say more.
 func TestAsManyRowsAsWereAskedFor(t *testing.T) {
 	r := &tableRun{p: &tablePlan{many: 3, rank: -1}}
