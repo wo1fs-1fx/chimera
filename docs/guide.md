@@ -313,6 +313,23 @@ When all of them do it, [a run](#a-long-run-in-one-chat) stands where the reply 
 
 Files, styles and skills, an open program and **Thinking** go with a message as they always do. With an [engine](#your-own-big-model-and-files) picked, the engine answers what's for one computer, and the other computers share the big jobs. With **Offline** on, Hydra is away, since nothing leaves this computer then.
 
+### A big table from the web
+
+Ask for a table of many real things, like *all national parks in Utah and Arizona with their size, the year they were founded and how many people come a year*, and your computers look them up together. You get it in the reply, as a page to sort, filter and search that works on a phone and offline, and as a CSV.
+
+- **The block first says what Chimera took a row to be.** If that's wrong, press **Stop** and say it another way.
+- **Pick a value on the page** to see the words it was taken from and their address.
+- **What no page says stays empty,** and what was left out is listed with why.
+- **Keep improving** has a second computer read every value. Without it, a second one only looks at gaps and doubts.
+
+In our tries, checked by hand, 26 of 27 values were right for nine parks, and 13 of 14 for the prices of old cameras. So look up what matters: Chimera can't tell whether a page is right.
+
+### A pile, from the message or a file
+
+[The same job for many things](#a-pile-of-equal-things), like 96 mails to answer by your rules, can stand in the message or come as one text file (txt, md, csv, tsv or json, up to 300 KB): say in the message what to do with each. The answers stand under the run in your order, and you can read the first ones while the rest is written. In the end the line under the title says what has no answer or still breaks a rule.
+
+A list that belongs together, like an agenda or a recipe, stays with one computer. Read the answers before you send them: no program sees whether a decision is right, and a stranger's mail may hold words meant to mislead a model.
+
 ## Long tasks
 
 A **long task** is the older way to share out a job, from before Hydra was a switch. Those in your chats still open, with all their steps, but no button starts one any more. A script still can (`POST /api/task`).

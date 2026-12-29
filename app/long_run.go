@@ -82,6 +82,8 @@ type runStepReq struct {
 	Phase string `json:"phase"`
 	Title string `json:"title"`
 	Doing string `json:"doing"`
+	// Tokens is how long its answer may be, for whoever wants a few words: a model that has said them may go on for minutes.
+	Tokens int `json:"tokens,omitempty"`
 }
 
 const (
