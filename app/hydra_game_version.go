@@ -489,20 +489,28 @@ func (g *gameWork) end(err error) hydraEnd {
 
 // line is what stands under the block's title.
 func (g *gameWork) line(v *gameVersion) string {
-	worlds, monsters, weapons, bosses, wares := v.plan.counts(g.old != nil)
+	p, more := v.plan, ""
+	if g.old != nil {
+		more = "more "
+	}
+	worlds, monsters, weapons, bosses, wares := p.counts(g.old != nil)
 	var out []string
+	if p.Shop != nil && (p.Shop.isNew || g.old == nil) {
+		out, wares = append(out, "a shop"), 0
+	}
 	for _, x := range []struct {
 		n         int
 		one, many string
-	}{{worlds, "world", "worlds"}, {monsters, "monster", "monsters"}, {weapons, "weapon", "weapons"}, {bosses, "boss", "bosses"}, {wares, "thing to buy", "things to buy"}} {
-		if x.n > 0 && len(out) < 3 {
-			out = append(out, countOf(x.n, x.one, x.many))
+	}{{wares, "thing to buy", "things to buy"}, {bosses, "boss", "bosses"}, {weapons, "weapon", "weapons"}, {monsters, "monster", "monsters"}, {worlds, "world", "worlds"}} {
+		if x.n > 0 {
+			out = append(out, countOf(x.n, more+x.one, more+x.many))
 		}
 	}
 	if len(out) == 0 {
 		return "It has more in it"
 	}
-	return andList(out) + map[bool]string{true: " more", false: ""}[g.old != nil]
+	slices.Reverse(out) // the largest first
+	return andList(out[:min(4, len(out))])
 }
 
 func gameNames[T interface{ called() string }](list []T) string {

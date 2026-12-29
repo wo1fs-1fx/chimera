@@ -445,7 +445,7 @@ func (g *gameWork) names() []string {
 	}
 	for i := range n {
 		jobs = append(jobs, hydraJob[[]string]{Key: fmt.Sprint(i), Do: func(ctx context.Context, on hydraLane) ([]string, error) {
-			said, err := g.l.send(ctx, on, hydraPrompt{Phase: "plan", Title: "What there is by that name", Doing: "thinking", Words: ask, Most: time.Minute})
+			said, err := g.l.send(ctx, on, hydraPrompt{Phase: "plan", Title: "What there is by that name", Doing: "thinking", Words: ask, Most: 2 * time.Minute})
 			if err != nil {
 				return nil, err
 			}
@@ -464,7 +464,7 @@ func (g *gameWork) names() []string {
 		}})
 	}
 	var all []string
-	for _, l := range hydraShare(g.l, hydraPool{Tries: 1, Enough: .5, Late: 1, Until: gameUntil(g.longest(1500), 40*time.Second, 3*time.Minute)}, jobs) {
+	for _, l := range hydraShare(g.l, hydraPool{Tries: 1, Enough: .5, Late: 1, Until: gameUntil(g.longest(2500), 40*time.Second, 4*time.Minute)}, jobs) {
 		for _, s := range l {
 			if !slices.Contains(all, s) {
 				all = append(all, s)

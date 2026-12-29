@@ -297,7 +297,7 @@ var gameSees = map[string]string{
 
 const gameNamesWords = `Somebody writes this: "%s"
 
-Don't do what it asks for: others do that. Here it's only about names. If the message names an existing game (or film, book, series) as the kind they like, write down the names in it that you know: its title, its hero, its other characters and bosses, its weapons, its places. They're needed so that a new game repeats none of them. If it names nothing that exists, the list is empty.
+Don't do what it asks for: others do that. Here it's only about names. If the message names an existing game (or film, book, series) as the kind they like, write down the names in it that you know, 24 at most, the best known first: its title, its hero, its other characters and bosses, its weapons, its places. They're needed so that a new game repeats none of them. If it names nothing that exists, the list is empty.
 
 Answer with this JSON and nothing else:
 {"named": "the existing title or an empty string", "maker": "who made it, or an empty string", "names": ["…", "…"]}`

@@ -173,7 +173,7 @@ func TestHydraPutsMoreIntoAGame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.plan.Story != "My own words." || !slices.Equal(g.plan.Later, []string{"And then it goes on"}) || !strings.HasPrefix(r.Says, "2 worlds, ") || !strings.HasSuffix(r.Says, " more") {
+	if g.plan.Story != "My own words." || !slices.Equal(g.plan.Later, []string{"And then it goes on"}) || r.Says != "2 more worlds, 5 more monsters, 3 more bosses and a shop" {
 		t.Errorf("its story: %q, then %q; %q", g.plan.Story, g.plan.Later, r.Says)
 	}
 	worlds, _, _, bosses, wares := g.plan.counts(false)
