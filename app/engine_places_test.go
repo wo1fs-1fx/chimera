@@ -1168,7 +1168,7 @@ func TestAWindowTheyShareThatIsFull(t *testing.T) {
 			second := begins(a, "many", "write 20000 every 0", &run)
 			if run.Stays {
 				f := second.ends(t)
-				if f.Type != "done" || f.DoneReason != "length" || second.wrote() < 14000 || second.wrote() >= 20000 {
+				if f.Type != "done" || f.DoneReason != "length" || second.wrote() < 14000 || second.wrote() >= 20000 || f.Tokens < second.wrote() || f.Tokens > second.wrote()*5/4 {
 					t.Fatalf("it ended as %+v with %d pieces", f, second.wrote())
 				}
 			} else {
@@ -1251,7 +1251,7 @@ func TestAStepHasTheRoomItsAskerCountedOn(t *testing.T) {
 		}
 	}
 	// Not more than it may write at all.
-	a, _ := placesApp(t, 2, 2, nil)
+	a, log := placesApp(t, 2, 2, nil)
 	end := filepath.Join(t.TempDir(), "end")
 	first, second := begins(a, "many", "first until "+end, &engineRun{Lent: true, Answer: 50000, MaxTokens: 2000}), begins(a, "many", "second until "+end, &engineRun{Lent: true, Answer: 50000, MaxTokens: 2000})
 	first.writes(t)
@@ -1259,6 +1259,9 @@ func TestAStepHasTheRoomItsAskerCountedOn(t *testing.T) {
 	os.WriteFile(end, nil, 0o644)
 	first.ends(t)
 	second.ends(t)
+	if n := mostAtOnce(placesLog(t, log)); n != 2 {
+		t.Errorf("held to 2,000 tokens, with room for 50,000 asked for: %d at once", n)
+	}
 }
 
 // A server that finds its window full ends all it's writing, with these words. Then each is written anew by itself, one after the
