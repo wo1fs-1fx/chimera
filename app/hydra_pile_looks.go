@@ -22,6 +22,7 @@ const (
 	pileLooksThing = 300 // characters of a thing, and of its answer, at the first look
 	pileLooksMore  = 1500
 	pileLooksTime  = 60 * time.Second
+	pileLooksLeast = 8 // words of an answer: from "orders" alone nobody can tell whose it is
 )
 
 const pileLooksWords = `Somebody had the same job done for %d %s. A program has put each answer with its %s, and it may have counted wrongly somewhere: then an answer stands with another one's. Here are some of them, each %s and below it the answer it has got:
@@ -43,7 +44,7 @@ func (h *alikeRun) strays() (bad []int) {
 	got := map[int]pileAnswer{}
 	var there []int
 	for i := range p.things {
-		if a, ok := h.r.got[i]; ok && a.whole() {
+		if a, ok := h.r.got[i]; ok && a.whole() && len(strings.Fields(p.answerWords(a))) >= pileLooksLeast {
 			got[i], there = a, append(there, i)
 		}
 	}
