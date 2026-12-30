@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -97,4 +100,69 @@ func lookAtHolders() {
 		}
 		gameHolders.Unlock()
 	}
+}
+
+// ---------- on Linux ----------
+
+// gameProc reads what programs hold where Linux says it, in a folder for each (hydra_game_memory_linux.go). They're listed once
+// for all the Chromes that are looked at together, and which group a program is in is read only when its number is new: read
+// anew for each of four Chromes, twenty times a second and of four hundred programs, that kept half a processor's core busy.
+type gameProc struct {
+	dir  string
+	read func(name string) ([]byte, error)
+
+	mu       sync.Mutex
+	at, anew time.Time         // when they were listed last, and when all of them were asked for their group
+	group    map[string]string // by their numbers
+}
+
+// list is who runs now. All are asked again every second: a number may go to another program, and a program to another group.
+func (p *gameProc) list() {
+	if time.Since(p.anew) > time.Second {
+		p.anew, p.group = time.Now(), nil
+	}
+	now := map[string]string{}
+	files, _ := os.ReadDir(p.dir)
+	for _, f := range files {
+		pid := f.Name()
+		if _, err := strconv.Atoi(pid); err != nil {
+			continue
+		}
+		group, known := p.group[pid]
+		if !known {
+			b, err := p.read(p.dir + "/" + pid + "/stat")
+			if err != nil {
+				continue
+			}
+			if w := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:])); len(w) > 2 { // its name may have spaces and brackets
+				group = w[2]
+			}
+		}
+		now[pid] = group
+	}
+	p.group, p.at = now, time.Now()
+}
+
+func (p *gameProc) holds(group int) (n int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if time.Since(p.at) > gameHoldLook/2 {
+		p.list()
+	}
+	for pid, g := range p.group {
+		if g != strconv.Itoa(group) {
+			continue
+		}
+		b, err := p.read(p.dir + "/" + pid + "/status")
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if name, v, _ := strings.Cut(l, ":"); name == "RssAnon" || name == "VmSwap" {
+				kb, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), " kB"), 10, 64)
+				n += kb << 10
+			}
+		}
+	}
+	return n
 }

@@ -188,11 +188,12 @@ func (t *gameTab) hangs() error {
 	if t.log != nil && !dead {
 		where, stuck = t.log.halt(t.ctx, t.rig.cc)
 	}
-	switch held := t.holds.was.Load(); {
+	held, most := t.holds.was.Load(), t.holds.most.Load()
+	switch {
 	case t.ctx.Err() != nil:
 		return t.ctx.Err()
-	case held > 0 || t.dead.Load():
-		return &gameHangs{where, true, max(held, t.holds.most.Load())}
+	case held > 0 || t.dead.Load() && (most == 0 || most > t.holds.may/2): // one that was gone and held little was ended by a computer short of memory: another Chrome says
+		return &gameHangs{where, true, max(held, most)}
 	case !stuck || t.log.silent.Load():
 		return errGameSilent
 	}

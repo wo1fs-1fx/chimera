@@ -709,7 +709,7 @@ func perWorld(monsters, worlds int) int {
 	if worlds == 0 {
 		return 0
 	}
-	return clampInt(3*monsters/(2*worlds), 1, 3)
+	return clampInt(min(3*monsters/(2*worlds), monsters), 1, 3) // and no more than there are: a world with two new monsters
 }
 
 // kinds is how many different ways to move, or to attack, there are to be among so many.
@@ -781,15 +781,18 @@ func (w gameWant) sized(a gameAsks, old *gamePlan) gameWant {
 		if n < 1 || places == 0 {
 			return 0
 		}
+		if all := a.n[what]; n > usual && all > 0 && all < n { // "six kinds of monsters, and fifteen to fight in each world"
+			return 0
+		}
 		w.worlds.most = w.worlds.least // else nobody knows how many that is
 		if all := n * places; all <= most {
 			*s = exactly(all)
-		} else if n > usual { // "four worlds, each with a boss, twelve monsters and five weapons": that's for all of them together
+		} else if n > usual && !a.alone[what] { // "four worlds, each with a boss, twelve monsters and five weapons": that's for all of them together
 			*s = exactly(min(n, most))
 			return 0
 		} else {
 			tooMany(n, words+" in each world")
-			*s = exactly(most / places * places)
+			*s = exactly(max(most/places*places, min(places, most)))
 			n = most / places
 		}
 		return n
@@ -881,9 +884,31 @@ func gameTimes(better bool) float64 {
 	return 1
 }
 
+// beside is what a message asks for when the game has this much already: "four worlds in total" are two more for one with two,
+// and so is "add world 3 and world 4". Where nothing can be read, it's some of what the message names.
+func (a gameAsks) beside(old *gamePlan) gameAsks {
+	if a.n = maps.Clone(a.n); a.n == nil {
+		a.n = map[string]int{}
+	}
+	there := map[string]int{"worlds": len(old.Worlds), "monsters": len(old.Monsters), "weapons": len(old.Weapons)}
+	for what, whole := range a.whole {
+		if n := a.n[what]; whole && n > there[what] {
+			a.n[what] = n - there[what]
+		}
+	}
+	if n := a.upTo - len(old.Worlds); n > 0 && !a.spoken("worlds") {
+		a.n["worlds"] = min(n, gameWorldsMost)
+	}
+	if a.nothing() {
+		maps.Copy(a.n, a.named)
+	}
+	return a
+}
+
 // moreWant is how much is added to a game: what the message speaks of, and some of everything when it speaks of nothing.
 func moreWant(asks gameAsks, old *gamePlan, rate float64, better bool) (want gameWant) {
 	bare := len(old.bare())
+	asks = asks.beside(old)
 	for i, w := range gameMoreLadder {
 		if !asks.nothing() { // only what it speaks of, and what that needs
 			if !asks.spoken("worlds") {

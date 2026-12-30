@@ -3,6 +3,9 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
+	"unicode"
 )
 
 // A message that counts the worlds and the monsters of a pixel game means one of this kind, and nobody has to be asked. "Two
@@ -18,8 +21,37 @@ var (
 
 	// words about a game, and not a game
 	gameAboutRe = regexp.MustCompile(`(?i)^\W*(?:how|what|why|which|when|where|who|whose|is|are|was|were|do|does|did|should|has|have|explain|tell|compare|summari[sz]e|translate|review|list|name|wie|was|warum|welche[rs]?|wann|wo|wer|ist|sind|erkläre?|comment|pourquoi|quel(?:le)?s?|est-ce|cómo|por qué|cuál|qué|come|perché|quale)\b` +
-		`|\b(?:ideas?|names|concept|design doc(?:ument)?|gdd|document|story|stories|poster|trailer|logo|cover|soundtrack|song|review|essay|article|blog|plot|script for|description|pitch|spreadsheet|table|list of|summary|sprites?|tilesets?|assets?|ideen|namen|konzept|geschichte)\b`)
+		`|\b(?:ideas?|names|concept|design doc(?:ument)?|gdd|document|story|stories|poster|trailer|logo|cover|soundtrack|song|review|essay|article|blog|plot|script for|description|pitch|spreadsheet|table|list of|summary|sprites?|tilesets?|assets?|ideen|namen|konzept|geschichte|ask me|let's talk|don't (?:build|make|start)|frag mich)\b`)
+
+	// a question is a wish only when somebody is asked to make it: "can you make me …?"
+	gameQuestionRe = regexp.MustCompile(`[^.!?\n]*\?`)
+	gamePoliteRe   = regexp.MustCompile(`(?i)^\W*(?:(?:hey|hi|hello|so|ok|okay|and|please)\W+)*(?:(?:can|could|would|will) (?:you|u|we)|kannst du|könntest du|würdest du|können sie|könnten sie|(?:tu )?(?:peux|pourrais)|(?:vous )?(?:pouvez|pourriez)|puedes|podrías|puoi|potresti)\b`)
 )
+
+// gameAskers are the words that may stand before the game's name when it's the game that's wanted: who wants it, and what it's
+// like. "Make a landing page for my pixel game" and "homework: in a pixel game" have others.
+var gameAskers = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(`a an another one new next big small little large huge giant tiny long short cool nice fun funny great good real complete whole full detailed rich deep colorful colourful beautiful pretty cute scary dark classic old school fashioned styled action adventure
+ pixel pixelated art style look 2d 8 16 8bit 16bit bit retro arcade platform side scrolling scroller jump run n gun shoot spiel grafik stil
+ hey hi hello ok okay so well and now then please pls plz thanks thank just maybe really let's lets can could would will you u we we'd we'll i i'd i'll us me want wanna need like love to have make makes build create write code program design develop give do it
+ ein eine einen großes grosses kleines neues schönes cooles tolles lustiges buntes und jetzt noch mal hallo ich wir du mir uns möchte möchten will wollen hätte hätten gern gerne brauche bitte kannst könntest mach mache macht bau baue bastel bastle programmier programmiere erstell erstelle entwickle schreib
+ un une grand petit nouveau joli beau bon salut bonjour et maintenant je j'aimerais on nous moi voudrais veux aimerais s'il te vous plaît peux pourrais fais fait faire crée créer
+ una gran grande pequeño nuevo hola y ahora yo quiero quisiera necesito me nos puedes podrías por favor haz hazme crea créame hacer
+ uno piccolo nuovo bel ciao e adesso ora voglio vorrei mi ci puoi potresti per favore fai fammi creami creare fare`) {
+		m[w] = true
+	}
+	return m
+}()
+
+// gameHalves make the word "game" the first half of another one: a game design isn't a game.
+var gameHalves = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields("s design designer dev developer developers development studio studios night nights plan planner idea ideas jam engine engines show store website webpage site page landing trailer tester title manual guide wiki menu club magazine blog event party boy map maps character characters level levels webseite seite abend entwickler") {
+		m[w] = true
+	}
+	return m
+}()
 
 // meansGame is whether a message asks for a new game of this kind so clearly that a program can say so: it names a pixel or
 // 2D game, and at least two of worlds, monsters, weapons and bosses by a number above one.
@@ -27,7 +59,24 @@ func meansGame(message string) bool {
 	if len(message) > 4000 || !gameKindRe.MatchString(message) || !gameNounRe.MatchString(message) || gameOtherRe.MatchString(message) || gameAboutRe.MatchString(message) {
 		return false
 	}
-	return readAsks(message, false).numbered() > 1
+	return gameWished(message) && readAsks(message, false).numbered() > 1
+}
+
+// gameWished is whether the game itself is what's wanted, and not something about one: before its name there's nothing but who
+// wants it and what it's like, and nothing is asked about it.
+func gameWished(message string) bool {
+	s := strings.ReplaceAll(strings.ReplaceAll(strings.ToLower(message), "’", "'"), "2-d", "2d")
+	at := gameNounRe.FindStringIndex(s)
+	if at == nil || slices.ContainsFunc(gameQuestionRe.FindAllString(s, -1), func(q string) bool { return !gamePoliteRe.MatchString(q) }) {
+		return false
+	}
+	words := func(s string) []string {
+		return strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\'' })
+	}
+	if behind := words(s[at[1]:]); len(behind) > 0 && gameHalves[strings.Trim(behind[0], "'")] {
+		return false
+	}
+	return !slices.ContainsFunc(words(s[:at[0]]), func(w string) bool { return !gameAskers[strings.Trim(w, "'")] })
 }
 
 // numbered is of how many kinds it wants more than one, by a number.

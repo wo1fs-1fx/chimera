@@ -37,42 +37,70 @@ func hydraChangeGameWay(s *Session) *hydraWay {
 // ---------- known without a question ----------
 
 var (
-	gameChangeRe    = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:make|makes|change|changes|turn|give|let|paint|recolou?r|rename|call|remove|delete|replace|take|put|slow|speed|fix|should|shouldn't|must|needs?|could|too|slower|faster|quicker|harder|easier|bigger|larger|smaller|darker|brighter|louder|quieter|stronger|weaker|instead|rather|mach|mache|ändere?|gib|färbe?|soll|sollte|sollten|muss|zu|langsamer|schneller|schwerer|leichter|größer|kleiner|heller|dunkler|statt|lieber|nimm|rends?|fais|change[rz]?|devrait|trop|plus|moins|haz|cambia|debería|demasiado|más|menos|rendi|cambia|dovrebbe|troppo|più|meno)(?:$|[^\pL])`)
-	gameChangeNotRe = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:add|adds|adding|another|new|extra|additional|one more|two more|three more|more (?:worlds?|levels?|monsters?|enemies|weapons?|bosses|things|of)|füge|hinzu|neue[rsn]?|noch (?:ein|zwei|drei|mehr)\w*|weitere[rsn]?|ajoute[rz]?|nouve(?:au|lle)s?|encore|añade|agrega|nuev[oa]s?|aggiungi|nuov[oiae]|undo|back to|again)(?:$|[^\pL])`)
+	gameChangeRe    = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:make|makes|change|changes|turn|give|let|paint|recolou?r|rename|call|remove|delete|replace|take|put|slow|speed|fix|should|shouldn't|must|needs?|could|too|slower|faster|quicker|harder|easier|bigger|larger|smaller|darker|brighter|louder|quieter|stronger|weaker|instead|rather|mach|mache|ändere?|gib|färbe?|soll|sollen|sollte|sollten|muss|zu|langsamer|schneller|schwerer|leichter|größer|kleiner|heller|dunkler|statt|lieber|nimm|rends?|fais|change[rz]?|devrait|trop|plus|moins|haz|cambia|debería|demasiado|más|menos|rendi|cambia|dovrebbe|troppo|più|meno)(?:$|[^\pL])`)
+	gameChangeNotRe = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:don't|dont|do not|never|leave|(?:not|n't) (?:too|so)|nicht (?:zu|so)|too (?:cool|cute|good|great|funny|nice|sweet|beautiful|pretty|few|short)|my boss|to (?:read|find|say|tell|see|understand|get)|explain|tell|describe|write|rewrite|translate|draw|suggest|recommend|remind|compare|summari[sz]e|tips?|hints?|poem|story|song|letter|e-?mail|poster|picture|website|page|quiz|list|table|text|essay|homework|zip|find|collect|buy|add|adds|adding|another|new|extra|additional|one more|two more|three more|more (?:worlds?|levels?|monsters?|enemies|weapons?|bosses|things|of)|füge|hinzu|neue[rsn]?|noch (?:ein|zwei|drei|mehr)\w*|weitere[rsn]?|ajoute[rz]?|nouve(?:au|lle)s?|encore|añade|agrega|nuev[oa]s?|aggiungi|nuov[oiae]|undo|back to|again)(?:$|[^\pL])`)
 	// all of it: "make the game harder", "it's too fast"
-	gameChangeAllRe = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:game|it|it's|its|spiel|es|jeu|juego|gioco)(?: (?:is|be|should|ist|goes|runs|a|bit|little|much|far|way|too|even|still|zu|viel|etwas|ein|bisschen|est|trop|es|demasiado|è|troppo|più|más|plus))* (?:hard|easy|difficult|fast|slow|quick|harder|easier|faster|slower|quicker|schwer|leicht|schnell|langsam|schwerer|leichter|schneller|langsamer|difficile|facile|rapide|lent|difícil|fácil|rápido|lento|veloce)(?:$|[^\pL])`)
-	gameChangeAskRe = regexp.MustCompile(`(?i)^\W*(?:how|what|why|which|when|where|who|is|are|was|were|do|does|did|has|have|wie|was|warum|welche[rs]?|wann|wo|wer|ist|sind|comment|pourquoi|cómo|por qué|come|perché)\b|\?\s*$`)
-	gameChangeOfRe  = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:the|this|that|these|those|my|his|her|its|their|all|every|first|second|third|last|final|end|der|die|das|den|dem|diese[rsnm]?|alle|erste[rsnm]?|zweite[rsnm]?|letzte[rsnm]?|le|la|les|ce|cette|ces|el|los|las|este|esta|il|lo|i|gli) (?:\pL+ ){0,2}?(?:hero|player|character|monsters?|enem(?:y|ies)|boss(?:es)?|weapons?|guns?|worlds?|levels?|sky|ground|music|sounds?|shop|coins?|hearts?|held(?:en)?|figur|gegner|monstern?|endgegner|waffen?|welt(?:en)?|musik|himmel|boden|laden|héros|monstres?|ennemis?|armes?|mondes?|musique|héroe|enemigos?|monstruos?|jefes?|armas?|mundos?|música|eroe|mostri|nemici|armi|mondi|musica)(?:$|[^\pL])`)
+	gameChangeAllRe = regexp.MustCompile(`(?i)^\W*(?:[\pL'’]+\W+){0,4}?(?:game|it|it's|its|spiel|es|jeu|juego|gioco)(?: (?:is|be|should|ist|goes|runs|a|bit|little|much|far|way|too|even|still|zu|viel|etwas|ein|bisschen|est|trop|es|demasiado|è|troppo|più|más|plus))* (?:hard|easy|difficult|fast|slow|quick|harder|easier|faster|slower|quicker|schwer|leicht|schnell|langsam|schwerer|leichter|schneller|langsamer|difficile|facile|rapide|lent|difícil|fácil|rápido|lento|veloce)(?:$|[^\pL])`)
+	gameChangeAskRe = regexp.MustCompile(`(?i)[.,;:!?–-]\W*(?:how|what|why|which|where|who)\b|^\W*(?:how|what|why|which|when|where|who|is|are|was|were|do|does|did|has|have|wie|was|warum|welche[rs]?|wann|wo|wer|ist|sind|comment|pourquoi|cómo|por qué|come|perché)\b|\?\s*$`)
+	gameChangeOfRe  = regexp.MustCompile(`(?i)(^|[^\pL])(?:the|this|that|these|those|my|his|her|its|their|all|every|first|second|third|last|final|end|der|die|das|den|dem|diese[rsnm]?|alle|erste[rsnm]?|zweite[rsnm]?|letzte[rsnm]?|le|la|les|ce|cette|ces|el|los|las|este|esta|il|lo|i|gli) (?:\pL+ ){0,2}?(?:hero|player|character|monsters?|enem(?:y|ies)|boss(?:es)?|weapons?|guns?|worlds?|levels?|sky|ground|music|sounds?|shop|coins?|hearts?|held(?:en)?|figur|gegner|monstern?|endgegner|waffen?|welt(?:en)?|musik|himmel|boden|laden|héros|monstres?|ennemis?|armes?|mondes?|musique|héroe|enemigos?|monstruos?|jefes?|armas?|mundos?|música|eroe|mostri|nemici|armi|mondi|musica)($|[^\pL])`)
+
+	// The thing (@) has to stand right behind what's to be done with it, or right before what it's to be, or what's wrong with it:
+	// "make the hero red", "the last boss should be slower", "the crab's jump is too high". In "make a poster with the hero" and
+	// "give me tips for the last boss" both words are there as well.
+	gameChangeNextRe = regexp.MustCompile(`(?i)(?:^|[^\pL@])(?:make|makes|change|changes|turn|give|let|paint|recolou?r|rename|call|remove|delete|replace|take|put|slow|speed|fix|mach|mache|ändere?|gib|färbe?|nimm|rends?|fais|change[rz]?|haz|cambia|rendi)` +
+		`(?: (?:up|down|off|out|away|all|of|just|also|please|then|even|now|mir|mal|bitte|doch|auch|noch|jetzt))* @` +
+		`|@(?:['’]s?(?: \pL+){1,2})?(?: (?:just|also|really|please|auch|bitte))? (?:should|shouldn't|must|needs?|could|soll|sollen|sollte|sollten|muss|müssen|devrait|debería|dovrebbe)(?:$|[^\pL])` +
+		`|@(?:['’]s?)?(?: [\pL'’]+){1,4} (?:too|zu|trop|demasiado|troppo) \pL`)
 )
 
 // changesGame is whether a message clearly wants something changed that's in this game: it speaks of one of its things, by its
-// name or by what it is, and says what's to be different.
+// name or by what it is, and says what's to be different. One that wants something new in it isn't one, and all that isn't clear
+// is asked about (askWay): this way only changes what's there, so a wish for a shop would come to nothing.
 func changesGame(message string, p *gamePlan) bool {
 	if len(message) > 400 || p == nil || !gameChangeRe.MatchString(message) || gameChangeNotRe.MatchString(message) || gameChangeAskRe.MatchString(message) {
 		return false
 	}
-	return gameChangeOfRe.MatchString(message) || gameChangeAllRe.MatchString(message) || namesThing(message, p)
+	if a := readAsks(message, true); len(a.n)+len(a.each) > 0 || a.shop && p.Shop == nil {
+		return false
+	}
+	return gameChangeAllRe.MatchString(message) || gameChangeNextRe.MatchString(thingsMarked(message, p))
 }
 
-// namesThing is whether a message has the name of one of the game's things, or a word of one that says who it is.
-func namesThing(message string, p *gamePlan) bool {
-	said := " " + strings.Join(strings.FieldsFunc(plainLetters.Replace(strings.ToLower(message)), func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') }), " ") + " "
+var (
+	gameChangeWordRe = regexp.MustCompile(`[\pL\pN]+`)
+	gameChangeTheRe  = regexp.MustCompile(`(?i)(?:(?:the|this|that|my|his|her|its|their|der|die|das|den|dem|le|la|les|el|los|las|il|lo|i|gli) )?@(?: @)*`)
+)
+
+// thingsMarked is a message with "@" for each of the game's things: "the last boss", or the name of one, or a word of a name that
+// says who it is.
+func thingsMarked(message string, p *gamePlan) string {
+	s := gameChangeOfRe.ReplaceAllString(message, "$1@$2")
+	at := gameChangeWordRe.FindAllStringIndex(s, -1)
+	said, marked := make([]string, len(at)), make([]bool, len(at))
+	for i, w := range at {
+		said[i] = gameSlug(s[w[0]:w[1]])
+	}
 	for _, k := range p.keys() {
 		_, id := gamePieceOf(k)
 		if k == "hero" {
 			id = p.Hero.ID
 		}
-		name := strings.ReplaceAll(id, "-", " ")
-		if len(name) > 2 && strings.Contains(said, " "+name+" ") {
-			return true
-		}
-		for _, w := range strings.Fields(name) {
-			if len(w) > 3 && !slices.Contains([]string{"with", "from", "that", "this", "over", "under", "game", "boss", "place", "back", "down", "last"}, w) && strings.Contains(said, " "+w+" ") {
-				return true
+		name := strings.Split(id, "-")
+		for i := range said {
+			if len(id) > 2 && i+len(name) <= len(said) && slices.Equal(said[i:i+len(name)], name) {
+				for n := range name {
+					marked[i+n] = true
+				}
 			}
+			marked[i] = marked[i] || len(said[i]) > 3 && slices.Contains(name, said[i]) && !slices.Contains([]string{"with", "from", "that", "this", "over", "under", "game", "boss", "place", "back", "down", "last"}, said[i])
 		}
 	}
-	return false
+	for i := len(at) - 1; i >= 0; i-- {
+		if marked[i] {
+			s = s[:at[i][0]] + "@" + s[at[i][1]:]
+		}
+	}
+	return gameChangeTheRe.ReplaceAllString(s, "@")
 }
 
 // ---------- which pieces, and what about them ----------

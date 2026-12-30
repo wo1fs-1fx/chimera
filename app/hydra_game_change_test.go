@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -210,5 +211,63 @@ func TestAMessageThatClearlyChangesTheGame(t *testing.T) {
 	}
 	if _, faults = readGameWish(gameJSON(`{"parts": [], "why not": ""}`), laid); len(faults) != 1 || !strings.Contains(faults[0], "All five lists are empty") {
 		t.Errorf("nothing, and nobody says why: %q", faults)
+	}
+}
+
+// In a chat with a game a message that wants something new in it, another game or something else altogether isn't a change to
+// what's there, even if it speaks of the boss: this way can only change that, and it doesn't go back to one computer.
+func TestAWishForSomethingNewIsNoChange(t *testing.T) {
+	p := standGame(t, gameWant{worlds: exactly(2), monsters: exactly(3), weapons: exactly(2), pickups: exactly(2), bosses: "last"}, nil)
+	p.Monsters[0].Name, p.Monsters[0].ID, p.Weapons[0].Name, p.Weapons[0].ID, p.Hero.ID = "Ember Crab", "ember-crab", "Frost Lance", "frost-lance", "wick"
+	for _, message := range []string{
+		"Put a boss at the end of every world.", "There should be a shop between the worlds where I can buy things.", "Give the hero a second weapon", "The first world needs a boss", "Give every world a boss of its own", "The second world needs flying monsters", "The worlds are too few, make five",
+		"Please make a pixel game about pirates: 3 worlds, 8 monsters, and the last boss is a kraken", "Make a card game with the monsters", "Now make a completely different game about the sea, with a diver as the hero",
+		"Give me tips for the last boss", "Tell me how to beat the last boss, he is too strong for me", "Make a poster with the hero and the last boss", "Make a mug with the last boss on it", "Make a list of all the monsters", "Give me the code of the hero", "Take a screenshot of the first world", "Put the names of the monsters into a table",
+		"Thanks! The music is great, I could listen to it all day.", "I like it, the last boss is hard but not too hard.", "The boss is too cool!", "Don't change the hero, he's perfect", "The first world is perfect, don't make it harder", "Leave the monsters as they are, they don't need any change",
+		"My boss is too strict, how should I tell him that I need a day off", "Make that e-mail to my boss friendlier", "Plan a hike for Sunday. It should be easy.", "It's too hard to find the folder with the game, where is it", "make it easier to read please", "Make me a crab costume", "My son says the boss should be called Rex, what do you think",
+	} {
+		if changesGame(message, p) {
+			t.Errorf("%q is taken for a change", message)
+		}
+	}
+	for _, message := range []string{ // and these are some, however they're said
+		"Please make the hero red", "Make all monsters red", "Turn the crab into a lobster", "Let the boss shoot faster", "Give Wick a blue scarf", "Rename Wick to Bo", "The boss should be called Rex", "Take the frost lance out of the game", "Slow down the monsters", "Slow the crab down", "Turn down the music",
+		"The last boss is still too hard for me", "The boss's fireballs are too fast", "The hero's jump should be higher", "The music in the second world is too loud", "I love it! Make the hero red", "Nice! The hero should have a longer coat.", "The enemies shoot too often", "Put the hero in a red coat", "Hey, the game is way too fast!",
+		"Die Monster sollen langsamer sein", "Gib dem Helden einen roten Mantel", "Le boss est trop dur", "El jefe es demasiado difícil", "Il gioco è troppo difficile",
+	} {
+		if !changesGame(message, p) {
+			t.Errorf("%q isn't taken for one", message)
+		}
+	}
+	p.Shop = &gameShop{gameNamed: gameNamed{Name: "The Den"}}
+	if !changesGame("The shop is too dark", p) || !changesGame("make the shop brighter", p) {
+		t.Error("the shop that's there can't be changed")
+	}
+}
+
+// The whole way: a model says that a shop is more for the game, and it gets one; and a new game leaves the old one alone.
+func TestAShopComesAndAnotherGameDoesNot(t *testing.T) {
+	noChrome(t)
+	a, o := switchApp(t)
+	stand := &gameStand{wish: []string{`{"parts": [{"key": "hero", "different": "He is a pirate now."}]}`}}
+	o.answers = func(said string) string {
+		stand.mu.Lock()
+		defer stand.mu.Unlock()
+		_, reply := stand.answer(said, said, 1)
+		return reply
+	}
+	gen := hydraSends(t, a, chatReq{Message: "Make me a pixel art game with two worlds, three monsters and one weapon."})
+	s, r := gameDone(t, a, gen.sessionID)
+	dir := r.Folder
+	o.next(toolsSay(`{"way": "more", "why": "The game gets a shop."}`))
+	hydraSends(t, a, chatReq{SessionID: s.ID, Message: "There should be a shop between the worlds where I can buy things."})
+	if s, r = gameDone(t, a, s.ID); r == nil || r.Kind != "hydra-more" || !strings.Contains(gameReply(s), "a shop between two worlds") {
+		t.Fatalf("%+v: %s", r, gameReply(s))
+	}
+	before := readAll(t, dir)
+	o.next(toolsSay(`{"way": "one", "why": "It's another game."}`), toolsSay("Here it is."))
+	hydraSends(t, a, chatReq{SessionID: s.ID, Message: "Please make a pixel game about pirates: 3 worlds, 8 monsters, and the last boss is a kraken"})
+	if s, _ = gameDone(t, a, s.ID); gameReply(s) != "Here it is." || !maps.Equal(before, readAll(t, dir)) {
+		t.Errorf("the old game was changed: %s", gameReply(s))
 	}
 }

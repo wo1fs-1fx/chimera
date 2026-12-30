@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 // What messages ask for, in many wordings: how many in all, and how many for each world. The second is the one of Dec 29 2026
 // that got one boss for two worlds.
@@ -121,6 +125,189 @@ func TestAMessageThatClearlyMeansAGame(t *testing.T) {
 	} {
 		if meansGame(message) {
 			t.Errorf("%q is taken for one: %s", message, readAsks(message, false).inWords())
+		}
+	}
+}
+
+// gameReads holds what a program makes of messages against what they mean.
+func gameReads(t *testing.T, more bool, list map[string]string) {
+	t.Helper()
+	for say, want := range list {
+		if got := readAsks(say, more).inWords(); got != want {
+			t.Errorf("%q\n  gave %q\n  not  %q", say, got, want)
+		}
+	}
+}
+
+// A number behind a colon is how many there are only where nobody has said it before the noun: "three worlds: one in the
+// forest …" was a game with one world. And a list there is all that's in it.
+func TestWhatStandsBehindAColon(t *testing.T) {
+	gameReads(t, false, map[string]string{
+		"Make a pixel art game with 3 worlds: one in the forest, one under water and one in space.":                 "worlds 3",
+		"A pixel art game with 4 worlds, 8 monsters and 3 weapons: one shotgun, one laser and one bow.":             "worlds 4; monsters 8; weapons 3",
+		"A pixel art game, 4 worlds, 2 bosses: one in the middle and one at the end.":                               "worlds 4; bosses 2",
+		"Un juego de pixel art con 3 mundos: uno en el bosque, uno bajo el agua y uno en el espacio, y 6 enemigos.": "worlds 3; monsters 6",
+		"Ein Pixel-Spiel mit 3 Welten: 1 im Wald, 1 unter Wasser und 1 im All":                                      "worlds 3",
+		"A pixel game with many worlds: one in the forest, one under water and one in space":                        "worlds -1",
+		"Worlds: 4 Monsters: 12 Weapons: 5, pixel game":                                                             "worlds 4; monsters 12; weapons 5",
+		"Pixel game. Monsters: 12 different ones. Bosses: one per world. Worlds: 4":                                 "worlds 4; monsters 12; every world: bosses 1",
+	})
+	gameReads(t, true, map[string]string{"Add 2 more worlds: one in a jungle and one on the moon.": "worlds 2", "Add 3 more weapons: 1 bow and 2 lasers": "weapons 3"})
+}
+
+func TestAListBehindAColon(t *testing.T) {
+	gameReads(t, false, map[string]string{
+		"A pixel art game. Worlds: 3. Monsters: 2 slimes, 3 bats and a dragon. Weapons: 1 bow and 1 laser.":     "worlds 3; monsters 6; weapons 2",
+		"Pixel game. Worlds: one in the forest, one under water and one in space. Monsters: 8":                  "worlds 3; monsters 8",
+		"Pixel game, 2 worlds. Monsters: 4 in the first world, 6 in the second. Bosses: one at the end, a shop": "worlds 2; monsters 10; bosses 1; shop",
+	})
+}
+
+// What there is in each world may be something else than the last thing that was counted: a shop after each world had made
+// one monster for each world out of twelve.
+func TestWhatElseIsInEachWorld(t *testing.T) {
+	gameReads(t, false, map[string]string{
+		"A pixel art game with 4 worlds, 5 weapons, 12 monsters and a shop after each world.":                                   "worlds 4; monsters 12; weapons 5; shop",
+		"A pixel art game with 4 worlds, 12 monsters and 2 bosses, and a new song in every world.":                              "worlds 4; monsters 12; bosses 2",
+		"A pixel art game with 4 worlds, 10 monsters, 3 lives and 100 coins per world":                                          "worlds 4; monsters 10",
+		"A pixel art game with 4 worlds, 10 monsters, and a save point at the end of each world":                                "worlds 4; monsters 10",
+		"A pixel art game with 4 worlds, 10 monsters, coins in every world, 3 weapons and a boss at the end":                    "worlds 4; monsters 10; weapons 3; bosses 1",
+		"Pixel game: 4 worlds with 3 monsters and 1 boss each, 5 weapons in total, and a shop after every world":                "worlds 4; weapons 5; each: monsters 3, bosses 1; shop",
+		"Pixel game with 4 worlds, 10 monsters and 2 bosses. The bosses have 3 attacks each.":                                   "worlds 4; monsters 10; bosses 2",
+		"A pixel game with 3 worlds, 6 different monsters, 20 of them in each world":                                            "worlds 3; monsters 6",
+		"Ein Pixelspiel mit vier Welten, zwölf Monstern und einem Laden nach jeder Welt.":                                       "worlds 4; monsters 12; shop",
+		"Un jeu pixel art avec 4 mondes, 12 monstres et une boutique après chaque monde":                                        "worlds 4; monsters 12; shop",
+		"Un juego de pixel art con cuatro mundos, doce monstruos y una tienda después de cada mundo":                            "worlds 4; monsters 12; shop",
+		"Un gioco in pixel art con quattro mondi, dodici mostri e un negozio dopo ogni mondo":                                   "worlds 4; monsters 12; shop",
+		"Pixel game, 3 worlds, 9 monsters (3 per world), 4 weapons, and 3 bosses, one for each world, and in each world a shop": "worlds 3; weapons 4; every world: monsters 3, bosses 1; shop",
+	})
+	gameReads(t, true, map[string]string{"Add two more worlds, 6 monsters and a shop after each world.": "worlds 2; monsters 6; shop"})
+}
+
+// "In all" is all of them together, unless it's a boss in all.
+func TestSixMonstersInAll(t *testing.T) {
+	gameReads(t, false, map[string]string{
+		"A pixel game with 3 worlds and 6 monsters in all.":            "worlds 3; monsters 6",
+		"A pixel game, 6 monsters in all, 3 worlds, 2 weapons in all":  "worlds 3; monsters 6; weapons 2",
+		"A pixel game with 5 worlds, 2 monsters per world, 10 in all":  "worlds 5; every world: monsters 2",
+		"A pixel game with 3 worlds and with a boss in all, 6 enemies": "worlds 3; monsters 6; each: bosses 1",
+		"A pixel game with 3 worlds, a boss in all of them, 6 enemies": "worlds 3; monsters 6; each: bosses 1",
+		"A pixel game with 3 worlds, 6 enemies and one boss for all.":  "worlds 3; monsters 6; bosses 1",
+	})
+	gameReads(t, true, map[string]string{"Add 2 worlds and 6 monsters in all": "worlds 2; monsters 6", "3 more monsters in all worlds": "every world: monsters 3", "All in all I'd like 3 more monsters": "monsters 3"})
+}
+
+// Only a boss and a shop can be left out of a game, and people say that in many ways.
+func TestWhatNobodyWantsInAGame(t *testing.T) {
+	const game = "A pixel art game with 3 worlds, 6 monsters. "
+	for say, want := range map[string]string{
+		"I don't want bosses.": "bosses 0", "I hate bosses.": "bosses 0", "Don't add a boss.": "bosses 0", "No need for a boss.": "bosses 0", "Please leave out the boss.": "bosses 0", "But not a single boss.": "bosses 0",
+		"There shouldn't be a boss or a shop.": "bosses 0", "We don't need a shop or a boss": "bosses 0", "No shop or bosses, please.": "bosses 0", "Bosses aren't needed.": "bosses 0", "Forget the shop.": "", "I do not want a shop.": "", "A shop isn't needed": "",
+		"I don't want a boss that takes forever": "bosses 1", "There shouldn't be a boss in the first world": "bosses 1", "Don't make the monsters too hard.": "", "No boss and a shop": "bosses 0; shop",
+	} {
+		want = strings.TrimSuffix("worlds 3; monsters 6; "+want, "; ")
+		if got := readAsks(game+say, false).inWords(); got != want {
+			t.Errorf("%q gave %q, not %q", say, got, want)
+		}
+	}
+	gameReads(t, false, map[string]string{
+		"Ein Pixel-Spiel mit drei Welten und acht Monstern. Einen Boss brauche ich nicht.":            "worlds 3; monsters 8; bosses 0",
+		"Un jeu pixel art avec trois mondes et huit monstres. Je ne veux pas de boss ni de boutique.": "worlds 3; monsters 8; bosses 0",
+		"Un juego de pixel art con tres mundos y ocho monstruos. No quiero jefes ni tienda.":          "worlds 3; monsters 8; bosses 0",
+		"Un gioco in pixel art con tre mondi e otto mostri. Non voglio boss.":                         "worlds 3; monsters 8; bosses 0",
+		// and what isn't a shop
+		"A pixel game with 4 worlds and 10 monsters that I can publish in an app store": "worlds 4; monsters 10",
+		"Ein Pixelspiel mit 3 Welten und 8 Monstern. Es soll schnell laden.":            "worlds 3; monsters 8",
+		"Ein Pixelspiel mit 3 Welten, 8 Monstern und einem kleinen laden":               "worlds 3; monsters 8; shop",
+	})
+	gameReads(t, true, map[string]string{"Forget the shop, just give me one more world.": "worlds 1", "Add two more worlds and leave out the shop.": "worlds 2", "Add 2 worlds but don't add a boss.": "worlds 2; bosses 0"})
+}
+
+// Somebody who needs a shop wants one: only "no need for a shop" says the opposite.
+func TestSomebodyNeedsAShop(t *testing.T) {
+	gameReads(t, true, map[string]string{"I need a shop between the worlds": "shop", "We need a shop and two more worlds": "worlds 2; shop", "There's no shop. Add one!": "shop", "Es gibt noch keinen Laden, bau bitte einen ein": "shop", "I don't need a shop, but two more worlds": "worlds 2"})
+	gameReads(t, false, map[string]string{"I need a pixel game with a shop and 3 worlds": "worlds 3; shop", "A pixel game with 3 worlds and 8 monsters, and I need a shop between them": "worlds 3; monsters 8; shop"})
+}
+
+func TestLargeNumbersInWords(t *testing.T) {
+	gameReads(t, false, map[string]string{
+		"A pixel art game with half a dozen worlds and a dozen monsters":                      "worlds 6; monsters 12",
+		"A pixel game with a half dozen worlds, two dozen monsters and half a dozen weapons":  "worlds 6; monsters 24; weapons 6",
+		"A pixel art game with three worlds and a hundred enemies":                            "worlds 3; monsters 100",
+		"A pixel art game with three worlds and twenty four enemies":                          "worlds 3; monsters 24",
+		"A pixel art game with three worlds and twenty-one enemies":                           "worlds 3; monsters 21",
+		"A pixel art game with three worlds and thirty enemies":                               "worlds 3; monsters 30",
+		"Ein Pixelspiel mit einem halben Dutzend Welten und vierundzwanzig Monstern":          "worlds 6; monsters 24",
+		"Ein Pixelspiel mit drei Welten und dreißig Gegnern":                                  "worlds 3; monsters 30",
+		"Un jeu pixel art avec une demi-douzaine de mondes et vingt-quatre monstres":          "worlds 6; monsters 24",
+		"Un juego de pixel art con media docena de mundos y treinta monstruos":                "worlds 6; monsters 30",
+		"Un gioco in pixel art con mezza dozzina di mondi e cento mostri":                     "worlds 6; monsters 100",
+		"A pixel game with 3 worlds and twenty monsters, five of them can fly, and 2 weapons": "worlds 3; monsters 20; weapons 2",
+	})
+}
+
+// A word that stood in two lists was read one way after one start of Chimera and the other way after the next.
+func TestNoWordOfALanguageIsTwoThings(t *testing.T) {
+	for i, x := range wishTongues {
+		in := map[string][]wishClass{}
+		for class, words := range x.words {
+			for _, w := range strings.Fields(words) {
+				if class != wishRest && !slices.Contains(in[w], class) {
+					in[w] = append(in[w], class)
+				}
+			}
+		}
+		for w, classes := range in {
+			if len(classes) > 1 {
+				t.Errorf("in language %d %q is %d things", i, w, len(classes))
+			}
+		}
+	}
+}
+
+// Three difficulty levels are no worlds.
+func TestDifficultyLevelsAreNoWorlds(t *testing.T) {
+	gameReads(t, false, map[string]string{"A pixel game with 2 worlds, 8 monsters and 3 difficulty levels": "worlds 2; monsters 8"})
+	gameReads(t, true, map[string]string{"Add three difficulty levels: easy, normal and hard": ""})
+}
+
+// What's only about a pixel game isn't one: a letter, a translation, homework. All of these had become a game of half an
+// hour, and no model was asked. The three at the end go the whole way, as the app does it.
+func TestWhatIsOnlyAboutAPixelGame(t *testing.T) {
+	for _, message := range []string{
+		"Write a letter to a game studio: I love their pixel game with its 4 worlds and 20 monsters and would like to work there.",
+		"Homework: In a pixel game there are 4 worlds. In each world there are 12 monsters. How many monsters are there in all?",
+		"In a pixel game there are 4 worlds with 12 monsters each. Work out how many monsters there are in all.",
+		"Make a pixel art landing page for my game with 5 worlds and 20 monsters", "Make a game design for a pixel game with 4 worlds and 12 monsters", "Compose music for my pixel game: 4 worlds and 2 bosses, one track each.",
+		"My pixel game has 4 worlds and 12 monsters but it runs slowly, what could be the reason?", "Improve my pixel game, it has 4 worlds and 12 monsters", "I've finished my pixel game with 3 worlds and 10 monsters! So happy :)",
+		"Pixel game with 4 worlds and 12 monsters: which engine would you use?", "Could a pixel game with 4 worlds and 12 monsters run on a phone?", "I want a pixel game with 4 worlds and 12 monsters. What do I need for that?",
+		"Don't build it yet: I want a pixel game with 4 worlds and 12 monsters. First ask me questions.", "Give me ten tips for making a pixel game with 4 worlds and 12 monsters", "Find me pixel art games with at least 4 worlds and 12 monsters",
+		"Schreib bitte eine E-Mail an meinen Bruder, dass mein Pixel-Spiel jetzt vier Welten und zwölf Monster hat.", "Traduis en anglais : « un jeu pixel art avec quatre mondes et douze monstres »", "Haz una página web para mi juego de pixel art con 4 mundos y 12 enemigos",
+	} {
+		if meansGame(message) {
+			t.Errorf("%q is taken for a game", message)
+		}
+	}
+	for _, message := range []string{ // and the game itself, in the ways it's asked for
+		"Can you please make a pixel art platformer with 3 worlds, 9 monsters and 3 bosses?", "Hi! I'd like a big pixel art game with four worlds, twelve monsters, five weapons and a boss at the end.", "ok so now make a pixel game, 3 worlds, 10 monsters",
+		"Build me a game in 8-bit style with 3 worlds. World one is a city, world two is a jungle, world three is the moon. 9 monsters and one boss.", "Write me a pixel art game with 3 worlds and 8 enemies in JavaScript", "Let's make a 2-D pixel game with 3 worlds and 9 monsters!",
+		"Kannst du mir ein Pixelspiel mit 3 Welten und 9 Monstern bauen?", "Je voudrais un jeu de plateforme en pixel art avec 3 mondes et 8 ennemis", "Hazme un juego de pixel art con 4 mundos y 12 enemigos", "Fammi un gioco in pixel art con 3 mondi e 8 nemici",
+	} {
+		if !meansGame(message) {
+			t.Errorf("%q isn't taken for a game", message)
+		}
+	}
+	noChrome(t)
+	for _, message := range []string{
+		`Please translate into German: "A pixel game with two worlds and three monsters."`,
+		"Please write an e-mail to my friend and tell him that I finished a retro game with 2 worlds and 3 enemies.",
+		"Make a landing page for my pixel art game. It has 2 worlds, 3 monsters and 2 weapons.",
+	} {
+		a, o := switchApp(t)
+		o.next(toolsSay(`{"way": "one", "why": "It's one text."}`), toolsSay("Here it is."))
+		gen := hydraSends(t, a, chatReq{Message: message})
+		if s, r := gameDone(t, a, gen.sessionID); r != nil || gameReply(s) != "Here it is." {
+			t.Errorf("%q: %q, %+v", message, gameReply(s), r)
 		}
 	}
 }

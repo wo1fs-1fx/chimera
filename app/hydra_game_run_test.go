@@ -920,3 +920,68 @@ Promise.allSettled([fetch(at + "/fetch"), fetch("own.json").then((r) => r.json()
 		break
 	}
 }
+
+// Where a message has several numbers for one kind a program can't say which counts, or whether they go together. The models
+// are asked, and what they agree on is taken: "kill 20 monsters to reach the boss" had twenty kinds of monsters made.
+func TestSeveralNumbersForOneKind(t *testing.T) {
+	noChrome(t)
+	for message, want := range map[string]int{
+		"Pixel game. World 1: forest with 3 monsters. World 2: desert with 4 monsters. World 3: a castle with 5 monsters and a boss.": 12,
+		"A pixel art game with 3 worlds, 5 monsters in the first, 6 in the second and 7 in the third.":                                18,
+		"A pixel art game with 3 worlds, 6 small monsters, 3 big monsters and 2 bosses":                                               9,
+		"A pixel art game with 3 worlds, 6 monsters and 1 boss. You need to kill 20 monsters to reach the boss.":                      6,
+	} {
+		stand := &gameStand{counts: fmt.Sprintf(`{"worlds": 0, "monsters": %d, "weapons": 0, "bosses": 0}`, want)}
+		_, r := gameAsksFor(t, gameApp(t), stand, "", chatReq{Message: message}, nil)
+		g, err := readGame(r.Folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(g.plan.Monsters); n != want {
+			t.Errorf("%q: %d monsters", message, n)
+		}
+	}
+	// nobody is asked where all of it goes together, and where the models don't agree the largest counts
+	for message, asked := range map[string]bool{"three ice monsters and two fire monsters in two worlds": false, "3 worlds. 6 monsters. The 6 monsters are fish.": false, "3 worlds, 6 monsters and a boss. One boss is enough.": false, "3 worlds, 6 monsters, 9 monsters": true} {
+		if a := readAsks(message, false); a.open != asked {
+			t.Errorf("%q: somebody is asked %v, %s", message, a.open, a.inWords())
+		}
+	}
+	x := readAsks("3 worlds, 6 monsters, 9 monsters", false)
+	if x.heard([]gameAsks{{n: map[string]int{"monsters": 6}}, {n: map[string]int{"monsters": 15}}}); x.n["monsters"] != 9 {
+		t.Errorf("%+v", x)
+	}
+}
+
+// Somebody wants something there can't be more of: the game stays as it was, and the reply says what can be had. It had got
+// four worlds, ten monsters and a shop for "a double jump".
+func TestAWishForSomethingElseAddsNothing(t *testing.T) {
+	noChrome(t)
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	before := readAll(t, dir)
+	for _, message := range []string{"Add a double jump", "Add 2 more hearts", "I'd like more music"} {
+		s, r := gameAsksFor(t, a, &gameStand{}, chat, chatReq{Message: message}, nil)
+		if says := gameReply(s); r.Made != 0 || !strings.HasPrefix(says, "The game stays as it was: it can get more worlds, monsters, weapons, bosses, things to pick up and a shop, and it isn't clear which of these you want.") {
+			t.Fatalf("%q: %s", message, says)
+		}
+	}
+	if !maps.Equal(before, readAll(t, dir)) {
+		t.Error("the game was changed")
+	}
+	// but a model may know what a program can't read
+	stand := &gameStand{counts: `{"bosses": 1}`}
+	gameAsksFor(t, a, stand, chat, chatReq{Message: "Let something huge wait where the first place ends"}, nil)
+	if g, err := readGame(dir); err != nil || len(g.plan.allBosses()) != 2 || len(g.plan.Worlds) != 2 {
+		t.Fatalf("%v: %s", err, g.plan.inWords())
+	}
+	before = readAll(t, dir)
+	if s, _ := gameAsksFor(t, a, stand, chat, chatReq{Message: "Let something huge wait where the first place ends"}, nil); !strings.HasPrefix(gameReply(s), "The game stays as it was: there's no room in it for more of that") || !maps.Equal(before, readAll(t, dir)) {
+		t.Errorf("there was no room for it: %s", gameReply(s))
+	}
+	stand = &gameStand{counts: `{"monsters": 3}`}
+	gameAsksFor(t, a, stand, chat, chatReq{Message: "Put three dragons into the second world"}, nil)
+	if g, err := readGame(dir); err != nil || len(g.plan.Monsters) != 6 || len(g.plan.Worlds) != 2 {
+		t.Errorf("%v: %s", err, g.plan.inWords())
+	}
+}

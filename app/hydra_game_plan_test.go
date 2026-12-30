@@ -326,3 +326,126 @@ func TestAPlanWithItsPartsInOneAnother(t *testing.T) {
 		t.Errorf("%q", faultKeys(faults))
 	}
 }
+
+// gameAdds holds how much is added to a game with two worlds, four monsters, two weapons and a boss at its end against what
+// messages mean.
+func gameAdds(t *testing.T, list map[string]string) {
+	t.Helper()
+	old := standGame(t, gameWant{worlds: exactly(2), monsters: exactly(4), weapons: exactly(2), pickups: exactly(2), bosses: "last"}, nil)
+	for say, want := range list {
+		w, got := moreWant(readAsks(say, true), old, 240, false), []string{}
+		for _, x := range []struct {
+			s         gameSpan
+			one, many string
+		}{{w.worlds, "world", "worlds"}, {w.monsters, "monster", "monsters"}, {w.weapons, "weapon", "weapons"}, {w.pickups, "gift", "gifts"}} {
+			if x.s.most > 0 {
+				got = append(got, x.s.of(x.one, x.many))
+			}
+		}
+		if n := w.bossesIn(w.worlds.most, len(old.bare())); n > 0 {
+			got = append(got, exactly(n).of("boss", "bosses"))
+		}
+		if w.shop {
+			got = append(got, "a shop")
+		}
+		if s := strings.Join(got, ", "); s != want {
+			t.Errorf("%q adds %s, not %s", say, s, want)
+		}
+	}
+}
+
+// A wish for one thing brings one: "a second weapon" was read as nothing, and so the game got four worlds, ten monsters, four
+// weapons, five bosses and a shop. Some of everything is for whoever wants more in general.
+func TestAWishForOneThingAddsOne(t *testing.T) {
+	const all = "four worlds, ten to twelve monsters, four or five weapons, five bosses, a shop"
+	gameAdds(t, map[string]string{
+		"I'd like a second weapon, please.": "one weapon", "Give the hero a second weapon": "one weapon", "Quiero una segunda arma": "one weapon", "Füge eine zweite Waffe hinzu": "one weapon", "Ajoute un deuxième boss": "one boss",
+		"Add a third world under water, with jellyfish.": "one world, three monsters, one boss", "Add world 3 and world 4": "two worlds, five or six monsters, one boss", "Make levels 3 and 4": "two worlds, five or six monsters, one boss", "The boss is great, add another one": "one boss",
+		"Can I have a boss for the first world?": "one boss", "Boss for world 1 please": "one boss", "There is no boss in world 1, add one there": "one boss", "Could I have three weapons": "three weapons", "There's no shop. Add one!": "a shop",
+		"Double the number of monsters.": "five or six monsters",
+		"make it much deeper":            all, "more please": all, "Can we have more?": all, "Mach es noch größer": all, "add more stuff": all,
+	})
+}
+
+// What's said of the things that are there is no wish for as many more.
+func TestWhatIsThereIsNoWish(t *testing.T) {
+	gameAdds(t, map[string]string{
+		"The two worlds are great, now add a shop":                      "a shop",
+		"I like the three monsters. Please add two weapons.":            "two weapons",
+		"The two worlds are great, add another one with five monsters":  "one world, five monsters, one boss",
+		"I love the two worlds! Could you add two more just like them?": "two worlds, five or six monsters, one boss",
+		"Make all monsters quicker and add two weapons":                 "two weapons",
+		"3 more monsters in all worlds":                                 "six monsters",
+		"Add these two worlds: one in a jungle and one on the moon":     "two worlds, five or six monsters, one boss",
+	})
+}
+
+// "Four worlds in total" are two more for a game that has two.
+func TestSoManyInTotal(t *testing.T) {
+	two, three := "two worlds, five or six monsters, one boss", "three worlds, seven to nine monsters, one boss"
+	gameAdds(t, map[string]string{
+		"I want 4 worlds in total.": two, "Now there are 2 worlds. I want it to have 4 worlds.": two, "There should be four worlds instead of two.": two, "There should be four worlds, not two": two, "Make it 5 worlds.": three, "Insgesamt sollen es 5 Welten sein": three,
+		"Ich will 5 Welten statt 2": three, "Je veux 4 mondes en tout": two, "Quiero 4 mundos en total": two, "I want 10 monsters in total.": "six monsters",
+		// but what's added is so many
+		"Add 3 worlds with 12 monsters in total": "three worlds, twelve monsters, one boss", "Three more worlds, nine monsters in total": "three worlds, nine monsters, one boss", "make it 3 worlds longer": three,
+	})
+}
+
+// So many monsters in every world are more than are made in one go, and that's said. Before, ten in each of five worlds were
+// ten in all, and nobody was told; six in each were twenty.
+func TestManyMonstersInEachWorld(t *testing.T) {
+	for say, want := range map[string]struct {
+		monsters, weapons int
+		less              string
+	}{
+		"A pixel art game with 5 worlds. Every world has 4 monsters and a boss.":                {20, 0, ""},
+		"A pixel art game with 5 worlds. Every world has 7 monsters and a boss.":                {20, 0, "seven monsters in each world"},
+		"5 levels, 10 enemies per level and a boss at the end of each":                          {20, 0, "ten monsters in each world"},
+		"3 worlds with 10 monsters each":                                                        {24, 0, "ten monsters in each world"},
+		"6 worlds, 3 weapons per world, 4 monsters per world":                                   {24, 12, "three weapons in each world"},
+		"four worlds, each with a boss, twelve monsters and five weapons":                       {12, 5, ""},
+		"3 worlds and 6 types of monsters. Each world should have around 15 monsters to fight.": {6, 0, ""},
+		"3 worlds, 6 monsters. 50 monsters should run around in each world.":                    {6, 0, ""},
+		"5 worlds. 3 monsters per world, plus 2 extra monsters in the last world":               {15, 0, ""},
+	} {
+		w := firstWant(readAsks(say, false), 60, false)
+		if w.monsters != exactly(want.monsters) || want.weapons > 0 && w.weapons != exactly(want.weapons) || strings.Join(w.less, ", ") != want.less {
+			t.Errorf("%q: %s monsters, %s weapons, less than %q", say, w.monsters.words(), w.weapons.words(), w.less)
+		}
+	}
+	if w := firstWant(readAsks("8 worlds with 2 power-ups in each world", false), 60, false); w.pickups.most == 0 {
+		t.Error("nothing to pick up in any of eight worlds")
+	}
+	noChrome(t)
+	s, r := gameAsksFor(t, gameApp(t), &gameStand{}, "", chatReq{Message: "A pixel art game with 5 worlds. Every world has 10 monsters and a boss."}, nil)
+	g, err := readGame(r.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(g.plan.Monsters); n != 20 || !strings.Contains(gameReply(s), "You asked for ten monsters in each world, and that's more than is made in one go") {
+		t.Errorf("%d monsters: %s", n, gameReply(s))
+	}
+}
+
+// No plan could have what was asked of it for a world with two monsters: at least three of them in it. Each went back three
+// times for that, and nobody was ever done.
+func TestAWorldWithTwoMonsters(t *testing.T) {
+	noChrome(t)
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	stand := &gameStand{}
+	gameAsksFor(t, a, stand, chat, chatReq{Message: "Add a world with two new monsters."}, nil)
+	if n := len(stand.of("plan")); n > 3 {
+		t.Errorf("%d answers for three plans", n)
+	}
+	if g, err := readGame(dir); err != nil || len(g.plan.Worlds) != 3 || len(g.plan.Monsters) != 5 {
+		t.Errorf("%v: %s", err, g.plan.inWords())
+	}
+	for monsters := 1; monsters <= gameMonstersMost; monsters++ {
+		for worlds := 1; worlds <= gameWorldsMost; worlds++ {
+			if n := perWorld(monsters, worlds); n > monsters {
+				t.Errorf("%d in each of %d worlds, of %d", n, worlds, monsters)
+			}
+		}
+	}
+}

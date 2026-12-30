@@ -468,6 +468,8 @@ const gameGrace = .4
 
 var gameGraceLeast, gameGraceMost = 10 * time.Second, 45 * time.Second // vars for tests
 
+const gameNoneOfThese = `it can get more worlds, monsters, weapons, bosses, things to pick up and a shop, and it isn't clear which of these you want. Say how many of what, as in "two more worlds". What's in it already can be changed as well, as in "make the hero's coat red"`
+
 // makePlan has several plans made and the best one picked.
 func (g *gameWork) makePlan() error {
 	l, lanes := g.l, g.there()
@@ -479,6 +481,13 @@ func (g *gameWork) makePlan() error {
 	defer l.phaseOver("plan")
 	if g.names(); l.stopped() {
 		return l.ctx.Err()
+	}
+	switch { // now that somebody else has read it as well
+	case g.old == nil:
+	case g.want.nothing():
+		return errors.New("there's no room in it for more of that: it has all there can be")
+	case g.asks.other != "" && g.asks.beside(g.old.plan).nothing(): // a double jump, and nothing there can be more of
+		return errors.New(gameNoneOfThese)
 	}
 	ways := slices.Clone(gameWays)
 	rand.Shuffle(len(ways), func(i, j int) { ways[i], ways[j] = ways[j], ways[i] })
