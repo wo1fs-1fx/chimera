@@ -4280,12 +4280,14 @@ function syncRegen() {
     const r = $('[data-msg-act="regen"]', el), m = el._m;
     if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && (!m.long_run || lrNothing(m)) && (chat.current || liveUnsaved(el)));
   });
-  // A message with a run after it stays as it's written: the run and its steps would go with it (GenManager.Start).
+  // A message with a run after it stays as it's written: the run and its steps would go with it (GenManager.Start). One whose
+  // box was open by then keeps the box, with what's typed in it, and says why it can't be sent any more.
   let run = false;
   for (const el of $$("#messages > .msg").reverse()) {
     run = run || !!(el._m && el._m.long_run && !lrNothing(el._m));
-    const b = $('[data-msg-act="edit"]', el);
+    const b = $('[data-msg-act="edit"]', el), form = $(":scope > .edit-form", el);
     if (b) setProp(b, "hidden", run);
+    if (form) { setProp($("[type=submit]", form), "disabled", run); setText($(".fine", form), run ? EDIT_NOT : EDIT_SAYS); }
   }
   syncChange();
 }
@@ -6133,7 +6135,8 @@ function sendUnsent(el, text) {
   send();
 }
 
-// Changes a message of yours and sends it again: what came after it goes.
+// Changes a message of yours and sends it again: what came after it goes, once Chimera has taken it.
+const EDIT_SAYS = "The replies after it are replaced.", EDIT_NOT = "What your computers made after it would go with it. Copy this into a new message instead.";
 function editMessage(el) {
   if (chat.busy || (!chat.current && !liveUnsaved(el))) return;
   const m = el._m, idx = Number(el.dataset.index);
@@ -6142,7 +6145,7 @@ function editMessage(el) {
   el.classList.add("editing");
   const form = document.createElement("form");
   form.className = "edit-form";
-  form.innerHTML = `<textarea class="field" rows="3"></textarea><div class="btn-row"><button class="btn small primary" type="submit">Send again</button><button class="btn small quiet" type="button" data-edit-cancel>Cancel</button><span class="fine">The replies after it are replaced.</span></div>`;
+  form.innerHTML = `<textarea class="field" rows="3"></textarea><div class="btn-row"><button class="btn small primary" type="submit">Send again</button><button class="btn small quiet" type="button" data-edit-cancel>Cancel</button><span class="fine">${EDIT_SAYS}</span></div>`;
   $("textarea", form).value = m.content;
   const wasHidden = bubble.hidden; // a message of files alone has no words to show
   bubble.hidden = true;
@@ -6157,10 +6160,10 @@ function editMessage(el) {
     e.preventDefault();
     if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; } // the box stays, with what you typed
     const text = ta.value.trim();
-    if (!text || needsModel()) return;
+    if (!text || $("[type=submit]", form).disabled || needsModel()) return; // (a run after it: syncRegen)
     if (liveUnsaved(el)) { sendUnsent(el, text); return; }
-    let n = el.nextSibling;
-    while (n) { const next = n.nextSibling; n.remove(); n = next; }
+    const after = [], count = chat.count; // what came after it, till Chimera has taken the change
+    while (el.nextSibling) { after.push(el.nextSibling); el.nextSibling.remove(); }
     const user = messageEl({ role: "user", content: text, attached: m.attached, attached_in: m.attached_in, files_note: m.files_note, _session: m._session }, idx);
     el.replaceWith(user);
     const body = chatBody({ message: text, edit_at: idx });
@@ -6175,6 +6178,13 @@ function editMessage(el) {
       live.on = (ev) => { on(ev); if (ev.type === "started" && chat.sess && chat.sess.compact === c) { chat.sess.compact = null; $$(".msg.compacted", $("#messages")).forEach((x) => x.classList.remove("compacted")); } };
     }
     await postReply("/api/chat", body, live);
+    if (!reply.isConnected || !liveUnsaved(reply)) return;
+    reply.replaceWith(...after); // refused (a reply is being written in another window, say): all is as it was, with the box and what's typed in it, and the chat is looked at
+    user.replaceWith(el);
+    chat.count = count;
+    syncRegen();
+    toast(reply._m.error, true);
+    liveMark("open");
   });
 }
 

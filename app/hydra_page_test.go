@@ -575,6 +575,57 @@ func TestReadingAsARunEnds(t *testing.T) {
 	}
 }
 
+// A message's edit was left open, and then all computers took the next one. Its box stays, with what's typed in it, and can't be
+// sent any more, since the run would go with it. And whatever else Chimera refuses an edit for: nothing is gone from the page.
+// (Until Dec 29 2026 the page took everything after the message away first, a run's work too, and asked then.)
+func TestAnEditLeftOpen(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a, o := switchApp(t)
+	srv := httptest.NewServer(a.routes())
+	t.Cleanup(srv.Close)
+	p := hydraWindow(t, srv.URL)
+	p.eval(`(() => { const s = $("#sel-model"); s.value = "here:eyes:12b"; s.dispatchEvent(new Event("change", { bubbles: true })); window.form = () => $(".edit-form"); window.all = () => $$("#messages > .msg").map((x) => x._m.content || "a run").join(" | "); })(); 1`)
+	o.next(toolsSay("Hello."))
+	p.says("Say hello.")
+	p.untilTrue(`last()._m.content === "Hello." && last()._m.status === "" && !chat.busy`, "answered")
+	p.press(`#messages .msg.user [data-msg-act=edit]`)
+	p.eval(`$("textarea", form()).value = "Say hello to the whole shop."; 1`)
+
+	// Refused for a reason only Chimera knows: all is as it was, and says why.
+	p.eval(`window.sends = window.fetch; window.fetch = (u, x) => (u === "/api/chat" ? Promise.resolve(new Response(JSON.stringify({ error: "the disk is full" }), { status: 409 })) : sends(u, x)); 1`)
+	p.press(`.edit-form [type=submit]`)
+	p.until("#toast", regexp.MustCompile(`^the disk is full$`))
+	if got := p.eval(`[all(), $("textarea", form()).value, $("#messages .msg.user").classList.contains("editing"), chat.count, !!chat.busy].join(" / ")`); got != "Say hello. | Hello. / Say hello to the whole shop. / true / 2 / false" {
+		t.Errorf("after a refusal: %s", got)
+	}
+	p.eval(`window.fetch = sends; 1`)
+
+	o.answers = func(said string) string {
+		if strings.Contains(said, "Write about ") {
+			return "It comes, and it stays for a while."
+		}
+		return ""
+	}
+	o.next(toolsSay(inPieces), toolsSay(threePieces))
+	p.eval(`setHydra(true); 1`)
+	p.says(seasons)
+	p.untilTrue(`run().state === "done" && !chat.busy`, "done with the run")
+	if got := p.eval(`[$("[type=submit]", form()).disabled, $("textarea", form()).value, $(".fine", form()).textContent].join(" / ")`); got != "true / Say hello to the whole shop. / What your computers made after it would go with it. Copy this into a new message instead." {
+		t.Errorf("the box above a run: %s", got)
+	}
+	was := p.eval(`all()`)
+	p.eval(`window.asked = 0; window.fetch = (u, x) => { if (u === "/api/chat") asked++; return sends(u, x); }; $("textarea", form()).focus(); form().requestSubmit(); 1`) // as Ctrl and Enter do
+	p.eval(`new Promise((r) => setTimeout(r, 300)).then(() => 1)`)
+	if got := p.eval(`all() + " / " + !!$("#messages .long-run .lr-made p") + " / " + asked`); got != was+" / true / 0" || !strings.HasPrefix(was, "Say hello. | Hello. | ") {
+		t.Errorf("on the page: %s", got)
+	}
+	if e := p.errors(); e != "" {
+		t.Errorf("errors on the page: %s", e)
+	}
+}
+
 // A chat that ends with a finished run opens at its one line, with what came of it right below: a game whole, with the button that
 // has it fill a phone, and a table's page, under which the rows that the reply has once more are put away. (On Dec 29 2026 a phone
 // showed the words about a game's files, and the end of 40 rows of text 3,500 px below the table.)
