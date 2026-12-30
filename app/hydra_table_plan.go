@@ -39,6 +39,7 @@ type tablePlan struct {
 	Searches []string       `json:"searches"`
 
 	message string
+	several map[string]bool // those of them that mean more than one: "parks"
 	firms   bool            // the rows are companies
 	apart   map[string]bool // names several things have, told apart by what stands behind them in brackets (tellApart)
 	many    int             // how many rows were asked for, 0 for all there are
@@ -608,11 +609,16 @@ func (p *tablePlan) tidy() {
 		p.Subject = "other"
 	}
 	p.firms = firmRe.MatchString(p.One)
-	p.kind = map[string]bool{}
+	p.kind, p.several = map[string]bool{}, map[string]bool{}
 	for _, w := range nameTokens(p.One) {
-		if !docStop[w] {
-			p.kind[w], p.kind[w+"s"] = true, true
+		if docStop[w] {
+			continue
 		}
+		many := w + "s"
+		if strings.HasSuffix(w, "y") {
+			many = strings.TrimSuffix(w, "y") + "ies"
+		}
+		p.kind[w], p.kind[many], p.kind[w+"s"], p.several[many] = true, true, true, true
 	}
 }
 

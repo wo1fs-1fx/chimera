@@ -163,17 +163,19 @@ func TestTheLargestIsntForgotten(t *testing.T) {
 		p.settle(one)
 		things = append(things, one)
 	}
+	title := &tableThing{names: []string{"Makers of the World"}, by: map[string]bool{"list https://makers.example/9": true}, facts: []tableLine{{"Makers of the World | Revenue USD (in billions): 717", "https://makers.example/9"}}}
+	p.settle(title) // nothing else speaks for it: whoever looks may turn it away
 	if s := r.brief(things[2], 200); !strings.Contains(s, "717") {
 		t.Errorf("whoever picks sees %q", s)
 	}
 	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
 		if strings.HasPrefix(q.Title, "Which belong") {
-			return "1: OUT\n2: OUT\n3: IN\n4: IN\n5: OUT", nil, true // Acme and Borel, as they stand by their names, and Elk
+			return "1: OUT\n2: OUT\n3: IN\n4: IN\n5: OUT\n6: OUT", nil, true // Acme and Borel, as they stand by their names, Elk, and that title
 		}
 		return "", errors.New("nobody picks any"), true
 	}
-	in := r.lookAll(things)
-	if len(in) != 4 || len(r.left) != 1 || r.left[0].name != "Elk" {
+	in := r.lookAll(append(things, title))
+	if len(in) != 4 || len(r.left) != 2 || r.left[0].name != "Elk" || r.left[1].name != "Makers of the World" {
 		t.Errorf("%d stay, left out %+v", len(in), r.left)
 	}
 	if got := r.choose(in); got[0].name != "Acme" || got[1].name != "Borel" {

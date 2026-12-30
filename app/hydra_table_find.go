@@ -210,6 +210,14 @@ func (p *tablePlan) titleAlone(s string) string {
 	return s
 }
 
+// listTitle is whether a name is that of a page about many of them: "The World's 30 Largest Companies in 2026".
+func (p *tablePlan) listTitle(name string) bool {
+	ws := nameTokens(name)
+	return len(ws) > 3 && listTitleRe.MatchString(name) && slices.ContainsFunc(ws, func(w string) bool { return p.several[w] })
+}
+
+var listTitleRe = regexp.MustCompile(`(?i)\d|\b(?:largest|biggest|smallest|oldest|newest|best|most|top|rank(?:ing|ed)|lists?|world['’]?s|guide|größten?|besten)\b`)
+
 // gather puts all forms of one thing together: Zion and Zion National Park, X-T1 and Harbor X-T1.
 func (p *tablePlan) gather(found []tableFound) (all []*tableThing) {
 	by := map[string]*tableThing{}
@@ -220,7 +228,7 @@ func (p *tablePlan) gather(found []tableFound) (all []*tableThing) {
 	p.tellApart(found)
 	for _, f := range found {
 		k := p.key(f.name)
-		if k == "" || utf8.RuneCountInString(f.name) > 90 {
+		if k == "" || utf8.RuneCountInString(f.name) > 90 || f.place == 0 && p.listTitle(f.name) {
 			continue
 		}
 		t := by[k]
@@ -1331,7 +1339,9 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 		}
 	}
 	got := tableShare(l, hydraPool{Until: r.until(.46)}, jobs)
-	first := r.firstOnes(things) // where a figure decides, what a list has among the first stays: its own pages say whether it belongs
+	// Where a figure decides, what a list has among the first stays when something else speaks for it too: its own pages say
+	// whether it belongs.
+	first := r.firstOnes(slices.DeleteFunc(slices.Clone(things), func(t *tableThing) bool { return !t.backed() }))
 	first = first[:min(len(first), r.p.many)]
 	r.mu.Lock()
 	defer r.mu.Unlock()
