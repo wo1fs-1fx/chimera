@@ -113,7 +113,10 @@ func (c *oldCopy) asked() []string {
 }
 
 func TestAFolderHasOneName(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "Moor Harbor") // the folder itself is called 001, and one mark in some 300 has that in it
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(t.TempDir(), "elsewhere")
 	if err := os.Symlink(dir, link); err != nil {
 		t.Skip(err)

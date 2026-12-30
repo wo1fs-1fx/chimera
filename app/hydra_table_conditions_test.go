@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // A verdict counts with its reason behind it too: "1. Elk River - BREAKS (a river in Harland)" is how a model wrote all six of a part on
@@ -113,7 +112,7 @@ func TestRowsComeBeforeTheConditions(t *testing.T) {
 	p := &tablePlan{message: "all rivers in Norland with their length", Row: "Each row is one river in Norland.", One: "river", Belongs: []string{"is a river", "is in Norland"}, Columns: []*tableColumn{{Name: "Length", Kind: tableNumber, Unit: "km"}}}
 	p.tidy()
 	r := l.newTable(p)
-	r.web.searched, r.time = tableSearchesMost, 2*time.Second
+	r.web.searched = tableSearchesMost
 	var things []*tableThing
 	for i := range 100 {
 		one := &tableThing{names: []string{fmt.Sprintf("Elk%c%c River", 'a'+i/26, 'a'+i%26)}, by: map[string]bool{"model 0": true}}
@@ -123,13 +122,14 @@ func TestRowsComeBeforeTheConditions(t *testing.T) {
 	}
 	var mu sync.Mutex
 	asked := 0
-	m.hook = func(ctx context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
 		mu.Lock()
 		asked++
 		n := asked
 		mu.Unlock()
 		if n > 100 { // the time is over
-			return "", takes(ctx, time.Minute), true
+			l.stop()
+			return "", context.Canceled, true
 		}
 		if strings.HasPrefix(q.Title, "Whether they're") {
 			return "1: a river in Norland - MEETS", nil, true
