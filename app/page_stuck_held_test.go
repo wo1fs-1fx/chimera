@@ -59,6 +59,41 @@ func TestAPageThatIsOnlyKeptWaitingIsntStuck(t *testing.T) {
 	}
 }
 
+// A script of Chimera's own that takes long, on a busy computer, is no fault of the page's, though a clock is at work there. A script of the
+// page's that never ends is.
+func TestAPageThatAnswersMeanwhileIsntStuck(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	call, again := stepCallTime, stuckAgain
+	stepCallTime, stuckAgain = 700*time.Millisecond, time.Second
+	defer func() { stepCallTime, stuckAgain = call, again }()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	r, why := tryRig(ctx, false)
+	if why != "" {
+		t.Fatal(why)
+	}
+	defer r.stop()
+	log := &pageLog{loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, scripts: map[string]string{}}
+	r.cur.Store(log)
+	r.cc.call(ctx, "Page.navigate", map[string]any{"url": "data:text/html,<p id=p>0</p><script>let n = 0; setInterval(() => { document.getElementById('p').textContent = ++n; }, 20);</script>"})
+	h := &pageHands{cc: r.cc, log: log}
+	var none struct{}
+	if err := h.eval(ctx, `new Promise((r) => setTimeout(() => r("{}"), 2500))`, &none, 0); err != errPageStuck {
+		t.Fatalf("the case isn't what it's meant to be: %v", err)
+	}
+	if where, stuck := log.holdsUp(ctx, r.cc); stuck {
+		t.Errorf("a page with a clock is stuck (%s)", where)
+	}
+	if err := h.eval(ctx, `(() => { for (;;) {} })()`, &none, 0); err != errPageStuck {
+		t.Fatalf("a loop without end: %v", err)
+	}
+	if _, stuck := log.holdsUp(ctx, r.cc); !stuck {
+		t.Error("a loop without end isn't found")
+	}
+}
+
 // A Chrome that goes silent (it waits for a lock that never comes) isn't its page's fault: another takes its place, and
 // the page is run once more in that one.
 func TestAPageWhoseChromeGoesSilentIsRunInAnother(t *testing.T) {

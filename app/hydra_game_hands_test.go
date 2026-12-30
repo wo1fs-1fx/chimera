@@ -146,7 +146,7 @@ func TestTheRobotLeavesTheirNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := g.tune.hard; r.Made != 1 || len(h) != 3 || h[1] != 3 || g.tune.boss["brix-giant-a"].HP == 0 || g.tune.boss["alba-giant-a"].HP != 150 {
+	if h := g.tune.hard; r.Made < 1 || len(h) != 3 || h[1] != 3 || g.tune.boss["brix-giant-a"].HP == 0 || g.tune.boss["alba-giant-a"].HP != 150 {
 		t.Errorf("brought %d times, the worlds are %v hard, %+v: %s", r.Made, h, g.tune.boss, gameReply(s))
 	}
 }

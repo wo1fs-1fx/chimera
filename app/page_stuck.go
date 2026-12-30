@@ -82,6 +82,16 @@ func (l *pageLog) unstick(ctx context.Context, cc *cdpConn) (where string, stuck
 	return l.halt(ctx, cc)
 }
 
+// holdsUp is that for a page that has let a script of Chimera's take too long. On a busy computer that's often its own slowness: a page that
+// answers something small meanwhile has nothing that runs without end, whatever is found at work there (a clock, or Chimera's script
+// itself, for which a form was blamed on Dec 30 2026).
+func (l *pageLog) holdsUp(ctx context.Context, cc *cdpConn) (where string, stuck bool) {
+	if answers(ctx, cc, stuckAgain) || ctx.Err() != nil {
+		return "", false
+	}
+	return l.halt(ctx, cc)
+}
+
 // halt stops the script that keeps a page from answering: where says where it was ("" when that can't be told). With no
 // script at work there the page is asked once more, and one that answers now was never stuck: twice a page with one small
 // drawing on it was called frozen, since Chrome itself had been busy for sixteen seconds (Dec 26 2026). One that still

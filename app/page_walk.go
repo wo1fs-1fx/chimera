@@ -528,7 +528,7 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 		if w.Why == "" {
 			w.Why = "it wasn't walked through to its end (" + what + ")"
 			if err == errPageStuck {
-				if where, stuck := log.halt(ctx, r.cc); log.silent.Load() {
+				if where, stuck := log.holdsUp(ctx, r.cc); log.silent.Load() {
 					w.Why, r.quiet = "it couldn't be walked through now: "+silentWords, true
 				} else if stuck {
 					w.Why = err.Error()

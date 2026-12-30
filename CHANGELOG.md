@@ -65,6 +65,7 @@ Newest first. Dates are given where the project's history records them. Every re
 - **Your own Chrome opens at every click.** On a Mac, **Browser for checking pages** (**Models → Browse**) is there for everyone now, not only where there's no Chrome: with it Chimera tests pages and games in a hidden browser of its own.
 - **Long tasks you have stay as they are.** The small model that planned them is only asked now whether a picture tool should take a message.
 - **A checked website sends nothing.** When a model checks a site (`check_site`), its forms are filled in and sent as before, but nothing reaches a form service or a device at home any more. And **Send** on a page that a model checks (`check_page`) no longer opens your mail program.
+- **Stop means stop.** A step called off just as it was handed to another computer now and then went on there for nobody. Now it ends there too.
 - **Wikipedia's articles about battles are read whole.** They used to end after the first box, in every chat.
 - **For scripts:** `POST /api/chat` takes `hydra` and `better`.
 

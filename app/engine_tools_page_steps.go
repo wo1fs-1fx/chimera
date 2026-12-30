@@ -977,7 +977,7 @@ func (h *pageHands) run(ctx context.Context, steps []pageStep, page string) (tol
 			return told, done
 		}
 		if errors.Is(err, errPageStuck) { // let go of, so the rest of the check can look at it
-			where, stuck := h.log.halt(ctx, h.cc)
+			where, stuck := h.log.holdsUp(ctx, h.cc)
 			if stuck {
 				at := "that script"
 				if where != "" {
