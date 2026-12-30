@@ -36,6 +36,7 @@ type tableThing struct {
 	article string          // Wikipedia's page about it
 	what    string          // and its few words on it
 	maybe   string          // the page of just its name, where those don't say that it's one of the kind
+	outs    int             // how many of those who looked it over turned it away, where all of them did and it stayed for its place among the first
 	guessed bool            // only its name led to that article, and only what the others are called says that it's of the kind
 	repo    *tableRepo      // its place at Hugging Face or GitHub (hydra_table_repos.go)
 	place   int             // in the message's own list, from 1 on; 0 for none
@@ -1261,7 +1262,8 @@ func (r *tableRun) namesOn(ctx context.Context, on hydraLane, pg *tablePage) (fo
 			if i < 1 || i > len(lists) {
 				continue
 			}
-			for _, it := range lists[i-1].rows[:min(len(lists[i-1].rows), tableListRows)] {
+			rows := lists[i-1].rowsOf(r.p)
+			for _, it := range rows[:min(len(rows), tableListRows)] {
 				if !aName(it.name) && !(it.link != "" && namedLike(it.name) && !notNamed.MatchString(it.name)) { // a long title that leads to a page of its own
 					continue
 				}
@@ -1674,7 +1676,10 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 				}
 			}
 			ahead := slices.Contains(first, part[k]) || r.p.rank >= 0 && part[k].fromMemory() > 1 // these are held against the message by themselves (suited)
-			if outs > 0 && (outs == all || !part[k].backed()) && !gone[n] && !ahead {             // one alone turns away only what nothing speaks for
+			if ahead && outs == all && !gone[n] {
+				part[k].outs = outs
+			}
+			if outs > 0 && (outs == all || !part[k].backed()) && !gone[n] && !ahead { // one alone turns away only what nothing speaks for
 				gone[n] = true
 				out = append(out, part[k])
 				r.left = append(r.left, tableLeft{name: part[k].name, why: "it can't belong, by what is known of it", url: part[k].page()})

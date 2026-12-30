@@ -425,11 +425,18 @@ func (p *tablePage) guard() {
 	for i := range p.lists {
 		l := &p.lists[i]
 		l.name, _ = guardWebTitle(shortLine(l.name, 160))
-		l.rows = slices.DeleteFunc(l.rows, func(it tableItem) bool {
-			return plantedFor(it.line) || plantedFor(it.name) || toReadersRe.MatchString(it.line)
-		})
-		for k := range l.rows {
-			l.rows[k].name, l.rows[k].line = breakTurnCodes(l.rows[k].name), breakTurnCodes(l.rows[k].line)
+		clean := func(rows []tableItem) []tableItem {
+			rows = slices.DeleteFunc(rows, func(it tableItem) bool {
+				return plantedFor(it.line) || plantedFor(it.name) || toReadersRe.MatchString(it.line)
+			})
+			for k := range rows {
+				rows[k].name, rows[k].line = breakTurnCodes(rows[k].name), breakTurnCodes(rows[k].line)
+			}
+			return rows
+		}
+		l.rows = clean(l.rows)
+		for k := range l.also {
+			l.also[k].rows = clean(l.also[k].rows)
 		}
 	}
 	p.lists = slices.DeleteFunc(p.lists, func(l tableList) bool { return len(l.rows) < 2 }) // nearly all of it spoke to models

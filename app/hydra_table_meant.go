@@ -38,13 +38,14 @@ func (l *hydraLead) asMeant(p *tablePlan) {
 		return
 	}
 	var b strings.Builder
+	fmt.Fprintf(&b, "1. %s\n", p.Row)
 	for i, s := range append(slices.Clone(p.Belongs), p.Out...) {
 		if i >= len(p.Belongs) {
 			s = "not: " + s
 		}
-		fmt.Fprintf(&b, "%d. %s\n", i+1, s)
+		fmt.Fprintf(&b, "%d. %s\n", i+2, s)
 	}
-	n := len(p.Belongs) + len(p.Out)
+	n := 1 + len(p.Belongs) + len(p.Out)
 	words := fmt.Sprintf(tableMeantWords, shortMessage(p.message, tableAsked), p.One, strings.TrimSpace(b.String()))
 	var jobs []hydraJob[map[int]string]
 	for v, again := range []string{"", ", a second reading", ", a third reading"} {
@@ -78,7 +79,8 @@ func (l *hydraLead) asMeant(p *tablePlan) {
 
 // asSaid keeps what the readers of the message found in it. A condition goes when most of them say that it was added and none finds it said,
 // and what keeps things out when most do. One that has a name of the message in it stays, unless another has that too: "in Europe: a new
-// version of an old one counts by its own day" is made up only in part.
+// version of an old one counts by its own day" is made up only in part. The first line is what a row is, which the person reads above the
+// table: it's said plainly when most call it added, and stays when a rule in it does, so that they see how they were taken.
 func (p *tablePlan) asSaid(said []map[int]string) {
 	votes := func(k int) (added, found, all int) {
 		for _, is := range said {
@@ -96,31 +98,28 @@ func (p *tablePlan) asSaid(said []map[int]string) {
 	}
 	var stay, gone, out []string
 	for i, s := range p.Belongs {
-		if added, found, all := votes(i + 1); added > 1 && 2*added > all && found == 0 {
+		if added, found, all := votes(i + 2); added > 1 && 2*added > all && found == 0 {
 			gone = append(gone, s)
 		} else {
 			stay = append(stay, s)
 		}
 	}
 	for i, s := range p.Out {
-		if added, _, all := votes(len(p.Belongs) + i + 1); added < 2 || 2*added <= all {
+		if added, _, all := votes(len(p.Belongs) + i + 2); added < 2 || 2*added <= all {
 			out = append(out, s)
 		}
 	}
 	names := namesSaid(p.message)
 	has := func(s, name string) bool { return slices.Contains(nameTokens(s), name) }
-	narrowed := false
 	for _, s := range gone {
 		if slices.ContainsFunc(names, func(name string) bool {
 			return has(s, name) && !slices.ContainsFunc(stay, func(o string) bool { return has(o, name) })
 		}) {
 			stay = append(stay, s)
-		} else {
-			narrowed = true
 		}
 	}
 	p.Belongs, p.Out = stay, out
-	if narrowed && !strings.EqualFold(p.Row, "Each row is one "+p.One+".") { // that sentence may have it too: "the one that sold for the most when it was sold at auction"
+	if added, found, all := votes(1); added > 1 && 2*added > all && found == 0 {
 		p.Row = "Each row is one " + p.One + "."
 	}
 }

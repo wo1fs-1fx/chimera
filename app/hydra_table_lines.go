@@ -21,6 +21,43 @@ import (
 type tableList struct {
 	name string // its caption, or the heading it stands under
 	rows []tableItem
+	head string          // over the names,
+	also []tableListPart // and the other columns that may be names
+}
+
+// tableListPart is another column of a list that has a name in nearly every row.
+type tableListPart struct {
+	head string
+	rows []tableItem
+}
+
+var (
+	placeHeadRe = regexp.MustCompile(`(?i)^(?:continent|country|countries|nation|city|town|state|province|region|county|location|place|land|stadt|kontinent|staat|pays|ville|pa[ií]s|ciudad|paese|città)\b`)
+	makerHeadRe = regexp.MustCompile(`(?i)^(?:artist|painter|author|writer|director|creator|composer|designer|architect|developer|publisher|manufacturer|maker|brand|company|owner|seller|buyer|künstler|autor|artiste|auteur)\b`)
+)
+
+// rowsOf is a list's rows by the column that has what a row of the table is. "Continent: Asia | Structure: Elk Tower | Height: 829 m" had made
+// Asia the tallest building: without a plan the first column with names counts, and most lists begin with theirs.
+func (l tableList) rowsOf(p *tablePlan) []tableItem {
+	kind := func(head string) bool {
+		return slices.ContainsFunc(nameTokens(head), func(w string) bool { return p.kind[w] })
+	}
+	if len(l.also) == 0 || l.head == "" || kind(l.head) {
+		return l.rows
+	}
+	for _, o := range l.also {
+		if kind(o.head) {
+			return o.rows
+		}
+	}
+	if placeHeadRe.MatchString(l.head) && !placeHeadRe.MatchString(p.One) || makerHeadRe.MatchString(l.head) && !makerHeadRe.MatchString(p.One) {
+		for _, o := range l.also {
+			if !placeHeadRe.MatchString(o.head) && !makerHeadRe.MatchString(o.head) {
+				return o.rows
+			}
+		}
+	}
+	return l.rows
 }
 
 // tableItem is a thing such a list names, and all it says of it.
@@ -566,9 +603,20 @@ func (r *linesReader) tableDone(t *linesTable) {
 	}
 	over = strings.ReplaceAll(over, ": ", ", ")
 	l := tableList{name: firstOf(caption, r.under)}
-	at, part := -1, ""
+	var ats []int
+	part := ""
 	if len(body) >= tableListLeast && (len(head) > 0 || wide > 2) {
-		at = nameColumn(head, body, wide)
+		ats = nameColumns(head, body, wide)
+	}
+	if len(head) < wide && len(ats) > 1 { // nothing says what the others are
+		ats = ats[:1]
+	}
+	for i, at := range ats {
+		if i > 0 {
+			l.also = append(l.also, tableListPart{head: head[at]})
+		} else if at < len(head) {
+			l.head = head[at]
+		}
 	}
 	for _, row := range body {
 		if fullCells(row) == 1 && row[0].across >= wide-1 && wide > 1 && (row[0].th || len(head) > 0) { // a heading over the rows after it
@@ -590,10 +638,17 @@ func (r *linesReader) tableDone(t *linesTable) {
 		}
 		line = cutAtWord(line, tableRowMost)
 		r.lines = append(r.lines, line)
-		if at >= 0 && at < len(row) {
+		for i, at := range ats {
+			if at >= len(row) {
+				continue
+			}
 			if it := row[at].item(); it.name != "" {
 				it.line = line
-				l.rows = append(l.rows, it)
+				if i == 0 {
+					l.rows = append(l.rows, it)
+				} else {
+					l.also[i-1].rows = append(l.also[i-1].rows, it)
+				}
 			}
 		}
 	}
@@ -730,9 +785,9 @@ var (
 	mostDatesRe = regexp.MustCompile(`(?i)^(?:(?:early|mid|late|c\.|ca\.)\s*)?(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|q[1-4])?[a-z]*\.?\s*(?:\d{1,2},?\s*)?\d{4}\b|^\d{4}-\d\d`)
 )
 
-// nameColumn is the column that names what each row is about, -1 when none does: the one marked as the rows' heading, else
-// the first whose words are short, mostly there and nearly never twice.
-func nameColumn(head []string, body [][]*linesCell, wide int) int {
+// nameColumns are the columns that may name what each row is about, the likeliest first and three at most: one marked as the rows'
+// heading, or one whose words are short, mostly there and nearly never twice.
+func nameColumns(head []string, body [][]*linesCell, wide int) (ats []int) {
 	for i := range wide {
 		if i < len(head) && notNamesRe.MatchString(head[i]) {
 			continue
@@ -757,10 +812,12 @@ func nameColumn(head []string, body [][]*linesCell, wide int) int {
 			continue
 		}
 		if 10*marked >= 8*len(body) || 10*words >= 7*len(body) && 10*len(seen) >= 8*words && long/words <= 70 {
-			return i
+			if ats = append(ats, i); len(ats) == 3 {
+				break
+			}
 		}
 	}
-	return -1
+	return ats
 }
 
 // item is what a cell names: its first link's words when they're most of it, else its first line.

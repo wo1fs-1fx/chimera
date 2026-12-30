@@ -380,3 +380,20 @@ func TestBeforeItsPageIsReadAllHaveToSay(t *testing.T) {
 		t.Errorf("then %s are in doubt", got)
 	}
 }
+
+// Asia stood among the tallest buildings: both who looked the names over had said OUT, a continent, and two of the next three, but one read
+// its row as that of the tower in it. All five count.
+func TestWhoLookedItOverCountsToo(t *testing.T) {
+	r := &tableRun{fits: map[*tableThing]*tableSuits{}}
+	for _, x := range []struct {
+		outs, breaks, all int
+		goes              bool
+	}{{2, 2, 3, true}, {0, 2, 3, false}, {2, 0, 3, false}, {2, 1, 3, false}, {1, 2, 3, true}, {0, 3, 3, true}, {2, 3, 3, true}} {
+		one := &tableThing{name: "Asia", outs: x.outs}
+		r.fits = map[*tableThing]*tableSuits{one: {x.breaks, x.all, "a continent"}}
+		more := []*tableThing{one, {name: "a"}, {name: "b"}, {name: "c"}}
+		if got := r.unsuited(more, false); (len(got) == 1) != x.goes {
+			t.Errorf("%+v: %d go", x, len(got))
+		}
+	}
+}

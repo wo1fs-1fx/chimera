@@ -875,7 +875,7 @@ func (r *tableRun) unsuited(things []*tableThing, read bool) (out []*tableThing)
 			continue
 		}
 		breaks := f.breaks > 1 && 2*f.breaks > f.all
-		if breaks && (read || f.breaks == f.all) { // before its page was read all have to say so: else that decides (fitting)
+		if breaks && (read || f.breaks == f.all || t.outs > 0 && 2*(f.breaks+t.outs) > f.all+t.outs) { // before its page was read all have to say so, or all who looked it over as well: else that decides (fitting)
 			out = append(out, t)
 		}
 		if t.meant() {
