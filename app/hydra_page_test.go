@@ -251,6 +251,20 @@ func (p *aPage) opens(chat string) {
 	p.eval(`openSession("` + chat + `").then(() => 1)`)
 }
 
+// reloads has the window's page loaded again, the way given. While the new one comes in, an answer can get lost.
+func (p *aPage) reloads(how string) {
+	p.t.Helper()
+	p.eval(`window.old = 1; setTimeout(() => ` + how + `); 1`)
+	for end := time.Now().Add(bigTestMost); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		res, err := p.cc.call(p.ctx, "Runtime.evaluate", map[string]any{"expression": `typeof old === "undefined" && document.readyState === "complete"`, "returnByValue": true})
+		if err == nil && strings.Contains(string(res), `"value":true`) {
+			p.inItsChats()
+			return
+		}
+	}
+	p.t.Fatal("the page wasn't loaded again")
+}
+
 // hides has another tab come in front of it in its window; Page.bringToFront shows it again.
 func (p *aPage) hides() {
 	p.t.Helper()
@@ -318,10 +332,7 @@ func TestAMessageWithHydraOn(t *testing.T) {
 	q := hydraWindow(t, srv.URL)
 	q.opens(id)
 	q.until("#messages .msg:last-child .meta", regexp.MustCompile(`^Hydra looks at how your computers do this best…$`))
-	q.eval(`window.old = 1`)
-	q.call("Page.reload", nil)
-	q.untilTrue(`typeof old === "undefined"`, "loaded again")
-	q.inItsChats()
+	q.reloads("location.reload()")
 	q.opens(id)
 	q.until("#messages .msg:last-child .meta", regexp.MustCompile(`^Hydra looks at`))
 	looked()
@@ -454,6 +465,7 @@ setTimeout(() => { dispatchEvent(new Event("pointerdown")); dispatchEvent(new Ev
 	p.until(".preview-bar .lr-newer", regexp.MustCompile(`^A newer version is here\.\s*Show it$`))
 	p.key("c")
 	p.untilTrue(`game.keys === 3 && game.game === born && $(".pagefile iframe") === frame`, "going on with its game")
+	p.eval(`document.head.insertAdjacentHTML("beforeend", "<style>* { overflow-anchor: none !important }</style>"); $("#messages").scrollTop += frame.getBoundingClientRect().top - $("#messages").getBoundingClientRect().top - 60; window.top0 = Math.round(frame.getBoundingClientRect().top); 1`)
 
 	// Who only reads on in it, with the wheel, is in it as well. After a click they aren't any more.
 	q.rolls(".pagefile iframe")
@@ -470,11 +482,177 @@ setTimeout(() => { dispatchEvent(new Event("pointerdown")); dispatchEvent(new Ev
 	// What it made is what you were waiting for: it stands above the words about it.
 	q.untilTrue(`[...$(".lr-made").children].findIndex((x) => x.querySelector("iframe")) < [...$(".lr-made").children].findIndex((x) => /A game with one world/.test(x.textContent))`, "the game before its words")
 	p.untilTrue(`run().state === "done" && game.keys === 3 && game.game === born && $$(".lr-newer").length === 1`, "still going on with its game")
+	if got := p.eval(`Math.round(frame.getBoundingClientRect().top) - top0`); got != "0" {
+		t.Errorf("the game moved by %s px under the player's hands as the run ended", got)
+	}
 	p.press("[data-lr-newer]")
 	p.untilTrue(`game.v === 4 && !$(".lr-newer") && !$(".pagefile iframe")._used`, "at the last one after a click")
 	for _, w := range []*aPage{p, q} {
 		if e := w.errors(); e != "" {
 			t.Errorf("errors on the page: %s", e)
 		}
+	}
+}
+
+// Whoever reads the first texts while the others are written stays at their line as the run ends: its block, which is one line
+// from then on, stays open above them. Whoever watches the block has that line in sight, with what came of it below. (Until Dec
+// 29 2026 the line somebody read was gone from the window then.) Without the browser's own holding of the place, as on an iPhone.
+func TestReadingAsARunEnds(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a, o := switchApp(t)
+	srv := httptest.NewServer(a.routes())
+	t.Cleanup(srv.Close)
+	rest, rests := heldUp(t)
+	o.answers = func(said string) string {
+		for _, x := range []string{"spring", "summer", "autumn"} {
+			if strings.Contains(said, "Write about "+x) {
+				if x != "spring" {
+					rest()
+				}
+				var b strings.Builder
+				for i := range 14 {
+					fmt.Fprintf(&b, "%s %c: much could be said of it here, in many words that take up a line or two of the window.\n\n", x, 'a'+i)
+				}
+				return b.String()
+			}
+		}
+		return ""
+	}
+	o.next(toolsSay(inPieces), toolsSay(threePieces))
+	p, q := hydraWindow(t, srv.URL), hydraWindow(t, srv.URL)
+	for _, w := range []*aPage{p, q} {
+		w.eval(`document.head.insertAdjacentHTML("beforeend", "<style>* { overflow-anchor: none !important }</style>"); window.at = (x) => Math.round(x.getBoundingClientRect().top); window.box = $("#messages"); 1`)
+	}
+	p.eval(`(() => { const s = $("#sel-model"); s.value = "here:eyes:12b"; s.dispatchEvent(new Event("change", { bubbles: true })); setHydra(true); })(); 1`)
+	p.says(seasons)
+	first := `run().state === "working" && /spring n:/.test(last().querySelector(".lr-made").innerText) && run().steps.length === 4`
+	p.untilTrue(first, "showing the first text")
+	id := p.eval(`chat.current`)
+	q.opens(id)
+	q.untilTrue(first, "showing the first text")
+	p.eval(`window.read = [...last().querySelectorAll(".lr-made p")].find((x) => x.textContent.startsWith("spring f:")); read.scrollIntoView({ block: "center" }); window.was = at(read); 1`)
+	q.eval(`last().querySelector(".lr-who").scrollIntoView({ block: "center" }); box.scrollTop += 60; 1`) // its head is out of sight above, or nearly
+
+	// What the block does by itself while the others are written: it says more, and is some lines taller.
+	p.untilTrue(`(() => { run().says = "Whoever is free takes the next piece. ".repeat(40); window.moved = at(read) - was; return last().querySelector(".plan-summary").textContent.length > 1000; })()`, "saying more in its block")
+	if got := p.eval(`moved`); got != "0" {
+		t.Errorf("the block grew, and the line being read moved by %s px", got)
+	}
+	rests()
+	hydraDone(t, a, id)
+	over := `run().state === "done" && /autumn n:/.test(last().querySelector(".lr-made").innerText) && !last().querySelector(".caret")`
+	p.untilTrue(over, "showing all of it")
+	if got := p.eval(`[at(read) - was, last().querySelector(".lr-in").hidden, /^Done: /.test(last().querySelector(".plan-phase").textContent)].join()`); got != "0,false,true" {
+		t.Errorf("as the run ended, the line being read moved, the block is folded, and it says that it's done: %s", got)
+	}
+	q.untilTrue(over, "showing all of it")
+	if got := q.eval(`(() => { const top = at(last().querySelector(".plan")) - at(box), text = at(last().querySelector(".lr-made p")) - at(box); return [last().querySelector(".lr-in").hidden, top >= 0 && top <= 8, text > 40 && text < 160, $("#to-bottom").hidden].join(); })()`); got != "true,true,true,true" {
+		t.Errorf("for whoever watched the block: one line, in sight at the top, the first text below, and no arrow over it: %s %s", got, q.eval(`at(last().querySelector(".plan")) - at(box)`))
+	}
+
+	// Opened anew, it begins at its line as well, not at the end of the last text. A page that Chimera loads again, when it has been
+	// brought up to date, finds the place it had, also at the end.
+	q.eval(`newChat(); 1`)
+	q.opens(id)
+	q.untilTrue(`run().state === "done" && !live.opening`, "back in the chat")
+	where := `Math.round(last().querySelector(".plan").getBoundingClientRect().top - $("#messages").getBoundingClientRect().top)`
+	if got := q.eval(where); got != "8" {
+		t.Errorf("opened again, its line is at %s px", got)
+	}
+	q.eval(`$("#messages").scrollTop = 1e6; 1`)
+	end := q.eval(where)
+	q.reloads("liveReload()")
+	q.untilTrue(`!!last() && run().state === "done" && !live.opening && !live.back`, "back in its chat")
+	if got := q.eval(where); got != end {
+		t.Errorf("loaded again, its line is at %s px, and was at %s px", got, end)
+	}
+	for _, w := range []*aPage{p, q} {
+		if e := w.errors(); e != "" {
+			t.Errorf("errors on the page: %s", e)
+		}
+	}
+}
+
+// A chat that ends with a finished run opens at its one line, with what came of it right below: a game whole, with the button that
+// has it fill a phone, and a table's page, under which the rows that the reply has once more are put away. (On Dec 29 2026 a phone
+// showed the words about a game's files, and the end of 40 rows of text 3,500 px below the table.)
+func TestAFinishedRunOpensWithWhatItMade(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a, srv, _, _ := chatServer(t)
+	made := func(kind, name, words string) string {
+		t.Helper()
+		s, err := a.newRun(runReq{Title: "It", Goal: strings.Repeat("Make it, please. ", 30), Kind: kind, Phases: []RunPhase{{Name: "All of it"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		from := t.TempDir()
+		if err := os.WriteFile(filepath.Join(from, name), []byte(`<!doctype html><html><head><title>It</title></head><body style="height:3000px">Here it is.</body></html>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.runBrings(context.Background(), s.ID, runBrought{Folder: from, Show: []string{name}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.endRun(s.ID, "done", func(_ *LongRun, m *SessionMessage) { m.Content = words }); err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	game := made("hydra-game", "index.html", strings.Repeat("Space jumps, and X shoots for as long as you hold it.\n\n", 40))
+	table := made("hydra-table", "Parks.html", "What stands out.\n\n| Park | State |\n| --- | --- |\n"+strings.Repeat("| Arches | Utah |\n", 40)+"\nAnd 24 more in the table's own page.")
+	small := made("hydra-table", "Parks.html", "| Park | State |\n| --- | --- |\n"+strings.Repeat("| Arches | Utah |\n", 8))
+	p := hydraWindow(t, srv.URL)
+	p.eval(`setRail(false); 1`) // with room over a page for more than its buttons
+	opened := func(what, id, want string) {
+		t.Helper()
+		p.eval(`newChat(); 1`)
+		p.opens(id)
+		p.untilTrue(`live.shown === "`+id+`" && !live.opening && !!$(".pagefile iframe")`, "showing "+what)
+		if got := p.eval(`(() => { const r = (q) => $(q).getBoundingClientRect(), box = r("#messages"), page = r(".pagefile"), text = $(".lr-text");
+  return [Math.round(r(".long-run .plan").top - box.top), page.bottom <= box.bottom ? "whole" : "longer", text ? text.querySelector("summary").textContent + (text.open ? ", open" : "") : $$(".lr-made .table-wrap").length + " table"].join(" | "); })()`); got != want {
+			t.Errorf("%s: %s, want %s", what, got, want)
+		}
+	}
+	opened("a game", game, "8 | whole | 0 table")
+	opened("a table", table, "8 | longer | As text: 40 rows")
+	p.eval(`$(".lr-text").open = true; 1`)
+	if _, err := a.sessions.Update(table, func(s *Session) { // as it does while more is looked up
+		m := &s.Messages[len(s.Messages)-1]
+		m.Content = strings.Replace(m.Content, "| Arches | Utah |\n", "| Arches | Utah |\n| Zion | Utah |\n", 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p.untilTrue(`$$(".lr-text tbody tr").length === 41 && $(".lr-text").open`, "still showing the rows as text, with one more")
+	opened("a small table", small, "8 | longer | 1 table")
+	if got := p.eval(`(() => { const bar = $(".preview-bar"); return Math.round(bar.getBoundingClientRect().right - $$(".btn", bar).pop().getBoundingClientRect().right); })()`); got != "8" {
+		t.Errorf("the last button over a page is %s px from its edge", got)
+	}
+
+	// A chat that went on after its run opens at its end, as every chat does.
+	if _, err := a.sessions.Update(table, func(s *Session) {
+		s.Messages = append(s.Messages, SessionMessage{Role: "user", Content: "Thanks.", At: time.Now()}, SessionMessage{Role: "assistant", Content: strings.Repeat("You're welcome.\n\n", 60), At: time.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p.eval(`newChat(); 1`)
+	p.opens(table)
+	p.untilTrue(`/^You're welcome/.test(last()._m.content) && (() => { const b = $("#messages"); return b.scrollHeight - b.scrollTop - b.clientHeight < 2; })()`, "at the end of a chat that went on")
+
+	// On a phone.
+	p.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": true})
+	p.call("Emulation.setTouchEmulationEnabled", map[string]any{"enabled": true, "maxTouchPoints": 5})
+	p.reloads("location.reload()")
+	opened("a game on a phone", game, "8 | whole | 0 table")
+	if got := p.eval(`[document.documentElement.classList.contains("touch"), ...$$(".preview-bar .btn").filter((x) => x.offsetWidth && x.getBoundingClientRect().right <= innerWidth).map((x) => x.textContent)].join()`); got != "true,Reload,Full screen,Open in a tab" {
+		t.Errorf("over it on a phone: %s", got)
+	}
+	if got := p.eval(`$(".pagefile .preview-bar > .fine").offsetWidth`); got != "0" {
+		t.Errorf("beside them, cut off: %s px of what's said of the file", got)
+	}
+	if e := p.errors(); e != "" {
+		t.Errorf("errors on the page: %s", e)
 	}
 }

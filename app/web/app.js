@@ -4559,6 +4559,7 @@ function renderMessages(sess) {
   hydraBusy();
   renderChatHead();
   box.scrollTop = box.scrollHeight;
+  lrOpens(box); // what came of a run is in sight (long-run.js)
 }
 
 // drawCompacted marks a compacted chat: what the model gets as a summary is dimmed, and a line marks

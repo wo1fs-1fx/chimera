@@ -144,6 +144,9 @@ html.touch .preview-bar > * { flex: none; }
   html.touch .code-tools button { padding: 5px 7px; flex: none; }
   html.touch .preview-bar { gap: 2px; padding: 5px 6px; } /* its four buttons fit across the Duo's outer screen */
   html.touch .preview-bar .btn.small { padding-left: 8px; padding-right: 8px; }
+  html.touch .pagefile .preview-bar > .fine { display: none; } /* Full screen stood out of sight behind it */
+  html.touch .pagefile .preview-bar > .fine ~ .grow { display: block; }
+  html.touch .lr-fits .lr-made .preview:not(:fullscreen) { height: clamp(300px, calc(100dvh - 366px), 74vh); }
 }
 
 /* ---------- full screen on a phone: the page gets all of it (phone.js: pfImmersive) ---------- */

@@ -1540,6 +1540,15 @@ button.plan-head:focus-visible { outline: 2px solid var(--ice); outline-offset: 
 .lr-made > :not(:empty) ~ :not(:empty) { margin-top: .9em; }
 .lr-newer { display: inline-flex; align-items: center; gap: 8px; margin: 0 8px 0 4px; color: var(--silver); font-size: 12px; }
 .lr-newer ~ .fine { display: none; }
+.lr-text { margin: 0 0 .9em; }
+.lr-text > summary { width: fit-content; color: var(--pewter); font-size: 12.5px; cursor: pointer; }
+.lr-text > summary:hover { color: var(--silver); }
+.lr-text[open] > summary { margin-bottom: .7em; }
+/* a game or a scene is seen whole, with the run's line above it: at its foot is where one plays */
+.lr-fits .lr-made .preview:not(:fullscreen) { height: clamp(300px, calc(100vh - 406px), 74vh); min-height: 300px; }
+/* what's said of a page's file gives way to the buttons beside it */
+.pagefile .preview-bar > .fine { flex: 1 1 0; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pagefile .preview-bar > .fine:not(.lr-newer ~ .fine) ~ .grow { display: none; }
 .lr-dim { margin: .4em 0; color: var(--lead); }
 @container lr (max-width: 520px) {
   .long-run .plan-head { gap: 2px 12px; }
