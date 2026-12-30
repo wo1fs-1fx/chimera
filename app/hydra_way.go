@@ -54,6 +54,9 @@ func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, m hyd
 	if why := l.fromOneHand(gen, s); why != "" {
 		return nil, why
 	}
+	if way, why := l.gameMeant(s); way != nil { // a pixel game with its worlds and monsters counted: nobody has to be asked
+		return way, why
+	}
 	gen.emit(genEvent{Type: "status", Reason: "Hydra looks at how your computers do this best…"})
 	if way, why := l.alike(ctx, gen, m); way != nil || why != "" || ctx.Err() != nil { // a why alone: one computer does it
 		return way, why

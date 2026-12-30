@@ -88,3 +88,39 @@ func TestWhatMessagesAskFor(t *testing.T) {
 		}
 	}
 }
+
+// A message that counts the worlds and monsters of a pixel game means such a game, and no model is asked. All that's only
+// near it is asked about as before.
+func TestAMessageThatClearlyMeansAGame(t *testing.T) {
+	for _, message := range []string{
+		"A pixel game with two worlds, four monsters and two weapons",
+		"A pixel game with two worlds, three monsters and one weapon.",
+		"Make me a 2D game: 3 levels, 8 enemies.",
+		"Could you build a small retro platformer with three worlds and five enemies?",
+		"please make a pixel art jump and shoot game, 4 worlds, each with its own boss",
+		"I want an 8-bit side-scroller with 2 levels and 6 different enemies, and a frog as the hero",
+		"pixel game, 3 worlds. like 5 enemies per world, a shotgun and a rocket launcher. boss at the end of each one",
+		"Ein Pixel-Spiel mit drei Welten, acht Gegnern und vier Waffen",
+		"Un jeu pixel art avec trois mondes et six ennemis",
+		"Un juego de pixel art con tres mundos y ocho enemigos",
+		"A pixel art game with a boss in all six levels",
+	} {
+		if !meansGame(message) {
+			t.Errorf("%q isn't taken for one: %s", message, readAsks(message, false).inWords())
+		}
+	}
+	for _, message := range []string{
+		"A pixel game", "A pixel game with a hero, a monster and a weapon", "A small pixel game with three monsters", "A pixel game with many worlds and lots of monsters",
+		"A pixel art puzzle game with 20 levels and 5 monsters", "A 3D game with four worlds and ten monsters", "A 2D racing game with 3 levels and 6 weapons",
+		"A pixel art card game with 20 monsters and 10 weapons", "A pixel RPG with four worlds and twelve monsters", "A 2D tower defense with 10 levels and 8 enemies",
+		"A pixel game in Python with pygame: 3 levels, 5 enemies", "A text adventure with three worlds and four monsters",
+		"How many worlds should a pixel game have? I have three worlds and ten monsters", "What makes a pixel game with 4 worlds and 12 monsters good?",
+		"Write a story about a pixel game with three worlds and four monsters", "Ideas for a pixel game with 4 worlds and 12 monsters", "Names for four worlds and twelve monsters in my pixel game",
+		"A table of 2D games with 8 worlds and 20 enemies", "Draw sprites for a pixel game: 4 monsters and 3 weapons", "Two worlds, four monsters and two weapons",
+		"Wie viele Welten braucht ein Pixel-Spiel? Drei Welten und acht Gegner?", "A report on three worlds and four monsters in the game of politics",
+	} {
+		if meansGame(message) {
+			t.Errorf("%q is taken for one: %s", message, readAsks(message, false).inWords())
+		}
+	}
+}

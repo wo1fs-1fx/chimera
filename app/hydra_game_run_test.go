@@ -741,9 +741,21 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 		_, reply := stand.answer(said, said, 1)
 		return reply
 	}
-	o.next(toolsSay(`{"way": "game", "why": "It's a big pixel game."}`), toolsSay("Action."))
+	looked := func() (n int) { // how often a model was asked how it's done, since the last o.next
+		asked, _, _ := o.got()
+		for _, x := range asked {
+			if strings.Contains(lastOf(x), "Several computers stand ready") {
+				n++
+			}
+		}
+		return n
+	}
+	// one that counts them is known by a program
 	gen := hydraSends(t, a, chatReq{Message: "Make me a pixel art game with two worlds, three monsters and one weapon."})
 	s, r := hydraDone(t, a, gen.sessionID)
+	if n := looked(); n > 0 {
+		t.Errorf("somebody was asked %d times", n)
+	}
 	if r == nil || r.Kind != "hydra-game" || r.State != "done" || r.Title != "Alba Run" || len(s.Messages) != 2 || len(s.Messages[1].Pages) != 1 || !strings.HasPrefix(s.Messages[1].Content, "**Alba Run** is a pixel art game") {
 		t.Fatalf("%+v: %+v", r, s.Messages)
 	}
@@ -768,6 +780,12 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 	}
 	if g, err := readGame(r.Folder); err != nil || len(g.plan.Weapons) != 3 {
 		t.Errorf("%v: %d weapons", err, len(g.plan.Weapons))
+	}
+	// and of any other a model says it
+	o.next(toolsSay(`{"way": "game", "why": "It's a big pixel game."}`), toolsSay("Action."))
+	gen = hydraSends(t, a, chatReq{Message: "Make me a pixel art game with a few worlds and one weapon."})
+	if _, r = hydraDone(t, a, gen.sessionID); r == nil || r.Kind != "hydra-game" || r.State != "done" || looked() != 1 {
+		t.Errorf("asked %d times: %+v", looked(), r)
 	}
 }
 
