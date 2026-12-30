@@ -302,7 +302,7 @@ func TestHydraStoppedWhileItLooks(t *testing.T) {
 	}
 	waitSaved(t, a, gen)
 	s, _ := a.sessions.Get(gen.sessionID)
-	if m := s.Messages[1]; m.Status != "cancelled" || m.LongRun != nil || a.hydraLeads(gen.sessionID) {
+	if m := s.Messages[1]; m.Status != "cancelled" || m.LongRun != nil || m.Hydra != "" || a.hydraLeads(gen.sessionID) {
 		t.Errorf("%+v", m)
 	}
 }

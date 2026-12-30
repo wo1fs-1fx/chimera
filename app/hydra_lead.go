@@ -158,7 +158,7 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, m hydraMessage) bo
 	way, why := l.pick(ctx, gen, s, m)
 	gen.mu.Lock()
 	gone = gen.cancelled
-	if way == nil {
+	if way == nil && !gone { // stopped, nobody has decided anything
 		gen.hydra = why
 	}
 	gen.mu.Unlock()

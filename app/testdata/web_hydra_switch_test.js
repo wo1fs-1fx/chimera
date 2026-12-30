@@ -39,6 +39,9 @@ for (const [what, note] of [["off", off], ["on", on]]) same([/game with many wor
 same([/^You can leave it on: a question, a letter or a page still comes from one computer\./.test(on), /^One computer does everything\./.test(off)], [true, true], "and what doesn't");
 same(words(p.$("#hydra-who").html), "Studio big:35b · 3 at once; Attic mid:12b; Laptop small:9b;", "each with its model, and how many answers at once where that's more than one");
 same(p.$("#hydra-absent").text, "", "nobody is missed");
+const only = page({ pick: "engine:big", engines: [{ id: "big", name: "Big One", status: "ready" }], devices: [], on: true });
+only.syncHydra();
+same([only.$("#hydra-note").text, only.$("#hydra-absent").text], ["No other computer is lending right now, so one computer does everything.", "This computer isn't among them while Big One is running on it."], "an engine here and nobody else: that's no lack of models");
 p = page({ devices: three, pick: "mid:12b", on: true, better: true });
 p.syncHydra();
 same([p.hydraWho().map((w) => w.model), p.$("#hydra-more").text], [["mid:12b", "mid:12b", "small:9b"], "3 computers, keeps improving"], "the picked model wherever it is");
