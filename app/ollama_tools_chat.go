@@ -332,6 +332,7 @@ func (g *GenManager) runTools(ctx context.Context, gen *generation, history []Ch
 	history = g.orchestrate(ctx, gen, gen.tools.engine, history, &gen.tools.run) // its pieces first, when it has any (orchestra_chat.go)
 	final := g.app.engines.RunWith(ctx, gen.tools.engine, history, gen.tools.run, emit)
 	g.twinKeep(gen, final)
+	final = g.triedOver(ctx, gen, final) // hydra_tried.go
 	final = g.orchestrated(ctx, gen, final)
 	if made != nil {
 		final = made.settle(ctx, final) // says who made what, once all of it is
