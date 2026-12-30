@@ -38,31 +38,6 @@ type pileAnswer struct {
 // whole says whether it can go into the result.
 func (a pileAnswer) whole() bool { return len(a.broken) == 0 && (a.text != "" || a.fields != nil) }
 
-// call is how a thing is spoken of: "Mail 17".
-func (p *pile) call(i int) string {
-	return upperFirst(p.one) + " " + strconv.Itoa(p.things[i].n)
-}
-
-// names is how several things are spoken of: "17 to 24", "3, 5 and 9".
-func (p *pile) names(things []int) string {
-	var ns []string
-	for _, i := range things {
-		ns = append(ns, strconv.Itoa(p.things[i].n))
-	}
-	if len(things) > 2 && p.things[things[len(things)-1]].n-p.things[things[0]].n == len(things)-1 { // they go up
-		return ns[0] + " to " + ns[len(ns)-1]
-	}
-	return andList(ns)
-}
-
-// fewNames is names, cut short where they're many.
-func (p *pile) fewNames(things []int) string {
-	if len(things) > 12 {
-		return fmt.Sprintf("%s and %d more", strings.ReplaceAll(p.names(things[:11]), " and ", ", "), len(things)-11)
-	}
-	return p.names(things)
-}
-
 // itsLines puts a text's lines back where a table's cell or an object in JSON has them written otherwise.
 var itsLines = strings.NewReplacer("<br>", "\n", "<br/>", "\n", "<br />", "\n", `\n`, "\n", `": "`, "\n", `":"`, "\n")
 
@@ -103,7 +78,7 @@ func (r *pileRun) toRead() string {
 	case 1:
 		return r.p.call(at[0]) + " speaks to AI models: read its answer before you use it."
 	}
-	return fmt.Sprintf("%s %s speak to AI models: read their answers before you use them.", upperFirst(r.p.many), r.p.fewNames(at))
+	return fmt.Sprintf("%s %s speak to AI models: read their answers before you use them.", upperFirst(r.p.many), r.p.which(at))
 }
 
 // read takes a part's answers out of a model's reply, by thing. cut: it stopped at its limit, so the last one may not
@@ -117,20 +92,13 @@ func (p *pile) read(reply string, things []int, cut bool) map[int]pileAnswer {
 
 // ---------- texts ----------
 
-// answerMarkRe is the line before an answer: [[17]], also where a model has made a heading of it or put a word before.
-var answerMarkRe = regexp.MustCompile(`(?m)^[ \t]*[#>*_ \t]*\[\[[ \t]*(?:\p{L}[\p{L} ]{0,30})?#?(\d{1,6})[ \t]*\]\][ \t]*[*_:.]*[ \t]*`)
-
 func (p *pile) readTexts(reply string, things []int, cut bool) map[int]pileAnswer {
 	out := map[int]pileAnswer{}
-	marks := answerMarkRe.FindAllStringSubmatchIndex(reply, -1)
+	marks, said := p.marksIn(reply)
 	if marks == nil {
 		return p.readUnmarked(reply, things, cut)
 	}
-	ns := make([]int, len(marks))
-	for k, m := range marks {
-		ns[k], _ = strconv.Atoi(reply[m[2]:m[3]])
-	}
-	place := p.places(ns, things)
+	place := p.places(said, things)
 	for k, m := range marks {
 		end := len(reply)
 		if k+1 < len(marks) {
@@ -164,11 +132,11 @@ func (p *pile) readUnmarked(reply string, things []int, cut bool) map[int]pileAn
 		if len(l.Items) != len(things) || cut {
 			continue
 		}
-		ns := make([]int, len(l.Items))
+		said := make([]string, len(l.Items))
 		for k, it := range l.Items {
-			ns[k] = it.N
+			said[k] = strconv.Itoa(it.N)
 		}
-		place := p.places(ns, things)
+		place := p.places(said, things)
 		for k, it := range l.Items {
 			text := reply[it.From:it.To]
 			if m := pileNumberRe.FindStringSubmatch(strings.SplitN(text, "\n", 2)[0]); m != nil && l.Kind == "numbers" {
@@ -216,28 +184,6 @@ func cutLastLine(s string) (before, last string, ok bool) {
 	return s[:i], s[i+1:], true
 }
 
-// places is which thing each of the answers is for, by the numbers they give themselves. One that a part doesn't have is
-// nobody's; but as many as there are things, numbered from 1, are those things in their order.
-func (p *pile) places(ns []int, things []int) map[int]int {
-	out, by := map[int]int{}, map[int]int{}
-	for _, i := range things {
-		by[p.things[i].n] = i
-	}
-	taken := map[int]bool{}
-	for k, n := range ns {
-		if i, ok := by[n]; ok && !taken[i] {
-			out[k], taken[i] = i, true
-		}
-	}
-	if len(ns) == len(things) && len(out) < len(ns) && ns[0] == 1 && slices.IsSortedFunc(ns, func(a, b int) int { return a - b }) && ns[len(ns)-1] == len(ns) {
-		clear(out)
-		for k := range ns {
-			out[k] = things[k]
-		}
-	}
-	return out
-}
-
 // ---------- objects ----------
 
 func (p *pile) readObjects(reply string, things []int) map[int]pileAnswer {
@@ -246,19 +192,16 @@ func (p *pile) readObjects(reply string, things []int) map[int]pileAnswer {
 	if key == "" {
 		key = pileMark
 	}
-	ns, numbered := make([]int, len(found)), 0
+	said, numbered := make([]string, len(found)), 0
 	for k, o := range found {
-		if n, ok := wholeNumber(o[key]); ok {
-			ns[k] = n
+		if said[k] = saidMark(o[key]); said[k] != "" {
 			numbered++
-		} else {
-			ns[k] = math.MinInt
 		}
 	}
 	place := map[int]int{}
 	switch {
 	case numbered > 0:
-		place = p.places(ns, things)
+		place = p.places(said, things)
 	case len(found) == len(things): // none says its number, but they're as many as they should be
 		for k := range found {
 			place[k] = things[k]
@@ -353,26 +296,6 @@ func looseObject(s string) (o map[string]json.RawMessage, ok bool) {
 	o = nil
 	return o, json.Unmarshal([]byte(commaRe.ReplaceAllString(b.String(), "$1")), &o) == nil
 }
-
-// wholeNumber is the whole number a value holds, also one written as words: "17", "Mail 17".
-func wholeNumber(v json.RawMessage) (int, bool) {
-	var x any
-	if json.Unmarshal(v, &x) != nil {
-		return 0, false
-	}
-	switch x := x.(type) {
-	case float64:
-		return int(x), x == math.Trunc(x)
-	case string:
-		if m := lastNumberRe.FindString(x); m != "" {
-			n, err := strconv.Atoi(m)
-			return n, err == nil
-		}
-	}
-	return 0, false
-}
-
-var lastNumberRe = regexp.MustCompile(`\d{1,9}$`)
 
 // objectAnswer is a thing's answer as an object with the fields asked for, in their order: one that holds a number has
 // it as a number, and the thing's number is the thing's. What was put in besides isn't in it.
@@ -658,7 +581,7 @@ func (p *pile) backWords(bad []int, said []string) string {
 		which = "this one again: " + p.names(bad)
 	}
 	if p.form == pileText || p.form == pileCode {
-		how = "each after its line with the number, like [[" + strconv.Itoa(p.things[bad[0]].n) + "]]"
+		how = "each after its line with the " + p.markWord() + ", like [[" + p.label(bad[0]) + "]]"
 	}
 	return "A program has read your answers and found this:\n- " + strings.Join(said, "\n- ") + more +
 		"\n\nPut it right. Send only " + which + ", whole, in the same form, " + how + ", and nothing else. Where the program is wrong about one, send that one as it was."
@@ -686,7 +609,8 @@ func better(now, was pileAnswer, had bool, p *pile) bool {
 // begun is how many answers a reply that's being written has begun.
 func (p *pile) begun(reply string) int {
 	if p.form == pileText || p.form == pileCode {
-		return len(answerMarkRe.FindAllStringIndex(reply, -1))
+		at, _ := p.marksIn(reply)
+		return len(at)
 	}
 	key := p.number
 	if key == "" {

@@ -274,9 +274,9 @@ func (r *pileRun) does(ctx context.Context) pileEnd {
 		if len(lost) == 1 {
 			have, them = "has", "it"
 		}
-		note = fmt.Sprintf("%s of the %s %s %s no answer: %s. The tries at %s came to nothing.", fmtNum(len(lost)), fmtNum(len(p.things)), p.many, have, p.fewNames(lost), them)
+		note = fmt.Sprintf("%s of the %s %s %s no answer: %s. The tries at %s came to nothing.", fmtNum(len(lost)), fmtNum(len(p.things)), p.many, have, p.which(lost), them)
 	}
-	note = strings.TrimSpace(note + " " + r.stillStops())
+	note = strings.Join(strings.Fields(note+" "+r.stillStops()+" "+p.took), " ")
 	if p.also != "" {
 		more, ok := r.more(ctx, text)
 		switch {
@@ -331,6 +331,9 @@ func (p *pile) partTitle(things []int) string {
 			return p.call(things[0]) + ": " + name
 		}
 		return p.call(things[0])
+	}
+	if p.things[things[0]].under != "" && p.things[things[0]].own != "" { // "Mains 3 to 6"
+		return p.names(things)
 	}
 	return upperFirst(p.many) + " " + p.names(things)
 }

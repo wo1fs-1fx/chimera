@@ -981,7 +981,7 @@ func TestTheQuestionsAboutAPile(t *testing.T) {
 		if n := strings.Count(first[1].Content, " is a long one,"); n != 10 || strings.Contains(first[1].Content, "## Mail 20") || !strings.Contains(first[1].Content, "[… 36 more like these …]") || !strings.HasSuffix(first[1].Content, pileAskEnd) {
 			t.Errorf("%d rules, and\n%s", n, middleOut(first[1].Content, 3000, 1500))
 		}
-		if len(then) != 4 || then[1].Content != first[1].Content || then[2].Content != yes || then[3].Content != fmt.Sprintf(alikeMore, alikeWeb) || said[1].NeedCtx < said[0].NeedCtx {
+		if len(then) != 4 || then[1].Content != first[1].Content || then[2].Content != yes || then[3].Content != fmt.Sprintf(alikeMore, alikeWeb, "") || said[1].NeedCtx < said[0].NeedCtx {
 			t.Errorf("then it's asked %+v", then[2:])
 		}
 	}

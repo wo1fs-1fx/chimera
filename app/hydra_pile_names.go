@@ -1,0 +1,381 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// What each of a pile's things is called (hydra_pile.go). Whoever writes an answer puts that in front of it, a program finds by
+// it whose answer it is, and the person reads it in the result: so it's one and the same, and it's what the person calls the
+// thing wherever they do. Until Dec 29 2026 a thing whose list had a number missing went by its place: in a table with the
+// customers 1, 2, 4 and 5 the letter to number 5 came back as "Customer 4", and a model that went by the table's own number had
+// its answer filed under the next customer.
+//
+// So: the person's own number, whatever is missing and in whatever order; that number with a letter where it's there twice,
+// "20a" and "20b"; a code of their own, "A-17" or "007"; under headings where the numbers begin again, "Mains 3"; and only for
+// things that have nothing of the kind their place in the list.
+
+// label is how a thing is told from the others.
+func (p *pile) label(i int) string {
+	return firstOf(p.things[i].id, strconv.Itoa(p.things[i].n))
+}
+
+// call is how a thing is spoken of: "Mail 17", "Customer A-17", "Mains 3".
+func (p *pile) call(i int) string {
+	if th := p.things[i]; th.under != "" && strings.HasPrefix(th.id, th.under) {
+		return th.id
+	}
+	return upperFirst(p.one) + " " + p.label(i)
+}
+
+// here and callHere are the same under its heading, where that needn't be said again: "3", "Dish 3".
+func (p *pile) here(i int) string {
+	if th := p.things[i]; th.under != "" && th.own != "" {
+		return th.own
+	}
+	return p.label(i)
+}
+
+func (p *pile) callHere(i int) string { return upperFirst(p.one) + " " + p.here(i) }
+
+// names is how several things are spoken of: "17 to 24", "3, 5 and 9", "Mains 1 to 4".
+func (p *pile) names(things []int) string {
+	var said []string
+	for at := 0; at < len(things); {
+		end := at + 1
+		for end < len(things) && p.follows(things[end-1], things[end]) {
+			end++
+		}
+		switch run := things[at:end]; {
+		case len(run) > 2 && p.things[run[0]].under != "":
+			said = append(said, p.label(run[0])+" to "+strconv.Itoa(p.things[run[len(run)-1]].n))
+		case len(run) > 2 && (at > 0 || end < len(things)) && len(things) <= 12: // "3, 4, 5 and 9" is as short
+			for _, i := range run {
+				said = append(said, p.label(i))
+			}
+		case len(run) > 2:
+			said = append(said, p.label(run[0])+" to "+p.label(run[len(run)-1]))
+		default:
+			for _, i := range run {
+				said = append(said, p.label(i))
+			}
+		}
+		at = end
+	}
+	return andList(said)
+}
+
+// follows is whether a thing's number is the next one after another's, under the same heading.
+func (p *pile) follows(i, next int) bool {
+	a, b := p.things[i], p.things[next]
+	return a.n+1 == b.n && a.under == b.under && (a.id == "") == (b.id == "") && (a.id == "" || a.under != "" && a.own != "")
+}
+
+// fewNames is names, cut short where they're many.
+func (p *pile) fewNames(things []int) string {
+	if s := p.names(things); strings.Count(s, ",") < 12 {
+		return s
+	}
+	return fmt.Sprintf("%s and %d more", strings.ReplaceAll(p.names(things[:11]), " and ", ", "), len(things)-11)
+}
+
+// which is how things are spoken of to the person. Where the numbers are only places in a list that has none, it's by what they
+// are, "Turku" and not "5", or by how they begin.
+func (p *pile) which(things []int) string {
+	if !p.byPlace {
+		return p.fewNames(things)
+	}
+	var said []string
+	for _, i := range things[:min(len(things), 8)] {
+		th := p.things[i]
+		name := strings.TrimSpace(strings.TrimLeft(th.name, "-*•# "))
+		if name == "" || utf8.RuneCountInString(name) > 40 {
+			line, _, _ := strings.Cut(strings.TrimSpace(strings.Trim(th.text, "|")), "\n")
+			name = "“" + shortLine(strings.TrimSpace(line), 40) + "”"
+		}
+		said = append(said, name)
+	}
+	if more := len(things) - len(said); more > 0 {
+		return fmt.Sprintf("%s and %d more", strings.Join(said, ", "), more)
+	}
+	return andList(said)
+}
+
+// ---------- the person's own numbers and codes ----------
+
+var (
+	// ownIDRe is a number or a code as people give their things: 4711, #1230, A-17, 007, INV/2026/14. It has a digit in it.
+	ownIDRe = regexp.MustCompile(`^#?[\p{L}\p{N}][\p{L}\p{N}._/-]{0,23}$`)
+	// idHeadRe is what a column or a field with such numbers is called.
+	idHeadRe = regexp.MustCompile(`(?i)^(?:#|(?:[\p{L}]+[ ._-]?)?(?:id|no|nr|num|number|nummer|numero|número|numéro|key|sku|code|ref|reference|isbn|ean|uuid)\.?)$`)
+	// amountHeadRe is what a column is called whose numbers are no names: how many, how much, how old.
+	amountHeadRe = regexp.MustCompile(`(?i)\b(?:qty|quantity|amount|pieces?|pcs|count|price|total|sum|cost|stock|age|year|size|weight|score|points|rating|stars|rank|menge|anzahl|preis|betrag|summe|stück|jahr|alter|größe|gewicht|percent|%)`)
+)
+
+// ownID is a cell or a value as a thing's own number or code, "" when it's neither.
+func ownID(s string) string {
+	s = strings.TrimSpace(strings.Trim(strings.TrimSpace(s), "*_`"))
+	if !ownIDRe.MatchString(s) || !strings.ContainsFunc(s, unicode.IsDigit) {
+		return ""
+	}
+	return strings.TrimPrefix(s, "#")
+}
+
+// ownInt is a number as people write one, with nothing before it and no zeros: 17, and not 017.
+func ownInt(s string) (int, bool) {
+	n, err := strconv.Atoi(s)
+	return n, err == nil && n >= 0 && len(s) <= 9 && strconv.Itoa(n) == s
+}
+
+// idColumn is which column of some rows says which is which: one that's called so, else the first. Nearly all have to have
+// something of their own in it. -1: none does.
+func idColumn(head []string, rows [][]string) int {
+	fits := func(c int) bool {
+		seen, there := map[string]bool{}, 0
+		for _, r := range rows {
+			if c < len(r) && ownID(r[c]) != "" {
+				seen[ownID(r[c])] = true
+				there++
+			}
+		}
+		return len(rows) > 0 && 10*there >= 9*len(rows) && 10*len(seen) >= 8*there
+	}
+	for c, h := range head {
+		if idHeadRe.MatchString(strings.Trim(h, "*_` ")) && fits(c) {
+			return c
+		}
+	}
+	if fits(0) && (len(head) == 0 || !amountHeadRe.MatchString(head[0])) {
+		return 0
+	}
+	return -1
+}
+
+// leadID is the code or the longer number that a line begins with, "A-17: It broke." or "4711 Mia Berg", "" for none. "3 eggs"
+// begins with how many.
+func leadID(line string) string {
+	word, _, _ := strings.Cut(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*•·▪◦‣–—+>#|[(")), " ")
+	word = strings.TrimRight(word, ":.,;)]|*")
+	id := ownID(word)
+	if n, err := strconv.Atoi(id); id == "" || err == nil && n < 100 && !strings.HasPrefix(id, "0") {
+		return ""
+	}
+	return id
+}
+
+// leadIDs is what each thing begins with, when all do and no two the same.
+func (p *pile) leadIDs() []string {
+	ids, seen := make([]string, len(p.things)), map[string]bool{}
+	for k, th := range p.things {
+		line, _, _ := strings.Cut(th.text, "\n")
+		if ids[k] = leadID(line); ids[k] == "" || seen[ids[k]] {
+			return nil
+		}
+		seen[ids[k]] = true
+	}
+	return ids
+}
+
+// ownNumbers gives the things of a list what they're told apart by, where that isn't their place. ids is what each has of its
+// own, "" for none.
+func (p *pile) ownNumbers(ids []string) bool {
+	seen, there, numbers := map[string]int{}, 0, true
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		there++
+		seen[id]++
+		_, is := ownInt(id)
+		numbers = numbers && is
+	}
+	if there == 0 || 10*there < 9*len(ids) || 10*len(seen) < 7*there {
+		return false
+	}
+	nth := map[string]int{}
+	for k, id := range ids {
+		th := &p.things[k]
+		th.own, th.name = id, ""
+		switch {
+		case id == "": // the one row without a number
+			th.id = "in row " + strconv.Itoa(k+1)
+			continue
+		case numbers:
+			th.n, _ = ownInt(id)
+		default:
+			th.id = id
+		}
+		if seen[id] > 1 {
+			th.id = id + string(rune('a'+min(nth[id], 25)))
+			nth[id]++
+		}
+	}
+	return true
+}
+
+// numbersUnder has things go by their number and the heading they stand under, where the numbers begin again there: "Mains 3". A
+// list without a heading of its own has a letter for it.
+func (p *pile) numbersUnder(items []textItem) {
+	for k, it := range items {
+		th := &p.things[k]
+		th.own, th.name = it.ID, ""
+		if n, ok := ownInt(it.ID); ok {
+			th.n = n
+		}
+		if th.id = it.Under + " " + it.ID; it.Under == "" {
+			th.id = string(rune('A'+it.In)) + it.ID
+		}
+	}
+}
+
+// ownWord finds the number each thing gives itself by its kind's own word, "Order 4703", when all do and no two the same. It's
+// what the person calls them by, more than their place in the list.
+func (p *pile) ownWord() []string {
+	if utf8.RuneCountInString(p.one) < 2 || len(p.things) == 0 {
+		return nil
+	}
+	re, err := regexp.Compile(`(?i)(?:^|[^\p{L}])` + regexp.QuoteMeta(p.one) + `(?:[ -]?(?:no|nr|number|nummer|id))?[ .:#-]{1,3}([\p{L}\p{N}][\p{L}\p{N}/-]{0,23})`)
+	if err != nil {
+		return nil
+	}
+	ids, seen := make([]string, len(p.things)), map[string]bool{}
+	for k, th := range p.things {
+		line, _, _ := strings.Cut(th.text, "\n")
+		m := re.FindStringSubmatch(line)
+		if m == nil {
+			return nil
+		}
+		if ids[k] = ownID(strings.TrimRight(m[1], "/-")); ids[k] == "" || seen[ids[k]] {
+			return nil
+		}
+		seen[ids[k]] = true
+	}
+	return ids
+}
+
+// ---------- marks ----------
+
+// markWord is what a writer is told the mark is.
+func (p *pile) markWord() string {
+	if p.byNumbers() {
+		return "number"
+	}
+	return "mark"
+}
+
+var (
+	// answerMarkRe is the line before an answer: [[17]], also where a model has made a heading of it.
+	answerMarkRe = regexp.MustCompile(`(?m)^[ \t]*[#>*_ \t]*\[\[[ \t]*([^\[\]\n]{1,80}?)[ \t]*\]\][ \t]*[*_:.]*[ \t]*`)
+	// markNumberRe is a mark that's a number, with a word before it perhaps: "Mail 17", "#17".
+	markNumberRe = regexp.MustCompile(`^(?:\p{L}[\p{L} .]{0,30})?#?(\d{1,18})$`)
+)
+
+// bareMark is a mark without what models put around it.
+func bareMark(s string) string { return strings.Trim(alikeText(s), "#[]()\"'`.:*_ ") }
+
+// marksIn is where the marks of a reply stand and what each says. What stands in two brackets and is nobody's name isn't one:
+// a wiki's "[[Category: Towns]]".
+func (p *pile) marksIn(reply string) (at [][]int, said []string) {
+	for _, m := range answerMarkRe.FindAllStringSubmatchIndex(reply, -1) {
+		if s := reply[m[2]:m[3]]; markNumberRe.MatchString(bareMark(s)) || p.ids[bareMark(s)] || p.ids[p.withoutOne(bareMark(s))] {
+			at, said = append(at, m), append(said, s)
+		}
+	}
+	return at, said
+}
+
+// withoutOne is a mark without the word for one of the things: "customer a-17".
+func (p *pile) withoutOne(s string) string {
+	return strings.TrimSpace(strings.TrimPrefix(s, alikeText(p.one)+" "))
+}
+
+// knowsMarks notes the names of the things that aren't numbers.
+func (p *pile) knowsMarks() {
+	p.ids = map[string]bool{}
+	for _, th := range p.things {
+		if th.id != "" {
+			p.ids[bareMark(th.id)], p.ids[bareMark(firstOf(th.own, th.id))] = true, true
+		}
+	}
+}
+
+// whose is which of these things a mark means, of those that nobody has taken yet; -1 when it's none of theirs. A number alone
+// is enough where only one of them has it, "7" for "007" or "Mains 7", and of two with the same it's the first.
+func (p *pile) whose(said string, things []int, taken map[int]bool) int {
+	s := bareMark(said)
+	for _, i := range things {
+		if is := bareMark(p.label(i)); !taken[i] && (is == s || is == p.withoutOne(s)) {
+			return i
+		}
+	}
+	n := -1
+	if m := markNumberRe.FindStringSubmatch(s); m != nil {
+		n, _ = strconv.Atoi(m[1])
+	}
+	for _, i := range things {
+		own := firstOf(p.things[i].own, p.label(i))
+		k, err := strconv.Atoi(own)
+		if !taken[i] && (bareMark(own) == s || bareMark(own) == p.withoutOne(s) || n >= 0 && err == nil && k == n) {
+			return i
+		}
+	}
+	return -1
+}
+
+// places is which thing each of the answers is for, by what they say before them. One that a part doesn't have is nobody's; but
+// as many as there are things, numbered from 1, are those things in their order.
+func (p *pile) places(said []string, things []int) map[int]int {
+	out, taken := map[int]int{}, map[int]bool{}
+	for k, s := range said {
+		if i := p.whose(s, things, taken); i >= 0 {
+			out[k], taken[i] = i, true
+		}
+	}
+	if len(said) != len(things) || len(out) == len(said) {
+		return out
+	}
+	for k, s := range said {
+		if m := markNumberRe.FindStringSubmatch(bareMark(s)); m == nil || m[1] != strconv.Itoa(k+1) {
+			return out
+		}
+	}
+	clear(out)
+	for k := range said {
+		out[k] = things[k]
+	}
+	return out
+}
+
+// saidMark is what a field for a thing's number holds, "" for nothing of the kind.
+func saidMark(v json.RawMessage) string {
+	var x any
+	if json.Unmarshal(v, &x) != nil {
+		return ""
+	}
+	switch x := x.(type) {
+	case float64:
+		if x == math.Trunc(x) {
+			return strconv.FormatFloat(x, 'f', -1, 64)
+		}
+	case string:
+		return strings.TrimSpace(x)
+	}
+	return ""
+}
+
+// byNumbers is whether all things go by a number and nothing else.
+func (p *pile) byNumbers() bool {
+	return !slices.ContainsFunc(p.things, func(th pileThing) bool { return th.id != "" })
+}
+
+// hasNumber is whether one of the things goes by that number.
+func (p *pile) hasNumber(v json.RawMessage) bool {
+	return slices.ContainsFunc(p.things, func(th pileThing) bool { return th.id == "" && saidMark(v) == strconv.Itoa(th.n) })
+}

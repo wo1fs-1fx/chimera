@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -77,12 +78,73 @@ const alikeMore = `It's a pile, then. Before the parts are handed out, go throug
 {"checks": [every rule that the request makes for an answer, also where its rules are a list of their own, that fits one of the four forms: one_of, most_words, has, names. When a text has to name a number or an amount that stands in another field, that's "names", one for each such field. 8 at most, [] when there are none],
  "needs": what it takes to do the job for one of them, beside this request and its file, one of these words:
    "nothing" when all it takes is there, also when one has to find it there, and for a reply, a translation, a summary, a kind, a made-up text or a program,
-   "computer" when it isn't done with writing an answer: files or folders on the person's computer are to be read, renamed, moved, made or changed, a program is to be run, or something is to be sent%s}`
+   "computer" when it isn't done with writing an answer: files or folders on the person's computer are to be read, renamed, moved, made or changed, a program is to be run, or something is to be sent%s%s}`
 
 // alikeWeb is the third word, where the web may be used. What such answers need is found there, a row at a time
 // (hydra_table.go), and not remembered.
 const alikeWeb = `,
    "web" when the answers are facts about real things in the world that stand nowhere in the request, so that somebody would have to search the web for each: prices of today, sizes, years, addresses`
+
+// alikeOthers and alikeRest are asked with it where the request holds something that a program can't place: more that looks like
+// the things, and words after the last of them (hydra_pile_beside.go).
+const (
+	alikeOthers = `,
+ "others": besides the %s %s you named, from “%s” to “%s”, these stand in the request and look like them:%s
+   The numbers of those that the job is wanted for as well, by what the request says, like [1]. [] when they're anything else, like rules, an example, or what's told about something`
+	alikeRest = `,
+ "rest": after the last of them the request goes on with these words:
+<<<
+%s
+>>>
+   "its" when they're still a piece of the last %s, "all" when they say what's wanted for all of them`
+)
+
+// asksMore is the second question for a pile.
+func (p *pile) asksMore(goal string, web bool) string {
+	needs, more := "", ""
+	if web {
+		needs = alikeWeb
+	}
+	if len(p.beside) > 0 {
+		more += fmt.Sprintf(alikeOthers, fmtNum(len(p.things)), p.many, p.which([]int{0}), p.which([]int{len(p.things) - 1}), saidBeside(goal, p.beside))
+	}
+	if p.after != "" {
+		more += fmt.Sprintf(alikeRest, middleOut(p.after, 1500, 700), p.one)
+	}
+	return fmt.Sprintf(alikeMore, needs, more)
+}
+
+// placed is the pile with what a model says of those: the others that it takes along, and whose the last words are. The pile
+// itself when it said nothing that can be used; what was taken is told then (tookWords).
+func (p *pile) placed(raw map[string]json.RawMessage) *pile {
+	var others []textList
+	var nums []json.RawMessage
+	if _ = json.Unmarshal(raw["others"], &nums); len(nums) == 0 && len(raw["others"]) > 0 {
+		nums = []json.RawMessage{raw["others"]} // 1 instead of [1]
+	}
+	for _, n := range nums {
+		if k, err := strconv.Atoi(strings.Trim(saidMark(n), ") ")); err == nil && k > 0 && k <= len(p.beside) {
+			others = append(others, p.beside[k-1])
+		}
+	}
+	var rest flexText
+	_ = json.Unmarshal(raw["rest"], &rest)
+	said := strings.ToLower(strings.TrimSpace(string(rest)))
+	last := 0
+	for _, l := range p.lists {
+		last = max(last, l.to())
+	}
+	if said != restIts && said != restAll || p.after == "" || slices.ContainsFunc(others, func(l textList) bool { return l.to() > last }) { // another one is the last now
+		said = ""
+	}
+	if len(others) == 0 && said == "" {
+		return p
+	}
+	if with, _ := p.with(others, said); with != nil {
+		return with
+	}
+	return p
+}
 
 // pileIn asks the chat's model whether a message is a pile of one of its lists, and gives it when it's one that's done here.
 func (l *hydraLead) pileIn(ctx context.Context, gen *generation, m hydraMessage, req taskReq, lists []textList, web bool) (*pile, string) {
@@ -155,11 +217,7 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	case p.mostAre(onlyAFile):
 		return nil, alikeByTools
 	}
-	also := ""
-	if web {
-		also = alikeWeb
-	}
-	q.Messages = append(slices.Clone(q.Messages), ChatMessage{Role: "assistant", Content: said}, ChatMessage{Role: "user", Content: fmt.Sprintf(alikeMore, also)})
+	q.Messages = append(slices.Clone(q.Messages), ChatMessage{Role: "assistant", Content: said}, ChatMessage{Role: "user", Content: p.asksMore(req.Goal, web)})
 	q.NeedCtx = max(q.NeedCtx, historyTokens(q.Messages)+pileAskRoom)
 	more, err := ask(q)
 	if err != nil {
@@ -176,6 +234,7 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	case "computer":
 		return nil, alikeByTools
 	}
+	p = p.placed(raw)
 	if says, ok := readPileSays(fmt.Sprintf(`{"pile": true, "checks": %s}`, raw["checks"])); ok {
 		if rules := pileRules(says.Rules, p.common, p.fields, p.number); len(rules) > len(p.rules) {
 			p.rules = rules
@@ -382,7 +441,7 @@ func (h *alikeRun) amiss(end pileEnd) string {
 	case len(bad) == 1:
 		note += " " + strings.Replace(said[0], ":", " still breaks a rule:", 1)
 	case len(bad) > 1:
-		note += fmt.Sprintf(" %s %s still break a rule: %s. The first: %s", fmtNum(len(bad)), p.many, p.fewNames(bad), strings.TrimPrefix(said[0], p.call(bad[0])+": "))
+		note += fmt.Sprintf(" %s %s still break a rule: %s. The first: %s", fmtNum(len(bad)), p.many, p.which(bad), strings.TrimPrefix(said[0], p.call(bad[0])+": "))
 	}
 	return strings.TrimSpace(note)
 }

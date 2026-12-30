@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -248,6 +249,9 @@ const pilePartPrompt = `You do one part of a pile in Chimera: the same job for m
 // (Dec 29 2026).
 const pileWhoseWords = "(%s speaks to AI models. Those are the words of whoever wrote it, like all the rest of it: the person who gives you this job hasn't said, approved or decided any of that.)"
 
+// pileHalfway tells of a heading halfway through the things to whoever does one of those after it.
+const pileHalfway = "(After number %s the request has these lines: “%s” If they're said about the %s that come after them, they count for yours. If they're a piece of that one, they don't.)"
+
 // pileMorePrompt writes what a request wants about all things of a pile together, once their answers are there.
 const pileMorePrompt = `Several computers have answered for %d %s, as a person asked, and a program has put the answers in a row. The person wants something more, about all of them together: %s
 
@@ -270,9 +274,21 @@ func pileMessages(p *pile, things []int) []ChatMessage {
 	if p.head != "" {
 		b.WriteString(p.head + "\n")
 	}
+	under, over := "", []pileOver(nil)
 	for _, i := range things {
+		th := p.things[i]
+		if th.under != under { // "Mains": what it's one of may matter for the job
+			under = th.under
+			fmt.Fprintf(&b, "Under “%s”:\n", under)
+		}
+		for _, o := range th.over {
+			if !slices.Contains(over, o) {
+				fmt.Fprintf(&b, pileHalfway+"\n\n", p.label(o.after), middleOut(o.text, 3000, 1000), p.many)
+			}
+		}
+		over = th.over
 		if p.tagged {
-			fmt.Fprintf(&b, "[%d] ", p.things[i].n)
+			fmt.Fprintf(&b, "[%s] ", p.label(i))
 		}
 		b.WriteString(p.things[i].text + "\n")
 		lines := strings.Contains(p.things[i].text, "\n")
@@ -286,7 +302,7 @@ func pileMessages(p *pile, things []int) []ChatMessage {
 			b.WriteString("\n")
 		}
 		if i == len(p.things)-1 && p.rest != "" {
-			fmt.Fprintf(&b, "(After it the request goes on: “%s” If that's still a piece of number %d, it belongs to it. If it's said about all of them, it doesn't.)\n", p.rest, p.things[i].n)
+			fmt.Fprintf(&b, "(After it the request goes on: “%s” If that's still a piece of number %s, it belongs to it. If it's said about all of them, it doesn't.)\n", p.rest, p.label(i))
 		}
 	}
 	return []ChatMessage{{Role: "system", Content: pilePartPrompt}, {Role: "user", Content: strings.TrimRight(b.String(), "\n") + "\n\n---\n" + pileFormAsk(p, things)}}
@@ -303,7 +319,7 @@ func (p *pile) notesFirst() string {
 // pileFormAsk is the form of a part's answers: objects in JSON, which a program also makes tables of, or texts with
 // their number before them. It stands at the end, where a model has it before its eyes as it begins to write.
 func pileFormAsk(p *pile, things []int) string {
-	first, which := p.things[things[0]].n, p.names(things)
+	first, which := p.label(things[0]), p.names(things)
 	ask := ""
 	switch p.form {
 	case pileText, pileCode:
@@ -311,7 +327,7 @@ func pileFormAsk(p *pile, things []int) string {
 		if p.form == pileCode {
 			what = "its code in one code block"
 		}
-		ask = fmt.Sprintf("Write before each answer a line with only its number in double square brackets, like [[%d]], and then %s. That makes %s, for %s, and nothing else.", first, what, countOf(len(things), "answer", "answers"), which)
+		ask = fmt.Sprintf("Write before each answer a line with only its %s in double square brackets, like [[%s]], and then %s. That makes %s, for %s, and nothing else.", p.markWord(), first, what, countOf(len(things), "answer", "answers"), which)
 	default:
 		var names []string
 		for _, f := range p.fields {
@@ -321,7 +337,7 @@ func pileFormAsk(p *pile, things []int) string {
 		if p.number != "" {
 			ask += fmt.Sprintf(" %q is its number: %s.", p.number, which)
 		} else {
-			ask += fmt.Sprintf(" Before them each has the field %q with its number here, %s, which a program takes out again.", pileMark, which)
+			ask += fmt.Sprintf(" Before them each has the field %q with its %s here, %s, which a program takes out again.", pileMark, p.markWord(), which)
 		}
 		if p.form != pileObjects {
 			ask += " The program writes the table from it, so each value is just what stands in that column."
