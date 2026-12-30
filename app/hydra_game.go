@@ -234,6 +234,7 @@ type gameWork struct {
 	hand    map[string]any    // the numbers somebody set, and those the game had
 	kept    []string          // the copies of what was there before, and of which files one can't tell from the new ones what was in them
 	keptNow bool              // the last version made one
+	torn    bool              // it couldn't be brought, and not all of what was there be put back
 	redone  []string
 	unread  []string // and which couldn't be read at all while versions were made
 	nofile  []string // the pieces of the game that's there whose files are gone

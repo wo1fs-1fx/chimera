@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -477,5 +481,230 @@ func TestWhatChangedGoesIntoTheNewOne(t *testing.T) {
 	}
 	if n := fmt.Sprint(numbersOf(gameJSON(`{"hard": [1, 2], "boss": {"x": {"hp": 3}}, "hearts": 4}`), []string{"a", "b"})); n != "map[boss:x:map[hp:3] hard:a:1 hard:b:2 hearts:4]" {
 		t.Error(n)
+	}
+}
+
+// What somebody writes as the frame takes it, and a plan has in another form, stays: a price like 12.5 or "30", numbers in
+// quotes, a monster's only world without brackets.
+func TestWhatTheFrameTakesToo(t *testing.T) {
+	noChrome(t)
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	gameAsksFor(t, a, &gameStand{}, chat, chatReq{Message: "Add a shop"}, nil)
+	prices := regexp.MustCompile(`"price": [^,\n]+`)
+	was := prices.FindAllString(readAll(t, dir)["plan.js"], -1)
+	for i, price := range []string{`"price": 12.5`, `"price": "30"`, `"mine": 7`} { // and one whose price is taken away
+		byHand(t, dir, "plan.js", was[i], price)
+	}
+	worlds := regexp.MustCompile(`(?s)"worlds": \[[^\]{]*\]`).FindString(readAll(t, dir)["plan.js"]) // the first monster's
+	byHand(t, dir, "plan.js", worlds, `"worlds": "alba-place-b"`)
+	byHand(t, dir, "tune.js", `"hard": [0.85,0.85]`, `"hard": ["1.5",0.85]`)
+	secs := regexp.MustCompile(`"secs": [\d.]+`).FindString(readAll(t, dir)["tune.js"])
+	byHand(t, dir, "tune.js", secs, `"secs": "60"`)
+	byHand(t, dir, "tune.js", `"boss": {"alba-giant-a":{"hp":35,"ease":0.8}}`, `"boss": {"alba-giant-a":{"hp":"50","ease":0.8}}`)
+	s, r := gameChanges(t, a, &gameStand{wish: []string{`{"names": [{"key": "monster-alba-beast-b", "name": "Bert"}]}`}}, chat, "Call Alba Beast B Bert")
+	g, err := readGame(dir)
+	if err != nil || r.Made != 1 {
+		t.Fatalf("%v: %s", err, gameReply(s))
+	}
+	if got := prices.FindAllString(readAll(t, dir)["plan.js"], 3); !slices.Equal(got, []string{`"price": 13`, `"price": 30`, `"price": 20`}) {
+		t.Errorf("the prices are %q", got)
+	}
+	if m := g.plan.Monsters[0]; !slices.Equal(m.Worlds, []string{"alba-place-b"}) {
+		t.Errorf("%s lives in %q", m.Name, m.Worlds)
+	}
+	if g.tune.hard[0] != 1.5 || g.tune.secs != 60 || g.tune.boss["alba-giant-a"] != (gameBossTune{50, .8}) {
+		t.Errorf("hard %v, secs %v, boss %v", g.tune.hard, g.tune.secs, g.tune.boss)
+	}
+	// also when it's changed while something is made
+	stand := &gameStand{wish: []string{`{"parts": [{"key": "hero", "different": "His coat is blue."}]}`}}
+	stand.before = func(_ context.Context, _ hydraLane, q hydraPrompt) error {
+		if strings.HasPrefix(q.Title, "The hero") && strings.Contains(readAll(t, dir)["tune.js"], `"secs": 60`) {
+			byHand(t, dir, "tune.js", `"secs": 60`, `"secs": "45"`)
+			byHand(t, dir, "plan.js", `"price": 30`, `"price": "31"`)
+		}
+		return nil
+	}
+	gameChanges(t, a, stand, chat, "Make the hero blue")
+	if files := readAll(t, dir); !strings.Contains(files["tune.js"], `"secs": 45`) || !strings.Contains(files["plan.js"], `"price": 31`) {
+		t.Errorf("%s, %q", regexp.MustCompile(`"secs": [^,]+`).FindString(files["tune.js"]), prices.FindAllString(files["plan.js"], 3))
+	}
+}
+
+// A shop whose money somebody has taken out of plan.js is one all the same, for the frame and here: it had ended Chimera itself.
+func TestAShopWithoutItsMoney(t *testing.T) {
+	noChrome(t)
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	gameAsksFor(t, a, &gameStand{}, chat, chatReq{Message: "Add a shop"}, nil)
+	byHand(t, dir, "plan.js", regexp.MustCompile(`(?s) "money": \{.*?\},\n`).FindString(readAll(t, dir)["plan.js"]), "")
+	s, r := gameChanges(t, a, &gameStand{wish: []string{`{"names": [{"key": "coin", "name": "Shells"}]}`}}, chat, "Call the coins shells")
+	if g, err := readGame(dir); err != nil || g.plan.Money == nil || g.plan.Money.Name != "Shells" || g.plan.Shop == nil || r.State != "done" || !strings.Contains(gameReply(s), "- Coins is called Shells now.") {
+		t.Errorf("%v: %s", err, gameReply(s))
+	}
+}
+
+// Where no copy of what was there can be made nothing takes its place, and that's known before anybody works for it.
+func TestNoPlaceForTheCopy(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("nobody can keep this one out")
+	}
+	noChrome(t)
+	a := gameApp(t)
+	for what, begins := range map[string]bool{"a file": true, "a folder": true, "a folder, later": false} {
+		chat, dir := smallGame(t, a)
+		byHand(t, dir, "plan.js", "window.PLAN = {", "// Alex: the crab is named after our dog\nwindow.PLAN = {")
+		byHand(t, dir, "pieces/hero.js", "hand: [28, 22],", "hand: [28, 22], /* Alex drew him */")
+		at := filepath.Join(dir, gameBefore)
+		lock := func() (err error) {
+			if what == "a file" {
+				return os.WriteFile(at, []byte("What the game was like before\n"), 0o644)
+			}
+			return os.Mkdir(at, 0o555)
+		}
+		stand := &gameStand{wish: []string{`{"parts": [{"key": "hero", "different": "His coat is blue."}]}`}}
+		if begins {
+			if err := lock(); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			stand.before = func(_ context.Context, _ hydraLane, q hydraPrompt) error {
+				if strings.HasPrefix(q.Title, "The hero") {
+					_ = lock()
+				}
+				return nil
+			}
+		}
+		before := readAll(t, dir)
+		s, r := gameChanges(t, a, stand, chat, "Make the hero's coat blue")
+		_ = os.Chmod(at, 0o755)
+		after := readAll(t, dir)
+		if delete(after, gameBefore); before[gameBefore] != "" {
+			delete(before, gameBefore)
+		}
+		says := r.Says + gameReply(s)
+		if !reflect.DeepEqual(after, before) || r.Made != 0 || begins != (len(stand.asked) == 0) || begins && !strings.Contains(says, "Nothing was begun: what's there now would be copied into `before` in the game's folder first, and nothing can be written there: "+map[string]string{"a file": "it's a file, not a folder.", "a folder": "its permissions don't let Chimera at it."}[what]+" Give it another name") || !begins && !strings.Contains(says, "The game stays as it was: no copy of what was there could be put into `before`: ") {
+			t.Errorf("%s: %d answers, brought %d times: %s", what, len(stand.asked), r.Made, says)
+		}
+	}
+}
+
+// One file that can't be written, like one that's locked in the Finder, and the whole game is as it was, with all its copies.
+func TestALockedFileInTheGame(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("nobody can keep this one out")
+	}
+	noChrome(t)
+	a := gameApp(t)
+	// putting back goes on behind the file that can't be, and says when something couldn't be
+	g := &gameWork{kept: []string{"2026-12-29 10.00.00"}}
+	for range 12 { // (the files come in any order)
+		dir := t.TempDir()
+		files, before := map[string][]byte{}, map[string][]byte{}
+		for _, name := range []string{"a.js", "b.js", "c.js", "tune.js"} {
+			files[name], before[name] = []byte("new"), []byte("old")
+		}
+		if err := writeGameFiles(dir, map[string][]byte{"a.js": []byte("new"), "b.js": []byte("new"), "c.js": []byte("new"), "tune.js": []byte("old")}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(dir, "tune.js"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if g.torn = !g.takesBack(dir, files, maps.Clone(before)); g.torn || !reflect.DeepEqual(readAll(t, dir), map[string]string{"a.js": "old", "b.js": "old", "c.js": "old", "tune.js": "old"}) || g.asBefore() != " Nothing in its folder was changed." {
+			t.Fatalf("%v: %v", g.torn, readAll(t, dir))
+		}
+		if err := errors.Join(os.WriteFile(filepath.Join(dir, "a.js"), []byte("new"), 0o644), os.WriteFile(filepath.Join(dir, "b.js"), []byte("new"), 0o644), os.Chmod(filepath.Join(dir, "a.js"), 0o444)); err != nil {
+			t.Fatal(err)
+		}
+		if g.torn = !g.takesBack(dir, files, maps.Clone(before)); !g.torn || readAll(t, dir)["b.js"] != "old" || !strings.Contains(g.asBefore(), "they're in `before/2026-12-29 10.00.00`") {
+			t.Fatalf("%v: %v, %s", g.torn, readAll(t, dir), g.asBefore())
+		}
+	}
+	// the same as somebody meets it
+	if _, err := exec.LookPath("chflags"); err != nil {
+		t.Skip("no Finder's lock here")
+	}
+	chat, dir := smallGame(t, a)
+	for i, key := range []string{"hero", "monster-alba-beast-a", "monster-alba-beast-b", "monster-alba-beast-c"} {
+		tune := filepath.Join(dir, "tune.js")
+		if i == 2 {
+			if out, err := exec.Command("chflags", "uchg", tune).CombinedOutput(); err != nil {
+				t.Skip(string(out))
+			}
+			defer func() { _ = exec.Command("chflags", "nouchg", tune).Run() }()
+		}
+		before := readAll(t, dir)
+		s, r := gameChanges(t, a, &gameStand{wish: []string{`{"parts": [{"key": "` + key + `", "different": "It is blue."}, {"key": "world-alba-place-a", "different": "It is blue."}, {"key": "world-alba-place-b", "different": "It is blue."}], "numbers": [{"of": "hearts", "make it": ` + fmt.Sprint(5+i) + `}]}`}}, chat, "Make "+key+" blue")
+		if locked := i >= 2; locked != (r.Made == 0) || locked && (!reflect.DeepEqual(readAll(t, dir), before) || !strings.Contains(gameReply(s), "it may be locked") || !strings.Contains(gameReply(s), "Nothing in its folder was changed.")) {
+			t.Errorf("message %d: brought %d times, %d files and %d before: %s", i+1, r.Made, len(readAll(t, dir)), len(before), gameReply(s))
+		}
+		time.Sleep(1100 * time.Millisecond) // the copies are known by the second
+	}
+	if stamps, _ := keptIn(t, dir); len(stamps) != 2 {
+		t.Errorf("two times it was changed, and there are copies of %q", stamps)
+	}
+}
+
+// A weapon somebody made by hand hits as hard as they made it, and a boss takes as much, whatever is changed later.
+func TestAWeaponSomebodyMade(t *testing.T) {
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	made := strings.NewReplacer("alba-tool-a", "big-gun", "damage: 1 }", "damage: 9 }").Replace(readAll(t, dir)["pieces/weapon-alba-tool-a.js"])
+	if err := os.WriteFile(filepath.Join(dir, "pieces", "weapon-big-gun.js"), []byte(made), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	byHand(t, dir, "plan.js", ` "weapons": [`, ` "weapons": [{"name": "Big Gun", "id": "big-gun", "what": "Alex made it", "shoots": "straight"},`)
+	byHand(t, dir, "index.html", `<script src="pieces/weapon-alba-tool-a.js"></script>`, "<script src=\"pieces/weapon-alba-tool-a.js\"></script>\n<script src=\"pieces/weapon-big-gun.js\"></script>")
+	byHand(t, dir, "tune.js", `"boss": {"alba-giant-a":{"hp":35,"ease":0.8}}`, `"boss": {}`)
+	laid, err := readGame(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	laid.hand = map[string]any{}
+	if hand := laid.begins().hand; !hand["power:big-gun"] || !hand["boss:alba-giant-a"] || !hand["slow:alba-beast-a"] {
+		t.Errorf("the robot may change what they made: %v", hand)
+	}
+	if chromePath() == "" {
+		t.Skip("no Chrome here, so there's no robot either")
+	}
+	s, r := gameChanges(t, a, &gameStand{wish: []string{`{"names": [{"key": "monster-alba-beast-a", "name": "Bert"}]}`}}, chat, "Call Alba Beast A Bert")
+	g, err := readGame(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.tune.power)+len(g.tune.boss) > 0 || r.Made != 1 || !strings.Contains(gameReply(s), "**Tried out:**") {
+		t.Errorf("weapons hit %v times as hard as they were made, and a boss takes %v: %s", g.tune.power, g.tune.boss, gameReply(s))
+	}
+}
+
+// What's there at the very moment a change is ready: half a line in plan.js costs only what was changed there, and a folder
+// that's gone by then isn't made anew with five files in it.
+func TestTheMomentAChangeIsReady(t *testing.T) {
+	noChrome(t)
+	a := gameApp(t)
+	at := func(do func()) *gameStand {
+		once := false
+		return &gameStand{wish: []string{`{"parts": [{"key": "hero", "different": "His coat is blue."}]}`}, before: func(_ context.Context, _ hydraLane, q hydraPrompt) error {
+			if strings.HasPrefix(q.Title, "The hero") && !once {
+				once = true
+				do()
+			}
+			return nil
+		}}
+	}
+	chat, dir := smallGame(t, a)
+	s, r := gameChanges(t, a, at(func() { byHand(t, dir, "plan.js", `"name": "Alba Beast A",`, `"name": "Bert`) }), chat, "Make the hero blue")
+	if says := gameReply(s); r.Made != 1 || !strings.Contains(readAll(t, dir)["pieces/hero.js"], "#2040e0") || !strings.Contains(says, "- The hero, Alba: his coat is blue.") || !strings.Contains(says, "`plan.js` couldn't be read while this was made") {
+		t.Errorf("brought %d times: %s", r.Made, says)
+	}
+	chat, dir = smallGame(t, a)
+	before := readAll(t, dir)
+	s, r = gameChanges(t, a, at(func() {
+		if err := os.Rename(dir, dir+" (mine)"); err != nil {
+			t.Error(err)
+		}
+	}), chat, "Make the hero blue")
+	if _, err := os.Stat(dir); err == nil || r.Made != 0 || !reflect.DeepEqual(readAll(t, dir+" (mine)"), before) || !strings.Contains(gameReply(s), "The game stays as it was: its folder was moved, renamed or deleted while this was made.") {
+		t.Errorf("%d files in a new folder: %s", len(readAll(t, dir)), gameReply(s))
 	}
 }

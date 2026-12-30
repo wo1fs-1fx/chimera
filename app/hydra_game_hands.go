@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -40,7 +41,7 @@ func seeGame(read func(name string) []byte) *gameSeen {
 			s.file[name] = b
 		}
 	}
-	s.plan, s.tune = gameWindowed(s.file["plan.js"], "window.PLAN"), gameWindowed(s.file["tune.js"], "window.TUNE")
+	s.plan, s.tune = gameWindowed(s.file["plan.js"], "window.PLAN"), gameTuneIn(s.file["tune.js"])
 	for _, x := range gameList(s.plan["worlds"]) {
 		if m, ok := x.(map[string]any); ok {
 			s.worlds = append(s.worlds, idIn(m))
@@ -222,6 +223,7 @@ func planOf(raw map[string]any) (*gamePlan, error) {
 	if err := json.Unmarshal(b, p); err != nil && !errors.As(err, &type_) {
 		return nil, err
 	}
+	p.asPlayed(raw)
 	p.own = ownIn(raw, p)
 	keepOwn(raw["worlds"], p.Worlds)
 	keepOwn(raw["monsters"], p.Monsters)
@@ -243,6 +245,27 @@ func planOf(raw map[string]any) (*gamePlan, error) {
 	}
 	p.tidied()
 	return p, nil
+}
+
+// asPlayed takes what somebody wrote as the frame does, where a plan has another form for it: 12.5 or "30" as a price, a
+// monster's only world without the brackets around it. It was lost, and written back like that.
+func (p *gamePlan) asPlayed(raw map[string]any) {
+	for i, v := range gameList(raw["wares"]) {
+		if m, ok := v.(map[string]any); ok && i < len(p.Wares) && p.Wares[i] != nil {
+			n, ok := gameNumber(m["price"])
+			if !ok { // what the frame takes then
+				n = 20
+			}
+			p.Wares[i].Price = int(math.Round(min(max(n, 0), 1e6)))
+		}
+	}
+	for i, v := range gameList(raw["monsters"]) {
+		if m, ok := v.(map[string]any); ok && i < len(p.Monsters) && p.Monsters[i] != nil {
+			if w, ok := m["worlds"].(string); ok {
+				p.Monsters[i].Worlds = []string{w}
+			}
+		}
+	}
 }
 
 func keepOwn[T interface{ named() *gameNamed }](raw any, list []T) {
@@ -527,9 +550,9 @@ const gameBefore = "before" // the folder in the game's, with a folder in it for
 
 var gameStamp = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d$`)
 
-// keepsBefore copies what a version is about to take the place of, but for what Hydra put there itself. The last two times
-// stay.
-func (g *gameWork) keepsBefore(folder string, files map[string][]byte) {
+// keepsBefore copies what a version is about to take the place of, but for what Hydra put there itself. An error: it couldn't
+// copy all of it, and then nothing may take its place.
+func (g *gameWork) keepsBefore(folder string, files map[string][]byte) error {
 	g.keptNow = false
 	stamp := time.Now().Format("2006-01-02 15.04.05")
 	to, n := filepath.Join(folder, gameBefore, stamp), 0
@@ -539,18 +562,28 @@ func (g *gameWork) keepsBefore(folder string, files map[string][]byte) {
 			continue
 		}
 		if err := writeGameFiles(to, map[string][]byte{name: now}); err != nil {
-			continue
+			if !slices.Contains(g.kept, stamp) {
+				_ = os.RemoveAll(to)
+			}
+			return err
 		}
 		n++
 		if g.loses(name, now) && !slices.Contains(g.redone, name) {
 			g.redone = append(g.redone, name)
 		}
 	}
-	if n == 0 {
+	if n > 0 {
+		slices.Sort(g.redone)
+		g.kept, g.keptNow = append(g.kept, stamp), true
+	}
+	return nil
+}
+
+// keepsTwo leaves the copies of the last two times, once a version is in the chat.
+func (g *gameWork) keepsTwo(folder string) {
+	if !g.keptNow {
 		return
 	}
-	slices.Sort(g.redone)
-	g.kept, g.keptNow = append(g.kept, stamp), true
 	entries, _ := os.ReadDir(filepath.Join(folder, gameBefore))
 	var old []string
 	for _, e := range entries {
@@ -578,7 +611,7 @@ func (g *gameWork) loses(name string, now []byte) bool {
 		p, err := planOf(raw)
 		return err != nil || !bytes.Equal(gamePlanFile(p), now)
 	case "tune.js":
-		raw := gameWindowed(now, "window.TUNE")
+		raw := gameTuneIn(now)
 		return raw == nil || !bytes.Equal(readGameTune(raw, g.thePlan()).file(), now) && !bytes.Equal(tuneAsRead(raw), now)
 	}
 	return name != "index.html" && path.Dir(name) != "." // a piece of theirs with the same name; the page only gets more
@@ -642,18 +675,33 @@ func (g *gameWork) cannotWrite() string {
 		at = append(at, filepath.Join(dir, g.old.in))
 	}
 	for _, dir := range at {
-		f, err := os.CreateTemp(dir, ".chimera-try-*")
-		if err != nil {
-			return cannotWords(dir, err)
-		}
-		_, err = f.Write(make([]byte, 4096))
-		err = errors.Join(err, f.Close())
-		_ = os.Remove(f.Name())
-		if err != nil {
+		if err := tryWriting(dir); err != nil {
 			return cannotWords(dir, err)
 		}
 	}
+	if keeps := filepath.Join(dir, gameBefore); g.old != nil && !g.moves { // no version comes without a copy of what was there
+		if _, err := os.Lstat(keeps); err == nil {
+			if err = tryWriting(keeps); err != nil {
+				why := strings.TrimSuffix(osWords(err), ".")
+				if st, err := os.Stat(keeps); err == nil && !st.IsDir() {
+					why = "it's a file, not a folder"
+				}
+				return fmt.Sprintf("Nothing was begun: what's there now would be copied into `%s` in the game's folder first, and nothing can be written there: %s. Give it another name, or allow it, and ask again.", gameBefore, why)
+			}
+		}
+	}
 	return ""
+}
+
+func tryWriting(dir string) error {
+	f, err := os.CreateTemp(dir, ".chimera-try-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(make([]byte, 4096))
+	err = errors.Join(err, f.Close())
+	_ = os.Remove(f.Name())
+	return err
 }
 
 func cannotWords(dir string, err error) string {

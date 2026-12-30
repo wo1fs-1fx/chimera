@@ -190,6 +190,9 @@ func (t *gameTrial) at(re string) int {
 // tryPiece tries a piece by itself. worlds are those that are there by now: what a monster stands in front of. look: how
 // many times as large a picture of it is to be, 0 for none.
 func tryPiece(ctx context.Context, plan *gamePlan, key, js string, worlds gamePieces, look int) (r gameTried) {
+	if !plan.names(key) { // somebody has taken it out of plan.js since: there's nothing to hold it against
+		return readPiece(plan, key, js)
+	}
 	kind, id := gamePieceOf(key)
 	t := &gameTrial{plan: plan, key: key, kind: kind, id: id, js: js, lines: strings.Split(js, "\n")}
 	defer func() { r.faults = t.faults }()
@@ -279,6 +282,9 @@ func (t *gameTrial) alone(ctx context.Context, worlds gamePieces) (tab *gameTab,
 
 // pictureOf is a picture of a piece that was tried already, in front of these worlds.
 func pictureOf(ctx context.Context, plan *gamePlan, key, js string, worlds gamePieces, times int) ([]byte, error) {
+	if !plan.names(key) {
+		return nil, errors.New("it isn't in the plan any more")
+	}
 	kind, id := gamePieceOf(key)
 	t := &gameTrial{plan: plan, key: key, kind: kind, id: id, js: js}
 	tab, over, err := t.alone(ctx, worlds)

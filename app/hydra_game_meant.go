@@ -90,10 +90,11 @@ func (a gameAsks) numbered() (n int) {
 }
 
 // gameMeant is the way for a pixel game when the message clearly means one, nil when somebody has to be asked. In a chat that
-// has one it may be more for it that's meant; only a clear change to what's in it is known here (hydra_game_change.go).
+// has one it may be more for it that's meant; only a clear change to what's in it is known here (hydra_game_change.go). Behind
+// another reply "make it a bit easier" is about that one.
 func (l *hydraLead) gameMeant(s *Session) (*hydraWay, string) {
 	if len(gamesOfChat(s)) > 0 {
-		if g, err := readGame(gameOfChat(s, l.goal)); err == nil && changesGame(l.goal, g.plan) {
+		if g, err := readGame(gameOfChat(s, l.goal)); err == nil && changesGame(l.goal, g.plan) && (g.plan.saidIn(l.goal) || gameWasLast(s)) {
 			return hydraChangeGameWay(s), "It's a change to the game that's here, so only that is made anew."
 		}
 		return nil, ""
@@ -111,4 +112,15 @@ func (l *hydraLead) gameMeant(s *Session) (*hydraWay, string) {
 		}
 	}
 	return nil, ""
+}
+
+// gameWasLast is whether the last reply before this message was the chat's game, or something done to it. The message, and its
+// own reply that's still empty, are the last two.
+func gameWasLast(s *Session) bool {
+	for i := len(s.Messages) - 3; i >= 0; i-- {
+		if m := &s.Messages[i]; m.Role == "assistant" {
+			return m.LongRun != nil && (m.LongRun.Kind == "hydra-game" || m.LongRun.Kind == "hydra-more" || m.LongRun.Kind == "hydra-change")
+		}
+	}
+	return false
 }

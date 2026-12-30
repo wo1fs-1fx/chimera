@@ -206,7 +206,9 @@ func (g *gameWork) laid(best map[string]*gameMade) *gameLaid {
 			}
 		} else if g.old != nil {
 			for k, c := range g.old.pieces { // what can't be read is told at the end (keptWords)
-				q.pieces[k] = c
+				if !g.asWas || best[k] == nil {
+					q.pieces[k] = c
+				}
 			}
 		}
 	}
@@ -423,6 +425,10 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 	case g.old != nil:
 		there = g.old.from
 	}
+	if there != "" && g.old != nil && !isGame(there) { // only what's new would come into a new one by that name
+		g.last = "its folder was moved, renamed or deleted while this was made"
+		return
+	}
 	if there != "" {
 		whole := isGame(there)
 		for name, b := range files {
@@ -439,17 +445,21 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 				delete(files, name)
 			}
 		}
-		g.keepsBefore(there, files)
+		if err := g.keepsBefore(there, files); err != nil {
+			g.last = "no copy of what was there could be put into `" + gameBefore + "`: " + strings.TrimSuffix(osWords(err), ".")
+			return
+		}
 	}
 	if err = writeGameFiles(dir, files); err == nil {
 		err = g.l.app.runBrings(context.Background(), g.l.run, runBrought{Folder: dir, Show: []string{"index.html"}})
 	}
 	if err != nil {
-		g.takesBack(there, files, before)
+		g.torn = !g.takesBack(there, files, before)
 		g.l.app.logRun(g.l.run, err)
 		g.last = "it couldn't be put into the chat's folder: " + strings.TrimSuffix(err.Error(), ".")
 		return
 	}
+	g.keepsTwo(there)
 	for name, b := range files {
 		g.brought[name] = gameSum(b)
 	}
@@ -471,10 +481,10 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 }
 
 // takesBack puts a folder back as it was when a version could only be copied into it in part: the disk is full, a file can't
-// be written. Half of a version is no game.
-func (g *gameWork) takesBack(folder string, files, before map[string][]byte) {
+// be written. Half of a version is no game. false: not all of it could be put back.
+func (g *gameWork) takesBack(folder string, files, before map[string][]byte) bool {
 	if folder == "" {
-		return
+		return true
 	}
 	for name := range files { // first what's new: that makes room
 		if at := filepath.Join(folder, filepath.FromSlash(name)); before[name] == nil {
@@ -483,19 +493,28 @@ func (g *gameWork) takesBack(folder string, files, before map[string][]byte) {
 			}
 		}
 	}
-	for name := range before {
-		if files[name] == nil {
+	for name, b := range before { // what's as it was needn't be written: it may be what can't be
+		if now, err := readReal(filepath.Join(folder, filepath.FromSlash(name))); files[name] == nil || err == nil && bytes.Equal(now, b) {
 			delete(before, name)
 		}
 	}
 	if err := writeGameFiles(folder, before); err != nil {
 		log.Printf("hydra: the game couldn't be put back as it was: %v", err)
-		return
+		return false
 	}
 	if n := len(g.kept); n > 0 && g.keptNow {
 		_ = os.RemoveAll(filepath.Join(folder, gameBefore, g.kept[n-1]))
 		g.kept = g.kept[:n-1]
 	}
+	return true
+}
+
+// asBefore says of a folder whose game stays as it was that it does, or where the files are that couldn't be put back.
+func (g *gameWork) asBefore() string {
+	if n := len(g.kept); g.torn && n > 0 {
+		return fmt.Sprintf(" Some of its files are the new ones all the same, since not all could be put back: as they were, they're in `%s/%s`.", gameBefore, g.kept[n-1])
+	}
+	return " Nothing in its folder was changed."
 }
 
 // place is the folder the run's versions are in, and how many there have been.
@@ -610,7 +629,7 @@ func (g *gameWork) end(err error) hydraEnd {
 			why = "it was stopped before anything could be played"
 		}
 		if g.old != nil {
-			return hydraEnd{Text: "The game stays as it was: " + firstOf(why, "nothing new came that works in it") + ". Nothing in its folder was changed.", Says: "Nothing was added"}
+			return hydraEnd{Text: "The game stays as it was: " + firstOf(why, "nothing new came that works in it") + "." + g.asBefore(), Says: "Nothing was added"}
 		}
 		if stopped {
 			return hydraEnd{Says: "It was stopped before anything could be played"}
@@ -701,6 +720,9 @@ func (g *gameWork) reply(v *gameVersion, stopped bool) string {
 	}
 	if s := g.keptWords(); s != "" {
 		say("%s", s)
+	}
+	if c := g.old.changeIn(g.goal); c != "" {
+		say(" What's to be different about what was there (“%s”) isn't done yet: write that in a message of its own.", c)
 	}
 	if len(g.lacks) > 0 {
 		say(" No plan had all you asked for: %s less than that. Write that you want more of them, and they're added.", andList(g.lacks))

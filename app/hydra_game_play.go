@@ -217,9 +217,22 @@ func (g *gameLaid) begins() *gameTune {
 	for name, v := range g.hand {
 		t.put(g.plan, name, v)
 	}
-	for _, m := range g.plan.Monsters { // who was there before is as quick as before
-		if !m.isNew && g.hand != nil {
+	if g.hand == nil {
+		return t
+	}
+	for _, m := range g.plan.Monsters { // who was there before is as quick as before, also one somebody made who has no number yet,
+		if !m.isNew {
 			t.hand["slow:"+m.ID] = true
+		}
+	}
+	for _, w := range g.plan.Weapons { // and so is how hard a weapon hits, and what a boss takes
+		if !w.isNew {
+			t.hand["power:"+w.ID] = true
+		}
+	}
+	for _, b := range g.plan.allBosses() {
+		if !b.isNew {
+			t.hand["boss:"+b.ID] = true
 		}
 	}
 	return t

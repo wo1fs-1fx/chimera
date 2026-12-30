@@ -110,17 +110,17 @@ func (g *gameLaid) write(ctx context.Context, dir string, try bool) error {
 	return writeGameFiles(dir, files)
 }
 
-func writeGameFiles(dir string, files map[string][]byte) error {
+// writeGameFiles writes all it can: one that can't be written doesn't keep the others from it.
+func writeGameFiles(dir string, files map[string][]byte) (err error) {
 	for name, b := range files {
 		at := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
-			return err
+		werr := os.MkdirAll(filepath.Dir(at), 0o755)
+		if werr == nil {
+			werr = os.WriteFile(at, b, 0o644)
 		}
-		if err := os.WriteFile(at, b, 0o644); err != nil {
-			return err
-		}
+		err = errors.Join(err, werr)
 	}
-	return nil
+	return err
 }
 
 // goAlong copies what else lies in the game's folder, like a picture somebody's piece loads. A folder with more than a game
@@ -269,7 +269,7 @@ func readGame(dir string) (*gameLaid, error) {
 	}
 	numbers := map[string]any{} // a game without its tune.js plays with the frame's
 	if b, err = read("tune.js"); err == nil {
-		if numbers = gameWindowed(b, "window.TUNE"); numbers == nil {
+		if numbers = gameTuneIn(b); numbers == nil {
 			return nil, errors.New("its tune.js can't be read: a comma, a quote or a bracket in it is wrong")
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -319,6 +319,9 @@ func readGame(dir string) (*gameLaid, error) {
 // tidied puts right what a plan needs whoever wrote in it: an id for everything, worlds that are there.
 func (p *gamePlan) tidied() {
 	id := func(n *gameNamed) { n.ID = firstOf(n.ID, gameID(n.Name)); n.isNew = false }
+	if p.Shop != nil && p.Money == nil { // the frame goes on without it, and calls them coins
+		p.Money = &gameMoney{gameNamed{Name: "coins", What: "a small round shining coin"}}
+	}
 	if p.Hero != nil {
 		id(&p.Hero.gameNamed)
 	}
@@ -446,6 +449,35 @@ func (t *gameTune) file() []byte {
 	}
 	b.WriteString("};\n")
 	return []byte(b.String())
+}
+
+// gameTuneIn is what a tune.js says. The frame takes a number in quotes as one, so here it is one too.
+func gameTuneIn(b []byte) map[string]any {
+	raw := gameWindowed(b, "window.TUNE")
+	var plain func(v any) any
+	plain = func(v any) any {
+		switch v := v.(type) {
+		case string:
+			if n, ok := gameNumber(v); ok {
+				return n
+			}
+		case []any:
+			for i := range v {
+				v[i] = plain(v[i])
+			}
+		case map[string]any:
+			for k := range v {
+				v[k] = plain(v[k])
+			}
+		}
+		return v
+	}
+	for _, l := range gameTuneLines {
+		if v, ok := raw[l.key]; ok {
+			raw[l.key] = plain(v)
+		}
+	}
+	return raw
 }
 
 // readGameTune takes the numbers of a game that's there.

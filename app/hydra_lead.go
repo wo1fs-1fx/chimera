@@ -274,9 +274,11 @@ func (a *App) hydraLeadsRun(chat string, r *LongRun) bool {
 }
 
 // ranForNothing is whether nothing came of a run of Hydra's that's over, or it was stopped before anything had. Its message can be
-// sent again then, or changed, as with any reply (GenManager.Start, and lrNothing in web/long-run.js).
+// sent again then, or changed, as with any reply (GenManager.Start, and lrNothing in web/long-run.js). Of a game that stays as it
+// was the reply says why, and that's nothing too.
 func (m *SessionMessage) ranForNothing() bool {
-	return m.LongRun != nil && m.LongRun.Hydra && m.Content == "" && m.LongRun.Made == 0
+	r := m.LongRun
+	return r != nil && r.Hydra && r.Made == 0 && (m.Content == "" || r.Kind == "hydra-change" || r.Kind == "hydra-more")
 }
 
 func (a *App) hydraLeadOf(chat string) *hydraLead {

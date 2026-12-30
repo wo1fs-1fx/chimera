@@ -363,8 +363,8 @@ async function lrStop(run) {
 }
 
 // lrNothing is whether nothing came of a run of Hydra's, or it was stopped before anything had: its message can be sent again
-// then, or changed, as with any reply (ranForNothing in hydra_lead.go).
-const lrNothing = (m) => !!m.long_run && !!m.long_run.hydra && m.long_run.state !== "working" && !m.content && !m.long_run.made;
+// then, or changed, as with any reply (ranForNothing in hydra_lead.go). Of a game that stays as it was the reply says why.
+const lrNothing = (m) => !!m.long_run && !!m.long_run.hydra && m.long_run.state !== "working" && !m.long_run.made && (!m.content || /^hydra-(change|more)$/.test(m.long_run.kind || ""));
 
 // ---------- your place in it ----------
 // lrReads is whether you're at what a run came to: the middle of the chat's window is in it.
