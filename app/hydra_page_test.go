@@ -442,10 +442,12 @@ setTimeout(() => { dispatchEvent(new Event("pointerdown")); dispatchEvent(new Ev
 	q.press("[data-lr-newer]")
 	q.untilTrue(`game.v === 3 && !$(".lr-newer") && !$(".pagefile iframe")._used`, "at the third after a click")
 	brings(4)
-	if err := a.endRun(s.ID, "done"); err != nil {
+	if err := a.endRun(s.ID, "done", func(_ *LongRun, m *SessionMessage) { m.Content = "A game with one world." }); err != nil {
 		t.Fatal(err)
 	}
 	q.untilTrue(`run().state === "done" && game.v === 4 && !$(".lr-newer")`, "at the last one as the run ends")
+	// What it made is what you were waiting for: it stands above the words about it.
+	q.untilTrue(`[...$(".lr-made").children].findIndex((x) => x.querySelector("iframe")) < [...$(".lr-made").children].findIndex((x) => /A game with one world/.test(x.textContent))`, "the game before its words")
 	p.untilTrue(`run().state === "done" && game.keys === 3 && game.game === born && $$(".lr-newer").length === 1`, "still going on with its game")
 	p.press("[data-lr-newer]")
 	p.untilTrue(`game.v === 4 && !$(".lr-newer") && !$(".pagefile iframe")._used`, "at the last one after a click")

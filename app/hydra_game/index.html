@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title><!--TITLE--></title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07080d; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; flex: none; image-rendering: pixelated; touch-action: none; outline: none; user-select: none; -webkit-user-select: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="Game"></canvas>
+<!-- The kit, what there is in the game, and how hard it is -->
+<script src="pixel.js"></script>
+<script src="plan.js"></script>
+<script src="tune.js"></script>
+<script src="frame.js"></script>
+<!-- The pieces: a file for each thing, to be changed by itself -->
+<!--PIECES-->
+<script>FRAME.start(document.getElementById("game"));</script>
+</body>
+</html>
