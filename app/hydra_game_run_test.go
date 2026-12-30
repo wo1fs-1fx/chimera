@@ -136,7 +136,7 @@ func TestHydraPutsMoreIntoAGame(t *testing.T) {
 	before := readAll(t, dir)
 
 	stand := &gameStand{}
-	s, r := gameAsksFor(t, a, stand, chat, chatReq{Message: "I like it! Two more worlds, a boss at the end of each, and a shop."}, nil)
+	s, r := gameAsksFor(t, a, stand, chat, chatReq{Message: "I like it! Two more worlds, a boss at the end of every world, and a shop."}, nil)
 	m := s.Messages[len(s.Messages)-1]
 	t.Log(m.Content)
 	if r.State != "done" || r.Made < 1 || r.Folder != dir || len(m.Pages) != 1 || m.Pages[0] != "index.html" || r.Title != "Alba Run, more of it" {
@@ -180,6 +180,131 @@ func TestHydraPutsMoreIntoAGame(t *testing.T) {
 	worlds, _, _, bosses, wares := g.plan.counts(false)
 	if worlds != 4 || !g.plan.deep() || bosses != 4 || wares < 6 || g.plan.Bosses[1].Name != "Alba Giant A" || len(g.tune.hard) != 4 {
 		t.Errorf("%d worlds, %d bosses, %d things to buy, %v", worlds, bosses, wares, g.tune.hard)
+	}
+}
+
+// noChrome has a test go without one: quicker, where nothing is played.
+func noChrome(t *testing.T) {
+	t.Helper()
+	t.Setenv("CHIMERA_CHROME", filepath.Join(t.TempDir(), "none"))
+}
+
+// The message of Dec 29 2026 whose two worlds got one boss between them. A plan with less than was asked for goes back, with
+// just that, and what comes of it has what was said of each world.
+func TestEachNewWorldGetsWhatWasAskedFor(t *testing.T) {
+	noChrome(t)
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	stand := &gameStand{wrong: func(key string, n int) string {
+		return map[bool]string{true: "one boss"}[key == "plan" && n == 1]
+	}}
+	s, r := gameAsksFor(t, a, stand, chat, chatReq{Message: "Add two more worlds after these, one deep under the ice and one high in the clouds, each with its own monsters and a boss at its end, and a shop between the worlds where I can buy things for what I collect."}, nil)
+	g, err := readGame(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans := stand.of("plan")
+	if first := plans[0].q.Words; !strings.Contains(first, "two new worlds after the last one, five or six new monsters (at least two for each new world), two bosses (exactly one for each of your new worlds), what one collects, the shop") {
+		t.Errorf("the order doesn't say what was asked for:\n%s", first)
+	}
+	i := slices.IndexFunc(plans, func(x gameAsked) bool { return strings.Contains(x.q.Words, "only these parts") })
+	if i < 0 || !strings.Contains(plans[i].q.Words, `These worlds have no boss yet: Brix Place A. Each needs exactly one, whose "world" is its name.`) || !strings.Contains(plans[i].q.Words, `each of them whole again: "bosses".`) {
+		t.Errorf("a plan with one boss for two worlds: %+v", plans)
+	}
+	if r.State != "done" || len(onlyNew(g.plan.allBosses())) != 0 || len(g.plan.allBosses()) != 3 || !strings.Contains(s.Messages[len(s.Messages)-1].Content, "2 bosses (Brix Giant A and Brix Giant B)") {
+		t.Errorf("%s: %s\n%s", r.State, g.plan.inWords(), s.Messages[len(s.Messages)-1].Content)
+	}
+	for _, w := range g.plan.Worlds[2:] {
+		if n := g.plan.livingIn(w.ID); n < 2 {
+			t.Errorf("%s has %d monsters", w.Name, n)
+		}
+	}
+	// a plan that never gets there: the reply says what's missing
+	stand = &gameStand{wrong: func(key string, n int) string { return map[bool]string{true: "one boss"}[key == "plan"] }}
+	s, _ = gameAsksFor(t, a, stand, chat, chatReq{Message: "Two more worlds, each with a boss"}, nil)
+	if m := s.Messages[len(s.Messages)-1].Content; !strings.Contains(m, "No plan had all you asked for: one boss less than that. Write that you want more of them, and they're added.") {
+		t.Errorf("it doesn't say what's missing:\n%s", m)
+	}
+}
+
+// Two right plans are enough: whoever is still at the third isn't waited for. The block says meanwhile what's going on.
+func TestTwoRightPlansAreEnough(t *testing.T) {
+	noChrome(t)
+	a := gameApp(t)
+	var mu sync.Mutex
+	lines, held := []string{}, false
+	var l *hydraLead
+	ready := make(chan bool)
+	stand := &gameStand{}
+	stand.before = func(ctx context.Context, on hydraLane, q hydraPrompt) error {
+		<-ready
+		if s, err := a.sessions.Get(l.run); err == nil {
+			mu.Lock()
+			if x := longRunOf(s).Says; !slices.Contains(lines, x) {
+				lines = append(lines, x)
+			}
+			mu.Unlock()
+		}
+		if on.device == "c" && strings.HasPrefix(q.Title, "Plan ") {
+			mu.Lock()
+			held = true
+			mu.Unlock()
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}
+	lanes := gameLanes
+	gameLanes = append(slices.Clone(gameLanes[:1]), gameLanes[2:]...) // three computers, one of them slow
+	defer func() { gameLanes = lanes }()
+	gameGraceLeast = time.Minute // so it's the second right one that ends it
+	at := time.Now()
+	_, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon."}, func(x *hydraLead) { l = x; close(ready) })
+	if r.State != "done" || time.Since(at) > 40*time.Second || !held {
+		t.Errorf("%s after %v, the third was held up: %v", r.State, time.Since(at), held)
+	}
+	for _, want := range []string{"Three plans are being written, then the best one is taken", "Two plans are there and are compared"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("the block never said %q: %q", want, lines)
+		}
+	}
+	// and one right plan waits for the others only for a while
+	gameGraceLeast = 300 * time.Millisecond
+	stand = &gameStand{before: func(ctx context.Context, on hydraLane, q hydraPrompt) error {
+		if on.device != "a" && strings.HasPrefix(q.Title, "Plan ") {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}}
+	at = time.Now()
+	if _, r = gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon."}, nil); r.State != "done" || time.Since(at) > 40*time.Second || slices.ContainsFunc(stand.asked, func(x gameAsked) bool { return x.key == "vote" }) {
+		t.Errorf("%s after %v", r.State, time.Since(at))
+	}
+}
+
+// A message in a language no program here reads: those who are asked for the names say the numbers in it too, and only what
+// both say counts.
+func TestNumbersAProgramCannotRead(t *testing.T) {
+	noChrome(t)
+	a := gameApp(t)
+	stand := &gameStand{counts: `{"worlds": 3, "monsters": 7, "weapons": 2, "bosses": 0, "in each world": {"bosses": 1}}`}
+	_, r := gameAsksFor(t, a, stand, "", chatReq{Message: "Gra pixel art: trzy światy, siedem potworów, dwie bronie i boss w każdym świecie"}, nil)
+	g, err := readGame(r.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worlds, monsters, weapons, bosses, _ := g.plan.counts(false); worlds != 3 || monsters != 7 || weapons != 2 || bosses != 3 {
+		t.Errorf("%s", g.plan.inWords())
+	}
+	x := readAsks("Gra pixel art: trzy światy", false)
+	if !x.open || x.heard([]gameAsks{{n: map[string]int{"worlds": 3}}, {n: map[string]int{"worlds": 4}}}) || !x.heard([]gameAsks{{n: map[string]int{"worlds": 3}}, {n: map[string]int{"worlds": 3}}}) || x.n["worlds"] != 3 {
+		t.Errorf("%+v", x)
+	}
+	for message, open := range map[string]bool{"A big pixel art game with lots of monsters": false, "Ein Pixel-Spiel mit 3 Welten": false, "a 16-bit game in 2D, 60 fps, 4 worlds": false, "a pixel game, and 12 of the round ones": true, "ピクセルアートのゲームを作って。世界は4つ、敵は10体、最後にボス": true} {
+		if got := readAsks(message, false); got.open != open {
+			t.Errorf("%q: %v, %s", message, got.open, got.inWords())
+		}
 	}
 }
 
@@ -312,37 +437,50 @@ func TestAPieceThatBreaksInTheJoinedGame(t *testing.T) {
 	}
 	a := gameApp(t)
 	stand := &gameStand{wrong: func(key string, n int) string {
-		if key == "monster-alba-beast-c" { // it breaks once a run is half a minute old: nobody sees that when it's tried alone
+		switch key { // once a run is half a minute old: nobody sees that when it's tried alone
+		case "monster-alba-beast-c":
 			return "breaks late"
+		case "monster-alba-beast-b":
+			return "fills late"
 		}
 		return ""
 	}}
-	first := true
+	var once sync.Once
+	var run string
 	stand.before = func(_ context.Context, _ hydraLane, q hydraPrompt) error {
-		if strings.HasPrefix(q.Title, "Mending: ") && first {
-			first = false
-			stand.mu.Lock()
-			stand.wrong = nil
-			stand.mu.Unlock()
+		if strings.HasPrefix(q.Title, "Mending: ") {
+			once.Do(func() {
+				stand.mu.Lock()
+				stand.wrong = nil
+				stand.mu.Unlock()
+				if s, err := a.sessions.Get(run); err == nil { // the version that's in the chat until then
+					for name, b := range readAll(t, longRunOf(s).Folder) {
+						if strings.Contains(b, "while (k <= m.t)") || strings.Contains(b, "m.legs") {
+							t.Errorf("%s is in the chat as it was", name)
+						}
+					}
+				}
+			})
 		}
 		return nil
 	}
-	_, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon."}, nil)
-	var mended *gameAsked
-	for _, x := range stand.of("monster-alba-beast-c") {
-		if x.q.Phase == "mend" {
-			mended = &x
-		}
+	_, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, four monsters and one weapon."}, func(l *hydraLead) { run = l.run })
+	last := func(key string) string {
+		x := stand.of(key)
+		return x[len(x)-1].q.Words
 	}
-	if r.State != "done" || mended == nil || !strings.Contains(mended.q.Words, "In the joined game it breaks in move(): Cannot read properties of undefined") || !strings.Contains(mended.q.Words, "(line ") || !strings.Contains(mended.q.Words, "m.legs.move()") {
-		t.Fatalf("%+v: %+v", r, mended)
+	if s := last("monster-alba-beast-c"); !strings.Contains(s, "In the joined game it breaks in move(): Cannot read properties of undefined") || !strings.Contains(s, "(line ") || !strings.Contains(s, "m.legs.move()") {
+		t.Errorf("the one that breaks: %s", s)
+	}
+	if s := last("monster-alba-beast-b"); !strings.Contains(s, "In the joined game it breaks in a loop without an end: it takes more and more memory") || !strings.Contains(s, "while (k <= m.t)") {
+		t.Errorf("the one that fills the memory: %s", s)
 	}
 	g, err := readGame(r.Folder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(g.plan.Monsters) != 3 || strings.Contains(string(g.pieces["monster-alba-beast-c"].file), "m.legs") {
-		t.Errorf("%d monsters", len(g.plan.Monsters))
+	if r.State != "done" || len(g.plan.Monsters) != 4 || strings.Contains(string(g.pieces["monster-alba-beast-c"].file), "m.legs") {
+		t.Errorf("%s, %d monsters", r.State, len(g.plan.Monsters))
 	}
 }
 
@@ -570,6 +708,9 @@ func TestMoreForAGameThatLiesFlat(t *testing.T) {
 	}
 	fresh := 0
 	for name, b := range after {
+		if strings.HasPrefix(name, gameBefore+"/") { // the copies of what was there
+			continue
+		}
 		if strings.Contains(name, "/") {
 			t.Errorf("%s isn't beside the others", name)
 		}
@@ -600,9 +741,21 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 		_, reply := stand.answer(said, said, 1)
 		return reply
 	}
-	o.next(toolsSay(`{"way": "game", "why": "It's a big pixel game."}`), toolsSay("Action."))
+	looked := func() (n int) { // how often a model was asked how it's done, since the last o.next
+		asked, _, _ := o.got()
+		for _, x := range asked {
+			if strings.Contains(lastOf(x), "Several computers stand ready") {
+				n++
+			}
+		}
+		return n
+	}
+	// one that counts them is known by a program
 	gen := hydraSends(t, a, chatReq{Message: "Make me a pixel art game with two worlds, three monsters and one weapon."})
-	s, r := hydraDone(t, a, gen.sessionID)
+	s, r := gameDone(t, a, gen.sessionID)
+	if n := looked(); n > 0 {
+		t.Errorf("somebody was asked %d times", n)
+	}
 	if r == nil || r.Kind != "hydra-game" || r.State != "done" || r.Title != "Alba Run" || len(s.Messages) != 2 || len(s.Messages[1].Pages) != 1 || !strings.HasPrefix(s.Messages[1].Content, "**Alba Run** is a pixel art game") {
 		t.Fatalf("%+v: %+v", r, s.Messages)
 	}
@@ -611,6 +764,9 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 	}
 	for _, st := range r.Steps {
 		x, err := a.sessions.Get(st.Chat)
+		if st.Phase == "plan" && st.Status == "stopped" && st.Says == "" { // two others were right before it
+			continue
+		}
 		if err != nil || len(x.Messages) < 2 || st.Status != "done" || st.Says == "" {
 			t.Errorf("a step: %+v (%v)", st, err)
 		}
@@ -621,12 +777,48 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 	// The later message in the chat goes on with that game.
 	o.next(toolsSay(`{"way": "more", "why": "The game gets two weapons more."}`))
 	hydraSends(t, a, chatReq{SessionID: s.ID, Message: "Two more weapons, please."})
-	s, now := hydraDone(t, a, s.ID)
+	s, now := gameDone(t, a, s.ID)
 	if now == nil || now.Kind != "hydra-more" || now.State != "done" || now.Folder != r.Folder || len(s.Messages) != 4 || !strings.Contains(s.Messages[3].Content, "**What's new:** 2 weapons (") {
 		t.Fatalf("%+v: %+v", now, s.Messages)
 	}
 	if g, err := readGame(r.Folder); err != nil || len(g.plan.Weapons) != 3 {
 		t.Errorf("%v: %d weapons", err, len(g.plan.Weapons))
+	}
+	// a clear change to what's in it is known as well, and is made in the game
+	stand.mu.Lock()
+	stand.wish = []string{`{"parts": [{"key": "monster-alba-beast-a", "different": "It is blue."}]}`}
+	stand.mu.Unlock()
+	o.next()
+	was := readAll(t, r.Folder)
+	hydraSends(t, a, chatReq{SessionID: s.ID, Message: "Make Alba Beast A blue"})
+	s, now = gameDone(t, a, s.ID)
+	if n := looked(); now == nil || now.Kind != "hydra-change" || now.State != "done" || n > 0 || !strings.Contains(gameReply(s), "- The monster Alba Beast A: it is blue.") {
+		t.Fatalf("asked %d times: %+v: %s", n, now, gameReply(s))
+	}
+	for name, b := range readAll(t, r.Folder) {
+		if changed := was[name] != b; strings.HasPrefix(name, "pieces/") && changed != (name == "pieces/monster-alba-beast-a.js") {
+			t.Errorf("%s: changed %v", name, changed)
+		}
+	}
+	// A question about it goes to one computer, whose model can't open the game's files: that's said once in the chat, when
+	// Hydra has decided, and with Hydra on nobody is told to switch it on.
+	for _, m := range s.Messages {
+		if strings.Contains(m.Note, gameShut) {
+			t.Errorf("said of a message that all computers did: %q", m.Note)
+		}
+	}
+	for i, message := range []string{"Which monster is the hardest?", "And why is that?"} {
+		o.next(toolsSay(`{"way": "one", "why": "It's a question."}`), toolsSay("Alba Beast A."))
+		hydraSends(t, a, chatReq{SessionID: s.ID, Message: message})
+		if s, _ = a.sessions.Get(s.ID); strings.Contains(s.Messages[len(s.Messages)-1].Note, gameShut) != (i == 0) || strings.Contains(s.Messages[len(s.Messages)-1].Note, "switch on Hydra") {
+			t.Errorf("%q has the note %q", message, s.Messages[len(s.Messages)-1].Note)
+		}
+	}
+	// and of any other a model says it
+	o.next(toolsSay(`{"way": "game", "why": "It's a big pixel game."}`), toolsSay("Action."))
+	gen = hydraSends(t, a, chatReq{Message: "Make me a pixel art game with a few worlds and one weapon."})
+	if _, r = gameDone(t, a, gen.sessionID); r == nil || r.Kind != "hydra-game" || r.State != "done" || looked() != 1 {
+		t.Errorf("asked %d times: %+v", looked(), r)
 	}
 }
 
@@ -645,8 +837,8 @@ func TestAVersionThatIsWorseStaysOut(t *testing.T) {
 		{what: "the first of a new game, hard as it is", now: &gameVersion{played: hard, pieces: two}},
 		{what: "a page with a fault", now: &gameVersion{played: good, pieces: two}, faults: []string{"it shows nothing"}, stays: true},
 		{what: "nobody could play the first", now: &gameVersion{pieces: two}},
-		{what: "nobody could play the second", shown: &gameVersion{played: good, pieces: two}, now: &gameVersion{pieces: three}, stays: true},
-		{what: "nobody could play what was added to a game", old: true, now: &gameVersion{pieces: three}, stays: true},
+		{what: "no Chrome starts any more for the second", shown: &gameVersion{played: good, pieces: two}, now: &gameVersion{pieces: three}},
+		{what: "no Chrome starts for what was added to a game", old: true, now: &gameVersion{pieces: three}},
 		{what: "a game that's there gets a world nobody gets through", old: true, now: &gameVersion{played: hard, pieces: three}, stays: true},
 		{what: "a game that's there gets a good world", old: true, now: &gameVersion{played: good, pieces: three}},
 		{what: "a second one nobody gets through", shown: &gameVersion{played: good, pieces: two}, now: &gameVersion{played: hopeless, pieces: three}, stays: true},

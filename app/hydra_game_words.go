@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -336,10 +337,22 @@ var gameSees = map[string]string{
 
 const gameNamesWords = `Somebody writes this: "%s"
 
-Don't do what it asks for: others do that. Here it's only about names. If the message names an existing game (or film, book, series) as the kind they like, write down the names in it that you know, 24 at most, the best known first: its title, its hero, its other characters and bosses, its weapons, its places. They're needed so that a new game repeats none of them. If it names nothing that exists, the list is empty.
+Don't do what it asks for: others do that. Here it's only about names. If the message names an existing game (or film, book, series) as the kind they like, write down the names in it that you know, 24 at most, the best known first: its title, its hero, its other characters and bosses, its weapons, its places. They're needed so that a new game repeats none of them. If it names nothing that exists, the list is empty.%s
 
 Answer with this JSON and nothing else:
-{"named": "the existing title or an empty string", "maker": "who made it, or an empty string", "names": ["…", "…"]}`
+{"named": "the existing title or an empty string", "maker": "who made it, or an empty string", "names": ["…", "…"]%s}`
+
+// gameCountWords go with it when the message has numbers a program couldn't read.
+const gameCountWords = `
+
+%s may also say how much there is to be of something. Put the numbers it says into "asks for", and 0 for whatever it gives no number for: don't guess. What it says of every world goes into "in each world", and then not into the numbers for all of them.`
+
+const gameCountForm = `, "asks for": {"worlds": 0, "monsters": 0, "weapons": 0, "bosses": 0, "in each world": {"monsters": 0, "weapons": 0, "bosses": 0}}`
+
+// gameUnread goes before the faults when an answer with the mended parts couldn't be read.
+const gameUnread = `Your last answer couldn't be read: it has to be one JSON object that begins with { and ends with }, with the parts in it. So this is still open.
+
+`
 
 const gamePlanWords = `Somebody asks for this: "%s"
 %s
@@ -460,12 +473,19 @@ func gameFormOf(parts []string, more bool) string {
 func gamePlanAsk(goal, before string, banned []string, want gameWant, way string) string {
 	there := want.worlds.of("world with a look and a mood of its own", "worlds one after another, each with a look and a mood of its own")
 	switch want.bosses {
-	case "last", "one":
-		there += ", a boss at the end of the last one"
-	case "each":
+	case "":
+	case gameBossesEach, gameBossesNew:
 		there += ", a boss at the end of each"
+	case gameBossesSome:
+		there += ", " + exactly(want.some).of("boss", "bosses") + ", each at the end of another world and one of them at the end of the last"
+	default:
+		there += ", a boss at the end of the last one"
 	}
-	there += ", " + want.monsters.of("monster", "monsters") + ", " + want.weapons.of("weapon", "weapons")
+	there += ", " + want.monsters.of("monster", "monsters")
+	if want.own > 0 {
+		there += fmt.Sprintf(" (at least %s for each world)", numberWord(want.own))
+	}
+	there += ", " + want.weapons.of("weapon", "weapons")
 	if want.pickups.most > 0 {
 		there += ", " + want.pickups.of("thing to pick up", "things to pick up")
 	}
@@ -481,7 +501,7 @@ func gamePlanAsk(goal, before string, banned []string, want gameWant, way string
 	if before != "" {
 		before = "\n" + before + "\n"
 	}
-	return fmt.Sprintf(gamePlanWords, goal, before, not, there, ready, way, gameFormOf(want.parts(false), false), gameRules(want, nil))
+	return fmt.Sprintf(gamePlanWords, goal, before, not, there, ready, way, gameFormOf(want.parts(false), false), gameRules(want, nil)+gameLettersRule(goal))
 }
 
 // gameMoreAsk has something planned for a game that's there. first is the message it was made for, "" when nobody knows.
@@ -495,7 +515,11 @@ func gameMoreAsk(first, goal string, old *gamePlan, banned []string, want gameWa
 		need = append(need, want.worlds.of("new world after the last one", "new worlds after the last one"))
 	}
 	if want.monsters.most > 0 {
-		need = append(need, want.monsters.of("new monster", "new monsters"))
+		s := want.monsters.of("new monster", "new monsters")
+		if want.own > 0 {
+			s += fmt.Sprintf(" (at least %s for each %sworld)", numberWord(want.own), map[bool]string{true: "new "}[want.worlds.most > 0])
+		}
+		need = append(need, s)
 	}
 	if want.weapons.most > 0 {
 		need = append(need, want.weapons.of("new weapon", "new weapons"))
@@ -507,29 +531,34 @@ func gameMoreAsk(first, goal string, old *gamePlan, banned []string, want gameWa
 	for _, w := range old.bare() {
 		bare = append(bare, w.Name)
 	}
-	if old.Boss != nil && !old.deep() || len(bare) == 0 || want.bosses != "each" { // the last one has its boss, or only yours get one
-		if want.bosses == "last" {
-			bare = nil
-		}
-	}
 	mine := "your new world"
 	if want.worlds.most > 1 {
 		mine = "each of your new worlds"
 	}
+	those := strings.Join(bare, ", ")
 	switch {
-	case want.bosses == "one":
-		need = append(need, "one boss (for one of these worlds: "+strings.Join(bare, ", ")+")")
-	case want.bosses == "last" && want.worlds.most > 1:
+	case want.bosses == gameBossesOne:
+		need = append(need, "one boss (for one of these worlds: "+those+")")
+	case want.bosses == gameBossesLast && want.worlds.most > 1:
 		need = append(need, "one boss (for your last new world)")
-	case want.bosses == "last":
+	case want.bosses == gameBossesLast:
 		need = append(need, "one boss (for your new world)")
-	case want.bosses == "each" && want.worlds.most == 0:
-		need = append(need, exactly(len(bare)).of("boss", "bosses")+" (exactly one for each of these worlds: "+strings.Join(bare, ", ")+")")
-	case want.bosses == "each" && len(bare) == 0:
-		need = append(need, "bosses (exactly one for "+mine+")")
-	case want.bosses == "each":
+	case want.bosses == gameBossesSome && want.worlds.most == 0:
+		need = append(need, exactly(want.some).of("boss", "bosses")+" (each for another of these worlds: "+those+")")
+	case want.bosses == gameBossesSome:
+		n := exactly(want.some).of("boss", "bosses")
+		if want.some > want.worlds.most && len(bare) > 0 {
+			need = append(need, n+" (one for "+mine+", and each other one for another of these worlds: "+those+")")
+		} else {
+			need = append(need, n+" (each for another of your new worlds, and one of them for the last)")
+		}
+	case want.bosses == gameBossesEach && want.worlds.most == 0:
+		need = append(need, exactly(len(bare)).of("boss", "bosses")+" (exactly one for each of these worlds: "+those+")")
+	case want.bosses == gameBossesNew, want.bosses == gameBossesEach && len(bare) == 0:
+		need = append(need, want.worlds.of("boss", "bosses")+" (exactly one for "+mine+")")
+	case want.bosses == gameBossesEach:
 		n := gameSpan{want.worlds.least + len(bare), want.worlds.most + len(bare)}
-		need = append(need, n.of("boss", "bosses")+" (exactly one for each of these worlds: "+strings.Join(bare, ", ")+", and one for "+mine+")")
+		need = append(need, n.of("boss", "bosses")+" (exactly one for each of these worlds: "+those+", and one for "+mine+")")
 	}
 	switch {
 	case want.shop:
@@ -541,7 +570,7 @@ func gameMoreAsk(first, goal string, old *gamePlan, banned []string, want gameWa
 	if len(banned) > 0 {
 		not = "\nThese names belong to other games, use none of them: " + strings.Join(banned[:min(40, len(banned))], ", ") + "."
 	}
-	return fmt.Sprintf(gameMorePlanWords, begins, old.inWords(), goal, andList(need), not, way, gameFormOf(want.parts(true), true), gameRules(want, old))
+	return fmt.Sprintf(gameMorePlanWords, begins, old.inWords(), goal, andList(need), not, way, gameFormOf(want.parts(true), true), gameRules(want, old)+gameLettersRule(first+" "+goal))
 }
 
 // gameRules is what the words in a plan may be, and what a program will count.
@@ -579,13 +608,13 @@ func gameRules(want gameWant, old *gamePlan) string {
 	if want.bosses != "" {
 		attacks := gameQuoted(gameWordsOf(gameBossAttacks))
 		switch {
-		case want.bosses == "each":
-			last := "the last world"
+		case want.bosses == gameBossesEach || want.bosses == gameBossesNew || want.bosses == gameBossesSome:
+			last, others := "the last world", "the others are smaller, each in the spirit of its world."
 			if old != nil && want.worlds.most > 0 {
 				last = "your last world"
 			}
-			add(`"attacks" of a boss are two or three of: %s. The boss of %s is the greatest of all and ends the game; the others are smaller, each in the spirit of its world.`, attacks, last)
-		case want.bosses == "last" && old != nil:
+			add(`"attacks" of a boss are two or three of: %s. The boss of %s is the greatest of all and ends the game; %s`, attacks, last, others)
+		case want.bosses == gameBossesLast && old != nil:
 			add(`"attacks" of the boss are two or three of: %s. It is the greatest of all and ends the game.`, attacks)
 		default:
 			add(`"attacks" of the boss are two or three of: %s.`, attacks)
@@ -606,7 +635,11 @@ func gameRules(want gameWant, old *gamePlan) string {
 	if want.monsters.most > 0 {
 		n := want.monsters.least
 		lives := ""
-		switch least := perWorld(n, want.worlds.most); {
+		switch least := cmp.Or(want.own, perWorld(n, want.worlds.most)); {
+		case want.own > 0 && old == nil:
+			lives = fmt.Sprintf("Every world has at least %s of its own. ", exactly(want.own).of("monster", "monsters"))
+		case want.own > 0 && want.worlds.most == 0:
+			lives = fmt.Sprintf("Every world that is there gets at least %s of them. ", numberWord(want.own))
 		case old == nil && n >= 3*want.worlds.most:
 			lives = "Every world has at least three monsters of its own. "
 		case old == nil && want.worlds.most > 1:
@@ -788,6 +821,9 @@ func gameJSONText(v any, prefix string) string {
 // contract is what a piece of this kind is made of, and what this one is to be.
 func (p *gamePlan) contract(key string) string {
 	kind, id := gamePieceOf(key)
+	if !p.names(key) { // somebody has taken it out of plan.js since
+		return ""
+	}
 	switch kind {
 	case "hero":
 		return fmt.Sprintf(gameHeroWords, p.Hero.Name, p.Hero.What)
@@ -892,6 +928,9 @@ func gameCall(kind, id string) string {
 // titleOf is a piece in the person's words, for its row in the run.
 func (p *gamePlan) titleOf(key string) string {
 	kind, id := gamePieceOf(key)
+	if !p.names(key) {
+		return "Something that isn't in the game any more"
+	}
 	switch kind {
 	case "hero":
 		return "The hero, " + p.Hero.Name
@@ -923,6 +962,9 @@ func (p *gamePlan) titleOf(key string) string {
 // whatOf is what a piece is to show, for a pick from pictures.
 func (p *gamePlan) whatOf(key string) string {
 	kind, id := gamePieceOf(key)
+	if !p.names(key) {
+		return ""
+	}
 	switch kind {
 	case "hero":
 		return p.Hero.What

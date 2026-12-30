@@ -28,13 +28,23 @@ type gamePlayed struct {
 	middle float64 // seconds a whole game takes
 	unseen []string
 	broke  []gameBroke // pieces that broke only now
+	eased  []string    // the worlds that were there and had to get easier for who is new in them
+	counts []bool      // which worlds say whether it can be played: one where nothing is new is as hard as it was
 	ms     float64     // a step and a picture, in thousandths of a second
 	secs   float64     // what the playing took
 }
 
 // plays is whether somebody can get through it.
 func (p *gamePlayed) plays() bool {
-	return p != nil && len(p.broke) == 0 && p.of > 0 && !slices.ContainsFunc(p.past, func(x float64) bool { return x < .5 })
+	if p == nil || len(p.broke) > 0 || p.of == 0 {
+		return false
+	}
+	for i, x := range p.past {
+		if x < .5 && (i >= len(p.counts) || p.counts[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // worst is how many get past the hardest world, 1 when nobody has played.
@@ -153,60 +163,79 @@ var gameLevels, gameFights, gameWholes = 24, 18, 12
 // played has the robot play a game that's joined, and sets its numbers until each world can be got past. g.tune are those
 // of the game it was before (nil: it's new). It ends by until with what it has.
 func (g *gameLaid) played(ctx context.Context, tabs int, until time.Time) (*gamePlayed, error) {
-	began, p, old := time.Now(), g.plan, g.tune
+	began, p := time.Now(), g.plan
+	var out *gamePlayed
+	err := g.robot(ctx, tabs, until, func(r *gameRobot) error {
+		t := r.tune
+		out = &gamePlayed{tune: t}
+		for _, w := range p.Worlds {
+			out.counts = append(out.counts, g.hand == nil || p.newIn(w.ID))
+		}
+		for _, step := range []func(*gamePlayed) error{r.weapons, r.outlines, r.income, r.levels, r.whole, r.rest} {
+			if err := step(out); err != nil {
+				return err
+			}
+		}
+		for i, h := range t.hard {
+			if !t.hand["hard:"+p.Worlds[i].ID] {
+				t.hard[i] = round2(min(1.9, max(.35, h)))
+			}
+		}
+		out.eased, out.secs = r.eased, time.Since(began).Seconds()
+		return nil
+	})
+	return out, err
+}
+
+// robot opens a joined game in some tabs, and has a robot do something with it there.
+func (g *gameLaid) robot(ctx context.Context, tabs int, until time.Time, do func(r *gameRobot) error) error {
 	dir, err := os.MkdirTemp("", "chimera-game-*")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer os.RemoveAll(dir)
-	n := len(p.Worlds)
-	t := newGameTune(n)
-	if old != nil { // the worlds that were there keep how hard they were, within reason: now one may buy something before them
-		hard := old.hard
-		t = old.clone()
-		t.hard = nil
-		for i := range n {
-			h := 1.0
-			if i < len(hard) && !p.Worlds[i].isNew {
-				h = min(1.25, hard[i])
-			}
-			t.hard = append(t.hard, h)
-		}
-	}
-	if err := g.with(p, t).write(ctx, dir, true); err != nil {
-		return nil, err
+	t := g.begins()
+	if err := g.with(g.plan, t).write(ctx, dir, true); err != nil {
+		return err
 	}
 	crew, err := crewIn(ctx, dir, tabs)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer crew.close()
-	r := &gameRobot{plan: p, tune: t, crew: crew, until: until, kits: make([]map[string]int, n)}
+	r := &gameRobot{plan: g.plan, redone: g.redone, tune: t, crew: crew, until: until, kits: make([]map[string]int, len(g.plan.Worlds))}
 	for i := range r.kits {
 		r.kits[i] = map[string]int{}
 	}
-	out := &gamePlayed{tune: t}
-	for _, step := range []func(*gamePlayed) error{r.weapons, r.outlines, r.income, r.levels, r.whole, r.rest} {
-		if err := step(out); err != nil {
-			return out, err
+	return do(r)
+}
+
+// begins is the numbers it's played with first: those it had, and what somebody has set (hydra_game_hands.go), as they are.
+func (g *gameLaid) begins() *gameTune {
+	t := newGameTune(len(g.plan.Worlds))
+	t.hand = map[string]bool{}
+	for name, v := range g.hand {
+		t.put(g.plan, name, v)
+	}
+	for _, m := range g.plan.Monsters { // who was there before is as quick as before
+		if !m.isNew && g.hand != nil {
+			t.hand["slow:"+m.ID] = true
 		}
 	}
-	for i, h := range t.hard {
-		t.hard[i] = round2(min(1.9, max(.35, h)))
-	}
-	out.secs = time.Since(began).Seconds()
-	return out, nil
+	return t
 }
 
 // gameRobot sets the numbers of one game.
 type gameRobot struct {
-	plan  *gamePlan
-	crew  *gameCrew
-	until time.Time
-	kits  []map[string]int // what somebody has bought who comes to each world
+	plan   *gamePlan
+	redone map[string]bool // the pieces that were changed
+	crew   *gameCrew
+	until  time.Time
+	kits   []map[string]int // what somebody has bought who comes to each world
 
-	mu   sync.Mutex // tune is changed from several tabs
-	tune *gameTune
+	mu    sync.Mutex // tune is changed from several tabs
+	tune  *gameTune
+	eased []string // the worlds that were there and had to get easier for who is new in them
 }
 
 func (r *gameRobot) late() bool { return time.Now().After(r.until) }
@@ -229,7 +258,7 @@ func (r *gameRobot) weapons(*gamePlayed) error {
 		r.mu.Lock()
 		_, there := r.tune.power[w.ID]
 		r.mu.Unlock()
-		if there && !w.isNew {
+		if there && !w.isNew || r.tune.hand["power:"+w.ID] {
 			return nil
 		}
 		var m weaponTried
@@ -261,11 +290,11 @@ func (r *gameRobot) outlines(*gamePlayed) error {
 	}
 	var pairs []pair
 	for _, w := range r.plan.Worlds {
-		if w.isNew {
+		if w.isNew || r.redone["hero"] || r.redone["world-"+w.ID] {
 			pairs = append(pairs, pair{"hero", "hero", w.ID, 45})
 		}
 		for _, m := range r.plan.Monsters {
-			if slices.Contains(m.Worlds, w.ID) && (w.isNew || m.isNew) {
+			if slices.Contains(m.Worlds, w.ID) && (w.isNew || m.isNew || r.redone["monster-"+m.ID] || r.redone["world-"+w.ID]) {
 				pairs = append(pairs, pair{"monster-" + m.ID, m.ID, w.ID, 40})
 			}
 		}
@@ -276,7 +305,7 @@ func (r *gameRobot) outlines(*gamePlayed) error {
 		if err := t.ask("TRY.apart("+jsArg(x.key)+", "+jsArg(x.world)+")", gamePlayTime, &m); err != nil {
 			return err
 		}
-		if m.D != nil && *m.D < x.least {
+		if m.D != nil && *m.D < x.least && !r.tune.hand["rim:"+x.name+"@"+x.world] {
 			r.mu.Lock()
 			r.tune.rim[x.name+"@"+x.world] = true
 			r.mu.Unlock()
@@ -316,7 +345,9 @@ func (r *gameRobot) income(*gamePlayed) error {
 	for _, g := range before {
 		sum += g
 	}
-	r.tune.price = math.Round(max(.2, sum/float64(len(before))/(1.9*float64(prices[len(prices)/2])))*1000) / 1000
+	if !r.tune.hand["price"] {
+		r.tune.price = math.Round(max(.2, sum/float64(len(before))/(1.9*float64(prices[len(prices)/2])))*1000) / 1000
+	}
 	return r.crew.with(func(t *gameTab) error {
 		return t.ask(r.with(nil)+"TRY.kits("+jsArg(gains)+")", gamePlayTime, &r.kits)
 	})
@@ -335,7 +366,13 @@ func (r *gameRobot) levels(*gamePlayed) error {
 func (r *gameRobot) level(t *gameTab, i int) error {
 	type seen struct{ hard, past float64 }
 	var all []seen
-	h, kit := r.tune.hard[i], jsArg(r.kits[i])
+	h, kit, w := r.tune.hard[i], jsArg(r.kits[i]), r.plan.Worlds[i]
+	set, enough := r.tune.hand["hard:"+w.ID], .88
+	if set {
+		if enough = .5; !r.plan.newIn(w.ID) {
+			return nil
+		}
+	}
 	for k := range 5 {
 		var m levelPlayed
 		if err := t.ask(r.with(func(t *gameTune) { t.hard[i] = h })+fmt.Sprintf("TRY.level(%d, %d, %d, %s)", i, gameLevels, k*gameLevels, kit), gamePlayTime, &m); err != nil {
@@ -344,7 +381,7 @@ func (r *gameRobot) level(t *gameTab, i int) error {
 		all = append(all, seen{h, m.Past})
 		r.mu.Lock()
 		for key, hurt := range m.HurtBy { // one that hits nearly everybody it meets is made slower, wherever it lives
-			if id, ok := strings.CutPrefix(key, "monster-"); ok && m.Met[id] >= 5 && hurt/m.Met[id] > .35 {
+			if id, ok := strings.CutPrefix(key, "monster-"); ok && m.Met[id] >= 5 && hurt/m.Met[id] > .35 && !r.tune.hand["slow:"+id] {
 				was, there := r.tune.slow[id]
 				if !there {
 					was = 1
@@ -353,9 +390,9 @@ func (r *gameRobot) level(t *gameTab, i int) error {
 			}
 		}
 		r.mu.Unlock()
-		if m.Past < .88*m.Of {
+		if m.Past < enough*m.Of {
 			h *= .88
-		} else if m.Past == m.Of && m.Hearts >= .7*float64(3+r.kits[i]["heart"]) && h < 1.8 {
+		} else if !set && m.Past == m.Of && m.Hearts >= .7*float64(3+r.kits[i]["heart"]) && h < 1.8 {
 			h *= 1.13
 		} else {
 			break
@@ -364,10 +401,13 @@ func (r *gameRobot) level(t *gameTab, i int) error {
 			break
 		}
 	}
+	if set && len(all) == 1 { // as it was, somebody still gets past it
+		return nil
+	}
 	best, least := 0.0, h
 	for _, s := range all {
 		least = min(least, s.hard*.88)
-		if s.past >= .88*float64(gameLevels) {
+		if s.past >= enough*float64(gameLevels) {
 			best = max(best, s.hard)
 		}
 	}
@@ -376,7 +416,17 @@ func (r *gameRobot) level(t *gameTab, i int) error {
 	if r.tune.hard[i] = round2(best); best == 0 {
 		r.tune.hard[i] = round2(least)
 	}
+	if set {
+		r.eased = append(r.eased, w.Name)
+	}
 	return nil
+}
+
+// newIn is whether anybody new lives in a world, or it's new itself.
+func (p *gamePlan) newIn(world string) bool {
+	w := p.world(world)
+	return w != nil && w.isNew || slices.ContainsFunc(p.Monsters, func(m *gameMonster) bool { return m.isNew && slices.Contains(m.Worlds, world) }) ||
+		slices.ContainsFunc(p.allBosses(), func(b *gameBoss) bool { return b.isNew && b.World == world })
 }
 
 // fight sets what the boss of a world takes, and how quick it is.
@@ -389,6 +439,9 @@ func (r *gameRobot) fight(t *gameTab, i int) error {
 		return nil
 	}
 	b, kit := all[at], jsArg(r.kits[i])
+	if r.tune.hand["boss:"+b.ID] {
+		return nil
+	}
 	want := 8.0 // about how many seconds it takes
 	switch {
 	case i == len(r.plan.Worlds)-1 && len(all) == 1:
@@ -495,9 +548,11 @@ func (r *gameRobot) whole(out *gamePlayed) error {
 			} else if x < .6 {
 				ease = .86
 			}
-			r.tune.hard[w] = round2(r.tune.hard[w] * ease)
+			if !r.tune.hand["hard:"+p.Worlds[w].ID] {
+				r.tune.hard[w] = round2(r.tune.hard[w] * ease)
+			}
 			for _, b := range p.allBosses() {
-				if q, ok := r.tune.boss[b.ID]; ok && b.World == p.Worlds[w].ID {
+				if q, ok := r.tune.boss[b.ID]; ok && b.World == p.Worlds[w].ID && !r.tune.hand["boss:"+b.ID] {
 					r.tune.boss[b.ID] = gameBossTune{HP: math.Round(q.HP * (ease - .04)), Ease: round2(max(.5, q.Ease*(ease+.02)))}
 				}
 			}
@@ -511,6 +566,9 @@ func (r *gameRobot) whole(out *gamePlayed) error {
 		}
 		if !hardest && k < 3 {
 			for i, h := range r.tune.hard {
+				if r.tune.hand["hard:"+p.Worlds[i].ID] {
+					continue
+				}
 				r.tune.hard[i] = round2(h * (1 + .1*float64(i)/float64(n)))
 			}
 		}
@@ -552,7 +610,7 @@ func (r *gameRobot) rest(out *gamePlayed) error {
 		if err := t.ask(r.with(nil)+`TRY.whole(4, "idle")`, gamePlayTime, &idle); err != nil {
 			return err
 		}
-		if idle.Longest > 25 { // who only stands there must not get far
+		if idle.Longest > 25 && !r.tune.hand["hard:"+r.plan.Worlds[0].ID] { // who only stands there must not get far
 			r.tune.hard[0] = round2(min(1.9, r.tune.hard[0]*1.1))
 		}
 		var pace struct{ Ms float64 }
@@ -695,7 +753,7 @@ func (v *gameVisit) look() error {
 			if down {
 				kind, points = "touchStart", []any{map[string]any{"x": w * .8, "y": h * .6}}
 			}
-			_, err := t.rig.cc.call(t.ctx, "Input.dispatchTouchEvent", map[string]any{"type": kind, "touchPoints": points})
+			_, err := t.call("Input.dispatchTouchEvent", map[string]any{"type": kind, "touchPoints": points})
 			return err
 		}
 	} else if err := errors.Join(t.key("Space", true), t.wait(120*time.Millisecond), t.key("Space", false)); err != nil {
