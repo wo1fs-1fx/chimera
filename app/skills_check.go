@@ -225,6 +225,11 @@ func (r *pageRig) renew(ctx context.Context) bool {
 // off the internet but for their own folder and code libraries (web_guard.go); switches are
 // more of Chrome's (the play's, playSwitches).
 func startPageRig(ctx context.Context, held bool, switches ...string) (*pageRig, string) {
+	return startRigWith(ctx, held, nil, switches...)
+}
+
+// startRigWith is startPageRig, with more code libraries that a held page may load from.
+func startRigWith(ctx context.Context, held bool, libraries []string, switches ...string) (*pageRig, string) {
 	chrome := chromePath()
 	if chrome == "" {
 		return nil, "there's no Chrome (or Chromium, or Edge) on this computer to open pages in" + getChrome()
@@ -244,7 +249,7 @@ func startPageRig(ctx context.Context, held bool, switches ...string) (*pageRig,
 		return nil, why
 	}
 	if held {
-		if r.switches, r.unhold, err = heldChrome(r.port); err != nil {
+		if r.switches, r.unhold, err = heldChrome(r.port, libraries...); err != nil {
 			return fail("Chimera couldn't keep the page off the internet (" + err.Error() + ")")
 		}
 	}

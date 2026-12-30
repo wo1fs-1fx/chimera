@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -543,8 +544,10 @@ var webLibraries = []string{"cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.c
 // request, this computer's other ports included, goes to a proxy that answers nothing (a
 // listener of Chimera's that closes each connection), no other name is looked up (so nothing
 // leaks through a DNS lookup either), and QUIC and WebRTC's own UDP, which a proxy wouldn't
-// carry, are off. stop closes the listener once Chrome is done.
-func heldChrome(port int) (args []string, stop func(), err error) {
+// carry, are off. stop closes the listener once Chrome is done. more are code libraries
+// its pages may load from besides.
+func heldChrome(port int, more ...string) (args []string, stop func(), err error) {
+	libraries := slices.Concat(webLibraries, more)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, nil, err
@@ -561,10 +564,10 @@ func heldChrome(port int) (args []string, stop func(), err error) {
 	dead := ln.Addr().(*net.TCPAddr).Port
 	args = []string{
 		fmt.Sprintf("--proxy-server=http://127.0.0.1:%d", dead),
-		fmt.Sprintf("--proxy-bypass-list=<-loopback>;127.0.0.1:%d;%s", port, strings.Join(webLibraries, ";")),
+		fmt.Sprintf("--proxy-bypass-list=<-loopback>;127.0.0.1:%d;%s", port, strings.Join(libraries, ";")),
 		// Chrome applies these to an address like 127.0.0.1 too, so it's let through here; its
 		// other ports still go to the dead proxy, since only the page's own is bypassed.
-		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE " + strings.Join(webLibraries, ", EXCLUDE "),
+		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE " + strings.Join(libraries, ", EXCLUDE "),
 		"--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
 		"--disable-quic",
 	}
