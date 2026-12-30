@@ -30,11 +30,18 @@ It's done. A program counted this in it:
 And these are its rows:
 %s
 
-Write two to four short sentences for the person who asked: what the table shows. Each on a line of its own, and at its end in brackets the numbers of the lines it rests on, like [%d] or [1, %d]. Every figure and every name in a sentence has to stand in those lines, and what is the largest, the most, all or only has to come from the counted ones. No heading, no advice, nothing about what's missing in it or how it was made. In the language of the request. Begin with the first sentence, and write each only once.`
+Write two to four short sentences for the person who asked: what the table shows. Each on a line of its own, and at its end in brackets the numbers of the lines it rests on, like [%d] or [1, %d]. Every figure and every name in a sentence has to stand in those lines, and what is the largest, the most, all or only has to come from the counted ones. No heading, no advice, nothing about what's missing in it or how it was made. In the language of the request, and each only once.
+
+` + tableSaysForm
+
+// tableSaysForm: some models think aloud before they write, whatever they're told, so the sentences have a place of their own.
+const tableSaysForm = `If you have to think about it first, do so in a few words. Then write a line with only SENTENCES: in it, your sentences under it, and under them a line with only END.`
 
 const tableSaysBack = `A program held your sentences against the lines. These don't hold:
 %s
-Write these again so that they hold, one a line, each with the lines it rests on in brackets at its end. Leave out what the lines don't bear out. No remarks, and only once.`
+Write these again so that they hold, one a line, each with the lines it rests on in brackets at its end. Leave out what the lines don't bear out, and write each only once.
+
+` + tableSaysForm
 
 // tableFacts is what a program can say of any table.
 func (r *tableRun) tableFacts(in []*tableThing) (facts []string) {
@@ -122,13 +129,25 @@ func (r *tableRun) factRow(t *tableThing) string {
 }
 
 var (
-	refsRe    = regexp.MustCompile(`\s*\[\s*(\d{1,3}(?:\s*[,;&]\s*\d{1,3})*)\s*\]`)
-	countedRe = regexp.MustCompile(`(?i)\b(?:most|least|largest|biggest|smallest|highest|lowest|longest|shortest|heaviest|lightest|newest|oldest|latest|earliest|cheapest|fewest|majority|average|all|none|only|every|half)\b`)
+	saysHereRe = regexp.MustCompile(`(?im)^\W*SENTENCES\W*$`)
+	saysEndRe  = regexp.MustCompile(`(?m)^\W*END\W*$`)
+	saysToRe   = regexp.MustCompile(`\]\s*[–—-]\s*\[`) // [1, 3]–[14]
+	refsRe     = regexp.MustCompile(`\s*\[\s*(\d{1,3}(?:\s*[,;&]\s*\d{1,3})*)\s*\]`)
+	countedRe  = regexp.MustCompile(`(?i)\b(?:most|least|largest|biggest|smallest|highest|lowest|longest|shortest|heaviest|lightest|newest|oldest|latest|earliest|cheapest|fewest|majority|average|all|none|only|every|half)\b`)
 )
 
 // saidSentences is what somebody wrote sentence by sentence, each with the lines it names at its end, also where they stand in
-// one paragraph: a wrong one mustn't take the others with it.
+// one paragraph: a wrong one mustn't take the others with it. Without their own place they count only when somebody began with
+// one: else it's what a model thought about them, "So superlatives need to come from [2]".
 func saidSentences(text string) (all []string) {
+	text = saysToRe.ReplaceAllString(strings.ReplaceAll(text, "**", ""), ", ")
+	here := saysHereRe.FindAllStringIndex(text, -1)
+	if len(here) > 0 {
+		text = text[here[len(here)-1][1]:]
+	}
+	if at := saysEndRe.FindStringIndex(text); at != nil {
+		text = text[:at[0]]
+	}
 	for _, l := range strings.Split(text, "\n") {
 		l = strings.TrimSpace(strings.ReplaceAll(nameMarkRe.ReplaceAllString(l, ""), "**", ""))
 		from := 0
@@ -146,7 +165,16 @@ func saidSentences(text string) (all []string) {
 		}
 		put(len(l))
 	}
+	if len(here) == 0 && len(all) > 0 && !refsLast(all[0]) {
+		return nil
+	}
 	return all[:min(len(all), 6)]
+}
+
+// refsLast is whether a sentence names its lines where it was asked to, at its end: "[2]: Population stats" is none.
+func refsLast(s string) bool {
+	at := refsRe.FindAllStringIndex(s, -1)
+	return len(at) > 0 && at[0][0] > 0 && strings.Trim(s[at[len(at)-1][1]:], " .!?…\"”“»)") == ""
 }
 
 // holdsSentence is what's wrong with a sentence, "" when each of its figures and names stands in the lines it names, or in
@@ -164,6 +192,9 @@ func holdsSentence(s string, lines []string, facts int, message string, own ...s
 	}
 	if len(on) == 0 {
 		return "it names no line"
+	}
+	if !refsLast(s) {
+		return "the lines it rests on don't stand at its end"
 	}
 	s = refsRe.ReplaceAllString(s, "")
 	from := append([]string{lines[0]}, own...) // how many rows there are everybody may say
@@ -274,14 +305,20 @@ func (r *tableRun) says(in []*tableThing) []string {
 	}
 	job := hydraJob[[]string]{Key: "says", Fit: func(on hydraLane) bool { return 10*on.params >= 7*best[0].params }}
 	job.Do = func(ctx context.Context, on hydraLane) ([]string, error) {
-		q := hydraPrompt{Phase: "page", Title: "What the table shows", Doing: "writing", Notes: true, Tokens: 500, Words: fmt.Sprintf(tableSaysWords, truncate(r.p.message, 1500), strings.TrimSpace(counted.String()), strings.TrimSpace(rows.String()), len(facts), min(len(facts)+1, len(lines)))}
+		q := hydraPrompt{Phase: "page", Title: "What the table shows", Doing: "writing", Notes: true, Tokens: 900, Words: fmt.Sprintf(tableSaysWords, truncate(r.p.message, 1500), strings.TrimSpace(counted.String()), strings.TrimSpace(rows.String()), len(facts), min(len(facts)+1, len(lines)))}
 		said, err := r.ask(ctx, on, q)
 		if err != nil {
 			return nil, err
 		}
 		all := saidSentences(said.Text)
-		if len(all) == 0 {
-			return nil, errors.New("it wrote nothing")
+		if len(all) == 0 { // it only thought about them
+			q.Chat, q.Words = said.Chat, "None of your sentences could be found. Write them now, and nothing else. "+tableSaysForm
+			if said, err = r.ask(ctx, on, q); err != nil {
+				return nil, err
+			}
+			if all = saidSentences(said.Text); len(all) == 0 {
+				return nil, errors.New("it wrote nothing")
+			}
 		}
 		wrong := func(s string) string {
 			var own []string

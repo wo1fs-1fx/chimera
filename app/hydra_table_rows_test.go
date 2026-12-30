@@ -266,6 +266,20 @@ func TestASentenceAgainstTheRows(t *testing.T) {
 	if want := []string{"The boats weigh 440 grams or more [2].", "Two are of oak [4, 5], and one is of steel [6].", "Half of them [2] weigh 650 grams or less [2].", "Gull Sun is the newest [3]."}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
+	// What a model only thinks about them is none, and neither is a list of the lines. Where they have their place, only that counts.
+	for text, want := range map[string]string{
+		"I need to look at the rows carefully.\n- [1]: 3 rows\n- [2]: Weight stats (smallest 440, Cedar Star, largest 1,200, Elk Moon)\n- [5]-[7]: The three rows of boats": "",
+		"Let me work through it.\nSo what is the largest needs to come from [2].\nThe heaviest is Elk Moon with 1,200 grams [2].":                                           "",
+		"Let me think. The heaviest needs to come from [2].\n\n**SENTENCES:**\nThe heaviest is Elk Moon with 1,200 grams [2].\nEND\nEach of them rests on one line [2].":    "The heaviest is Elk Moon with 1,200 grams [2].",
+		"The heaviest is Elk Moon with 1,200 grams, and all three are of oak or steel [2, 4]–[7].":                                                                          "The heaviest is Elk Moon with 1,200 grams, and all three are of oak or steel [2, 4, 7].",
+	} {
+		if got := strings.Join(saidSentences(text), "|"); got != want {
+			t.Errorf("%q\ngives %q", text, got)
+		}
+	}
+	if why := holdsSentence("[2]: Weight stats, the smallest and the largest", lines, len(facts), r.p.message); why == "" {
+		t.Error("a line's name in front makes a sentence")
+	}
 	if s := []string{"They weigh from 440 grams to 1,200 (Elk Moon)."}; !saidAgain("Their weight runs from 440 to 1,200 grams", s) || saidAgain("Half of them weigh from 440 to 650 grams", s) || saidAgain("Elk Moon weighs 1,200 grams", s) {
 		t.Error("what was said once is said again")
 	}
