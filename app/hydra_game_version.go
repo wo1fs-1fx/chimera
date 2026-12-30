@@ -362,7 +362,7 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 	g.mu.Unlock()
 	worlds, monsters, _, _, _ := laid.plan.counts(false)
 	phase := map[int]string{0: "pieces", 1: "pieces", 2: "play", 3: "mend"}[v.rank]
-	g.l.phase(phase, 0, fmt.Sprintf("%s can be played: %s and %s", name, countOf(worlds, "world", "worlds"), countOf(monsters, "monster", "monsters")))
+	g.l.phase(phase, 0, withClicks(fmt.Sprintf("%s can be played: %s and %s", name, countOf(worlds, "world", "worlds"), countOf(monsters, "monster", "monsters"))))
 }
 
 // place is the folder the run's versions are in, and how many there have been.
