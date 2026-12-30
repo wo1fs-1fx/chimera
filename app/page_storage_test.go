@@ -329,7 +329,7 @@ func TestAPageInAChatKeepsThingsUntilItsLoadedAgain(t *testing.T) {
 	p.untilTrue(`says(0) === "1,1,1" && says(1) === "1,1,1"`, "showing the one in the folder too")
 	p.eval(`for (const f of frames_()) f.contentWindow.postMessage("add", "*"); 1`)
 	p.untilTrue(`says(0) === "2,2,2" && says(1) === "2,2,2"`, "keeping one more in each")
-	const line = "What this page saves is gone once it's loaded again here. In a browser of its own it stays."
+	const line = "What this page saves is gone once it's loaded again here. Opened as a file in a browser, it keeps it."
 	p.untilTrue(`document.querySelectorAll(".preview-keeps").length === 1`, "saying how long that lasts")
 	if got := p.eval(`document.querySelector("#messages .code .preview + .preview-keeps").textContent`); got != line {
 		t.Errorf("it says %q", got)

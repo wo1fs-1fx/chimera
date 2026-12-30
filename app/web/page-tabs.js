@@ -63,11 +63,12 @@ window.addEventListener("message", (e) => {
 });
 // A page has saved something, in the stand-in it has for the browser's storage (page_storage.js). How long that lasts is said
 // under the first page that does so, and under no other while that one is there. Below its frame, so that the page neither
-// moves nor changes its size under the mouse of whoever is using it.
+// moves nor changes its size under the mouse of whoever is using it. (A tab of its own is Chimera's preview still, so what it
+// saves there goes the same way.)
 window.addEventListener("message", (e) => {
   if (!e.data || e.data.type !== "chimera-keeps" || $("#messages .preview + .preview-keeps")) return;
   const host = toolHost(e.source);
-  if (host && host.closest("#messages")) host.insertAdjacentHTML("afterend", '<div class="fine preview-keeps">What this page saves is gone once it\'s loaded again here. In a browser of its own it stays.</div>');
+  if (host && host.closest("#messages")) host.insertAdjacentHTML("afterend", '<div class="fine preview-keeps">What this page saves is gone once it\'s loaded again here. Opened as a file in a browser, it keeps it.</div>');
 });
 function askPictures(host) { // of what's in the list and has none yet
   const st = toolsOf(host), lack = st.open === "c3d" ? [...st.things.keys()].filter((n) => !st.asked.has(n)) : [];
