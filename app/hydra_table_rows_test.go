@@ -257,6 +257,9 @@ func TestASentenceAgainstTheRows(t *testing.T) {
 	if want := []string{"The boats weigh 440 grams or more [2].", "Two are of oak [4, 5], and one is of steel [6].", "Half of them [2] weigh 650 grams or less [2].", "Gull Sun is the newest [3]."}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
+	if s := []string{"They weigh from 440 grams to 1,200 (Elk Moon)."}; !saidAgain("Their weight runs from 440 to 1,200 grams", s) || saidAgain("Half of them weigh from 440 to 650 grams", s) || saidAgain("Elk Moon weighs 1,200 grams", s) {
+		t.Error("what was said once is said again")
+	}
 	if got := r.ownFigures("Gull Sun and Cedar Star both weigh 440 grams", in); got != "Gull Sun" {
 		t.Errorf("%q", got)
 	}

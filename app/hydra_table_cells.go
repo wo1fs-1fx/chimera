@@ -911,8 +911,9 @@ func (c *tableColumn) newer(cell tableCell, lines []tableLine, forms ...map[stri
 			break
 		}
 	}
-	if have == 0 {
-		return 0, ""
+	bare := have == 0
+	if bare { // nothing says of which year it is: one that says it's of this year or the last is better
+		have = time.Now().Year() - 2
 	}
 	for i, l := range lines {
 		for _, x := range of(l.text, l.url) {
@@ -921,7 +922,10 @@ func (c *tableColumn) newer(cell tableCell, lines []tableLine, forms ...map[stri
 			}
 		}
 	}
-	if line > 0 {
+	switch {
+	case line > 0 && bare:
+		says = fmt.Sprintf("its line doesn't say which year it's of, and line %d has one of %d: %s", line, have, says)
+	case line > 0:
 		says = fmt.Sprintf("line %d has a newer one, of %d: %s", line, have, says)
 	}
 	return line, says

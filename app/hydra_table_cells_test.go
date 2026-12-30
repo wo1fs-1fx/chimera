@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // What a program checks of a table's cells (hydra_table_cells.go, hydra_table_units.go) and of its plan
@@ -339,6 +340,17 @@ func TestANewerFigureOnAnotherLine(t *testing.T) {
 	c = aColumn(tableNumber, "Revenue", "US dollars", "revenue")
 	c.Counts = "of its most recent full year"
 	pages := []tableLine{{"Year: 2024 | Period end: 31 Dec 2024 | Revenue: $402.56 B | Change: -5.49%", "a"}, {"Year: 2025 | Period end: 31 Dec 2025 | Revenue: $398.10 B | Change: -1.11%", "a"}, {"Revenue (US$ billion) | 2025: 398.1 | 2024: 402.56 | 2023: 425.9", "b"}, {"2023 | Revenue (USD million): 425,900", "c"}}
+	// A figure that no year stands with yields to one of this year or the last.
+	now := time.Now().Year()
+	undated := tableCell{Value: "281.7", Num: 281.7e9, Words: "Rank: 3 | Company: Acme | Revenue ($B) USD: $281.7", URL: "b"}
+	for _, x := range []struct {
+		line string
+		want string
+	}{{fmt.Sprintf("Revenue: US$331.8 billion (%d)", now), fmt.Sprintf("its line doesn't say which year it's of, and line 2 has one of %d: US$331.8 billion", now)}, {fmt.Sprintf("Revenue: US$331.8 billion (%d)", now-4), ""}, {"Revenue: US$331.8 billion", ""}} {
+		if _, says := c.newer(undated, []tableLine{{undated.Words, "b"}, {x.line, "a"}}); says != x.want {
+			t.Errorf("%q: %q", x.line, says)
+		}
+	}
 	// A sentence with several years says of none of its figures which year it's of, and net income is no revenue.
 	loose := []tableLine{{"Year: 2024 | Revenue: $205.03 B", "a"}, {"Its current revenue (TTM) is $408.95 billion. In 2025 it made a revenue of $232.00 billion, in 2024 one of $205.03 billion.", "a"}, {"Net income: CN¥31.8 billion (2025) (US$4.75 billion)", "b"}}
 	c.Look = append(c.Look, "net revenue")

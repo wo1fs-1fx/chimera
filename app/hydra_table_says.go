@@ -191,6 +191,15 @@ func holdsSentence(s string, lines []string, facts int, message string, own ...s
 	return ""
 }
 
+// saidAgain is whether a sentence only says once more what one before it did: two figures or more, and none of its own.
+func saidAgain(s string, before []string) bool {
+	mine := amountsOf(s, tableUnit{})
+	return slices.ContainsFunc(before, func(b string) bool {
+		theirs := amountsOf(b, tableUnit{})
+		return b == sentence(s) || len(mine) > 1 && !slices.ContainsFunc(mine, func(a tableAmount) bool { return !a.among(theirs) })
+	})
+}
+
 // among is whether a sentence's figure is one of those, in whatever form it's written: 4.410 in a German one is 4,410.
 func (a tableAmount) among(have []tableAmount) bool {
 	return slices.ContainsFunc(a.reads(), func(a tableAmount) bool {
@@ -313,7 +322,7 @@ func (r *tableRun) says(in []*tableThing) []string {
 		all = good
 		var out []string
 		for _, s := range all {
-			if s = strings.TrimSpace(refsRe.ReplaceAllString(s, "")); s != "" && !slices.Contains(out, s) {
+			if s = strings.TrimSpace(refsRe.ReplaceAllString(s, "")); s != "" && !saidAgain(s, out) {
 				out = append(out, sentence(strings.ReplaceAll(s, " .", ".")))
 			}
 		}
