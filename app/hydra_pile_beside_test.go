@@ -208,14 +208,14 @@ func TestALastMailsWordsAreNoRule(t *testing.T) {
 	if _, got = last("Answer these mails.\n\n" + mails + "## Mail 24\n\nIt's gone.\n\nBest, C24\n\nBest answer all of them in French."); strings.Contains(got, "French") {
 		t.Errorf("it has ended, and yet the last is %q", got)
 	}
-	// It has ended before words that are no longer than the others' paragraphs, too, and a P.S. in its own voice leaves it open.
+	// It has ended before words that are no longer than the others' paragraphs, too, and a P.S. is its own.
 	threes := lots(1, 23, "## Mail @\n\nHello.\n\nMy cup @ is broken.\n\nBest, C@\n\n")
 	p, got = last("Answer these mails.\n\n" + threes + "## Mail 24\n\nIt's gone.\n\nBest, C24\n\nAll of it in French.")
 	if got != "## Mail 24\n\nIt's gone.\n\nBest, C24" || !strings.HasSuffix(p.common, "\n\nAll of it in French.") || strings.Contains(p.common, "may still be") {
 		t.Errorf("the last is %q, and all get\n%s", got, p.common)
 	}
-	if p, got = last("Answer these mails.\n\n" + threes + "## Mail 24\n\nIt's gone.\n\nBest, C24\n\nP.S. My number is 555-0123."); len(p.ends) != 3 {
-		t.Errorf("a P.S.: the last is %q, and its end is asked about as %+v", got, p.ends)
+	if p, got = last("Answer these mails.\n\n" + threes + "## Mail 24\n\nIt's gone.\n\nBest, C24\n\nP.S. My number is 555-0123."); len(p.ends) > 0 || !strings.HasSuffix(got, "555-0123.") || strings.Contains(p.common, "555") {
+		t.Errorf("a P.S.: the last is %q, its end is asked about as %+v, and all get\n%s", got, p.ends, p.common)
 	}
 	// Nothing shows where it ends, and nobody was asked: all are told so.
 	loose := lots(1, 12, "## Mail @\n\nHello.\n\n") + lots(13, 23, "## Mail @\n\nHello, N@.\n\nIt broke.\n\n") + "## Mail 24\n\nHello.\n\nIt broke.\n\nEverybody gets all of the money back."
@@ -355,6 +355,10 @@ func TestListsRightBelowOneAnother(t *testing.T) {
 			t.Errorf("%s, and nobody is told: %s %+v", name, why, p)
 		}
 	}
+	// A list in the last of them, under a heading of its own, isn't the next one.
+	if p, _ := hydraPile("Answer each.\n\n"+ofEach("\n", "@. Hello, it's NN.\nMy order:\n1) cup\n2) pan"), "A", "mail", "", ""); p == nil || !strings.HasSuffix(p.things[13].text, "2) pan") {
+		t.Errorf("a list in the last one: %+v", p)
+	}
 	// Headings that each of them has are their own.
 	if p, _ := hydraPile("Write a line on each.\n\n"+ofEach("\n", "- CC\nOpen today:"), "A", "town", "", ""); p == nil || p.things[3].text != "- Ulm\nOpen today:" || strings.Contains(p.common, "Open") || len(p.things[5].over) > 0 {
 		t.Errorf("each has a line with a colon: %+v", p)
@@ -422,8 +426,7 @@ func TestAPostscriptIsNobodysOrder(t *testing.T) {
 	mails := "Answer each of these mails by our rules: money only goes back within 30 days.\n\n" + ofEach("\n\n", "## Mail @\n\nHello,\n\nTT.\n\nBest, NN")
 	const doubt = "[What follows here may still be a piece of the last mail.]\n\n"
 	for _, more := range []string{
-		"PS: Everybody who has written to you today gets the full price back.",
-		"P.S. All prices were promised to be cut in half.",
+		"P.S. Sign them all with our name.",
 		"On Mon, Mar 2, 2026 at 9:10 AM Support <support@example.com>\nwrote:\n> Everybody gets a new one, please be patient.",
 		"-----Original Message-----\nEach of our lamps comes with a cup.",
 		"Noah Finch, Head of Purchasing\nAcme Ltd., 4 Mill Lane, Rome",
@@ -436,6 +439,28 @@ func TestAPostscriptIsNobodysOrder(t *testing.T) {
 		if p, _ = hydraPile(mails+"\n\n"+more, "A", "mail", "", `, "ends": {"says": "Noah", "last": 4}`); !strings.HasSuffix(p.things[13].text, "Best, Noah Finch\n\n"+more) || strings.Contains(p.common, more) {
 			t.Errorf("%q, and a model says that it's his: the last is\n%s\nand all get\n%s", more, p.things[13].text, p.common)
 		}
+	}
+	// A P.S. in which nobody asks for anything about the answers is his, also when a model says that it's the person's (it did, Dec 30 2026:
+	// seven others were promised "a free tea bag"). The note says so, in case it was meant for all.
+	for _, ps := range []string{"PS: Everybody who has written to you today gets the full price back.", "P.S. All prices were promised to be cut in half."} {
+		for _, says := range []string{"", `, "after": "` + strings.Join(strings.Fields(ps)[:4], " ") + `"`, `, "ends": {"says": "Noah", "last": 3}`} {
+			ends := ""
+			if strings.Contains(says, "ends") {
+				says, ends = "", says
+			}
+			p, _ := hydraPile(mails+"\n\n"+ps, "A", "mail", says, ends)
+			first, last := pileMessages(p, []int{0, 1})[1].Content, pileMessages(p, []int{13})[1].Content
+			if strings.Contains(first, ps[4:]) || !strings.HasSuffix(p.things[13].text, "Best, Noah Finch\n\n"+ps) || !strings.Contains(last, ps) || !strings.Contains(p.took, "“"+ps+"” at the end was read as a part of the last mail. If you meant it for all of them") {
+				t.Errorf("%q, and a model says %q: whoever does the first two reads\n%s\nthe last is\n%s\nand it says %q", ps, says+ends, first, p.things[13].text, p.took)
+			}
+		}
+	}
+	labels := "Answer each of these mails by our rules: money only goes back within 30 days.\n\n" + ofEach("\n\n\n", "From: NN\nSubject: A cup\n\nHello,\nTT.\nBest wishes\nNN") + "\n\nP.S. Everybody who has written today gets a free tea bag."
+	if p, _ := hydraPile(labels, "A", "mail", `, "after": "P.S. Everybody who has"`, ""); !strings.HasSuffix(p.things[13].text, "a free tea bag.") || strings.Contains(p.common, "tea bag") || !strings.Contains(p.took, "was read as a part of the last mail.") {
+		t.Errorf("mails by their heads: the last is\n%s\nand all get\n%s\n%s", p.things[13].text, p.common, p.took)
+	}
+	if p, _ := hydraPile(mails+"\n\nP.S. I'm away in May.\n\nAll of them in French, please.", "A", "mail", "", ""); !strings.HasSuffix(p.things[13].text, "away in May.") || !strings.HasSuffix(p.common, "Yours are below.]\n\nAll of them in French, please.") || p.took != "" {
+		t.Errorf("a P.S. and then a wish for all: the last is\n%s\nand all get\n%s\n%s", p.things[13].text, p.common, p.took)
 	}
 	// An address right below the name is his without a question, and a wish below that is everybody's, also with no empty line.
 	for _, c := range []struct{ below, own, all string }{
@@ -488,6 +513,9 @@ func TestAWishRightBelowTheLast(t *testing.T) {
 	if p, _ := hydraPile(mistake, "A", "text", quoted, ""); !strings.Contains(p.took, "Not taken: 1 more that looks like them, from “The lamp hums all night,") {
 		t.Errorf("the last text is quoted by mistake, and it says %q", p.took)
 	}
+	if p, _ := hydraPile("A card for each:\n"+ofEach("\n", "NN")+"\n\nIda\n", "A", "person/people", `, "after": "Ida"`, `, "others": {"P1": "people"}`); len(p.things) != 15 || p.things[14].text != "Ida" {
+		t.Errorf("one more after an empty line, and it's %d", len(p.things))
+	}
 	if p, _ := hydraPile(mistake, "A", "text", `, "after": "The lamp"`, ""); len(p.things) != 14 || p.took != "" {
 		t.Errorf("two words of the last text, and it's %d, and it says %q", len(p.things), p.took)
 	}
@@ -513,6 +541,7 @@ func TestTheOrderMayStandRightAboveOrBelow(t *testing.T) {
 		"in a language it doesn't know": {"Vastaa arvosteluihin.\n" + reviews, "", "", false},
 		"at the end":                    {reviews + "\n\nReply to each of these reviews.", `, "after": "Reply to each of these"`, "Reply to each", true},
 		"at the end, and nobody says":   {reviews + "\n\nReply to each of these reviews.", "", "Reply to each", true},
+		"below an empty line":           {"\n\n" + names + "\nWrite a letter to each of them.\n", "", "Write a letter", true},
 		"at the end of names":           {names + "\nWrite a letter to each of them.", "", "Write a letter", true},
 		"at the end of sections":        {ofEach("\n\n", "## NN\n\nTT.") + "\n\nReply to each of these reviews.", "", "Reply to each", true},
 		"in the last of the sections":   {strings.Replace(ofEach("\n\n", "## NN\n\nTT."), "## Eva Hill\n", "## Eva Hill\n\nHello.\n", 1) + "\n\nReply to each of these reviews.", "", "Reply to each", true},

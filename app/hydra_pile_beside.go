@@ -368,6 +368,9 @@ func (p *pile) tookWords(goal string, left []textList) string {
 	case k > 0 && k != len(p.things):
 		said = fmt.Sprintf("%s Your message speaks of %s.", taken, fmtNum(k))
 	}
+	if p.postscript != "" {
+		said += fmt.Sprintf(" “%s” at the end was read as a part of the last %s. If you meant it for all of them, write it above the first.", p.postscript, p.one)
+	}
 	if p.short > 0 {
 		said += fmt.Sprintf(" The rest of your message is too long to go with every part: %s characters from its middle were left out.", fmtNum(p.short))
 	}
@@ -424,8 +427,9 @@ func (l textList) withOrder(goal, after string) (first int, end, why string) {
 	top, bottom := goal[l.from():l.Items[0].To], strings.TrimSpace(goal[endBefore(goal, last, after):last.To])
 	if opensWith(goal[last.From:last.To], after) {
 		bottom = goal[last.From:last.To]
-	} else if line := strings.TrimSpace(goal[strings.LastIndexByte(strings.TrimSpace(goal), '\n')+1:]); after == "" && isOrder(line) {
-		after, bottom = line, line
+	} else if text := strings.TrimSpace(goal); after == "" && isOrder(text[strings.LastIndexByte(text, '\n')+1:]) {
+		after = text[strings.LastIndexByte(text, '\n')+1:]
+		bottom = after
 	}
 	switch {
 	case isOrder(top):
@@ -450,7 +454,7 @@ func opensWith(text, words string) bool {
 func (l textList) withoutEnd(goal, after string) (_ textList, left []textList) {
 	n := len(l.Items) - 1
 	last := goal[l.Items[n].From:l.Items[n].To]
-	if n < pileLeast-1 || !opensWith(last, after) {
+	if n == 0 || !opensWith(last, after) {
 		return l, nil
 	}
 	if !isOrder(last) {
@@ -511,7 +515,7 @@ type thingEnd struct {
 	unsure bool
 }
 
-// wishBegins is how such a line begins.
+// wishBegins is how a line begins in which somebody wants something.
 const wishBegins = `^\W*(?:(?:and|also|but|und|aber|et|y) )?(?:don't|do not|be|use|sign|write|keep|make|give|say|send|translate|put|leave|add|start|begin|end|no|not|never|always|only|in|at most|max|with|without|avoid|stay|sei|seid|benutz\w*|schreib\w*|mach\w*|keine?|nicht|auf|höchstens)\b`
 
 var (
@@ -587,7 +591,8 @@ func closingLine(text string) (end int, word string) {
 // stands in it, or in what follows it: all up to there is its own, though it's the longest, and what comes after isn't. 0 when nothing
 // shows that. sure is false when what comes after may be its own all the same: only a wish that nobody has in their own voice, and no P.S.,
 // is the person's for sure. "PS: Everybody who has written today gets the full price back" was, and all the others read it as an order.
-func signedOff(goal string, items []textItem) (end int, sure bool) {
+// from is where the closing ends, and between that and end stands a P.S., if there's one: that's its own whatever a model says.
+func signedOff(goal string, items []textItem) (from, end int, sure bool) {
 	closed := 0
 	for _, it := range items[:len(items)-1] {
 		text := strings.TrimSpace(goal[it.From:it.To])
@@ -599,10 +604,32 @@ func signedOff(goal string, items []textItem) (end int, sure bool) {
 	text := goal[it.From:it.To] + restOf(goal, it)
 	at, _ := closingLine(text)
 	if at == 0 || 3*closed < 2*(len(items)-1) {
-		return 0, false
+		return 0, 0, false
+	}
+	from = at
+	for {
+		next := len(text[at:]) - len(strings.TrimLeft(text[at:], " \t\r\n"))
+		m := postscriptRe.FindString(text[at+next:])
+		if m == "" || wishBeginsRe.MatchString(text[at+next+len(m):]) && !ownVoiceRe.MatchString(firstParagraph(text[at+next:])) { // "P.S. Please sign with our name"
+			break
+		}
+		at += next + len(firstParagraph(text[at+next:]))
 	}
 	rest := strings.TrimSpace(text[at:])
-	return it.From + at, rest == "" || !ownVoice(rest) && (wishRe.MatchString(rest) || orderRe.MatchString(rest))
+	return it.From + from, it.From + at, rest == "" || !ownVoice(rest) && (wishRe.MatchString(rest) || orderRe.MatchString(rest))
+}
+
+// postscriptRe is how a P.S. begins.
+var postscriptRe = regexp.MustCompile(`(?i)^\W{0,3}(?:p\. ?p?\.? ?s\b|pp?s\b)[.:,\s–—-]*`)
+
+// firstParagraph is a text up to its first empty line.
+func firstParagraph(text string) string {
+	for _, l := range linesOfText(text) {
+		if l.blank() && l.from > 0 {
+			return strings.TrimRight(text[:l.from], " \t\r\n")
+		}
+	}
+	return strings.TrimRight(text, " \t\r\n")
 }
 
 // pileOver is a heading halfway through the things, with what stands under it. It's in the thing before it, whose end nobody

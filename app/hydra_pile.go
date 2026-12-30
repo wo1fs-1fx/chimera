@@ -104,12 +104,13 @@ type pile struct {
 	commas           bool   // its amounts have a comma before their cents: 12,50
 
 	// What can be counted otherwise (hydra_pile_beside.go).
-	lists  []textList // where the things stand in the request
-	beside []textList // what stands beside them and looks like them
-	within []textList // lines below some of them that may be things as well (textList.within)
-	ends   []textItem // the last thing and what follows it by paragraphs, where only whoever reads them can say which are its own
-	took   string     // what's to be said of what was taken: "Not taken: 3 more that look like them"
-	held   string     // and of what a model holds for something else: "The 4 from … on were taken for rules."
+	lists      []textList // where the things stand in the request
+	beside     []textList // what stands beside them and looks like them
+	within     []textList // lines below some of them that may be things as well (textList.within)
+	ends       []textItem // the last thing and what follows it by paragraphs, where only whoever reads them can say which are its own
+	postscript string     // a P.S. below the last of them, which is read as its own
+	took       string     // what's to be said of what was taken: "Not taken: 3 more that look like them"
+	held       string     // and of what a model holds for something else: "The 4 from … on were taken for rules."
 	// with is the same pile with some of what stands beside it, and its last thing cut there.
 	with func(more []textList, end thingEnd) (*pile, string)
 
@@ -595,13 +596,18 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 	last := &items[len(items)-1]
 	whole := endBefore(goal, *last, after)
 	aLine := l.lineEach(goal)
-	switch signed, sure := signedOff(goal, items); {
-	case end.at > last.From:
+	closed, signed, sure := signedOff(goal, items)
+	if ps := strings.TrimSpace(goal[closed:signed]); ps != "" && !ownVoiceRe.MatchString(ps) {
+		p.postscript = shortLine(ps, 90)
+	}
+	theirs := func(at int) bool { return at >= closed && at < signed } // in a P.S. below that mail's closing
+	switch {
+	case end.at > last.From && !theirs(end.at):
 		last.To = end.at
 		if end.unsure {
 			p.rest = middleOut(strings.TrimSpace(restOf(goal, *last)), 1000, 500)
 		}
-	case whole < last.To:
+	case whole < last.To && !theirs(whole):
 		last.To = whole
 	case sure: // "Best, Mia", as the others end
 		last.To = signed
