@@ -146,10 +146,10 @@ func newTableWorld(t *testing.T) *tableWorld {
 		t.Cleanup(s.Close)
 	}
 	oldURL, oldOK, oldGap, oldPause, oldWiki, oldPer := webSearchURLFor, webLoopbackOK, webSearchGap, ddgPauseFirst, wikiBaseFor, wikiPerMinute
-	breath, gap, sgap, look, anew := tableBreath, tableGap, tableSearchGap, hydraLook, tableAnew
+	breath, gap, sgap, look, anew, rests := tableBreath, tableGap, tableSearchGap, hydraLook, tableAnew, hydraRests
 	webSearchURLFor, webLoopbackOK, webSearchGap, ddgPauseFirst = func() string { return w.ddg.URL + "/html/" }, true, 0, time.Minute
 	wikiBaseFor, wikiPerMinute = func() string { return w.wiki.URL }, 1000
-	tableBreath, tableGap, tableSearchGap, hydraLook, tableAnew = time.Millisecond, 0, 0, 5*time.Millisecond, 0
+	tableBreath, tableGap, tableSearchGap, hydraLook, tableAnew, hydraRests = time.Millisecond, 0, 0, 5*time.Millisecond, 0, time.Millisecond
 	forget := func() {
 		resetWikiPace()
 		ddgPause.Lock()
@@ -165,7 +165,7 @@ func newTableWorld(t *testing.T) *tableWorld {
 	forget()
 	t.Cleanup(func() {
 		webSearchURLFor, webLoopbackOK, webSearchGap, ddgPauseFirst, wikiBaseFor, wikiPerMinute = oldURL, oldOK, oldGap, oldPause, oldWiki, oldPer
-		tableBreath, tableGap, tableSearchGap, hydraLook, tableAnew = breath, gap, sgap, look, anew
+		tableBreath, tableGap, tableSearchGap, hydraLook, tableAnew, hydraRests = breath, gap, sgap, look, anew, rests
 		forget()
 	})
 	return w

@@ -432,6 +432,14 @@ func (r *tableRun) find() ([]*tableThing, error) {
 	fetching.Add(1)
 	go func() {
 		defer fetching.Done()
+		defer func() {
+			mu.Lock()
+			for _, s := range slots {
+				s.over = true
+			}
+			mu.Unlock()
+		}()
+		defer tableNet("search for pages", nil)
 		r.findPages(ctx, func(pg *tablePage) bool {
 			mu.Lock()
 			defer mu.Unlock()
@@ -443,16 +451,12 @@ func (r *tableRun) find() ([]*tableThing, error) {
 			}
 			return false
 		})
-		mu.Lock()
-		for _, s := range slots {
-			s.over = true
-		}
-		mu.Unlock()
 	}()
 	if p.Subject != "other" {
 		fetching.Add(1)
 		go func() {
 			defer fetching.Done()
+			defer tableNet("search at Hugging Face or GitHub", nil)
 			put(r.findRepos(ctx))
 		}()
 	}
@@ -496,7 +500,7 @@ func (r *tableRun) find() ([]*tableThing, error) {
 				return r.namesOn(ctx, on, pg)
 			}})
 	}
-	hydraShare(l, hydraPool{Until: until, Tries: 2}, jobs)
+	tableShare(l, hydraPool{Until: until, Tries: 2}, jobs)
 	stop()
 	fetching.Wait()
 	if l.stopped() {
@@ -621,7 +625,7 @@ func (r *tableRun) choose(things []*tableThing) []*tableThing {
 		}})
 	}
 	score := map[*tableThing]float64{}
-	for _, picks := range hydraShare(l, hydraPool{Until: r.until(.5), Tries: 1}, jobs) {
+	for _, picks := range tableShare(l, hydraPool{Until: r.until(.5), Tries: 1}, jobs) {
 		for i, n := range picks {
 			score[from[n]] += 1 + .2*float64(len(picks)-i)/float64(len(picks))
 		}
@@ -719,6 +723,7 @@ func (r *tableRun) findPages(ctx context.Context, put func(*tablePage) bool) {
 			reading.Add(1)
 			go func() {
 				defer func() { <-free; reading.Done() }()
+				defer tableNet("page", nil)
 				pg, err := r.web.read(ctx, link)
 				mu.Lock()
 				defer mu.Unlock()
@@ -755,6 +760,7 @@ func (r *tableRun) findPages(ctx context.Context, put func(*tablePage) bool) {
 	var rest [2][]string
 	go func() {
 		defer both.Done()
+		defer tableNet("search at Wikipedia", nil)
 		type hit struct {
 			link string
 			near int
@@ -783,6 +789,7 @@ func (r *tableRun) findPages(ctx context.Context, put func(*tablePage) bool) {
 	}()
 	go func() {
 		defer both.Done()
+		defer tableNet("search", nil)
 		var lists [][]webResult
 		for _, q := range p.Searches[:min(len(p.Searches), 3)] {
 			if res := r.web.search(ctx, q); len(res) > 0 {
@@ -820,8 +827,10 @@ func (r *tableRun) namesOn(ctx context.Context, on hydraLane, pg *tablePage) (fo
 		b.WriteString("\nITS LISTS, how each of them begins\n")
 		for i, x := range lists {
 			fmt.Fprintf(&b, "L%d (%s)%s\n", i+1, countOf(len(x.rows), "row", "rows"), map[bool]string{true: ", " + x.name}[x.name != ""])
-			for _, k := range []int{0, 1, len(x.rows) / 2} {
-				b.WriteString("   " + cutAtWord(x.rows[k].line, 230) + "\n")
+			for k, it := range x.rows {
+				if k < 2 || k == len(x.rows)/2 {
+					b.WriteString("   " + cutAtWord(it.line, 230) + "\n")
+				}
 			}
 		}
 	}
@@ -1073,7 +1082,7 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 			}})
 		}
 	}
-	got := hydraShare(l, hydraPool{Until: r.until(.46)}, jobs)
+	got := tableShare(l, hydraPool{Until: r.until(.46)}, jobs)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []*tableThing
@@ -1171,7 +1180,7 @@ func (r *tableRun) missing(things []*tableThing, found []tableFound) []*tableThi
 			return got, err
 		}})
 	}
-	got := hydraShare(l, hydraPool{Until: r.until(.4), Tries: 1}, jobs)
+	got := tableShare(l, hydraPool{Until: r.until(.4), Tries: 1}, jobs)
 	seen := map[string]bool{} // also what was looked at and left out
 	for _, f := range found {
 		seen[strings.Join(p.thingTokens(f.name), "")] = true

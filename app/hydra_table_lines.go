@@ -27,11 +27,12 @@ type tableList struct {
 type tableItem struct{ name, link, line string }
 
 const (
-	tableLineMost  = 320  // characters of a line of sentences
-	tableRowMost   = 900  // and of a table's row
-	tableCellMost  = 260  // and of one cell in it
-	tableLinesMost = 2500 // lines of a page
-	tableListLeast = 4    // rows that make a list
+	tableLineMost  = 320    // characters of a line of sentences
+	tableRowMost   = 900    // and of a table's row
+	tableCellMost  = 260    // and of one cell in it
+	tableLinesMost = 2500   // lines of a page
+	tableListLeast = 4      // rows that make a list
+	tableCellsMost = 60_000 // cells of a page's tables, and points of its lists: more is no page for people
 	lineBreak      = '\x01'
 )
 
@@ -50,6 +51,7 @@ type linesReader struct {
 	href    string // of the link it's in
 	linked  strings.Builder
 	bold    int
+	cells   int // of all its tables, and points, so far
 }
 
 type linesTable struct {
@@ -261,6 +263,10 @@ func (r *linesReader) tag(t htmlTok) {
 		}
 		if tab.cellEnds(); !t.end {
 			c := &linesCell{th: t.name == "th", row: strings.EqualFold(htmlAttr(t.attrs, "scope"), "row"), across: cellSpan(t.attrs, "colspan")}
+			if r.cells += c.across; r.cells > tableCellsMost {
+				tab.open = c // its words go nowhere
+				return
+			}
 			tab.put(c, cellSpan(t.attrs, "rowspan"))
 		}
 	case "thead", "tbody", "tfoot", "colgroup", "col":
@@ -350,7 +356,9 @@ func (r *linesReader) flush() {
 	if n := len(r.points); n > 0 && r.points[n-1].open {
 		r.points[n-1].words = append(r.points[n-1].words, s)
 	}
-	r.lines = append(r.lines, shortLines(s, tableLineMost)...)
+	if len(r.lines) < 2*tableLinesMost {
+		r.lines = append(r.lines, shortLines(s, tableLineMost)...)
+	}
 }
 
 // shortLines cuts a long line into ones of whole sentences, so that a number names one or two of them.
@@ -383,14 +391,18 @@ func shortLines(s string, most int) (out []string) {
 
 // cutAtWord is the first n characters of s at most, up to the end of a word.
 func cutAtWord(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
+	k := 0
+	for i := range s {
+		if k == n { // there's more of it
+			cut := s[:i]
+			if j := strings.LastIndexByte(cut, ' '); j > len(cut)/2 {
+				cut = cut[:j]
+			}
+			return cut
+		}
+		k++
 	}
-	cut := string([]rune(s)[:n])
-	if i := strings.LastIndexByte(cut, ' '); i > len(cut)/2 {
-		cut = cut[:i]
-	}
-	return cut
+	return s
 }
 
 // ---------- lists ----------
@@ -412,7 +424,7 @@ func (p *linesPoints) ends() {
 		}
 	}
 	it.line = cutAtWord(line, tableRowMost)
-	if n := utf8.RuneCountInString(it.name); n > 1 && n <= 90 {
+	if n := utf8.RuneCountInString(it.name); n > 1 && n <= 90 && len(p.items) < tableCellsMost/10 {
 		p.items = append(p.items, it)
 	}
 }

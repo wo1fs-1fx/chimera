@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log"
 	"os"
+	"runtime/debug"
 	"time"
 )
 
@@ -39,7 +42,55 @@ func tableTime(places int, better bool) time.Duration {
 	return d
 }
 
-func (l *hydraLead) aTable() hydraEnd {
+// tableNet catches a panic in what reads the web's or a model's words: a page may hold what nobody thought of, and that
+// mustn't end Chimera with every other reply in it. What it was at has failed then, and the log says where.
+func tableNet(what string, err *error) {
+	x := recover()
+	if x == nil {
+		return
+	}
+	log.Printf("hydra: a table's %s broke off: %v\n%s", what, x, debug.Stack())
+	if err != nil {
+		*err = fmt.Errorf("%s broke off", what)
+	}
+}
+
+// tableShare is hydraShare with that net under every job.
+func tableShare[T any](l *hydraLead, how hydraPool, jobs []hydraJob[T]) map[string]T {
+	for i := range jobs {
+		do, done := jobs[i].Do, jobs[i].Done
+		jobs[i].Do = func(ctx context.Context, on hydraLane) (v T, err error) {
+			defer tableNet("step", &err)
+			return do(ctx, on)
+		}
+		if done != nil {
+			jobs[i].Done = func(v T) {
+				defer tableNet("step's end", nil)
+				done(v)
+			}
+		}
+	}
+	if done := how.Done; done != nil {
+		how.Done = func(key string) {
+			defer tableNet("step's end", nil)
+			done(key)
+		}
+	}
+	return hydraShare(l, how, jobs)
+}
+
+func (l *hydraLead) aTable() (end hydraEnd) {
+	var broke error
+	defer func() {
+		if broke != nil {
+			end = hydraEnd{Why: "Something in the table broke off, and Chimera's log says where. Send the message again to begin anew."}
+		}
+	}()
+	defer tableNet("run", &broke)
+	return l.table()
+}
+
+func (l *hydraLead) table() hydraEnd {
 	if !l.app.webOn() {
 		return hydraEnd{Why: "Web search is switched off in Settings, and a table like this is looked up on the web."}
 	}

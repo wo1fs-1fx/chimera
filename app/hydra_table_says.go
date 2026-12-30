@@ -311,7 +311,7 @@ func (r *tableRun) says(in []*tableThing) []string {
 		}
 		return out[:min(len(out), 4)], nil
 	}
-	return hydraShare(r.l, hydraPool{Until: time.Now().Add(tableSaysTime), Tries: 2}, []hydraJob[[]string]{job})["says"]
+	return tableShare(r.l, hydraPool{Until: time.Now().Add(tableSaysTime), Tries: 2}, []hydraJob[[]string]{job})["says"]
 }
 
 // tableSaysTime is how long the last few sentences may take.

@@ -317,6 +317,7 @@ func coreForm(id string) string { return strings.TrimPrefix(id, id[:strings.Last
 
 // repoPages is what a thing's place there says, as pages for its reader.
 func (w *tableWeb) repoPages(ctx context.Context, x *tableRepo) (pages []*tablePage) {
+	defer tableNet("record ("+x.id+")", nil)
 	put := func(title, link string, lines []string) {
 		if len(lines) > 0 {
 			p := &tablePage{url: link, title: title, lines: lines}

@@ -152,6 +152,7 @@ func (r *tableRun) fetch(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer func() { <-free; wg.Done() }()
+			defer tableNet("reading about a thing", nil) // it's read by what lists say of it then (below)
 			pages := r.pagesFor(ctx, t)
 			r.mu.Lock()
 			t.pages, t.got = pages, true
@@ -214,6 +215,12 @@ func (r *tableRun) searched(ctx context.Context, t *tableThing, q string, have [
 
 // more looks for pages about what a thing's row still lacks.
 func (r *tableRun) more(ctx context.Context, t *tableThing, cols []int) {
+	defer func() { // however it ends, whoever waits for them goes on
+		r.mu.Lock()
+		t.looking = false
+		r.mu.Unlock()
+	}()
+	defer tableNet("search for more", nil)
 	r.mu.Lock()
 	have := slices.Clone(t.pages)
 	r.mu.Unlock()
@@ -537,7 +544,7 @@ func (r *tableRun) readAll(things []*tableThing) {
 	beside.Add(2)
 	go func() { defer beside.Done(); r.fetch(ctx) }()
 	reading := make(chan struct{})
-	go func() { defer beside.Done(); r.showing(reading) }()
+	go func() { defer beside.Done(); defer tableNet("version", nil); r.showing(reading) }()
 
 	var looking sync.WaitGroup
 	jobs := make([]hydraJob[tableTold], len(things))
@@ -554,7 +561,7 @@ func (r *tableRun) readAll(things []*tableThing) {
 				}
 			}}
 	}
-	hydraShare(l, hydraPool{Until: until, Done: func(string) { r.tell(false) }}, jobs)
+	tableShare(l, hydraPool{Until: until, Done: func(string) { r.tell(false) }}, jobs)
 	r.mu.Lock()
 	r.through = ctx.Err() == nil
 	r.mu.Unlock()
@@ -696,7 +703,7 @@ func (r *tableRun) again(ctx context.Context, until time.Time, round int) {
 	r.mu.Unlock()
 	if len(jobs) > 0 {
 		r.tell(true)
-		hydraShare(r.l, hydraPool{Until: until, Tries: 2, Done: func(string) { r.tell(false) }}, jobs)
+		tableShare(r.l, hydraPool{Until: until, Tries: 2, Done: func(string) { r.tell(false) }}, jobs)
 	}
 }
 
@@ -761,7 +768,7 @@ func (r *tableRun) third(until time.Time) {
 		return
 	}
 	r.tell(true)
-	got := hydraShare(r.l, hydraPool{Until: until, Tries: 2, Done: func(string) { r.tell(false) }}, jobs)
+	got := tableShare(r.l, hydraPool{Until: until, Tries: 2, Done: func(string) { r.tell(false) }}, jobs)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, t := range r.things {

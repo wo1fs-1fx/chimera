@@ -307,10 +307,7 @@ func (w *tableWeb) read(ctx context.Context, raw string) (*tablePage, error) {
 		}
 	}
 	defer close(r.done)
-	a, err := w.get(ctx, link, "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5", webFetchBytes)
-	if err == nil {
-		r.page, err = readTablePage(a)
-	}
+	r.page, err = w.page(ctx, link)
 	if r.err = err; err != nil {
 		if errors.Is(err, errPageAsks) {
 			w.saysNo(w.site(link), false)
@@ -323,6 +320,15 @@ func (w *tableWeb) read(ctx context.Context, raw string) (*tablePage, error) {
 }
 
 var errPageAsks = errors.New("it wants to check who's reading")
+
+func (w *tableWeb) page(ctx context.Context, link string) (p *tablePage, err error) {
+	defer tableNet("page ("+webHost(link)+")", &err)
+	a, err := w.get(ctx, link, "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5", webFetchBytes)
+	if err != nil {
+		return nil, err
+	}
+	return readTablePage(a)
+}
 
 // readTablePage makes lines of what an address gave.
 func readTablePage(a tableAnswer) (*tablePage, error) {
@@ -384,6 +390,7 @@ func (p *tablePage) guard() {
 			l.rows[k].name, l.rows[k].line = breakTurnCodes(l.rows[k].name), breakTurnCodes(l.rows[k].line)
 		}
 	}
+	p.lists = slices.DeleteFunc(p.lists, func(l tableList) bool { return len(l.rows) < tableListLeast }) // hardly anything is left of it
 }
 
 // entriesOf is a page's list of headings or numbers (pageList in web_chat.go) as a list like the others.
