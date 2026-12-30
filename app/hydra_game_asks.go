@@ -75,9 +75,9 @@ type wishTongue struct {
 
 var wishTongues = []wishTongue{{ // the first is taken when it isn't clear
 	nouns: map[string][2]string{
-		"worlds":   {`world|level|stage|land|zone|realm|biome`, `worlds|levels|stages|lands|zones|realms|biomes|places on the way`},
-		"monsters": {`monster|enemy|creature|foe|beast|bad guy|villain`, `monsters|enemies|creatures|foes|beasts|bad guys|baddies|villains|mobs`},
-		"weapons":  {`weapon|gun`, `weapons|guns`},
+		"worlds":   {`world|level|stage|land|zone|realm|biome|area|floor|planet|dungeon|chapter|region`, `worlds|levels|stages|lands|zones|realms|biomes|areas|floors|planets|dungeons|chapters|regions|places on the way`},
+		"monsters": {`monster|enemy|creature|foe|beast|bad guy|villain`, `monsters|enemies|creatures|foes|beasts|bad guys|baddies|villains|mobs|(?:monster|enemy|creature|mob)s? (?:types?|kinds?|varieties|variants|species|designs)`},
+		"weapons":  {`weapon|gun`, `weapons|guns|(?:weapon|gun) (?:types|kinds|variants)`},
 		"pickups":  {`pick-?up|power-?up`, `things? (?:to|you can|one can|i can) (?:pick up|collect)|items (?:to|you can|i can) (?:pick up|collect)|pick-?ups|power-?ups|collectibles`},
 		"wares":    {`upgrade`, `things? (?:to|you can|one can|i can) buy|(?:shop )?items? (?:to|you can|i can) buy|upgrades`},
 		"bosses":   {`(?:final |end |last )?boss(?: fight| battle)?`, `(?:final |end )?bosses|boss fights|boss battles`},
@@ -93,8 +93,8 @@ var wishTongues = []wishTongue{{ // the first is taken when it isn't clear
 }, {
 	nouns: map[string][2]string{
 		"worlds":   {`welt|gebiet|zone|ebene|stufe|bereich`, `welten|gebiete|gebieten|zonen|level|levels|leveln|ebenen|stufen|bereiche|bereichen|biome|biomen`},
-		"monsters": {`kreatur|viech|feind|ungeheuer`, `monstern?|monsters|gegnern?|feinden?|kreaturen|viecher|viechern|bestien`},
-		"weapons":  {`waffe`, `waffen`},
+		"monsters": {`kreatur|viech|feind|ungeheuer`, `(?:gegner|monster)(?:typen|arten)|monstern?|monsters|gegnern?|feinden?|kreaturen|viecher|viechern|bestien`},
+		"weapons":  {`waffe`, `waffen(?:arten|typen)?`},
 		"pickups":  {`extra`, `(?:dinge|dingen|sachen) zum (?:auf|ein)?(?:sammeln|heben)|power-?ups|extras`},
 		"wares":    {`verbesserung`, `(?:dinge|dingen|sachen) zum kaufen|upgrades|verbesserungen`},
 		"bosses":   {`(?:end|ober)?boss|(?:end|boss)gegner|bosskampf`, `(?:end)?bosse|(?:end)?bossen|(?:end|boss)gegnern|bosskämpfe|bosskämpfen`},
@@ -156,11 +156,18 @@ var wishTongues = []wishTongue{{ // the first is taken when it isn't clear
 	common: "io tu mi ci voglio vorrei fai fammi metti crea creare favore anche si",
 }}
 
+// wishPlayers are English words that people who play use in any language.
+var wishPlayers = map[string][2]string{
+	"worlds":   {`world|level|stage`, `worlds|levels|stages`},
+	"monsters": {`monster|enemy|mob`, `monsters|enemies|mobs`},
+	"weapons":  {`weapon|gun`, `weapons|guns|weapon types`},
+}
+
 // The shop has words of its own, and may be said of what one does there.
 var (
 	gameShopRe = regexp.MustCompile(`(?i)\b(?:shops?|an? (?:\w+ )?store|merchants?|to buy|can buy|buy (?:things|stuff|upgrades)|spend (?:them|it|my|the|coins?|money|gold|points|what)` +
 		`|laden|geschäft|händler|zum kaufen|kaufen kann|boutique|magasin|marchand|acheter|tienda|mercader|comerciante|comprar|negozio|bottega|mercante|comprare)(?:$|[^\pL])`)
-	gameNoShopRe = regexp.MustCompile(`(?i)\b(?:no|without|not|need|kein(?:en)?|ohne|sans|sin|senza) (?:an? |any |the |einen? |une? |una? )?(?:shops?|stores?|merchants?|laden|geschäft|boutique|magasin|tienda|negozio)\b`)
+	gameNoShopRe = regexp.MustCompile(`(?i)\b(?:no|without|not|need|kein(?:en)?|ohne|sans|pas de|sin|senza) (?:an? |any |the |einen? |une? |una? )?(?:shops?|stores?|merchants?|laden|geschäft|boutique|magasin|tienda|negozio)\b`)
 )
 
 // ---------- its words, one after another ----------
@@ -194,6 +201,9 @@ var wishLexicons = func() (out []*wishLexicon) {
 		}
 		var all []string
 		for what, forms := range t.nouns {
+			if e := wishPlayers[what]; e[0] != "" {
+				forms[0], forms[1] = forms[0]+"|"+e[0], forms[1]+"|"+e[1]
+			}
 			x.nouns[what] = [2]*regexp.Regexp{regexp.MustCompile(`^(?:` + forms[0] + `)$`), regexp.MustCompile(`^(?:` + forms[1] + `)$`)}
 			all = append(all, forms[0], forms[1])
 		}
@@ -230,7 +240,7 @@ func wishLetter(s string, at int, before bool) bool {
 
 // words takes a message apart, and says how many of its words the language knows.
 func (x *wishLexicon) words(message string) (out []wishWord, known int) {
-	s := strings.ToLower(strings.ReplaceAll(message, "’", "'"))
+	s := strings.ToLower(strings.NewReplacer("’", "'", "...", ",", "…", ",").Replace(message))
 	plain := func(part string) {
 		for _, w := range wishWordRe.FindAllString(part, -1) {
 			t := wishWord{word: w}
@@ -319,6 +329,49 @@ type wishReader struct {
 	of    map[int]*wishItem // by its noun's place
 }
 
+// behind is a number that stands behind its noun, as people write in a chat: "weapons, like 25 of them", "Monsters should be 12
+// different ones". It has to end there: "monsters that take 3 hits" says nothing of how many.
+func (r *wishReader) behind(at int) (int, bool) {
+	if !r.w[at].many || slices.Contains([]wishClass{wishNumber, wishArticle, wishNo, wishPer, wishEach, wishEvery}, r.at(at-1).is) {
+		return 0, false
+	}
+	for i := at + 1; i <= at+8; i++ {
+		w := r.at(i)
+		switch w.is {
+		case wishNoun, wishStop, wishAnd, wishEach, wishEvery, wishPer:
+			return 0, false
+		case wishNumber:
+			for k := i + 1; ; k++ {
+				switch c := r.at(k); {
+				case slices.Contains([]wishClass{wishStop, wishComma, wishTotal, wishPer, wishAnd}, c.is), wishAcross[c.word]:
+					return w.n, r.plainUntil(at, k)
+				case c.is == wishMore, c.is == wishOf, slices.Contains([]string{"them", "those", "types", "kinds", "ones", "varieties", "or", "so", "max", "tops", "maybe", "unique", "sein", "geben"}, c.word):
+				default:
+					return 0, false
+				}
+			}
+		}
+	}
+	return 0, false
+}
+
+// wishAcross is said of all the worlds together: "30 monsters across all six levels".
+var wishAcross = map[string]bool{"across": true, "over": true, "spread": true, "scattered": true, "throughout": true, "verteilt": true, "über": true, "réparties": true, "répartis": true, "repartidos": true, "repartidas": true, "distribuiti": true}
+
+// plainUntil is whether nobody else is named between two places.
+func (r *wishReader) plainUntil(from, to int) bool {
+	return !slices.ContainsFunc(r.w[from+1:to], func(w wishWord) bool { return w.is == wishNoun })
+}
+
+// wishFirstHalf is what makes the noun before it only the first half of a word: a monster hunter isn't a monster.
+var wishFirstHalf = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields("hunter slayer truck map music select design designer editor traveler traveller trainer tamer catcher killer builder maker name war tour record hunt trap cage egg party hub screen shop smith seller dealer upgrade lineup line-up roster crew team") {
+		m[w] = true
+	}
+	return m
+}()
+
 // at is the word at a place, and the end of a sentence beyond both ends.
 func (r *wishReader) at(i int) wishWord {
 	if i < 0 || i >= len(r.w) {
@@ -344,16 +397,25 @@ func readAsks(message string, more bool) (a gameAsks) {
 			r.items, r.of[i] = append(r.items, t), t
 		}
 	}
+	if more {
+		r.lone()
+	}
 	for i := range r.w {
 		r.eachAt(i, &a)
 	}
 	var last *wishItem
+	row := 0 // how many more of the last kind stand in the row it ends: a dark world, a world of notes and a world of ice
 	for _, t := range r.items {
-		if t.taken || !t.asked || more && t.there || t.article && !more && t.what != "bosses" && !r.counted(t) { // "a hero with a gun in a frozen world"
+		if t.taken || !t.asked || more && (t.there || r.has(t)) || t.article && !more && t.what != "bosses" && !r.counted(t) { // "a hero with a gun in a frozen world"
 			continue
 		}
-		if last != nil && last.what == t.what && last.n > 0 && t.n > 0 && r.joined(last, t) { // three of ice and two of fire
-			t.n += last.n
+		if last != nil && last.what == t.what && last.n > 0 && t.n > 0 && r.joined(last, t, wishAnd) { // three of ice and two of fire
+			t.n += last.n + row
+			row = 0
+		} else if last != nil && last.what == t.what && last.n == 1 && t.n == 1 && r.joined(last, t, wishComma) {
+			row++
+		} else {
+			row = 0
 		}
 		if t.n < 0 && t.own && !t.many { // its own boss
 			t.n = 1
@@ -385,9 +447,62 @@ func (r *wishReader) counted(t *wishItem) bool {
 	return false
 }
 
+// lone finds the numbers that stand by themselves for what was named last: "I have three worlds. Add 4 more."
+func (r *wishReader) lone() {
+	for i, w := range r.w {
+		if w.is != wishNumber || slices.ContainsFunc(r.items, func(t *wishItem) bool { return t.from <= i && i <= t.at+8 && t.n == w.n }) {
+			continue
+		}
+		k := i + 1
+		for r.at(k).is == wishMore || slices.Contains([]string{"de", "in", "of", "them", "please", "bitte"}, r.at(k).word) {
+			k++
+		}
+		b := i - 1
+		for slices.Contains([]string{"like", "maybe", "just", "about", "me", "noch", "encore", "ancora"}, r.at(b).word) {
+			b--
+		}
+		who := r.whose(i)
+		if ends := r.at(k).is; who == "" || ends != wishStop && ends != wishComma && ends != wishAnd || r.at(i+1).is != wishMore && r.at(b).word != "add" && r.at(b).word != "adding" {
+			continue
+		}
+		t := &wishItem{at: i, from: i, what: who, n: w.n, asked: true}
+		at := slices.IndexFunc(r.items, func(x *wishItem) bool { return x.at > i })
+		if at < 0 {
+			at = len(r.items)
+		}
+		r.items = slices.Insert(r.items, at, t)
+	}
+}
+
+// Said of the game that's there, and what makes a wish of it after all.
+var (
+	wishHasRe  = regexp.MustCompile(`(?:^| )(?:(?:i|we|it|game|there|one) (?:now |already |currently |only |just )?(?:have|has|had|are|is|got)|i ve|already|right now|currently|so far|at the moment|until now|schon|bereits|bisher|momentan|aktuell|(?:ich|wir) haben?|spiel hat|déjà|actuellement|il y a|j ai|jeu a|tengo|tenemos|juego tiene|ya hay|actualmente|ho|abbiamo|gioco ha|già|attualmente)(?: |$)`)
+	wishWantRe = regexp.MustCompile(`(?:^| )(?:want|wants|need|needs|add|adding|should|would|make|give|put|must|let|please|pls|plz|more|new|will|möchte|soll|sollen|brauche|füge|mach|gib|bau|bitte|noch|weitere|neue|veux|voudrais|ajoute|ajouter|faut|encore|quiero|quisiera|añade|agrega|pon|más|voglio|vorrei|aggiungi|metti|ancora)(?: |$)`)
+)
+
+// has is whether it's only said that the game has it: "my game has five weapons right now".
+func (r *wishReader) has(t *wishItem) bool {
+	ends := func(i int) bool {
+		return slices.Contains([]wishClass{wishStop, wishComma, wishColon, wishAnd}, r.at(i).is) || r.at(i).word == "but" || r.at(i).word == "aber"
+	}
+	a, b := t.from-1, t.at+1
+	for !ends(a) {
+		a--
+	}
+	for !ends(b) {
+		b++
+	}
+	var s []string
+	for _, w := range r.w[a+1 : b] {
+		s = append(s, strings.ReplaceAll(w.word, "'", " "))
+	}
+	said := strings.Join(s, " ")
+	return wishHasRe.MatchString(said) && !wishWantRe.MatchString(said)
+}
+
 // joined is whether two things of a kind stand in one row: "a boss at the end of the first and a larger boss for the last".
-func (r *wishReader) joined(a, b *wishItem) bool {
-	return b.from > a.at+1 && r.w[b.from-1].is == wishAnd && !slices.ContainsFunc(r.w[a.at:b.at], func(w wishWord) bool { return w.is == wishStop || w.is == wishColon })
+func (r *wishReader) joined(a, b *wishItem, by wishClass) bool {
+	return b.from > a.at+1 && r.w[b.from-1].is == by && !slices.ContainsFunc(r.w[a.at:b.at], func(w wishWord) bool { return w.is == wishStop || w.is == wishColon })
 }
 
 // count reads backwards from a noun: how many of it, and whether they're wanted at all.
@@ -397,7 +512,11 @@ func (r *wishReader) count(at int) *wishItem {
 		t.n, t.asked = r.at(at+2).n, true
 		return t
 	}
-	if r.at(at+1).is == wishNumber { // worlds 2 and 3
+	if n, ok := r.behind(at); ok { // weapons: like 25 of them
+		t.n, t.asked = n, true
+		return t
+	}
+	if r.at(at+1).is == wishNumber || !t.many && wishFirstHalf[strings.TrimSuffix(r.at(at+1).word, "s")] { // worlds 2 and 3, a monster hunter
 		return t
 	}
 	some, few := false, false
@@ -422,7 +541,8 @@ func (r *wishReader) count(at int) *wishItem {
 					t.n, t.asked, t.from = 0, true, i-1
 					return t
 				}
-				w.n, t.article = 1, !some && !slices.Contains([]string{"another", "otro", "otra"}, w.word)
+				w.n = 1
+				t.article = !some && !slices.Contains([]string{"another", "otro", "otra"}, w.word) && !slices.Contains([]string{"nur", "bloß", "just", "only", "seulement", "solo", "sólo", "soltanto"}, r.at(i-1).word)
 			}
 			t.n, t.asked = w.n, true
 			// "a boss for the four worlds", "all six levels"; but "add these two worlds"
@@ -455,7 +575,7 @@ func (r *wishReader) count(at int) *wishItem {
 				return over(true)
 			}
 			t.from = i
-		case wishOther:
+		case wishOther, wishTotal: // (36 total enemies)
 			t.from = i
 		case wishThose: // the new worlds
 			return t
@@ -477,7 +597,7 @@ func (r *wishReader) eachAt(e int, a *gameAsks) {
 	for i := e + 1; i <= e+5; i++ {
 		w := r.at(i)
 		if w.is == wishNoun {
-			if w.what != "worlds" && !some { // each monster
+			if w.what != "worlds" && !some || is == wishEvery && r.at(i-1).is == wishNumber && r.at(i-1).n > 1 { // each monster; a boss every 3 levels
 				return
 			}
 			if w.what == "worlds" { // (else: each a boss, je drei Monster)
@@ -492,7 +612,7 @@ func (r *wishReader) eachAt(e int, a *gameAsks) {
 	}
 	if !world {
 		one := false
-		for i := e + 1; slices.Contains([]string{"one", "of", "them", "these", "those", "davon", "uno", "una", "d", "eux", "elles", "de", "ellos", "ellas", "di", "loro"}, r.at(i).word); i++ {
+		for i := e + 1; slices.Contains([]string{"one", "single", "of", "them", "these", "those", "davon", "uno", "una", "d", "eux", "elles", "de", "ellos", "ellas", "di", "loro"}, r.at(i).word); i++ {
 			end, one = i, true
 		}
 		next, before := r.at(end+1), r.at(e-1)
@@ -503,7 +623,13 @@ func (r *wishReader) eachAt(e int, a *gameAsks) {
 			return
 		}
 	}
-	items := r.after(e, end, world, false)
+	var items []*wishItem
+	if is == wishPer && !slices.Contains([]wishClass{wishStop, wishComma, wishAnd, wishColon}, r.at(e-1).is) { // "one per world so 3 bosses": it's about what's before it
+		items = r.before(e, world)
+	}
+	if len(items) == 0 {
+		items = r.after(e, end, world, false)
+	}
 	if len(items) == 0 {
 		items = r.before(e, world)
 	}
@@ -614,7 +740,7 @@ func (r *wishReader) itsAhead(at int, far bool) bool {
 func (r *wishReader) before(e int, world bool) (items []*wishItem) {
 	at, ends := e-1, false
 	for ; r.at(at).is != wishNoun; at-- {
-		if r.at(at).is == wishStop {
+		if c := r.at(at); c.is == wishStop || r.w[e].is == wishAll && (c.is == wishTotal || wishAcross[c.word]) { // 30 across all six worlds
 			return nil
 		}
 		ends = ends || r.at(at).is == wishEnd
@@ -626,8 +752,11 @@ func (r *wishReader) before(e int, world bool) (items []*wishItem) {
 	for i := e - 1; i > at; i-- { // what stands nearer to it counts: "four bosses, one for each world"
 		if c := r.w[i].is; c == wishNumber || c == wishArticle {
 			t.n = max(1, r.w[i].n)
-			break
+			return append(items, t)
 		}
+	}
+	if !ends && slices.ContainsFunc(r.w[at+1:e], func(w wishWord) bool { return w.is == wishComma }) { // six bosses in all, and per world …
+		return nil
 	}
 	items = append(items, t)
 	// the row it stands in: all of it when "each" stands right behind it, else what an "and" joins

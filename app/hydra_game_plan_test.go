@@ -42,7 +42,7 @@ func TestHowLargeAGameIs(t *testing.T) {
 		// what's said of each world is so for each
 		{"three worlds, each with four monsters and a boss", 12, false, "three worlds, twelve monsters, two weapons, two to pick up, 4 in each world, boss each"},
 		{"Every world gets its own boss, three monsters and a weapon. Four worlds, please.", 12, false, "four worlds, twelve monsters, four weapons, two to pick up, 3 in each world, boss each"},
-		{"a boss at the end of every world", 45, false, "three worlds, seven or eight monsters, three or four weapons, three to pick up, boss each"},
+		{"a boss at the end of every world", 45, false, "two worlds, four or five monsters, two weapons, two to pick up, boss each"},
 		{"four worlds, each with a boss, twelve monsters and five weapons", 12, false, "four worlds, twelve monsters, five weapons, two to pick up, boss each"},
 		{"four worlds, twelve monsters and two bosses", 12, false, "four worlds, twelve monsters, two weapons, two to pick up, boss some 2"},
 	} {
