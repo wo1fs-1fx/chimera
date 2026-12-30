@@ -207,8 +207,6 @@ func (p *pile) readTexts(reply string, things []int, cut bool) map[int]pileAnswe
 		}
 		if a.text != "" {
 			out[m.of] = a
-		} else if k+1 < len(marks) && marks[k+1].of < 0 && marks[k+1].says == m.says { // "[[1]]" twice, and the answer below the second
-			marks[k+1].of = m.of
 		}
 	}
 	return out
@@ -702,20 +700,25 @@ func (w *ruleWatch) saw(p *pile, answers map[int]pileAnswer) {
 }
 
 // slip is whether an answer that has strayed into another language did so by itself: another one to a thing in that language is in one
-// that will do. When none is, or when it's the language of all, there may be a reason that isn't seen here.
+// that will do. When none is, or when it's the language of all, there may be a reason that isn't seen here. Into a language that stands
+// nowhere near it strays seldom, so there it has to be the odd one.
 func (w *ruleWatch) slip(p *pile, r pileRule, a pileAnswer) bool {
 	if w.tried == nil || !r.Stray {
 		return true
 	}
 	what, is, _ := r.tongueOf(p, a)
-	return !w.wanted(what, is) && w.right(p, what, a.tongue) != ""
+	in, right := w.tongues[tongueKey{what, a.tongue}], w.right(p, what, a.tongue)
+	return right != "" && !w.wanted(what, is) && (p.near[is] || in[right] >= oddOne*in[is])
 }
+
+// oddOne is how many right answers there have to be for each in a language that stands nowhere near.
+const oddOne = 5
 
 // right is what most answers to things in a language are in, of what will do. Where it's even, it's that language itself.
 func (w *ruleWatch) right(p *pile, what, of string) (is string) {
 	in := w.tongues[tongueKey{what, of}]
 	for _, t := range slices.Sorted(maps.Keys(in)) {
-		if (t == of || !p.stray[t]) && (in[t] > in[is] || in[t] == in[is] && t == of) {
+		if (t == of || p.theirs[t]) && (in[t] > in[is] || in[t] == in[is] && t == of) {
 			is = t
 		}
 	}

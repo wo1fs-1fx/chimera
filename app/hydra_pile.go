@@ -123,7 +123,8 @@ type pile struct {
 	wrap    string          // the field the list stands in, when the request wants it in one
 	rules   []pileRule      // what can be tested on an answer
 	spoken  map[string]bool // the languages the request names beside that, for Tongue
-	stray   map[string]bool // and those that stand near and nobody asked for, for Stray
+	theirs  map[string]bool // and those that the person uses or has named, for Stray
+	near    map[string]bool // others that stand near: in the things, earlier in the chat
 	words   int             // about how long one is
 	hard    bool            // it has to be worked out
 	also    string          // what's wanted about all of them together
@@ -165,7 +166,7 @@ type pileRule struct {
 	Has    string
 	Names  string
 	Tongue bool // an answer is in its thing's own language (hydra_pile_tongue.go)
-	Stray  bool // it hasn't strayed into one that stands near it and nobody asked for (chatTongues)
+	Stray  bool // it hasn't strayed into one that nobody uses or asked for (chatTongues)
 }
 
 // pileMark is the field that holds a thing's number where the answers' own form has none: a program takes it out again.

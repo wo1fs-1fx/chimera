@@ -404,7 +404,7 @@ func TestSeveralTextsInAnAnswer(t *testing.T) {
 		t.Errorf("neither is: %q", why)
 	}
 	stray := pileRule{Stray: true}
-	p.stray = map[string]bool{"German": true}
+	p.near, p.theirs = map[string]bool{"German": true}, map[string]bool{"English": true}
 	if why := stray.breaks(p, answer(0, english, german)); !strings.HasPrefix(why, `"hint" is in German, and the ticket is in English`) {
 		t.Errorf("the hint has strayed: %q", why)
 	}
@@ -412,7 +412,7 @@ func TestSeveralTextsInAnAnswer(t *testing.T) {
 
 // An answer that went astray is to be in what the others are in: summaries for somebody who reads English, of German reviews.
 func TestWhatTheOthersAreIn(t *testing.T) {
-	p := &pile{one: "review", many: "reviews", stray: map[string]bool{"French": true}, rules: []pileRule{{Stray: true}}, things: make([]pileThing, 6)}
+	p := &pile{one: "review", many: "reviews", near: map[string]bool{"French": true}, theirs: map[string]bool{"English": true}, rules: []pileRule{{Stray: true}}, things: make([]pileThing, 6)}
 	english, french := "The pot is nice, but it was packed badly, and the lid came with a chip.", "La théière est belle, mais elle était mal emballée, et le couvercle a un éclat."
 	for of, want := range map[string]string{"German": "Write it in English.", "Greek": "Write it in English."} {
 		got, w := map[int]pileAnswer{}, &ruleWatch{}
@@ -451,6 +451,48 @@ func TestWhatTheOthersAreIn(t *testing.T) {
 	r = &pileRun{p: p, got: got, watch: *w}
 	if bad, said := p.faults(all, got, w); fmt.Sprint(bad) != "[4]" || !strings.HasSuffix(said[0], "Write it in English.") || !strings.HasPrefix(r.unaskedLocked(), "The answers to 2 reviews are in French") {
 		t.Errorf("%v go back: %q, and under the reply %q", bad, said, r.unaskedLocked())
+	}
+}
+
+// All mails are in English, and so is the chat. One from Luis was answered in Spanish, in 2 of 21 real piles: it goes back as soon as it's
+// clearly the odd one. Cards for guests from many countries are in many languages, and nobody knows better.
+func TestTheOddOneInALanguageFromNowhere(t *testing.T) {
+	const spanish, italian = "Hola Luis, sí, la tetera también existe en verde, y se la enviamos en cuanto llegue la primera remesa en marzo.", "Ciao Lena, sì, la teiera arriva anche in verde, e te la mandiamo appena è qui da noi a marzo."
+	p := madePile(t, potAsk+potMails, potSays)
+	p.chatTongues(nil, ChatNotes{})
+	for _, x := range []struct {
+		what string
+		in   []string // the answers, "" for English
+		bad  string
+	}{
+		{"one of ten", []string{"", "", "", spanish, "", "", "", "", "", ""}, "[4]"},
+		{"one of six", []string{"", "", "", spanish, "", ""}, "[4]"},
+		{"one of five", []string{"", "", "", spanish, ""}, "[]"}, // it may be more yet
+		{"one of ten, and another one", []string{"", "", "", spanish, "", "", italian, "", "", ""}, "[4 7]"},
+		{"two of ten", []string{"", "", "", spanish, "", "", spanish, "", "", ""}, "[]"},
+		{"in many languages", []string{"", spanish, italian, potGerman, potFrench, "", spanish, "", potGerman, italian}, "[]"},
+	} {
+		got, things, w := map[int]pileAnswer{}, []int{}, &ruleWatch{}
+		for i, said := range x.in {
+			got[i], things = pileAnswer{text: firstOf(said, potEnglish), tongue: "English", of: p.things[i].text}, append(things, i)
+		}
+		w.saw(p, got)
+		r := &pileRun{p: p, got: got, watch: *w}
+		bad, said := p.faults(things, got, w)
+		for k := range bad {
+			bad[k]++
+		}
+		if fmt.Sprint(bad) != x.bad || r.unaskedLocked() != "" {
+			t.Errorf("%s: %v go back, not %s: %q, and it says %q", x.what, bad, x.bad, said, r.unaskedLocked())
+		} else if len(bad) > 0 && said[0] != `Mail 4: it is in Spanish, and the mail is in English: nobody asked for Spanish. Write it in English, as the mail is: "Can I get teapot no. 7 in green too? Lena".` {
+			t.Errorf("%s: %q", x.what, said[0])
+		}
+	}
+	// "Please write to me in my own language" names none, and may well be answered in that.
+	for of, wrong := range map[string]bool{"Can I get teapot no. 7 in green too? Please write to me in my own language. Lena, Vienna": false, "Can I get teapot no. 7 in green too? Lena, Vienna": true} {
+		if _, _, is := (pileRule{Stray: true}).tongueOf(p, pileAnswer{text: potGerman, tongue: "English", of: of}); is != wrong {
+			t.Errorf("%q: it's wrong in German: %v", of, is)
+		}
 	}
 }
 

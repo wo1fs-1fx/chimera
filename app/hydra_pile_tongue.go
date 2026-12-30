@@ -258,9 +258,10 @@ var fieldTextRe = regexp.MustCompile(`:\s*"((?:[^"\\]|\\.)*)"`)
 // chatTongues is what holds in a chat where the request itself says nothing of a language. What was said before goes to every part as
 // well, and with some German and French mails in it 17 of 120 answers to English ones were in those (Dec 30 2026). So an answer goes back
 // that strays into a language which stands near it, in another of the things or earlier in the chat, and which neither its own thing
-// nor the person has used. One that stands nowhere near was meant ("a card in each guest's mother tongue"), whatever words asked for
-// it. And there's no such rule where the person has asked for a language or a translation, unless it was "in the language of the mail"
-// since. Whoever spoke of it last is right: the request, their messages before it, their notes.
+// nor the person has used. One that stands nowhere near may be meant, whatever words asked for it: a card for each guest in what they
+// speak at home. That one goes back only where it's the odd one (ruleWatch.slip): two English mails signed "Luis" were answered in
+// Spanish. And there's no such rule where the person has asked for a language or a translation, unless it was "in the language of the
+// mail" since. Whoever spoke of it last is right: the request, their messages before it, their notes.
 func (p *pile) chatTongues(before []SessionMessage, notes ChatNotes) {
 	if p.made || p.form == pileCode || slices.ContainsFunc(p.rules, func(r pileRule) bool { return r.Tongue }) || wantsItsTongue(p.asked) && p.ofPeople() {
 		return
@@ -311,9 +312,8 @@ func (p *pile) chatTongues(before []SessionMessage, notes ChatNotes) {
 	for t := range theirs {
 		delete(near, t)
 	}
-	if delete(near, ""); len(near) > 0 {
-		p.stray, p.rules = near, append(slices.Clone(p.rules), pileRule{Stray: true})
-	}
+	delete(near, "")
+	p.near, p.theirs, p.rules = near, theirs, append(slices.Clone(p.rules), pileRule{Stray: true})
 }
 
 // lineWithWords is the first line of a text that has words in it.
@@ -510,7 +510,7 @@ func (r pileRule) tongueOf(p *pile, a pileAnswer) (what, is string, wrong bool) 
 		if in == a.tongue && r.Tongue {
 			return t[0], in, false
 		}
-		if in != a.tongue && !wrong && (r.Tongue && !p.spoken[in] || r.Stray && p.stray[in]) {
+		if in != a.tongue && !wrong && (r.Tongue && !p.spoken[in] || r.Stray && !p.theirs[in]) {
 			if names == nil {
 				names = namedTongues(a.of)
 				asks = len(names) == 0 && asksTongue(a.of)
@@ -559,7 +559,7 @@ func (r *pileRun) unaskedLocked() string {
 			continue
 		}
 		for _, u := range r.p.rules {
-			if what, is, wrong := u.tongueOf(r.p, a); u.Stray && wrong && !r.watch.slip(r.p, u, a) && !r.watch.wanted(what, is) {
+			if what, is, wrong := u.tongueOf(r.p, a); u.Stray && wrong && r.p.near[is] && !r.watch.slip(r.p, u, a) && !r.watch.wanted(what, is) {
 				at = append(at, i)
 				in[is] = true
 			}
