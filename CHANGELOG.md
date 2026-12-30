@@ -61,6 +61,7 @@ Newest first. Dates are given where the project's history records them. Every re
 - **A web page that one computer built is tried out** the way a person would, before the reply is done: in a wide window and one as narrow as a phone, with its buttons, fields and lists. What breaks goes back to the model that wrote it, and a repair that loses something is taken back. The line under the reply says how it went.
 - **Keep improving** has them try more often and repair more.
 - **Computers come and go.** One that goes away gives its piece to another, one that comes later joins in, and one whose person needs it is left alone. Engines you lend count too. Your own big engine isn't stopped for it.
+- **A page that saves things works in a chat.** One that keeps a list or a best score in the browser could stop as it opened there. Now it runs, and what it saves lasts until the page is loaded again. Opened as a file in a browser, it keeps it.
 - **Your own Chrome opens at every click.** On a Mac, **Browser for checking pages** (**Models → Browse**) is there for everyone now, not only where there's no Chrome: with it Chimera tests pages and games in a hidden browser of its own.
 - **Long tasks you have stay as they are.** The small model that planned them is only asked now whether a picture tool should take a message.
 - **For scripts:** `POST /api/chat` takes `hydra` and `better`.

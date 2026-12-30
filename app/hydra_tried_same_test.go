@@ -125,12 +125,11 @@ func TestAMendOfAPageThatBrokeAsItOpened(t *testing.T) {
 		`const $ = (id) => document.getElementById(id);
 function show(id) { $("chart").hidden = id !== "chart"; $("orders").hidden = id !== "orders"; }
 $("t1").onclick = () => show("chart"); $("t2").onclick = () => show("orders");
-const save = () => localStorage.setItem("orders", "[]");
+const save = () => orders.set("all", []);
 $("reset").onclick = () => { save(); show("chart"); };
-const had = localStorage.getItem("orders");
+const had = orders.get("all");
 show("chart");`)
-	mend := []string{`const save = () => localStorage.setItem("orders", "[]");|||const save = () => { try { localStorage.setItem("orders", "[]"); } catch { /* none here */ } };`,
-		`const had = localStorage.getItem("orders");|||let had = null; try { had = localStorage.getItem("orders"); } catch { /* none here */ }`}
+	mend := []string{`const save = () => orders.set("all", []);|||const orders = new Map(), save = () => orders.set("all", []);`}
 	was := triedAlone(triedPage{html: page})
 	if len(was.Faults) != 2 || was.Faults[0].Short != "a script error as it opened" {
 		t.Fatalf("the page as it was: %s", faultsSaid(was))

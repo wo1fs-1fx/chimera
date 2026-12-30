@@ -523,6 +523,8 @@ input[type="checkbox"]:checked::after { transform: translateX(15px); background:
 .preview-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 6px 8px; border-bottom: 1px solid var(--edge-soft); background: #191c1f; }
 .preview-bar .fine { margin: 0 8px 0 4px; }
 .preview-bar a.btn { text-decoration: none; }
+.preview + .preview-keeps { margin: 0; max-width: none; padding: 7px 12px; border-top: 1px solid var(--edge-soft); background: #191c1f; }
+.preview-keeps:not(.preview + *), .code:not(.previewing) .preview-keeps { display: none; } /* its page was stopped, or its code is shown */
 .preview iframe { flex: 1; width: 100%; border: 0; background: #fff; }
 .preview:fullscreen { height: 100vh; resize: none; }
 .preview:fullscreen .preview-bar { padding: 8px 12px; }

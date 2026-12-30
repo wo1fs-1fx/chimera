@@ -1139,18 +1139,9 @@ try {
 const heldFramesJS = `{ const raf = window.requestAnimationFrame.bind(window), all = []; let on = true;
 window.requestAnimationFrame = (f) => (on ? all.push(f) : raf(f)); window.__chimeraGo = () => { on = false; all.splice(0).forEach((f) => raf(f)); }; }`
 
-// twinStoreJS runs before a page's own code. It notes which names are the browser's own (asWas), and gives a page that
-// can't reach the browser's storage (it's sandboxed) one that's empty and lasts as long as the page, so that what it
-// keeps can be checked.
-const twinStoreJS = `Object.defineProperty(window, "__chimeraNative", { value: new Set(Object.getOwnPropertyNames(window)) });
-for (const name of ["localStorage", "sessionStorage"]) {
-  try { void window[name].length; } catch (e) {
-    const kept = new Map(), own = { getItem: (k) => (kept.has(String(k)) ? kept.get(String(k)) : null), setItem: (k, v) => { kept.set(String(k), String(v)); }, removeItem: (k) => { kept.delete(String(k)); }, clear: () => kept.clear(), key: (i) => [...kept.keys()][i] ?? null };
-    Object.defineProperty(window, name, { configurable: true, value: new Proxy(own, {
-      get: (o, k) => (k === "length" ? kept.size : k in o ? o[k] : kept.get(k)), set: (o, k, v) => { kept.set(String(k), String(v)); return true; },
-      has: (o, k) => k in o || kept.has(k), deleteProperty: (o, k) => { kept.delete(k); return true; }, ownKeys: () => [...kept.keys()], getOwnPropertyDescriptor: (o, k) => (kept.has(k) ? { value: kept.get(k), enumerable: true, configurable: true } : undefined) }) });
-  }
-}`
+// twinNamesJS runs before a page's own code, and notes which names are the browser's own (asWas). What a page keeps can be
+// checked as well: it has a storage that's empty and lasts as long as the page (page_storage.go).
+const twinNamesJS = `Object.defineProperty(window, "__chimeraNative", { value: new Set(Object.getOwnPropertyNames(window)) });`
 
 // startsItRe is a check that gets a game past its start screen by itself.
 var startsItRe = regexp.MustCompile(`\bT\.(?:click|tap)\(|\bT\.key\(\s*["'](?:Enter|Space| )["']|\b(?:start|begin|go|play)\w*\(\s*\)`)
@@ -1181,7 +1172,7 @@ func tryRig(ctx context.Context, held bool) (*pageRig, string) {
 		return nil, why
 	}
 	rig.asPlay(ctx)
-	rig.before(ctx, twinStoreJS+twinSeeJS)
+	rig.before(ctx, twinNamesJS+"\n"+twinSeeJS)
 	rig.said, rig.brief = 40_000, true
 	return rig, ""
 }

@@ -66,9 +66,10 @@ add.call(window, "message", (e) => {
 })();</script>`
 
 var (
-	headOpenRe = regexp.MustCompile(`(?i)<head(\s[^>]*)?>`)
-	htmlOpenRe = regexp.MustCompile(`(?i)<html(\s[^>]*)?>`)
-	doctypeRe  = regexp.MustCompile(`(?i)^\s*<!doctype[^>]*>`)
+	headOpenRe   = regexp.MustCompile(`(?i)<head(\s[^>]*)?>`)
+	htmlOpenRe   = regexp.MustCompile(`(?i)<html(\s[^>]*)?>`)
+	doctypeRe    = regexp.MustCompile(`(?i)^\s*<!doctype[^>]*>`)
+	scriptOpenRe = regexp.MustCompile(`(?i)<script[\s>]`)
 )
 
 // withPhoneScript puts phonePageScript first in a page: right after <head>, else after

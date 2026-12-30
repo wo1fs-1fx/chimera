@@ -328,7 +328,7 @@ func TestTheSkillCheckFindsWhatsBroken(t *testing.T) {
 	if c.Status != "passed" || len(c.Pages) != 2 || c.Pages[1].Said != "started" || c.Pages[1].Test != "tests/good.test.js" {
 		t.Fatalf("a good skill: %+v", c)
 	}
-	storage := writeTestSkill(t, root, "storage", "S.", "", strings.Replace(testSkillPage, "window.started = false;", "localStorage.setItem(\"k\", \"1\");", 1), "")
+	begins := writeTestSkill(t, root, "begins", "S.", "", strings.Replace(testSkillPage, "window.started = false;", "scores.begin();", 1), "")
 	failing := writeTestSkill(t, root, "failing", "F.", "", testSkillPage, "T.assert(true, \"fine\");\nT.assert(window.started, \"Space starts it\");\n")
 	blank := writeTestSkill(t, root, "blank", "B.", "", `<!doctype html><body><script src="missing.js"></script></body>`, "")
 	// A function of the page's that throws when a long test calls it, far down a long page:
@@ -337,7 +337,7 @@ func TestTheSkillCheckFindsWhatsBroken(t *testing.T) {
 		strings.Repeat("\n", 300)+"window.boom = () => { throw new Error(\"the page broke\"); };", 1),
 		strings.Repeat("T.assert(true, \"fine\");\n", 499)+"window.boom();\n")
 	for dir, want := range map[string][]string{
-		storage: {"script error", "localStorage"},
+		begins:  {"script error", "scores is not defined"},
 		failing: {"its test failed: Space starts it (tests/failing.test.js, line 2)"},
 		blank:   {"looks blank", "missing.js`: not in the skill's assets/ folder"},
 		throws:  {"its test failed: the page broke (tests/throws.test.js, line 500)"},

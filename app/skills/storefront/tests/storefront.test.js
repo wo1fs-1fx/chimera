@@ -115,9 +115,10 @@ T.assert(cart.length === 0 && $("#cart-count").textContent === "0" && !form.elem
 shop.cart(false);
 T.assert(!$("#cart").hidden && placed.hidden, "closing readies the cart for next time");
 
-// The cart is kept in localStorage, inside try: here the sandbox refuses it and the shop goes on; with storage it's kept and read back.
-T.assert((() => { try { localStorage.length; return false; } catch (e) { return true; } })() && save() === false, "here the sandbox refuses storage, and the shop works without it");
+// The cart is kept in localStorage, inside try: where a browser refuses it the shop goes on; with storage it's kept and read back.
 const real = Object.getOwnPropertyDescriptor(window, "localStorage"), kept = {};
+Object.defineProperty(window, "localStorage", { configurable: true, get: () => { throw new DOMException("refused", "SecurityError"); } });
+T.assert(save() === false && Array.isArray(load()) && load().length === 0, "where storage is refused, the shop works without it");
 Object.defineProperty(window, "localStorage", { configurable: true, get: () => ({ getItem: (k) => kept[k] ?? null, setItem: (k, v) => { kept[k] = String(v); } }) });
 try {
   shop.add("mug", 1, 1);
