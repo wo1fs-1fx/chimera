@@ -128,7 +128,7 @@ func (l *hydraLead) tablePlanned(again string) (*tablePlan, error) {
 	l.phase("columns", 1, "")
 	before := again
 	if chat := firstOf(l.lately, l.before); chat != "" {
-		before = "\n" + chat + "\n" + before
+		before = "\n" + chat + tablePlanSame + "\n" + before
 	}
 	words := fmt.Sprintf(tablePlanWords, time.Now().Format("January 2, 2006"), shortMessage(l.goal, tableMessage), before)
 	why := errors.New("no computer is there for it")
@@ -286,6 +286,12 @@ var (
 	tableModelsRe  = regexp.MustCompile(`(?i)\b(?:a\.?i\.?|llms?|language models?|neural|machine learning|open[- ]?weights?|diffusion|hugging ?face|transformers?)\b`)
 	tableSoftware  = regexp.MustCompile(`(?i)\b(?:software|programs?|apps?|librar(?:y|ies)|frameworks?|packages?|tools?|repos?(?:itor(?:y|ies))?|open[- ]?source|github|plug-?ins?|extensions?|editors?|databases?|browsers?|operating systems?|engines?)\b`)
 )
+
+// tablePlanSame is said where a chat came before: with it the six largest lakes were six for another country in eight of eight tries, without
+// it in six. It names no place, or that one gets into the table.
+const tablePlanSame = `
+This message may only say what is different now ("the same for another place", "in feet as well"). Then all the rest is as the person had asked before: how many rows and which come first, the columns, and the limits. Put that into the plan as if this message said it.
+`
 
 // asks is all that a plan may go by: the message, and what the person had asked before it.
 func (p *tablePlan) asks() string {

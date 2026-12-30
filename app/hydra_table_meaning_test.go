@@ -314,3 +314,23 @@ func TestTheSameForAnotherPlace(t *testing.T) {
 		t.Errorf("before the first message: %q", got)
 	}
 }
+
+// Whoever plans the next table of a chat is told that the rest is as it was, and at the start of a chat isn't.
+func TestThePlanAfterAnotherTable(t *testing.T) {
+	newTableWorld(t)
+	for _, before := range []string{"", "Earlier in this chat:\n\n[user]\nThe six largest lakes of Norland\n\n---\n"} {
+		l, m := tableLead(t)
+		l.goal, l.before, l.lately = "Now the same for Harland.", before, before
+		words := ""
+		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			if q.Title == "What goes into the table" && words == "" {
+				words = q.Words
+			}
+			return "", nil, false
+		}
+		_, _ = l.tablePlanned("")
+		if strings.Contains(words, "all the rest is as the person had asked before") != (before != "") || !strings.Contains(words, "Now the same for Harland.") {
+			t.Errorf("after %q it was asked with %s", before, words)
+		}
+	}
+}
