@@ -19,7 +19,7 @@ const LR_SHOWN = 40;      // how many prompts of a step stand there at first, th
 let lrTimer = 0, lrBeat = 0;
 
 // lrUi is what's open in a run's block. folded: null as long as nobody has said: then a run that's done is one line, unless
-// a step stands open in it.
+// a step stands open in it, or you were at what it came to as it ended (lrDraw).
 function lrUi(run) {
   if (!lrUis.has(run)) lrUis.set(run, { folded: null, steps: new Set(), prompts: new Set(), whole: new Set(), all: new Set() });
   return lrUis.get(run);
@@ -261,10 +261,13 @@ function lrLine(r, now = {}) {
 function lrDraw(el, m) {
   const r = m.long_run, run = lrRunOf(el), plan = $(".plan", el), live = r.state === "working", now = Date.now(), ui = lrUi(lrKey(el, r)), at = (lrNow.get(run) || {}).steps || {};
   if (!plan) return;
+  if (live) el._ran = true;
+  else if (el._ran) { el._ran = false; if (ui.folded === null && lrReads(el)) ui.folded = false; } // it has just ended: over a line that's being read it stays as it is, as a reply's log does (runFolded)
   const folded = lrFolded(ui, r), bs = lrBlocks(r);
   if (!$(".lr-in", plan)) plan.innerHTML = '<div class="plan-head"><span class="lr-logo" aria-hidden="true" hidden></span><div class="lr-head"></div></div><div class="lr-in"><p class="plan-summary" hidden></p><ol class="steps"></ol><div class="helpers lr-who" hidden></div></div>';
   plan.hidden = false;
   el.classList.add("long-run");
+  el.classList.toggle("lr-fits", /^(hydra-)?(game|more|scene)$/.test(r.kind || "")); // its page is to be seen whole (app.css)
   syncMark($(".lr-logo", plan), live);
   const title = r.title || (chat.sess && chat.sess.id === run && chat.sess.title) || "Long run", few = folded && live ? lrLine(r, at) : "";
   lrPut($(".lr-head", plan), `${live ? "" : `<i class="fold${folded ? "" : " down"}" aria-hidden="true"></i>`}<span class="plan-title">${esc(title)}</span><span class="plan-phase">${esc(lrFar(r, bs, folded, now))}</span>${few}
@@ -324,7 +327,13 @@ function lrOpened(r, key) {
 async function lrReadOpen(el) {
   const todo = lrOpened(el._m.long_run, lrKey(el)).filter((s) => !lrFresh(s)).slice(0, 24);
   await Promise.all(todo.map((s) => lrLoad(s.chat)));
-  if (todo.length) lrDraw(el, el._m);
+  if (todo.length) lrRedraw(el);
+}
+// lrRedraw is for what the page does by itself: whoever reads what stands under the block stays where they are.
+function lrRedraw(el) {
+  const place = lrPlace($("#messages"));
+  lrDraw(el, el._m);
+  if (place) place();
 }
 
 // While a run that's going on is in sight its clocks go on, and every other second what its prompts are at is asked, and
@@ -338,7 +347,7 @@ async function lrLook() {
       if (lrBeat % 2) continue;
       const run = lrRunOf(el);
       try { lrNow.set(run, await api("GET", `/api/runs/${encodeURIComponent(run)}/now`)); } catch { /* asked again in a moment */ }
-      lrDraw(el, el._m);
+      lrRedraw(el);
       await lrReadOpen(el);
     }
     lrBeat++;
@@ -357,6 +366,47 @@ async function lrStop(run) {
 // then, or changed, as with any reply (ranForNothing in hydra_lead.go).
 const lrNothing = (m) => !!m.long_run && !!m.long_run.hydra && m.long_run.state !== "working" && !m.content && !m.long_run.made;
 
+// ---------- your place in it ----------
+// lrReads is whether you're at what a run came to: the middle of the chat's window is in it.
+function lrReads(el) {
+  const box = $("#messages").getBoundingClientRect(), r = $(".lr-made", el), at = r && r.getBoundingClientRect(), mid = (box.top + box.bottom) / 2;
+  return !!at && at.top < mid && at.bottom > mid;
+}
+// lrPlace is your place in a run while something changes in it; what it gives puts you back there. At what the run came to,
+// what stands in the middle of the window keeps its place to the pixel, a line you read or a game you play, however the
+// block above it grows. At the block itself, which is one line once the run is done, that line is in sight then, with what
+// came of it below ("line"). Null, or false from what it gives: you're elsewhere (livePlace).
+function lrPlace(box) {
+  const rect = (x) => x.getBoundingClientRect(), edge = rect(box), mid = (edge.top + edge.bottom) / 2;
+  const el = $$(":scope > .msg.long-run", box).find((x) => rect(x).bottom > mid);
+  if (!el) return null;
+  if (lrReads(el)) {
+    const far = ([, r]) => Math.max(r.top - mid, mid - r.bottom, 0);
+    const held = [...$$(".lr-made iframe", el), ...$$(".lr-made > div > *", el)].map((x) => [x, rect(x)]).filter(([, r]) => r.height).sort((a, b) => far(a) - far(b));
+    return () => {
+      const [x, was] = held.find(([x]) => x.isConnected && x.getClientRects().length) || [], by = x ? rect(x).top - was.top : 0;
+      if (Math.abs(by) >= .5) box.scrollTop += by; // (else it isn't touched: that would stop a finger's swing)
+      return !!x;
+    };
+  }
+  const plan = $(".plan", el), inner = plan && $(".lr-in", plan), was = plan && rect(plan);
+  if (!inner || inner.hidden || was.bottom <= edge.top || was.top >= edge.bottom) return null;
+  return () => {
+    if (!inner.isConnected || !inner.hidden) return false;
+    box.scrollTop += rect(plan).top - Math.max(was.top, edge.top + 8);
+    return "line";
+  };
+}
+// lrOpens: a chat that ends with a finished run opens where what came of it begins, under the run's one line, and not at its
+// end. (There stood the words about a game: on a phone they filled the window, and nothing said that the game was above them.)
+const lrCame = (box) => { const el = $$(":scope > .msg", box).pop(), m = el && el._m, r = m && m.long_run; return r && r.state !== "working" && (r.made || m.content) ? el : null; };
+function lrOpens(box) {
+  const el = lrCame(box), inner = el && $(".lr-in", el), page = el && $('.pagefile[data-preview="auto"]', el);
+  if (!inner) return;
+  if (page && !page.dataset.shown) { page.dataset.shown = "1"; showPreview(page); } // it opens anyway, being in sight, and has its height at once
+  box.scrollTop += $(inner.hidden ? ".plan" : ".lr-made", el).getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
+}
+
 // ---------- what it came to, under the block ----------
 // fillLongRun fills a run's message: the block, and under it its words, its pages and its files. Each of the three is drawn
 // again only when it's another, so a page that plays there goes on while the block above it changes.
@@ -366,7 +416,7 @@ function fillLongRun(el, m) {
   const body = $(".body", el), tools = $(".msg-tools", el), r = m.long_run, held = afterWeb(el, m), live = r.state === "working";
   if (!body._parts) { body._parts = [1, 2, 3].map(lrDiv()); body.replaceChildren(body._parts[1], body._parts[0], body._parts[2]); body.classList.add("lr-made"); } // what it made comes first: that's what you were waiting for
   const [said, pages, files] = body._parts, key = JSON.stringify([pagesWritten(m), r.made || 0, live, held]);
-  lrWords(said, m.content || "", live, held);
+  lrWords(said, m.content || "", live, held, /table$/.test(r.kind || "") && pagesWritten(m).length > 0);
   if (pages._key !== key) { pages._key = key; lrPages(pages, m, held); }
   lrFiles(files, m);
   const nothing = lrNothing(m), copy = $('[data-msg-act="copy"]', tools);
@@ -378,16 +428,20 @@ function fillLongRun(el, m) {
 
 // lrWords has the run's words stand there as a written reply's do. They may come a piece at a time while the others are still
 // written (hydra_pieces.go): then what's there already stays as it is, with what's marked or opened in it, and only what's
-// new is put after it. live: more may come.
-function lrWords(box, words, live, held = "") { // held: the chat has read the web, so a page in them waits for a click
-  const key = `${held}\n${words}`;
+// new is put after it. live: more may come. held: the chat has read the web, so a page in them waits for a click. page: a table's
+// own page stands above them, with all of its rows: those that the words have once more are put away under one line (they took
+// 3,500 px on a phone).
+function lrWords(box, words, live, held = "", page = false) {
+  const key = `${held}\n${page}\n${words}`;
   if (box._words !== key) {
     const fresh = lrDiv()(), was = box._said || [];
     fresh.innerHTML = words && md(words, { held });
+    if (page) $$(":scope > .table-wrap", fresh).forEach(lrAsText);
     box._words = key;
     box._said = [...fresh.children].map((x, i) => {
       const html = x.outerHTML, old = was[i];
       if (old && old.html === html) return old;
+      if (old && old.x.open) x.open = true;
       if (old) old.x.replaceWith(x); else box.append(x);
       return { x, html };
     });
@@ -399,6 +453,14 @@ function lrWords(box, words, live, held = "") { // held: the chat has read the w
   if (!last) { if (caret) caret.remove(); return; }
   const at = last.tagName === "P" ? last : box;
   if (!caret || caret.parentElement !== at || caret !== at.lastChild) at.append(caret || Object.assign(document.createElement("span"), { className: "caret" }));
+}
+function lrAsText(table) {
+  const n = $$("tbody tr", table).length, d = document.createElement("details");
+  if (n < 9) return;
+  d.className = "lr-text";
+  d.innerHTML = `<summary>As text: ${plural(n, "row")}</summary>`;
+  table.replaceWith(d);
+  d.append(table);
 }
 // lrSaid is how much the run at the chat's end has said so far (livePlace).
 const lrSaid = () => { const el = $$("#messages > .msg").pop(), m = el && el._m; return m && m.long_run ? (m.content || "").length : 0; };

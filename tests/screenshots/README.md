@@ -7,7 +7,7 @@ cd app && go build -o /tmp/chimera . && cd ..
 python3 tests/screenshots/screenshots.py /tmp/chimera docs/screenshots
 ```
 
-It takes under a minute. It needs Python 3 (standard library only), Chrome (set `CHROME` to its path if it isn't the Mac default) and a build of Chimera for the computer you run it on (not the Linux build on a Mac). It writes `network.png`, `models.png`, `chat.png`, `plan.png`, `twins.png`, `hydra.png`, `long-task.png`, `long-task-done.png`, `pile.png`, `long-run.png` and `setup.png`.
+It takes under a minute. It needs Python 3 (standard library only), Chrome (set `CHROME` to its path if it isn't the Mac default) and a build of Chimera for the computer you run it on (not the Linux build on a Mac). It writes `network.png`, `models.png`, `chat.png`, `plan.png`, `twins.png`, `hydra.png`, `long-task.png`, `long-task-done.png`, `pile.png`, `long-run.png` and `setup.png`. With `GAME=<folder>` in front, the folder of a pixel game that Hydra made, it writes `hydra-game.png` too.
 
 ## What it does
 
