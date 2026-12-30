@@ -88,6 +88,9 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 	if label, rest, ok := strings.Cut(value, ":"); ok && squashed(label) == squashed(c.Name) { // its own heading in front
 		value = strings.Trim(rest, "\"“”`' ")
 	}
+	if c.Kind == tableWords {
+		value = c.ownPart(value, t)
+	}
 	if squashed(value) == "" || squashed(value) == squashed(c.Name) {
 		return cell, "that's no answer", ""
 	}
@@ -175,6 +178,31 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 		return cell, fmt.Sprintf("there is no line %d", said.at[0]), ""
 	}
 	return cell, firstOf(was, why) + fmt.Sprintf(". Line %d says: %s", at[0], cutAtWord(lines[at[0]-1].text, 260)), ""
+}
+
+// ownPart is what of a few words answers the column, where whoever copied them took more along: a whole row, "Year: 2023 | Laureate: Anne
+// Moor | Citation: for ...", or the thing's own name in front, "2023 Anne Moor: for ...".
+func (c *tableColumn) ownPart(value string, t *tableThing) string {
+	if parts := strings.Split(value, " | "); len(parts) > 1 {
+		best := ""
+		for _, part := range parts {
+			label, says, ok := strings.Cut(part, ": ")
+			switch {
+			case ok && c.headsIt(label):
+				return strings.Trim(says, "\"“”`' ")
+			case !ok:
+				says = part
+			}
+			if !t.named(part) && len(says) > len(best) {
+				best = says
+			}
+		}
+		value = firstOf(best, value)
+	}
+	if label, says, ok := strings.Cut(value, ": "); ok && len(strings.Fields(label)) < 8 && len(strings.Fields(says)) > 3 && t.named(label) {
+		value = says
+	}
+	return strings.Trim(value, "\"“”`' ")
 }
 
 var (

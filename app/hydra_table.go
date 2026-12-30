@@ -124,7 +124,9 @@ func (l *hydraLead) table() hydraEnd {
 	}
 	defer func() { _ = os.RemoveAll(r.shown.dir) }()
 	if !l.stopped() {
-		r.readAll(r.most(things))
+		read := r.most(things)
+		r.readAll(read)
+		r.next(things[min(len(read), len(things)):])
 		r.twins()
 		r.looksOver()
 	}
@@ -147,6 +149,18 @@ func (l *hydraLead) newTable(p *tablePlan) *tableRun {
 func tableTooFew(p *tablePlan, things []*tableThing) string {
 	return "\nIt was planned once already, with \"" + p.Row + "\" as what a row is. The whole web was searched for that, and " + countOf(len(things), "thing", "things") +
 		" came up. So the message most likely means something else, or something wider. Read it again word by word, and look at \"belongs\" and \"out\" as well: they may ask for more than the message does.\n"
+}
+
+// next reads about those that come next, where fewer than were asked for turned out to belong: the ten largest lakes came as nine.
+func (r *tableRun) next(more []*tableThing) {
+	in, _ := r.rows()
+	short := r.p.many - len(in)
+	if short <= 0 || r.own || r.l.stopped() || len(in) == 0 || time.Now().After(r.until(.6)) {
+		return
+	}
+	if more = more[:min(len(more), 2*short+1, 12)]; len(more) > 0 {
+		r.readAll(more)
+	}
 }
 
 // most is as many of the things as there's time to read about: with a few to spare where a number was asked for.

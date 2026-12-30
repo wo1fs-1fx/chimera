@@ -112,7 +112,7 @@ func withoutPictures(s string) string {
 
 // behindNameRe is a figure that stands behind a name in a page's headings and lists: "Cedar Lake - 1,943 Feet", "Elk (2,019
 // m)", "Harbor X1: $899", "Gull Point, 1971".
-var behindNameRe = regexp.MustCompile(`^(.*\pL.*?)(?:\s+[–—-]\s+|\s*[:;,|]\s+)(?:(?:about|approx\.?|ca\.?|over|nearly)\s+|~\s?)?[$€£¥]?\d[\d.,]*(?:\s*(?:to|-|–)\s*\d[\d.,]*)?(?:\s?\pL[\pL.²³/]*\.?){0,3}$`)
+var behindNameRe = regexp.MustCompile(`^(.*\pL.*?)(?:\s+[–—-]\s+|\s*[:;,|]\s+)(?:(?:about|approx\.?|ca\.?|over|nearly)\s+|~\s?)?[$€£¥]?\d[\d.,]*(?:\s*(?:to|-|–)\s*\d[\d.,]*)?(?:\s?\pL[\pL.²³/]*[23]?\.?){0,3}$`)
 
 // nameAlone is a name without the figure behind it.
 func nameAlone(s string) string {
@@ -975,13 +975,13 @@ func (r *tableRun) choose(things []*tableThing) []*tableThing {
 		}
 	}
 	first := r.firstOnes(from)
-	for _, t := range first[:min(len(first), p.many)] { // what a list has among the first is looked up, whoever forgot it
+	for _, t := range first[:min(len(first), p.many+2)] { // what a list has among the first is looked up, whoever forgot it, and the two behind them: some of them turn out not to belong
 		score[t] += 100
 	}
 	if len(first) >= p.many { // and so is what several named and no list has the figure of: whoever picks by the figures passes it over
-		left := 3
+		left := 2
 		for _, t := range from {
-			if n := t.fromMemory(); n > 1 && left > 0 && !slices.Contains(first, t) {
+			if n := t.fromMemory(); n > 1 && left > 0 && score[t] < 100 && !slices.Contains(first, t) {
 				score[t] += 50 + float64(n)
 				left--
 			}
@@ -1680,7 +1680,7 @@ func (r *tableRun) otherKinds(things []*tableThing) (out []*tableThing) {
 				other++
 			}
 		}
-		if other > one {
+		if other > one+t.fromMemory() { // a model that named it by itself had the whole message in mind
 			out = append(out, t)
 		}
 	}

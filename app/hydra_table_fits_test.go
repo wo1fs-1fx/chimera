@@ -242,8 +242,135 @@ func TestWhatSeveralNamedIsLookedUp(t *testing.T) {
 		}
 		return "PICK: " + strings.Join(out, ", "), nil, true
 	}
-	if got := thingNames(r.choose(things)[:5]); got != "Aspen; Birch; Cedar; Dogwood; Moor Clock" {
-		t.Errorf("looked up are %s", got)
+	chosen := r.choose(things)
+	if got := thingNames(chosen[:6]); got != "Aspen; Birch; Cedar; Dogwood; Elder; Fir" { // the four, and two more in case some don't belong
+		t.Errorf("first come %s", got)
+	}
+	if chosen[6].name != "Moor Clock" {
+		t.Errorf("then %s", chosen[6].name)
+	}
+
+	// Whoever looks the names over calls it a complex, and so do all who are asked what it is. Those who named it knew the message.
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		return regexp.MustCompile(`(?m)^(\d+)\. .*$`).ReplaceAllString(q.Words[strings.LastIndex(q.Words, "\n1. ")+1:], "$1: OTHER"), nil, true
+	}
+	if out := r.otherKinds(things[8:]); thingNames(out) != "Reed Hall" {
+		t.Errorf("of another kind are %s", thingNames(out))
+	}
+}
+
+// Nine came where ten were asked for, and nobody had looked at the next in line.
+func TestTheNextInLine(t *testing.T) {
+	newTableWorld(t)
+	for _, x := range []struct {
+		many, in int // asked for, and in the table so far
+		own      bool
+		read     int // how many more are read about
+	}{{3, 2, false, 3}, {3, 1, false, 4}, {3, 3, false, 0}, {0, 2, false, 0}, {3, 2, true, 0}, {3, 0, false, 0}} {
+		l, m := tableLead(t)
+		p := &tablePlan{message: "the lakes with their size", Row: "Each row is one lake.", One: "lake", Columns: []*tableColumn{{Name: "Size", Kind: tableNumber, Unit: "km²"}}}
+		p.tidy()
+		p.many = x.many
+		r := l.newTable(p)
+		r.own = x.own
+		lake := func(n string) *tableThing {
+			one := &tableThing{names: []string{n}, by: map[string]bool{"model 0": true}, facts: []tableLine{{"Lake: " + n + " | Size: 640 km²", "https://a.example/"}}}
+			p.settle(one)
+			return one
+		}
+		for i := range x.in {
+			one := lake([]string{"Elk Lake", "Fern Lake", "Moor Lake"}[i])
+			one.got, one.read, one.belongs, one.cells = true, true, true, []tableCell{{Value: "700", Num: 700, How: tableOnce}}
+			one.pages = []*tablePage{{url: "https://read.example/"}}
+			r.things = append(r.things, one)
+		}
+		var mu sync.Mutex
+		read := map[string]bool{}
+		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			if strings.HasPrefix(q.Title, "Whether") {
+				return "", nil, false
+			}
+			mu.Lock()
+			read[q.Title] = true
+			mu.Unlock()
+			return "BELONGS: yes\n1: 640 km² [1]", nil, true
+		}
+		var more []*tableThing
+		for _, n := range []string{"Reed Lake", "Tide Lake", "Wren Lake", "Yew Lake"} {
+			more = append(more, lake(n))
+		}
+		r.next(more)
+		if in, _ := r.rows(); len(read) != x.read || len(in) != x.in+x.read {
+			t.Errorf("%+v: read about %v, %d rows", x, read, len(in))
+		}
+		for _, one := range r.things[:x.in] { // nobody fetches again what's there
+			if len(one.pages) != 1 || one.pages[0].url != "https://read.example/" {
+				t.Errorf("%+v: %s was looked for once more", x, one.name)
+			}
+		}
+	}
+}
+
+// Whoever reads about one thing was told that its rank is no reason, and turned the Oka away for it, "rank 97, not among eight longest".
+func TestARankIsNoReason(t *testing.T) {
+	for _, x := range []struct {
+		why, then string
+		belongs   bool
+		asked     int
+	}{
+		{"rank 97, not among eight longest", "BELONGS: yes\n1: 1,500 km [1]", true, 2},
+		{"it is ninth in length", "BELONGS: yes\n1: 1,500 km [1]", true, 2},
+		{"not one of the longest", "BELONGS: no, it's a canal", false, 2},
+		{"it's a canal", "", false, 1},
+		{"a part of the 8th district's Elk River", "BELONGS: no, a part of another", false, 2},
+	} {
+		l, m := tableLead(t, hydraLane{device: "a", name: "Desk"})
+		p := &tablePlan{message: "the eight longest rivers with their length", Row: "Each row is one river.", One: "river", Many: "8", Columns: []*tableColumn{{Name: "Length", Kind: tableNumber, Unit: "km"}}}
+		p.tidy()
+		r := l.newTable(p)
+		one := &tableThing{names: []string{"Elk River"}, by: map[string]bool{"model 0": true}, facts: []tableLine{{"River: Elk River | Length: 1,500 km", "https://a.example/"}}}
+		p.settle(one)
+		r.things = []*tableThing{one}
+		asked := 0
+		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			if asked++; asked == 1 {
+				return "BELONGS: no, " + x.why, nil, true
+			}
+			return x.then, nil, true
+		}
+		told, err := r.readRow(context.Background(), l.lanes()[0], one, []int{0}, "Elk River")
+		if err != nil || told.belongs != x.belongs || asked != x.asked || x.belongs && told.cells[0].Value != "1,500" {
+			t.Errorf("%q: %v, belongs %v, asked %d times, %+v", x.why, err, told.belongs, asked, told.cells)
+		}
+	}
+}
+
+// Somebody copied a whole row into a cell, and somebody the name in front of what was asked for.
+func TestWhatOfAFewWordsAnswers(t *testing.T) {
+	c := aColumn(tableWords, "What for", "")
+	c.Look = []string{"motivation"}
+	one := &tableThing{names: []string{"Anne Moor"}, by: map[string]bool{}}
+	(&tablePlan{One: "laureate"}).settle(one)
+	for said, want := range map[string]string{
+		"Year: 2023 | Laureate: Anne Moor | Country: Norland | Citation: \"for methods that make short pulses of light\"":   "for methods that make short pulses of light",
+		"2023 | Anne Moor | Motivation: for pulses | Remarks: she was the fifth woman who won it, and the first of Norland": "for pulses",
+		"2023 Anne Moor: \"for methods that make short pulses\"":                                                            "for methods that make short pulses",
+		"for methods that make short pulses":    "for methods that make short pulses",
+		"Anne Moor: light":                      "Anne Moor: light",
+		"Elk Prize: for the best of all lights": "Elk Prize: for the best of all lights",
+	} {
+		if got := c.ownPart(said, one); got != want {
+			t.Errorf("%q answers with %q", said, got)
+		}
+	}
+	row := "Year: 2023 | Laureate: Anne Moor | Citation: \"for methods that make short pulses of light\""
+	if cell, why, _ := c.hold(tableSaid{row, []int{1}}, []tableLine{{row, "https://a.example/"}}, one, nil); cell.Value != "for methods that make short pulses of light" {
+		t.Errorf("the cell says %q, %s", cell.Value, why)
+	}
+	for s, want := range map[string]string{"Lake Superior - 31,700 mi2": "Lake Superior", "Elk Lake – 640 km2.": "Elk Lake", "Cedar Lake - 1,943 Feet": "Cedar Lake", "Harbor X1": "Harbor X1", "Harbor 8 - B2 Plus": "Harbor 8 - B2 Plus"} {
+		if got := nameAlone(s); got != want {
+			t.Errorf("%q is called %q", s, got)
+		}
 	}
 }
 
