@@ -330,6 +330,7 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 		put(i)
 	}
 	score := make([]float64, len(lines))
+	var best []int // the first lines for each column: what one of them has many of mustn't leave none for another
 	for _, c := range cols {
 		var is []int
 		for i, l := range lines {
@@ -338,6 +339,7 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 			}
 		}
 		weigh := math.Log(1 + float64(len(lines))/float64(len(is)+1))
+		own := map[int]float64{}
 		for _, i := range is {
 			s := weigh
 			if hasDigit(lines[i]) && slices.Contains([]string{tableNumber, tableYear, tableDate}, c.Kind) {
@@ -347,7 +349,21 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 				s *= 1.8
 			}
 			score[i] += s
+			own[i] = s
 		}
+		slices.SortStableFunc(is, func(a, b int) int { return cmp.Compare(own[b], own[a]) })
+		best = append(best, is[:min(len(is), 2)]...)
+	}
+	add := func(i int) {
+		if put(i) && i+1 < len(lines) && len(lines[i]) < 60 && strings.TrimRight(lines[i], ".!?") == lines[i] && !strings.Contains(lines[i], ":") {
+			put(i + 1) // it may only say what the next one is about, or the next two: "Height", "Architectural: 828 m", "Roof: 739 m"
+			if i+2 < len(lines) && len(lines[i+2]) < 160 && strings.Contains(lines[i+1], ": ") && strings.Contains(lines[i+2], ": ") {
+				put(i + 2)
+			}
+		}
+	}
+	for _, i := range best {
+		add(i)
 	}
 	order := make([]int, len(lines))
 	for i := range order {
@@ -358,12 +374,7 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 		if score[i] == 0 || left < 40 {
 			break
 		}
-		if put(i) && i+1 < len(lines) && len(lines[i]) < 60 && strings.TrimRight(lines[i], ".!?") == lines[i] && !strings.Contains(lines[i], ":") {
-			put(i + 1) // it may only say what the next one is about, or the next two: "Height", "Architectural: 828 m", "Roof: 739 m"
-			if i+2 < len(lines) && len(lines[i+2]) < 160 && strings.Contains(lines[i+1], ": ") && strings.Contains(lines[i+2], ": ") {
-				put(i + 2)
-			}
-		}
+		add(i)
 	}
 	for i, l := range lines {
 		if take[i] {

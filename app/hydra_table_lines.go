@@ -505,6 +505,7 @@ func (r *linesReader) tableDone(t *linesTable) {
 			return !c.copied && (len(c.text) > 1200 || strings.Count(c.text, string(lineBreak)) > 24)
 		})
 	}
+	paired := func(row []*linesCell) bool { return len(row) == 2 && row[0].th && !row[1].th } // "Surface area", and what it is
 	for _, row := range t.rows {
 		if fullCells(row) == 0 {
 			continue
@@ -512,7 +513,7 @@ func (r *linesReader) tableDone(t *linesTable) {
 		rows, wide = append(rows, row), max(wide, len(row))
 		if big(row) {
 			loose++
-		} else if len(row) == 2 && row[0].th && !row[1].th { // "Surface area", and what it is
+		} else if paired(row) {
 			pairs++
 		}
 	}
@@ -536,13 +537,15 @@ func (r *linesReader) tableDone(t *linesTable) {
 		}
 		return
 	}
-	if loose > 0 { // a box beside the text, with a map in one of its rows
-		for _, row := range rows {
-			if big(row) {
-				apart(row)
+	if loose > 0 { // a box beside the text, with a map in one of its rows: that comes last, and a long list of a pair is cut like any cell
+		defer func(all [][]*linesCell) {
+			for _, row := range all {
+				if big(row) && !paired(row) {
+					apart(row)
+				}
 			}
-		}
-		rows = slices.DeleteFunc(rows, big)
+		}(rows)
+		rows = slices.DeleteFunc(slices.Clone(rows), func(row []*linesCell) bool { return big(row) && !paired(row) })
 	}
 	caption := tidyLine(t.caption)
 	if caption != "" {

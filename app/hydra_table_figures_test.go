@@ -200,6 +200,8 @@ func TestFiguresOfTheWorld(t *testing.T) {
 		{en, number("Weight", "grams"), "385 g", "Weight: body 385 g with 14–45mm lens 638 g", "385", ""},
 		{en, dollars, "$649.99", "It has a retail price of $649.99 body-only, £599.99 / $699.99 for the kit.", "649.99", "body-only"},
 
+		{en, number("Employees", "people"), "76,000", "Number of employees: +76,000+ (2026)", "76,000", "in 2026"},
+
 		// what is no figure, or not that one
 		{en, minutes, "9:58", "Length: 9:58", "", ""},
 		{en, number("Shutter", "s"), "1", "Shutter: 1/4000 s", "", ""},

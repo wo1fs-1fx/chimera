@@ -323,7 +323,7 @@ func TestANewerFigureOnAnotherLine(t *testing.T) {
 	}
 	c.Asked, c.Counts = "", ""
 	lines := []tableLine{{"Name: Cedar | Founded: 1919 | Recreation visitors (2025): 1,967,367 | Area (2026): 35,835 acres", "a"}, {"Visitors: 2,498,075 (in 2024)", "b"}, {"It was made larger in 2026 by 300 acres.", "b"}}
-	cell := tableCell{Value: "2,498,075", Words: lines[1].text}
+	cell := tableCell{Value: "2,498,075", Num: 2498075, Words: lines[1].text}
 	if n, _ := c.newer(cell, lines); n != 0 {
 		t.Error("nobody asked for the newest")
 	}
@@ -331,7 +331,7 @@ func TestANewerFigureOnAnotherLine(t *testing.T) {
 	if n, says := c.newer(cell, lines); n != 1 || says != "line 1 has a newer one, of 2025: 1,967,367" {
 		t.Errorf("%d: %s", n, says)
 	}
-	cell.Words = lines[0].text
+	cell.Words, cell.Num = lines[0].text, 1967367
 	if n, says := c.newer(cell, lines); n != 0 {
 		t.Errorf("%d: %s", n, says)
 	}
@@ -339,6 +339,17 @@ func TestANewerFigureOnAnotherLine(t *testing.T) {
 	c = aColumn(tableNumber, "Revenue", "US dollars", "revenue")
 	c.Counts = "of its most recent full year"
 	pages := []tableLine{{"Year: 2024 | Period end: 31 Dec 2024 | Revenue: $402.56 B | Change: -5.49%", "a"}, {"Year: 2025 | Period end: 31 Dec 2025 | Revenue: $398.10 B | Change: -1.11%", "a"}, {"Revenue (US$ billion) | 2025: 398.1 | 2024: 402.56 | 2023: 425.9", "b"}, {"2023 | Revenue (USD million): 425,900", "c"}}
+	// A sentence with several years says of none of its figures which year it's of, and net income is no revenue.
+	loose := []tableLine{{"Year: 2024 | Revenue: $205.03 B", "a"}, {"Its current revenue (TTM) is $408.95 billion. In 2025 it made a revenue of $232.00 billion, in 2024 one of $205.03 billion.", "a"}, {"Net income: CN¥31.8 billion (2025) (US$4.75 billion)", "b"}}
+	c.Look = append(c.Look, "net revenue")
+	h, _ := c.check("$205.03 B", loose[0].text)
+	h.cell.Words, h.cell.URL = loose[0].text, "a"
+	if n, says := c.newer(h.cell, loose); n != 0 {
+		t.Errorf("line %d is said to have a newer one: %s", n, says)
+	}
+	if n, says := c.newer(h.cell, append(loose, tableLine{"Revenue: CN¥2.78 trillion (2025) (US$415.52 billion)", "b"})); n != 4 || !strings.HasSuffix(says, "of 2025: US$415.52 billion") {
+		t.Errorf("line %d: %s", n, says)
+	}
 	for _, x := range []struct {
 		value     string
 		at, newer int
@@ -540,6 +551,39 @@ func TestAnAnswerThatSaysItIsntSo(t *testing.T) {
 	} {
 		if h, why := p.Columns[0].check(x.value, x.words); h.cell.Value != x.want || (why == "") != (x.want != "") || (h.doubt != "") != x.doubt {
 			t.Errorf("%q in %q stands as %q, doubt %q %s", x.value, x.words, h.cell.Value, h.doubt, why)
+		}
+	}
+}
+
+// The year a row of figures is of says nothing of when a thing was founded, and a row about a sister of it is one to look at
+// twice.
+func TestWhatARowIsAbout(t *testing.T) {
+	p := &tablePlan{message: "x", One: "company", Columns: []*tableColumn{{Name: "Size"}}}
+	p.tidy()
+	all := p.gather([]tableFound{{name: "Acme"}, {name: "Harbor Group"}, {name: "Lantern"}})
+	for _, x := range all {
+		p.settle(x)
+	}
+	founded, year := aColumn(tableYear, "Founded", "", "founded", "established"), aColumn(tableYear, "Year", "")
+	for _, x := range []struct {
+		c           *tableColumn
+		of          int
+		value, line string
+		want, doubt string
+	}{
+		{founded, 0, "1997", "Year: 1997 | Revenue in million US$: 148 | Employees: 614", "", ""},
+		{founded, 0, "1997", "1997 | Revenue (USD million): 148", "", ""},
+		{founded, 0, "1994", "Founded: July 5, 1994", "1994", ""},
+		{founded, 2, "1962", "Title: Lantern | Year: 1962 | Box office: $59.5 million", "1962", ""},
+		{founded, 2, "1962", "Year: 1962 | Title: Lantern | Box office: $59.5 million", "1962", ""},
+		{year, 2, "1962", "Year: 1962 | Director: Kim Sato", "1962", ""},
+		{founded, 1, "1926", "Group company: Harbor Industries | Established: 1926 | Products: looms", "1926", "that row is about Harbor Industries"},
+		{founded, 1, "1937", "Name: Harbor | Established: 1937 | Products: boats", "1937", ""},
+		{founded, 1, "1937", "Rank: 3 | Name: Harbor Holdings Inc. | Established: 1937", "1937", ""},
+	} {
+		cell, why, doubt := x.c.hold(tableSaid{x.value, []int{1}}, []tableLine{{x.line, "a"}}, all[x.of], all)
+		if cell.Value != x.want || doubt != x.doubt {
+			t.Errorf("%s of %s from %q: %q, doubt %q, %s", x.c.Name, all[x.of].name, x.line, cell.Value, doubt, why)
 		}
 	}
 }

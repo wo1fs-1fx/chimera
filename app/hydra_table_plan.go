@@ -273,6 +273,7 @@ var (
 	tableOwnColumn = regexp.MustCompile(`(?i)^(?:name|names|title|link|links|page|web ?page|url|website|web ?site|source|sources|address of its page)$`)
 	listOnRe       = regexp.MustCompile(`(?i)^\s*(?:english )?wikipedia\s*[:\-–]\s*|\s*(?:\(wikipedia\)|(?:on|from|[-–]) wikipedia)\s*$`)
 	rowOfRe        = regexp.MustCompile(`(?i),[^,]*\b(?:its names?|the message|the table|columns?|asks? (?:for|about)|asked (?:for|about))\b.*$`) // what a sentence about the rows says of the plan
+	convertRe      = regexp.MustCompile(`(?i)[,;]?\s*(?:and\s+)?(?:in the currency|not (?:a |an )?convert|no conver|without conver)[^,;.]*`)      // the unit says which currency
 	rowOneRe       = regexp.MustCompile(`^(?:One|An?|A single) `)
 	exampleRe      = regexp.MustCompile(`(?i)[,;:]?\s*(?:e\.\s?g\.|for example|such as|like)\s.*$`)
 	articleRe      = regexp.MustCompile(`(?i)^(?:an?|the|one)\s+`)
@@ -309,7 +310,7 @@ func (p *tablePlan) faults() (bad []string) {
 	if len(p.Belongs) == 0 {
 		bad = append(bad, `"belongs" says nothing`)
 	}
-	if n := len(p.Listed); n > 1 && (!strings.Contains(p.message, strings.TrimSpace(p.Listed[0])) || !strings.Contains(p.message, strings.TrimSpace(p.Listed[n-1]))) {
+	if n := len(p.Listed); n > 1 && (len(wordPlaces(p.message, strings.TrimSpace(p.Listed[0]))) == 0 || len(wordPlaces(p.message, strings.TrimSpace(p.Listed[n-1]))) == 0) {
 		bad = append(bad, fmt.Sprintf(`"listed" has %q and %q, and the message doesn't write them like that: copy both as they stand there, or leave it empty`, shortLine(p.Listed[0], 60), shortLine(p.Listed[n-1], 60)))
 	}
 	needed := p.needed()
@@ -556,7 +557,7 @@ func (p *tablePlan) tidy() {
 		if c.Kind = firstOf(tableKind(c), tableWords); c.Kind == tableOne && len(c.Of) < 2 {
 			c.Kind = tableWords
 		}
-		c.Counts, c.Look, c.Of = line(c.Counts, 260), lines(c.Look, 8, 40), lines(c.Of, 20, 40)
+		c.Counts, c.Look, c.Of = line(convertRe.ReplaceAllString(c.Counts, ""), 260), lines(c.Look, 8, 40), lines(c.Of, 20, 40)
 		if c.Unit = line(c.Unit, 40); c.Kind != tableNumber {
 			c.Unit = ""
 		}

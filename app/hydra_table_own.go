@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -29,6 +30,27 @@ var (
 	justAMarkRe     = regexp.MustCompile(`^\W*\d*\W*$`)
 )
 
+// wordPlaces is where some words stand in a text by themselves: of "Compare C with Go" the C behind the first word.
+func wordPlaces(text, words string) (at []int) {
+	if words == "" {
+		return nil
+	}
+	for from := 0; ; {
+		i := strings.Index(text[from:], words)
+		if i < 0 {
+			return at
+		}
+		i += from
+		before, _ := utf8.DecodeLastRuneInString(text[:i])
+		after, _ := utf8.DecodeRuneInString(text[i+len(words):])
+		if letter := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }; !letter(before) && !letter(after) {
+			at = append(at, i)
+		}
+		_, size := utf8.DecodeRuneInString(text[i:])
+		from = i + size
+	}
+}
+
 // ownThings is the things the message itself lists, from the first the plan names to the last. None when they're only
 // examples, or when more are asked for than stand there.
 func (p *tablePlan) ownThings() (names []string) {
@@ -36,11 +58,11 @@ func (p *tablePlan) ownThings() (names []string) {
 		return nil
 	}
 	m, first, last := p.message, strings.TrimSpace(p.Listed[0]), strings.TrimSpace(p.Listed[len(p.Listed)-1])
-	from, to := strings.Index(m, first), strings.LastIndex(m, last)
-	if first == "" || last == "" || from < 0 || to <= from {
+	starts, ends := wordPlaces(m, first), wordPlaces(m, last)
+	if len(starts) == 0 || len(ends) == 0 || ends[len(ends)-1] <= starts[0] {
 		return nil
 	}
-	to += len(last)
+	from, to := starts[0], ends[len(ends)-1]+len(last)
 	if exampleBeforeRe.MatchString(m[:from]) || moreAfterRe.MatchString(m[to:]) {
 		return nil
 	}
@@ -68,7 +90,7 @@ func (p *tablePlan) ownThings() (names []string) {
 	}
 	for _, s := range parts {
 		s, _, _ = strings.Cut(strings.Trim(s, "| \t\r"), "\t") // of a table that was pasted only what's named
-		if s = cutAtWord(strings.TrimPrefix(strings.Trim(nameOfLine(s), "\"“”`*_ ,;|"), "the "), tableOwnName); utf8.RuneCountInString(s) > 1 || hasDigit(s) {
+		if s = cutAtWord(strings.TrimPrefix(strings.Trim(nameOfLine(s), "\"“”`*_ ,;|"), "the "), tableOwnName); squashed(s) != "" {
 			names = append(names, s)
 		}
 	}

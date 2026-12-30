@@ -110,6 +110,13 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 			why = firstOf(why, bad)
 			return false
 		}
+		if y, _, row := strings.Cut(words, " | "); row && bad == "" && (c.Kind == tableYear || c.Kind == tableDate) && got.at >= 0 && got.at < len(y) && yearCellRe.MatchString(y) && !c.about(y) && !t.named(words) {
+			why = firstOf(why, "that's the year of the row's figures")
+			return false
+		}
+		if got.doubt == "" {
+			got.doubt = t.rowAbout(words)
+		}
 		if got.doubt == "" && thenRe.MatchString(c.Name+" "+c.Counts) && nowRe.MatchString(words) {
 			got.doubt = "its words speak of now, and the column of back then"
 		}
@@ -544,7 +551,7 @@ func (c *tableColumn) sayMore(words string, at, end int, f tableForm) string {
 		}
 		return cutAtWord(s, 48)
 	}
-	rest := words[end:]
+	rest := strings.TrimLeft(words[end:], "+") // "76,000+ (2026)"
 	for range 6 {
 		if rest = strings.TrimLeft(rest, " )"); strings.HasPrefix(rest, "(") {
 			to := strings.IndexByte(rest, ')')
@@ -579,14 +586,8 @@ func (c *tableColumn) sayMore(words string, at, end int, f tableForm) string {
 			return s
 		}
 	}
-	if c.wantsNewest() { // of which year it is stands in its heading, or in the row
-		years := yearsIn(labelOf(words, at))
-		if len(years) == 1 {
-			return "in " + years[0].String()
-		}
-		if y := rowYear(words); y > 0 && len(years) == 0 {
-			return fmt.Sprint("in ", y)
-		}
+	if y := figureYear(words, tableAmount{at: at, end: end}); y > 0 && c.wantsNewest() {
+		return fmt.Sprint("in ", y)
 	}
 	return ""
 }
@@ -812,36 +813,76 @@ func rowYear(row string) int {
 	return 0
 }
 
-// byYear is the column's figures in a row, each with the year it's of: the one in its own cell or its heading, else the
-// row's. A row may be about it as a whole: "Net profit | 2025: $24.58 B | 2024: $25.17 B".
-func (c *tableColumn) byYear(row string, f tableForm) (all []yearFigure) {
-	of := rowYear(row)
-	first, _, _ := strings.Cut(row, " | ")
-	for _, a := range figuresOf(row, c.unit, f) {
-		if a.unit.of != c.unit.of || a.yearLike() {
-			continue
+// How a year stands right behind a figure, "US$447.6 billion (2025)", or before its other form: "CN¥2.78 trillion (2025)
+// (US$415.52 billion)".
+var (
+	yearBehindRe = regexp.MustCompile(`(?i)^\+?\s?\(?(?:in |as of |for |fy ?|fiscal (?:year )?|by )?((?:19|20)\d\d)\b`)
+	yearBeforeRe = regexp.MustCompile(`\(((?:19|20)\d\d)\)\s?\([^()\d]{0,6}$`)
+)
+
+// figureYear is the year a figure is of: in its heading, right beside it, or the row's; 0 where nothing says it. Whoever is
+// told of a newer one has to be able to go by that, so of a sentence with several years none is taken.
+func figureYear(words string, a tableAmount) int {
+	of := func(s string) int { n, _ := strconv.Atoi(s); return n }
+	if in := yearRe.FindAllString(labelOf(words, a.at), -1); len(in) > 0 {
+		if len(in) == 1 {
+			return of(in[0])
 		}
-		part, from := row, strings.LastIndex(row[:a.at], " | ")
-		if to := strings.Index(row[a.at:], " | "); to >= 0 {
-			part = part[:a.at+to]
-		}
-		if from >= 0 {
-			part = part[from+3:]
-		}
-		label, _, _ := strings.Cut(part, ": ")
-		headed := from >= 0 && onlyYearRe.MatchString(strings.Trim(label, "# ")) && c.about(first)
-		if !headed && !c.about(part) {
-			continue
-		}
-		y := 0
-		for _, m := range yearRe.FindAllString(map[bool]string{true: label, false: part}[headed], -1) {
-			if n, _ := strconv.Atoi(m); n > y && n >= 1990 && n <= time.Now().Year() {
-				y = n
+		return 0
+	}
+	if m := yearBehindRe.FindStringSubmatch(words[a.end:]); m != nil {
+		return of(m[1])
+	}
+	if m := yearBeforeRe.FindStringSubmatch(words[:a.at]); m != nil {
+		return of(m[1])
+	}
+	if strings.Contains(words, " | ") {
+		return rowYear(words)
+	}
+	return 0
+}
+
+// headsIt is whether a heading speaks of the column itself: it has all of its name's words, or of one that the plan says
+// pages use. "Net income" isn't "Net revenue".
+func (c *tableColumn) headsIt(heading string) bool {
+	in := nameTokens(heading)
+	return slices.ContainsFunc(append([]string{c.Name}, c.Look...), func(s string) bool {
+		n, all := 0, true
+		for _, w := range nameTokens(s) {
+			if docStop[w] {
+				continue
 			}
+			n++
+			all = all && slices.ContainsFunc(in, func(k string) bool { return sameStem(k, w) })
 		}
-		if y = max(y, map[bool]int{true: of}[y == 0]); y > 0 {
+		return n > 0 && all
+	})
+}
+
+// byYear is the column's figures in some words, each with the year it's of. A row may be about it as a whole: "Net profit |
+// 2025: $24.58 B | 2024: $25.17 B".
+func (c *tableColumn) byYear(words string, f tableForm) (all []yearFigure) {
+	first, _, row := strings.Cut(words, " | ")
+	var plain []tableAmount // of a sentence
+	for _, a := range figuresOf(words, c.unit, f) {
+		if a.unit.of != c.unit.of || a.yearLike() || a.other != nil && !a.likely {
+			continue
+		}
+		label := labelOf(words, a.at)
+		if label == "" && !row {
+			plain = append(plain, a)
+			continue
+		}
+		if onlyYearRe.MatchString(strings.Trim(label, "# ")) {
+			label = first
+		}
+		if y := figureYear(words, a); y >= 1990 && y <= time.Now().Year() && c.headsIt(label) {
 			all = append(all, yearFigure{y, a})
 		}
+	}
+	if in := yearRe.FindAllString(words, -1); len(plain) == 1 && len(in) == 1 && c.headsIt(words) {
+		y, _ := strconv.Atoi(in[0])
+		return append(all, yearFigure{y, plain[0]})
 	}
 	return all
 }
@@ -862,12 +903,11 @@ func (c *tableColumn) newer(cell tableCell, lines []tableLine, forms ...map[stri
 		return c.byYear(text, f)
 	}
 	have := 0
-	for _, x := range of(cell.Words, cell.URL) { // the year of the cell's own figure, else the latest that stands there
+	for _, x := range of(cell.Words, cell.URL) { // the year of the cell's own figure
 		if c.amount(x.figure) == cell.Num {
 			have = x.year
 			break
 		}
-		have = max(have, x.year)
 	}
 	if have == 0 {
 		return 0, ""
@@ -1086,6 +1126,36 @@ func (t *tableThing) strays(words string, at int, all []*tableThing) string {
 				return o.name
 			}
 		}
+	}
+	return ""
+}
+
+// rowAbout is what speaks against a row of a list: it names something whose name only begins like the thing's, Harbor
+// Industries for Harbor.
+func (t *tableThing) rowAbout(words string) string {
+	if !strings.Contains(words, " | ") {
+		return ""
+	}
+	own := map[string]bool{}
+	for _, n := range append([]string{t.name}, t.names...) {
+		for _, w := range nameTokens(n) {
+			own[w] = true
+		}
+	}
+	for _, part := range strings.Split(words, " | ")[:2] {
+		label, name, ok := strings.Cut(part, ": ")
+		if !ok || notNamesRe.MatchString(label) || hasDigit(name) && !hasDigit(t.name) {
+			continue
+		}
+		ws := nameTokens(namesAsideRe.ReplaceAllString(name, " "))
+		line := " " + strings.Join(ws, " ") + " "
+		if !slices.ContainsFunc(t.marks, func(m string) bool { return strings.HasPrefix(line, " "+m+" ") }) {
+			continue
+		}
+		if slices.ContainsFunc(ws, func(w string) bool { return !own[w] && !firmWords[w] && !docStop[w] }) {
+			return "that row is about " + name
+		}
+		return ""
 	}
 	return ""
 }

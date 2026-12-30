@@ -253,7 +253,13 @@ func (r *tableRun) made(in []*tableThing) (out []string) {
 		s += fmt.Sprintf(" %s didn't hold against their page at first, and %d of those were put right.", countOf(n, "answer", "answers"), r.n["cells put right"])
 	}
 	if a, d := r.n["cells two read alike"], r.n["cells two read differently"]; a+d > 0 {
-		s += fmt.Sprintf(" %s read by two computers, which said the same %d times.", countOf(a+d, "cell was", "cells were"), a)
+		same := fmt.Sprintf(" %d times", a)
+		if d == 0 {
+			same = ""
+		} else if a == 1 {
+			same = " once"
+		}
+		s += fmt.Sprintf(" %s read by two computers, which said the same%s.", countOf(a+d, "cell was", "cells were"), same)
 	}
 	out = append(out, s)
 	if r.web != nil && r.web.noSearch != "" {
