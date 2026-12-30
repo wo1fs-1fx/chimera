@@ -570,3 +570,36 @@ func TestAListHasABetterOne(t *testing.T) {
 		}
 	}
 }
+
+// Bologna, founded in 1088, and the University of Bologna, founded in 1088, were the two oldest universities. Their students differ, as two
+// pages count them.
+func TestANameWithAndWithoutItsKind(t *testing.T) {
+	for _, x := range []struct {
+		a, b  string
+		said  string // "" when nobody should be asked
+		rows  int
+		stays string
+	}{{"Bologna", "University of Bologna", "SAME", 1, "University of Bologna"}, {"University of Elk", "Elk University (Norland)", "TWO", 2, ""}, {"Bologna", "University of Parma", "", 2, ""}} {
+		l, m := tableLead(t)
+		p := &tablePlan{message: "universities", Row: "Each row is one university.", One: "university", Columns: []*tableColumn{{Name: "Founded", Kind: tableYear}, {Name: "Students", Kind: tableNumber, Unit: "students"}}}
+		p.tidy()
+		r := l.newTable(p)
+		for i, n := range []string{x.a, x.b} {
+			one := &tableThing{names: []string{n}, by: map[string]bool{"model 0": true}}
+			p.settle(one)
+			one.name = n
+			one.read, one.belongs, one.cells = true, true, []tableCell{{Value: "1088", Num: 1088, How: tableOnce}, {Value: fmt.Sprint(80000 + 17235*i), Num: float64(80000 + 17235*i), How: tableOnce}}
+			r.things = append(r.things, one)
+		}
+		asked := false
+		m.hook = func(context.Context, hydraLane, hydraPrompt) (string, error, bool) {
+			asked = true
+			return "1: " + x.said, nil, true
+		}
+		r.twins()
+		in, out := r.rows()
+		if len(in) != x.rows || asked != (x.said != "") || x.stays != "" && in[0].name != x.stays {
+			t.Errorf("%s and %s: asked %v, rows %s, left out %+v", x.a, x.b, asked, thingNames(in), out)
+		}
+	}
+}

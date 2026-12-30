@@ -1463,7 +1463,7 @@ func (r *tableRun) tell(now bool) {
 
 const tableTwinsWords = `%s
 
-It's filled in, and in each of these pairs both rows say the same, or have a figure in common, or both names lead to one page. So it may be one thing under two names, in two languages for instance, or two things that are only alike.
+It's filled in, and in each of these pairs both rows say the same, or have a figure in common, or the names are nearly the same, or both lead to one page. So it may be one thing under two names, in two languages for instance, or two things that are only alike.
 %s
 
 Mark each pair by its number, a line for each and nothing else: "1: SAME" when both names mean one and the same thing, "1: TWO" when they don't, or when you aren't sure.`
@@ -1511,6 +1511,16 @@ func (r *tableRun) sameFigure(a, b *tableThing) bool {
 	return same
 }
 
+// sameButItsKind is whether two names differ only by the word for what they are: Bologna and the University of Bologna. The Lake of the Woods
+// and Woods Lake do as well, so it's only a reason to ask.
+func (p *tablePlan) sameButItsKind(a, b string) bool {
+	bare := func(name string) string {
+		return strings.Join(slices.DeleteFunc(nameTokens(namesAsideRe.ReplaceAllString(name, " ")), func(w string) bool { return p.kind[w] || docStop[w] }), " ")
+	}
+	x := bare(a)
+	return x != "" && x == bare(b)
+}
+
 // otherFigures is whether two names have figures in them that tell them apart. With one in only one of them they may be the old name and
 // the new one: Merdeka 118 is the Merdeka Maybank Tower.
 func (p *tablePlan) otherFigures(a, b string) bool {
@@ -1529,7 +1539,7 @@ func (r *tableRun) twins() {
 	var b strings.Builder
 	for i, t := range in {
 		for _, o := range in[:i] {
-			one := t.article != "" && t.article == o.article || r.sameFigure(o, t)
+			one := t.article != "" && t.article == o.article || r.sameFigure(o, t) || r.p.sameButItsKind(o.name, t.name)
 			if len(pairs) == tableTwinsMost || t.aside != "" && o.aside != "" && t.aside != o.aside || t.twoOf(o) || r.p.otherFigures(t.name, o.name) || !one && !r.alikeRows(o, t) {
 				continue
 			}
