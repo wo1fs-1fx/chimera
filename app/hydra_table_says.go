@@ -131,7 +131,8 @@ func (r *tableRun) factRow(t *tableThing) string {
 var (
 	saysHereRe = regexp.MustCompile(`(?im)^\W*SENTENCES\W*$`)
 	saysEndRe  = regexp.MustCompile(`(?m)^\W*END\W*$`)
-	saysToRe   = regexp.MustCompile(`\]\s*[–—-]\s*\[`) // [1, 3]–[14]
+	saysToRe   = regexp.MustCompile(`\]\s*[–—-]\s*\[`)                            // [1, 3]–[14]
+	saysFromRe = regexp.MustCompile(`\[[\d\s,;&]*\d\s*[–—-]\s*\d[\d\s,;&–—-]*\]`) // [1, 3–14]
 	refsRe     = regexp.MustCompile(`\s*\[\s*(\d{1,3}(?:\s*[,;&]\s*\d{1,3})*)\s*\]`)
 	countedRe  = regexp.MustCompile(`(?i)\b(?:most|least|largest|biggest|smallest|highest|lowest|longest|shortest|heaviest|lightest|newest|oldest|latest|earliest|cheapest|fewest|majority|average|all|none|only|every|half)\b`)
 )
@@ -140,7 +141,9 @@ var (
 // one paragraph: a wrong one mustn't take the others with it. Without their own place they count only when somebody began with
 // one: else it's what a model thought about them, "So superlatives need to come from [2]".
 func saidSentences(text string) (all []string) {
-	text = saysToRe.ReplaceAllString(strings.ReplaceAll(text, "**", ""), ", ")
+	text = saysFromRe.ReplaceAllStringFunc(saysToRe.ReplaceAllString(strings.ReplaceAll(text, "**", ""), ", "), func(refs string) string {
+		return strings.NewReplacer("–", ", ", "—", ", ", "-", ", ").Replace(refs)
+	})
 	here := saysHereRe.FindAllStringIndex(text, -1)
 	if len(here) > 0 {
 		text = text[here[len(here)-1][1]:]

@@ -272,6 +272,7 @@ func TestASentenceAgainstTheRows(t *testing.T) {
 		"Let me work through it.\nSo what is the largest needs to come from [2].\nThe heaviest is Elk Moon with 1,200 grams [2].":                                           "",
 		"Let me think. The heaviest needs to come from [2].\n\n**SENTENCES:**\nThe heaviest is Elk Moon with 1,200 grams [2].\nEND\nEach of them rests on one line [2].":    "The heaviest is Elk Moon with 1,200 grams [2].",
 		"The heaviest is Elk Moon with 1,200 grams, and all three are of oak or steel [2, 4]–[7].":                                                                          "The heaviest is Elk Moon with 1,200 grams, and all three are of oak or steel [2, 4, 7].",
+		"SENTENCES\nThe heaviest is Elk Moon with 1,200 grams, and all three are of oak or steel. [2, 4–7]\n\nEND":                                                          "The heaviest is Elk Moon with 1,200 grams, and all three are of oak or steel. [2, 4, 7]",
 	} {
 		if got := strings.Join(saidSentences(text), "|"); got != want {
 			t.Errorf("%q\ngives %q", text, got)
