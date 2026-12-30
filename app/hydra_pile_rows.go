@@ -261,8 +261,14 @@ func rowsOnLines(goal string) string {
 			to = i
 		}
 	}
-	block := goal[lines[from].from:lines[to].to]
-	if rows, _ := rowsOfCSV(block); open || len(rows) < pileLeast {
+	block, begins := goal[lines[from].from:lines[to].to], 0
+	for _, l := range lines[from : to+1] {
+		if strings.HasPrefix(l.s, `"`) {
+			begins++
+		}
+	}
+	rows, mark := rowsOfCSV(block)
+	if open || len(rows) < pileLeast || mark == 0 && 2*begins < len(rows) { // of a single column nearly each is in quotes; else it's a text in which somebody speaks
 		return goal
 	}
 	table := longCells(block)

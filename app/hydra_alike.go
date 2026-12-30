@@ -137,7 +137,8 @@ func (p *pile) placed(goal string, raw map[string]json.RawMessage) *pile {
 	says, is := map[string]flexText{}, map[int]string{}
 	if _ = json.Unmarshal(raw["others"], &says); len(says) > 0 {
 		for k, l := range p.beside {
-			if is[l.from()] = alikeText(string(says[fmt.Sprintf("P%d", k+1)])); is[l.from()] == strings.ToLower(p.many) || is[l.from()] == strings.ToLower(p.one) {
+			said := strings.TrimPrefix(alikeText(string(says[fmt.Sprintf("P%d", k+1)])), "more ")
+			if is[l.from()] = said; said == alikeText(p.many) || said == alikeText(p.one) {
 				others = append(others, l)
 			}
 		}

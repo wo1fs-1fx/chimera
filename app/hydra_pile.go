@@ -589,7 +589,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		own = p.ownWord()
 	}
 	switch {
-	case !l.Numbered && l.Kind != "numbers" && p.ownNumbers(ids):
+	case !l.Numbered && l.Kind != "numbers" && p.ownNumbers(ids): // a row's own before any that its words speak of
 	case !l.Numbered && l.Kind == "numbers" && items[len(items)-1].In > 0 && (own == nil || !p.ownNumbers(own)): // the numbers begin again under each heading
 		p.numbersUnder(items)
 	case own != nil && p.ownNumbers(own):

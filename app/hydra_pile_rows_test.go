@@ -103,6 +103,7 @@ func TestRowsPastedIntoTheMessage(t *testing.T) {
 		"a mail with a quote": "Answer them.\n\n" + lots(1, 9, "Mail @\nHe said:\n\"It's broken,\nand I don't care.\"\n\n"),
 		"inches":              "A line for each:\n\n" + lots(1, 9, "- Acme @, 24\" wide\n"),
 		"a list":              pileMails(12),
+		"a text":              "Answer them.\n\n" + lots(1, 9, "Mail @\nWe went there in May,\nall of us, and it was fine,\nuntil he said, \"it's closed,\nand it stays closed\" and left.\nThat was the first day,\nand on the second one,\nwhen it rained, we came again,\nand nobody was there,\nso we went home.\n\n"),
 	} {
 		if got := rowsOnLines(goal); got != goal {
 			t.Errorf("%s: it was changed to\n%s", name, got)
