@@ -226,6 +226,23 @@ var commasForPoints = strings.NewReplacer(",", ".", ".", ",")
 // mayMissRe finds that a request lets an answer go without a field.
 var mayMissRe = regexp.MustCompile(`(?i)\bleave (?:it|them|that|this|those|the (?:field|key|line)|(?:a |any )?fields?)(?: \w+)? ?out\b|\bleave out (?:the |a |any )?(?:fields?|keys?|what)|\bomit\b|\boptional(?:ly)?\b|\bskip (?:it|the (?:field|key)|(?:a |any )?fields?)\b|\bonly (?:if|when) (?:there|it|known|given|they)|\b(?:weglassen|weggelassen|lass(?:e|t|en)? (?:es|sie|das feld|die felder) weg)\b`)
 
+// ---------- what's wanted about all of them ----------
+
+var (
+	ofEachRe  = regexp.MustCompile(`(?i)\b(?:each|every|jede[mnrs]?|chaque|cada|ogni|elke?)\b`)
+	overAllRe = regexp.MustCompile(`(?i)\b(?:totals?|sums?|counts?|how (?:many|much)|overview|summar\w*|rank\w*|average|mean|median|most|least|best|worst|compar\w*|intro\w*|conclusion|together|altogether|overall|in all|gesamt\w*|summe|insgesamt|überblick|zusammenfass\w*|vergleich\w*|durchschnitt\w*|einleitung|somme|résumé|moyenne|suma|resumen|media)\b`)
+)
+
+// aboutAll is what a model says is wanted about all things together, "" when that's a wish for each of them. "Under each reply's
+// heading put the customer's number" was one for a small model, and somebody wrote all the headings a second time (Dec 29 2026).
+// The parts have the request, so nothing is lost.
+func aboutAll(also string) string {
+	if ofEachRe.MatchString(also) && !overAllRe.MatchString(also) {
+		return ""
+	}
+	return also
+}
+
 // ---------- columns with semicolons ----------
 
 var semicolonsRe = regexp.MustCompile(`(?i)\bsemicolons?\b|\bsemikolons?\b|\bstrichpunkte?n?\b|(?:\bby|\bwith|\bmit|\bdurch|\bseparators?|\bdelimiters?|\btrennzeichen)[ :=]*["'“„«(\[]?;`)

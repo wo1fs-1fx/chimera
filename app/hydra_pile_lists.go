@@ -25,7 +25,8 @@ import (
 const (
 	pileLeast  = 8    // fewer equal things than this are steps of an ordinary plan
 	pileMost   = 3000 // things in one list
-	pileGap    = 10   // numbers in a row that may be missing in one
+	pileGap    = 10   // numbers in a row that may be missing in one, also where nothing but them speaks for it
+	pileFar    = 500  // lines looked at for whether a list goes on where it was, past a number that's far from it
 	pileShare  = 0.5  // of a list's text that one thing may hold: with more they aren't equal things
 	pileLooks  = 200  // brackets looked at for a list in JSON
 	pileLineIs = 400  // characters of a line that can be a thing by itself
@@ -199,6 +200,9 @@ type numberRun struct {
 	lines, ns []int
 	next      int
 	key       string
+	apart     int      // how many of its lines stand after an empty one, the first left out
+	word      string   // of numbers with nothing around them: the word after the first, "March"
+	mixed     bool     // and it isn't the same after all of them
 	lost      bool     // some of its lines can't be told from pieces of a text
 	around    bool     // it went on after others like it, which stand within one of its things
 	both      []twoWay // numbers it has that would have been another one's next as well
@@ -243,6 +247,9 @@ func numberLists(lines []textLine, least int) []textList {
 		if m[2] == "" && m[4] != "" && (m[6] == "" && m[7] != "" && !startsWithMark(m[7]) || m[3] == "" && m[6] == "." && m[7] == "") {
 			continue // "I bought 5 apples", "There were 5."
 		}
+		if m[6] == "" && m[4] == "" && muchRe.MatchString(m[7]) {
+			continue // "- 250 g butter"
+		}
 		x := numberLine{line: i, level: len(strings.TrimSpace(m[2])), worded: m[4] != "" || m[2] != ""}
 		x.n, _ = strconv.Atoi(m[5])
 		x.bare = m[2] == "" && m[3] == "" && m[4] == "" && m[6] == "" && m[7] != "" && !startsWithMark(m[7]) && !strings.Contains(l.s, m[5]+"\t") // "5 apples": only one after the other
@@ -251,6 +258,7 @@ func numberLists(lines []textLine, least int) []textList {
 		if x.bare { // "9 March: …" and "20 March: …" are alike, "5 apples" and "20 eggs" aren't
 			x.next, _, _ = strings.Cut(strings.ToLower(m[7]), " ")
 		}
+		x.nth = len(alike[x.key])
 		alike[x.key] = append(alike[x.key], len(all))
 		all = append(all, x)
 	}
@@ -266,7 +274,7 @@ func numberLists(lines []textLine, least int) []textList {
 		}
 		if top := len(st) - 1; at < 0 && !bare && n > 1 && top >= 0 && (n > st[top].next && n <= st[top].next+pileGap || n == st[top].next-1 && len(st[top].ns) > 2) {
 			at = top // a number is missing, or there twice
-		} else if at < 0 && n > 1 && top == 0 && n > st[0].next && x.jumps(all, alike[key], k, st[0]) {
+		} else if at < 0 && n > 1 && top == 0 && n > st[0].next && x.jumps(all, alike[key], st[0]) {
 			at = 0
 		}
 		switch {
@@ -278,14 +286,18 @@ func numberLists(lines []textLine, least int) []textList {
 				}
 			}
 			r.lines, r.ns, r.next, r.around = append(r.lines, i), append(r.ns, n), n+1, r.around || at < len(st)-1
+			if x.apart {
+				r.apart++
+			}
+			r.mixed = r.mixed || x.next != r.word
 			open[key] = st[:at+1]
 		case n <= 1 || len(st) == 0 && !bare:
-			r := &numberRun{lines: []int{i}, ns: []int{n}, next: n + 1, key: key}
+			r := &numberRun{lines: []int{i}, ns: []int{n}, next: n + 1, key: key, word: x.next}
 			runs, open[key] = append(runs, r), append(st, r)
 		default:
 			l := leftLine{k: k, in: topRun(st)}
 			if l.in != nil {
-				l.far, l.unlike = n > l.in.next, x.apart != l.in.mostApart(all, alike[key])
+				l.far, l.unlike = n > l.in.next, x.apart != l.in.mostApart()
 			}
 			left = append(left, l)
 		}
@@ -324,6 +336,7 @@ func numberLists(lines []textLine, least int) []textList {
 // numberLine is a line that begins with a number.
 type numberLine struct {
 	line, n, level int
+	nth            int    // which it is of the lines of its make
 	key            string // what it's made like: its marks, its word, its indent
 	next           string // of one with nothing but the number: the word after it
 	bare           bool
@@ -332,35 +345,21 @@ type numberLine struct {
 }
 
 // jumps says whether a list goes on with this line though its number is far from the one that's due: when the number that's due
-// doesn't come any more, and the line looks like those before it.
-func (x numberLine) jumps(all []numberLine, alike []int, k int, r *numberRun) bool {
-	if len(r.ns) < 3 && !x.worded {
+// doesn't come any more (alike is the lines of its make), and the line looks like those before it.
+func (x numberLine) jumps(all []numberLine, alike []int, r *numberRun) bool {
+	if len(r.ns) < 3 && !x.worded || x.bare && (r.mixed || x.next != r.word) {
 		return false
 	}
-	for _, at := range alike {
-		o := all[at]
-		switch {
-		case at < k && x.bare && o.next != x.next && slices.Contains(r.lines, o.line):
-			return false
-		case at > k && o.n >= r.next && o.n <= r.next+pileGap: // it goes on where it was, so this one stands in a thing
+	for _, at := range alike[x.nth+1 : min(len(alike), x.nth+1+pileFar)] {
+		if o := all[at]; o.n >= r.next && o.n <= r.next+pileGap { // it goes on where it was, so this one stands in a thing
 			return false
 		}
 	}
-	return x.worded || x.apart == r.mostApart(all, alike)
+	return x.worded || x.apart == r.mostApart()
 }
 
 // mostApart is whether most things of a list stand after an empty line, the first left out: the request stands before that.
-func (r *numberRun) mostApart(all []numberLine, alike []int) bool {
-	apart, n := 0, 0
-	for _, at := range alike {
-		if o := all[at]; o.line != r.lines[0] && slices.Contains(r.lines, o.line) {
-			if n++; o.apart {
-				apart++
-			}
-		}
-	}
-	return 2*apart > n
-}
+func (r *numberRun) mostApart() bool { return 2*r.apart > len(r.lines)-1 }
 
 // topRun is the innermost of the lists under way.
 func topRun(st []*numberRun) *numberRun {
@@ -379,9 +378,9 @@ type leftLine struct {
 }
 
 // inAnyOrder sees to the lines that were left out. One whose number is far above the one that's due is a piece of a thing when
-// the list goes on after it, or when it stands otherwise than the things do. For any other, all lines of that make are one list in no order: when they have a word before their
-// numbers, "Ticket 1230", "Ticket 1199", or when nothing else stands between them. Else nobody can say whose they are, and
-// there's no list there (unsure).
+// the list goes on after it, or when it stands otherwise than the things do. For any other, all lines of that make are one list
+// in no order: when they have a word before their numbers, "Ticket 1230", "Ticket 1199", or when nothing else stands between
+// them. Else nobody can say whose they are, and there's no list there (unsure).
 func inAnyOrder(lines []textLine, runs []*numberRun, all []numberLine, alike map[string][]int, left []leftLine) (out []*numberRun) {
 	odd := map[string]bool{}
 	for _, l := range left {

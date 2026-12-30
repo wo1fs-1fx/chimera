@@ -204,6 +204,15 @@ func TestALastMailsWordsAreNoRule(t *testing.T) {
 	if _, got = last("Answer these mails.\n\n" + mails + "## Mail 24\n\nIt's gone.\n\nBest, C24\n\nBest answer all of them in French."); strings.Contains(got, "French") {
 		t.Errorf("it has ended, and yet the last is %q", got)
 	}
+	// It has ended before words that are no longer than the others' paragraphs, too, and a P.S. in its own voice leaves it open.
+	threes := lots(1, 23, "## Mail @\n\nHello.\n\nMy cup @ is broken.\n\nBest, C@\n\n")
+	p, got = last("Answer these mails.\n\n" + threes + "## Mail 24\n\nIt's gone.\n\nBest, C24\n\nAll of it in French.")
+	if got != "## Mail 24\n\nIt's gone.\n\nBest, C24" || !strings.HasSuffix(p.common, "\n\nAll of it in French.") || strings.Contains(p.common, "may still be") {
+		t.Errorf("the last is %q, and all get\n%s", got, p.common)
+	}
+	if p, got = last("Answer these mails.\n\n" + threes + "## Mail 24\n\nIt's gone.\n\nBest, C24\n\nP.S. My number is 555-0123."); len(p.ends) != 3 {
+		t.Errorf("a P.S.: the last is %q, and its end is asked about as %+v", got, p.ends)
+	}
 	// Nothing shows where it ends, and nobody was asked: all are told so.
 	loose := lots(1, 12, "## Mail @\n\nHello.\n\n") + lots(13, 23, "## Mail @\n\nHello, N@.\n\nIt broke.\n\n") + "## Mail 24\n\nHello.\n\nIt broke.\n\nEverybody gets all of the money back."
 	p, _ = last("Answer these mails.\n\n" + loose)

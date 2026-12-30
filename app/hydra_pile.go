@@ -89,40 +89,44 @@ type pileThing struct {
 type pile struct {
 	title, one, many string
 	things           []pileThing
-	made             bool                                                // a model wrote the list
-	notes            string                                              // what the person keeps for their chats, as a chat's model is told it: every part gets that, too
-	today            string                                              // the day and the time it was asked at, as the chat's message has it: every part gets that, too
-	common           string                                              // the request without its things: what every part gets
-	short            int                                                 // characters that were left out in the middle of it, since it's too long for a part
-	rest             string                                              // what follows the last of them and may still be a piece of it
-	head             string                                              // what it takes to read a thing: a table's first lines
-	inJSON           bool                                                // the things are objects in JSON themselves
-	lists            []textList                                          // where they stand in the request,
-	beside           []textList                                          // what stands beside them and looks like them (hydra_pile_beside.go),
-	with             func(more []textList, end thingEnd) (*pile, string) // and the pile with some of that, and where its last thing ends
-	ends             []textItem                                          // the paragraphs of the last thing and of what follows it, where only whoever reads them can say which of them are its own
-	asked            string                                              // the request's own words, without its things and what was said before it
-	commas           bool                                                // its amounts have a comma before their cents: 12,50
-	took             string                                              // what's to be said of what was taken, where one can count otherwise (tookWords)
-	held             string                                              // and of what a model has held for something else than things: "The 4 from … on were taken for rules."
+	made             bool   // a model wrote the list
+	notes            string // what the person keeps for their chats, as a chat's model is told it: every part gets that, too
+	today            string // the day and the time it was asked at, as the chat's message has it: so does every part
+	common           string // the request without its things: what every part gets
+	short            int    // characters that were left out in the middle of it, since it's too long for a part
+	rest             string // what follows the last of them and may still be a piece of it
+	head             string // what it takes to read a thing: a table's first lines
+	inJSON           bool   // the things are objects in JSON themselves
+	asked            string // the request's own words, without its things and what was said before it
+	commas           bool   // its amounts have a comma before their cents: 12,50
+
+	// What can be counted otherwise (hydra_pile_beside.go).
+	lists  []textList // where the things stand in the request
+	beside []textList // what stands beside them and looks like them
+	ends   []textItem // the last thing and what follows it by paragraphs, where only whoever reads them can say which are its own
+	took   string     // what's to be said of what was taken: "Not taken: 3 more that look like them"
+	held   string     // and of what a model holds for something else: "The 4 from … on were taken for rules."
+	// with is the same pile with some of what stands beside it, and its last thing cut there.
+	with func(more []textList, end thingEnd) (*pile, string)
 
 	form    string
-	answer  string          // what an answer holds, so that several writers write alike
-	fields  []pileField     // of an answer, in their order; none for text and code
-	shown   bool            // the request itself has an example of one
-	told    string          // the lines of the request that say what its fields are
-	number  string          // the field with a thing's number; "" when the answers' form has none (pileMark takes its place)
-	wrap    string          // the field the list stands in, when the request wants it in one
-	rules   []pileRule      // what can be tested on an answer
-	words   int             // about how long one is
-	hard    bool            // it has to be worked out
-	also    string          // what's wanted about all of them together
-	first   bool            // and it stands before them
-	tagged  bool            // the things' texts don't say their numbers, so a part's are written before them
-	byPlace bool            // their numbers are only their places: the person's list has none
-	ids     map[string]bool // the names of those that go by no number alone
-	called  bool            // their numbers come with what they are: "Mail 17", not "17."
-	each    float64         // parts for each computer, when it's more than pilePartsEach
+	answer  string      // what an answer holds, so that several writers write alike
+	fields  []pileField // of an answer, in their order; none for text and code
+	shown   bool        // the request itself has an example of one
+	told    string      // the lines of the request that say what its fields are
+	number  string      // the field with a thing's number; "" when the answers' form has none (pileMark takes its place)
+	wrap    string      // the field the list stands in, when the request wants it in one
+	rules   []pileRule  // what can be tested on an answer
+	words   int         // about how long one is
+	hard    bool        // it has to be worked out
+	also    string      // what's wanted about all of them together
+	first   bool        // and it stands before them
+	tagged  bool        // the things' texts don't say their numbers, so a part's are written before them
+	called  bool        // their numbers come with what they are: "Mail 17", not "17."
+	byPlace bool        // their numbers are only their places: the person's list has none
+	each    float64     // parts for each computer, when it's more than pilePartsEach
+
+	ids map[string]bool // what those go by that have more than a number (hydra_pile_names.go)
 }
 
 // pileField is a field of an answer.
@@ -456,7 +460,7 @@ func newPile(earlier, goal string, lists []textList, asked int, says pileSays) (
 // thing ends, when a model has said so (alikeEnds).
 func pileFrom(earlier, goal string, taken []textList, says pileSays, end thingEnd) (*pile, string) {
 	p := &pile{one: pileWord(says.One, "thing"), many: pileWord(says.Many, "things"), answer: says.Answer, form: says.Form, words: clampInt(says.Words, 1, 4000), hard: says.Hard,
-		also: says.Also, first: says.Where == "before", made: len(taken) == 0, lists: taken}
+		also: aboutAll(says.Also), first: says.Where == "before", made: len(taken) == 0, lists: taken}
 	if says.Words <= 0 {
 		p.words = 80 // it didn't say
 	}
@@ -464,7 +468,7 @@ func pileFrom(earlier, goal string, taken []textList, says pileSays, end thingEn
 		p.title = upperFirst(p.many)
 	}
 	if p.made {
-		p.common = earlier + goal
+		p.common, p.asked, p.commas = earlier+goal, goal, withCommas(goal)
 	} else {
 		if slices.ContainsFunc(taken, func(l textList) bool { return !l.alike(taken[0]) }) {
 			return nil, "its things stand in lists of different kinds"
@@ -663,19 +667,31 @@ func (p *pile) nameByText() {
 }
 
 // ownKey is what an object goes by, as it stands in it: {"id": 107}. A field that's empty is there to be filled in, one that's
-// called number or code may be what the job is about, a phone's or a country's, and so may any that the request's own words
-// speak of ("Bring the SKUs into this form"): of those the model's word counts.
+// called number or code may be what the job is about, a phone's or a country's, and so is any that the request wants changed
+// ("Write the SKUs like ABC-123"): of those the model's word counts.
 func ownKey(text, asked string) map[string]json.RawMessage {
 	var o map[string]json.RawMessage
 	if json.Unmarshal([]byte(text), &o) != nil {
 		return nil
 	}
 	for k, v := range o {
-		if !slices.Contains([]string{"id", "key", "sku", "uuid"}, strings.ToLower(k)) || strings.TrimSpace(valueWords(v)) == "" || containsWord(asked, alikeText(k)) || containsWord(asked, alikeText(k)+"s") {
+		if !slices.Contains([]string{"id", "key", "sku", "uuid"}, strings.ToLower(k)) || strings.TrimSpace(valueWords(v)) == "" || wantsChanged(asked, strings.ToLower(k)) {
 			delete(o, k)
 		}
 	}
 	return o
+}
+
+// changedRe finds what a request wants changed: "bring all of the SKUs into …", "the ids should look like …".
+var changedRe = regexp.MustCompile(`\b(?:chang(?:e|ing)|convert|bring|correct|fix|repair|(?:re)?format|renumber|clean(?: up)?|normali[sz]e|shorten|(?:re)?write|make|turn|put|translate|update|replace|new) (?:(?:all|each|every|of|the|its|their|these|this|a|an|new|wrong|missing) )*(\p{L}+)\b|\b(\p{L}+) (?:should|must|ha(?:s|ve) to|needs? to) (?:be|look|have|start|begin|become|read)\b`)
+
+func wantsChanged(asked, key string) bool {
+	for _, m := range changedRe.FindAllStringSubmatch(asked, -1) {
+		if w := m[1] + m[2]; w == key || w == key+"s" {
+			return true
+		}
+	}
+	return false
 }
 
 // saidWords is what a request says in words: without its examples in JSON and what stands in blocks of data or code.

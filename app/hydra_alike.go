@@ -114,10 +114,11 @@ func (p *pile) asksMore(goal string, web bool) string {
 	}
 	if len(p.beside) > 0 {
 		var like []string
-		for k := range p.beside {
+		some := p.beside[:min(len(p.beside), besideMost)]
+		for k := range some {
 			like = append(like, fmt.Sprintf(`"P%d": …`, k+1))
 		}
-		more += fmt.Sprintf(alikeOthers, fmtNum(len(p.things)), p.many, p.which([]int{0}), p.which([]int{len(p.things) - 1}), saidBeside(goal, p.beside), p.many, p.many, "{"+strings.Join(like, ", ")+"}")
+		more += fmt.Sprintf(alikeOthers, fmtNum(len(p.things)), p.many, p.which([]int{0}), p.which([]int{len(p.things) - 1}), saidBeside(goal, some), p.many, p.many, "{"+strings.Join(like, ", ")+"}")
 	}
 	if len(p.ends) > 0 {
 		var b strings.Builder
@@ -151,7 +152,11 @@ func (p *pile) placed(goal string, raw map[string]json.RawMessage) *pile {
 	if json.Unmarshal(raw["ends"], &ends) != nil {
 		ends.Last = raw["ends"] // only the number
 	}
-	if k, err := strconv.Atoi(saidMark(ends.Last)); err == nil && k > 0 && k <= len(p.ends) && !slices.ContainsFunc(others, func(l textList) bool { return l.to() > last }) { // else another one is the last now
+	if len(p.ends) > 0 && !slices.ContainsFunc(others, func(l textList) bool { return l.to() > last }) { // else another one is the last now
+		k, err := strconv.Atoi(saidMark(ends.Last))
+		if err != nil || k < 1 || k > len(p.ends) { // as the finder has cut it
+			k = max(1, len(slices.DeleteFunc(slices.Clone(p.ends), func(it textItem) bool { return it.To > last })))
+		}
 		end = endSaid(goal, p.ends, k)
 	}
 	if len(others) > 0 || end.at > 0 {

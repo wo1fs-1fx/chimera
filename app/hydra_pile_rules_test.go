@@ -177,3 +177,23 @@ func TestColumnsWithSemicolons(t *testing.T) {
 		}
 	}
 }
+
+// What's wanted for each of them is no part's to leave out, nor somebody's to write a second time about all: every part has it in
+// the request. A total of each kind is about all.
+func TestAWishForEachIsntAboutAll(t *testing.T) {
+	for also, about := range map[string]bool{
+		"Under each reply's heading put the customer's number.": false,
+		"a signature under every answer":                        false,
+		"unter jede Antwort die Kundennummer":                   false,
+		"a line with the total of each kind":                    true,
+		"how many there are of every kind":                      true,
+		"a line that says which was hardest":                    true,
+		"die Summe aller Beträge":                               true,
+		"an introduction of two sentences":                      true,
+	} {
+		p := madePile(t, "Answer these.\n\n"+lots(1, 9, "@. What is @?\n")+"\n"+also+"\n", `{"pile": true, "list": "A", "one": "question", "many": "questions", "form": "text", "words": 20, "also": `+plainJSON(also)+`}`)
+		if ask := pileMessages(p, []int{0, 1})[1].Content; (p.also != "") != about || strings.Contains(ask, "Leave out what's wanted about all") != about || !strings.Contains(ask, also) {
+			t.Errorf("%q is about all: %v, and a part is asked\n%s", also, p.also != "", ask)
+		}
+	}
+}

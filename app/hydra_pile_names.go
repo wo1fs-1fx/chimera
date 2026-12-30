@@ -131,8 +131,8 @@ var (
 	// idHeadRe is what a column or a field with such numbers is called.
 	idHeadRe    = regexp.MustCompile(`(?i)^(?:#|(?:[\p{L}]+[ ._-]?)?(?:id|no|nr|num|number|nummer|numero|número|numéro|key|sku|code|ref|reference|isbn|ean|uuid)\.?)$`)
 	titleHeadRe = regexp.MustCompile(`(?i)\b(?:name|title|subject|titel|betreff|nom|titre|sujet|nombre|título|asunto)\b`)
-	// amountHeadRe is what a column is called whose numbers are no names: how many, how much, how old.
-	amountHeadRe = regexp.MustCompile(`(?i)\b(?:qty|quantity|amount|pieces?|pcs|count|price|total|sum|cost|stock|age|size|weight|score|points|rating|stars|rank|menge|anzahl|preis|betrag|summe|stück|alter|größe|gewicht|percent|%)`)
+	// amountHeadRe is what a column is called whose numbers are no names: how many, how much, how old, or how to reach somebody.
+	amountHeadRe = regexp.MustCompile(`(?i)(?:phone|\btel|mobile|\bfax|\bzip|postal|postcode|\bplz|telefon|handy)|\b(?:qty|quantity|amount|pieces?|pcs|count|price|total|sum|cost|stock|age|size|weight|score|points|rating|stars|rank|menge|anzahl|preis|betrag|summe|stück|alter|größe|gewicht|percent|%)`)
 )
 
 // ownID is a cell or a value as a thing's own number or code, "" when it's neither.
@@ -164,7 +164,7 @@ func idColumn(head []string, rows [][]string) int {
 		return len(rows) > 0 && 10*there >= 9*len(rows) && 10*len(seen) >= 8*there
 	}
 	for c, h := range head {
-		if idHeadRe.MatchString(strings.Trim(h, "*_` ")) && fits(c) {
+		if idHeadRe.MatchString(strings.Trim(h, "*_` ")) && !amountHeadRe.MatchString(h) && fits(c) {
 			return c
 		}
 	}
@@ -175,16 +175,18 @@ func idColumn(head []string, rows [][]string) int {
 }
 
 // leadID is the code or the longer number that a line begins with, "A-17: It broke." or "4711 Mia Berg", "" for none. "3 eggs"
-// begins with how many.
+// and "250 g butter" begin with how many.
 func leadID(line string) string {
-	word, _, _ := strings.Cut(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*•·▪◦‣–—+>#|[(")), " ")
+	word, rest, _ := strings.Cut(strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*•·▪◦‣–—+>#|[(")), " ")
 	word = strings.TrimRight(word, ":.,;)]|*")
 	id := ownID(word)
-	if n, err := strconv.Atoi(id); id == "" || err == nil && n < 100 && !strings.HasPrefix(id, "0") {
+	if n, err := strconv.Atoi(id); id == "" || err == nil && (n < 100 && !strings.HasPrefix(id, "0") || muchRe.MatchString(rest)) {
 		return ""
 	}
 	return id
 }
+
+var muchRe = regexp.MustCompile(`(?i)^(?:[mck]?g|[mcd]?l|[mck]?m|mm|km|m²|sqm|oz|lbs?|pounds?|cups?|x|×|€|\$|£|%|euros?|dollars?|pieces?|pcs|words?|pages?|hours?|minutes?|days?|years?|people|persons?)\b|^[€$£%×²]`)
 
 // leadIDs is what each thing begins with, when all do and no two the same.
 func (p *pile) leadIDs() []string {
@@ -236,7 +238,6 @@ func (p *pile) ownNumbers(ids []string) bool {
 	if there == 0 || 10*there < 9*len(ids) || 10*len(seen) < 7*there {
 		return false
 	}
-	nth := map[string]int{}
 	for k, id := range ids {
 		th := &p.things[k]
 		th.own, th.name = id, ""
@@ -249,12 +250,33 @@ func (p *pile) ownNumbers(ids []string) bool {
 		default:
 			th.id = id
 		}
-		if seen[id] > 1 {
-			th.id = id + string(rune('a'+min(nth[id], 25)))
-			nth[id]++
+	}
+	p.tellApart()
+	return true
+}
+
+// tellApart sees to it that no two things go by the same: of two with number 20 they're "20a" and "20b".
+func (p *pile) tellApart() {
+	often, used := map[string]int{}, map[string]bool{}
+	for i := range p.things {
+		often[bareMark(p.label(i))]++
+	}
+	for i := range p.things {
+		th, label := &p.things[i], p.label(i)
+		if often[bareMark(label)] < 2 {
+			continue
+		}
+		for k := 0; ; k++ {
+			more := "-" + strconv.Itoa(k+1)
+			if k < 26 {
+				more = string(rune('a' + k))
+			}
+			if is := bareMark(label + more); !used[is] && often[is] == 0 {
+				th.id, used[is] = label+more, true
+				break
+			}
 		}
 	}
-	return true
 }
 
 // numbersUnder has things go by their number and the heading they stand under, where the numbers begin again there: "Mains 3". A
@@ -267,9 +289,10 @@ func (p *pile) numbersUnder(items []textItem) {
 			th.n = n
 		}
 		if th.id = it.Under + " " + it.ID; it.Under == "" {
-			th.id = string(rune('A'+it.In)) + it.ID
+			th.id = string(rune('A'+it.In%26)) + it.ID
 		}
 	}
+	p.tellApart()
 }
 
 // ownWord finds the number each thing gives itself by its kind's own word, "Order 4703", when all do and no two the same. It's
@@ -321,12 +344,19 @@ func bareMark(s string) string { return strings.Trim(alikeText(s), "#[]()\"'`.:*
 // a wiki's "[[Category: Towns]]".
 func (p *pile) marksIn(reply string) (at [][]int, said []string) {
 	for _, m := range answerMarkRe.FindAllStringSubmatchIndex(reply, -1) {
-		if s := reply[m[2]:m[3]]; markNumberRe.MatchString(bareMark(s)) || p.ids[bareMark(s)] || p.ids[p.withoutOne(bareMark(s))] {
-			at, said = append(at, m), append(said, s)
+		s := bareMark(reply[m[2]:m[3]])
+		if short := bareMark(markRestRe.ReplaceAllString(s, "")); !markNumberRe.MatchString(s) && !p.ids[s] && !p.ids[p.withoutOne(s)] {
+			if s = short; !markNumberRe.MatchString(s) && !p.ids[s] && !p.ids[p.withoutOne(s)] {
+				continue
+			}
 		}
+		at, said = append(at, m), append(said, s)
 	}
 	return at, said
 }
+
+// markRestRe is what a model may write after a number in a mark: "4711: Mia Berg".
+var markRestRe = regexp.MustCompile(`[:,(].*$| - .*$`)
 
 // withoutOne is a mark without the word for one of the things: "customer a-17".
 func (p *pile) withoutOne(s string) string {
@@ -343,43 +373,52 @@ func (p *pile) knowsMarks() {
 	}
 }
 
-// whose is which of these things a mark means, of those that nobody has taken yet; -1 when it's none of theirs. A number alone
-// is enough where only one of them has it, "7" for "007" or "Mains 7", and of two with the same it's the first.
-func (p *pile) whose(said string, things []int, taken map[int]bool) int {
-	s := bareMark(said)
-	for _, i := range things {
-		if is := bareMark(p.label(i)); !taken[i] && (is == s || is == p.withoutOne(s)) {
-			return i
-		}
-	}
-	n := -1
-	if m := markNumberRe.FindStringSubmatch(s); m != nil {
-		n, _ = strconv.Atoi(m[1])
-	}
-	for _, i := range things {
-		own := firstOf(p.things[i].own, p.label(i))
-		k, err := strconv.Atoi(own)
-		if !taken[i] && (bareMark(own) == s || bareMark(own) == p.withoutOne(s) || n >= 0 && err == nil && k == n) {
-			return i
-		}
-	}
-	return -1
-}
-
-// places is which thing each of the answers is for, by what they say before them. One that a part doesn't have is nobody's; but
-// as many as there are things, numbered from 1, are those things in their order.
+// places is which thing each of the answers is for, by what they say before them. One that a part doesn't have is nobody's, and of
+// two that say the same the first counts. A number alone will do where only one of the part's things has it, "7" for "007" or
+// "Mains 7"; of several with the same all have to be there, in their order. And as many as there are things, numbered from 1, are
+// those things in their order.
 func (p *pile) places(said []string, things []int) map[int]int {
 	out, taken := map[int]int{}, map[int]bool{}
+	by, same := map[string]int{}, map[string][]int{} // by what they go by, and by their numbers and codes as they stand in the text
+	number := func(s string) string {
+		if m := markNumberRe.FindStringSubmatch(s); m != nil {
+			return firstOf(strings.TrimLeft(m[1], "0"), "0")
+		}
+		return s
+	}
+	for _, i := range things {
+		by[bareMark(p.label(i))] = i
+		own := number(bareMark(firstOf(p.things[i].own, p.label(i))))
+		same[own] = append(same[own], i)
+	}
+	asked := map[string][]int{}
 	for k, s := range said {
-		if i := p.whose(s, things, taken); i >= 0 {
+		s = bareMark(s)
+		i, ok := by[s]
+		if !ok {
+			i, ok = by[p.withoutOne(s)]
+		}
+		if !ok {
+			n := number(p.withoutOne(s))
+			asked[n] = append(asked[n], k)
+		} else if !taken[i] {
 			out[k], taken[i] = i, true
+		}
+	}
+	for n, ks := range asked {
+		left := slices.DeleteFunc(slices.Clone(same[n]), func(i int) bool { return taken[i] })
+		if len(left) == 0 || len(left) > 1 && len(ks) != len(left) {
+			continue
+		}
+		for j, i := range left {
+			out[ks[j]] = i
 		}
 	}
 	if len(said) != len(things) || len(out) == len(said) {
 		return out
 	}
 	for k, s := range said {
-		if m := markNumberRe.FindStringSubmatch(bareMark(s)); m == nil || m[1] != strconv.Itoa(k+1) {
+		if number(bareMark(s)) != strconv.Itoa(k+1) {
 			return out
 		}
 	}
