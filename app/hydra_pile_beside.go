@@ -51,6 +51,15 @@ func listsBeside(goal string, l textList) (out []textList) {
 	return out[:min(len(out), besideMost)]
 }
 
+// manyAlike is the longest of some lists with those of the same make.
+func manyAlike(lists []textList) []textList {
+	if len(lists) == 0 {
+		return nil
+	}
+	most := slices.MaxFunc(lists, func(a, b textList) int { return len(a.Items) - len(b.Items) })
+	return slices.DeleteFunc(slices.Clone(lists), func(l textList) bool { return !l.alike(most) })
+}
+
 // alike is whether two lists are of the same make.
 func (l textList) alike(other textList) bool {
 	return l.Kind == other.Kind && l.looks == other.looks || l.point() != "" && l.point() == other.point()
@@ -205,7 +214,7 @@ func together(goal string, lists []textList) textList {
 	return all
 }
 
-// saidBeside is what a model is told of the lists beside the one that was taken, each with a number.
+// saidBeside is what a model is told of the lists beside the one that was taken, each with a letter and a number of its own.
 func saidBeside(goal string, lists []textList) string {
 	var b strings.Builder
 	for k, l := range lists {
@@ -214,32 +223,54 @@ func saidBeside(goal string, lists []textList) string {
 			line, _, _ := strings.Cut(strings.TrimSpace(goal[it.From:it.To]), "\n")
 			return "“" + shortLine(line, 80) + "”"
 		}
-		fmt.Fprintf(&b, "\n%d) %s", k+1, countOf(len(l.Items), "thing", "things"))
+		fmt.Fprintf(&b, "\n   P%d: ", k+1)
 		if head := headingOf(goal, l); head != "" {
-			fmt.Fprintf(&b, " under “%s”", head)
+			fmt.Fprintf(&b, "under “%s” ", head)
 		}
 		if len(l.Items) == 1 {
-			fmt.Fprintf(&b, ": %s", short(first))
+			fmt.Fprintf(&b, "%s", short(first))
 		} else {
-			fmt.Fprintf(&b, ", from %s to %s", short(first), short(last))
+			fmt.Fprintf(&b, "%d from %s to %s", len(l.Items), short(first), short(last))
 		}
 	}
 	return b.String()
 }
 
-// tookWords says for the person what was taken, where the request can be counted in another way: something in it looks like the
-// things and isn't among them, or its own words name another number. "" when all counts agree.
-func (p *pile) tookWords(goal string) string {
-	n, from := 0, ""
+// heldFor says what else in the request looks like the things, once a model has said what it is (alikeOthers), by where each list
+// begins. Rules and an example are told of in the block only: the person knows that they're none. Anything else stays in the note.
+func (p *pile) heldFor(goal string, is map[int]string) {
+	var left []textList
+	var said []string
 	for _, l := range p.beside {
+		what := map[string]string{"rules": "rules", "example": "an example"}[is[l.from()]]
+		if what == "" {
+			left = append(left, l)
+			continue
+		}
+		said = append(said, fmt.Sprintf("%s from “%s” on %s taken for %s.", upperFirst(map[bool]string{true: "the one", false: "the " + fmtNum(len(l.Items))}[len(l.Items) == 1]), l.beginsWith(goal), map[bool]string{true: "was", false: "were"}[len(l.Items) == 1], what))
+	}
+	p.took, p.held = p.tookWords(goal, left), strings.Join(said, " ")
+}
+
+// beginsWith is a list's first line.
+func (l textList) beginsWith(goal string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(goal[l.from():l.Items[0].To]), "\n")
+	return shortLine(line, 60)
+}
+
+// tookWords says for the person what was taken, where the request can be counted in another way: something in it looks like the
+// things and isn't among them (left), or its own words name another number. "" when all counts agree.
+func (p *pile) tookWords(goal string, left []textList) string {
+	n, from := 0, ""
+	for _, l := range left {
 		if n += len(l.Items); from == "" {
-			from, _, _ = strings.Cut(strings.TrimSpace(goal[l.from():l.Items[0].To]), "\n")
+			from = l.beginsWith(goal)
 		}
 	}
 	said, k := "", p.saidNumber()
 	switch taken := fmt.Sprintf("Taken were the %s %s from %s to %s.", fmtNum(len(p.things)), p.many, p.which([]int{0}), p.which([]int{len(p.things) - 1})); {
 	case n > 0:
-		said = fmt.Sprintf("%s Not taken: %s that look%s like them, from “%s” on.", taken, countOf(n, "more", "more"), map[bool]string{true: "s"}[n == 1], shortLine(from, 60))
+		said = fmt.Sprintf("%s Not taken: %s that look%s like them, from “%s” on.", taken, countOf(n, "more", "more"), map[bool]string{true: "s"}[n == 1], from)
 	case k > 0 && k != len(p.things):
 		said = fmt.Sprintf("%s Your message speaks of %s.", taken, fmtNum(k))
 	}
@@ -309,15 +340,85 @@ func restOf(goal string, it textItem) string {
 	return goal[min(it.To, end):end]
 }
 
-// signedOff is where the last thing ends when the others end alike, "Best, Mia" and "Best, Tom", and such a line follows it: it's
-// the longest then, and all up to there is its own. 0 when nothing shows that.
-func signedOff(goal string, items []textItem) int {
+// lastParagraphs is the last thing and what follows it, cut at the empty lines: "## Mail 12", say, with the paragraph below it,
+// and then each of the others. nil when there's only one, or too many to ask about.
+func lastParagraphs(goal string, it textItem) (out []textItem) {
+	open := false
+	for _, l := range linesOfText(goal[it.From:it.To] + restOf(goal, it)) {
+		switch {
+		case l.blank():
+			open = false
+		case open:
+			out[len(out)-1].To = it.From + l.to
+		default:
+			out, open = append(out, textItem{From: it.From + l.from, To: it.From + l.to}), true
+		}
+	}
+	if len(out) > 1 && !strings.Contains(goal[out[0].From:out[0].To], "\n") && len(strings.Fields(goal[out[0].From:out[0].To])) < 4 { // its heading is no paragraph
+		out[1].From = out[0].From
+		out = out[1:]
+	}
+	if len(out) < 2 || len(out) > 30 {
+		return nil
+	}
+	return out
+}
+
+// thingEnd is where the last thing ends, 0 when nobody has said so. unsure: what follows may still be a piece of it, and everybody
+// is told so.
+type thingEnd struct {
+	at     int
+	unsure bool
+}
+
+var (
+	// ownVoiceRe is somebody who speaks for themselves, as whoever wrote a mail does.
+	ownVoiceRe = regexp.MustCompile(`\bI(?:'m|'ve|'d|'ll|’m|’ve|’d|’ll)?\b|(?i)\b(?:my|me|mine|myself|ich|mir|mich|mein(?:e|er|en|em|es)?|je|j'ai|mon|mes|moi|yo|mis?|conmigo|io|mio|mia|miei|ik|mijn|mij|eu|meu|minha)\b`)
+	nameLineRe = regexp.MustCompile(`^\p{Lu}[\p{L}.'’-]+(?: \p{Lu}[\p{L}.'’-]*){0,2}$`)
+	// wishRe is something that somebody wants done or has in mind for all: "In French, please", "Don't promise a date".
+	wishRe = regexp.MustCompile(`(?i)\b(?:please|bitte|s'il (?:vous|te) plaît|por favor|per favore|graag)\b|\b(?:all|each|every(?:one|body)?|answers?|repl(?:y|ies)|alle[mnrs]?|jede[mnrs]?|antwort(?:en)?|tous|toutes|chaque|todos|todas|cada)\b|^\W*(?:(?:and|also|but|und|aber|et|y) )?(?:don't|do not|be|use|sign|write|keep|make|give|say|send|translate|put|leave|add|start|begin|end|no|not|never|always|only|in|at most|max|with|without|avoid|stay|sei|seid|benutz\w*|schreib\w*|mach\w*|keine?|nicht|auf|höchstens)\b`)
+)
+
+// endSaid is where the last thing ends when a model says that the k-th paragraph is the last of its own. Its word is taken unless the
+// paragraph speaks against it: a wish that isn't in the voice of whoever wrote the thing may be meant for all, and one that is
+// may not. Such stay unsure: "In French, please" was a piece of the last mail for a small model, and "I want my money back" was
+// said about all of them (Dec 29 2026).
+func endSaid(goal string, ends []textItem, k int) thingEnd {
+	own := func(it textItem) bool {
+		text := strings.TrimSpace(goal[it.From:it.To])
+		first := strings.Fields(alikeText(text))
+		return ownVoiceRe.MatchString(text) || nameLineRe.MatchString(text) || len(first) > 0 && len(first) < 9 && closings[strings.Trim(first[0], ",.!:;-")]
+	}
+	sure := k - 1
+	for sure > 0 && !own(ends[sure]) && wishRe.MatchString(strings.TrimSpace(goal[ends[sure].From:ends[sure].To])) {
+		sure--
+	}
+	return thingEnd{at: ends[sure].To, unsure: sure < k-1 || slices.ContainsFunc(ends[k:], own)}
+}
+
+// closings are the words that a letter ends with, before its name.
+var closings = func() map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.Fields(`best regards kind warm thanks thank many cheers sincerely yours greetings love respectfully cordially
+		gruß grüße grüsse viele liebe beste mit freundliche freundlichen herzliche herzlichen danke vielen lg vg mfg hochachtungsvoll
+		cordialement merci amicalement bien sincères saludos gracias atentamente cordialmente abrazos un saluti grazie cordiali obrigado atenciosamente groeten groetjes bedankt`) {
+		out[w] = true
+	}
+	return out
+}()
+
+// signedOff is where the last thing ends when the others end alike, "Best, Mia" and "Best, Tom", and it does so as well: all up
+// to there is its own, though it's the longest. sure is false when nothing shows that.
+func signedOff(goal string, items []textItem) (end int, sure bool) {
 	word := func(s string) string {
 		w := strings.Fields(alikeText(s))
 		if len(w) == 0 || len(w) > 8 {
 			return ""
 		}
-		return strings.Trim(w[0], ",.!:;-–—")
+		if s = strings.Trim(w[0], ",.!:;-–—"); !closings[s] {
+			return ""
+		}
+		return s
 	}
 	ends := func(text string) (last, before string) { // how its last two lines begin
 		var said []string
@@ -348,8 +449,11 @@ func signedOff(goal string, items []textItem) int {
 	rest := restOf(goal, it)
 	a, b := ends(goal[it.From:it.To])
 	for w, n := range often {
-		if 3*n < 2*(len(items)-1) || w == a || w == b { // it has ended like that already
+		if 3*n < 2*(len(items)-1) {
 			continue
+		}
+		if w == a || w == b { // it has ended like that already
+			return it.To, true
 		}
 		for at := 0; at < len(rest); {
 			line, _, _ := strings.Cut(rest[at:], "\n")
@@ -361,12 +465,12 @@ func signedOff(goal string, items []textItem) int {
 						end = len(rest) - len(next) + len(name)
 					}
 				}
-				return it.To + end
+				return it.To + end, true
 			}
 			at = end + 1
 		}
 	}
-	return 0
+	return 0, false
 }
 
 // pileOver is a heading halfway through the things, with what stands under it. It's in the thing before it, whose end nobody

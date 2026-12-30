@@ -64,7 +64,7 @@ func TestSeveralListsAreOnePile(t *testing.T) {
 	if want := "Taken were the 20 dishes from Starters 1 to Mains 8. Not taken: 3 more that look like them, from “1. Tart 1” on."; p.took != want {
 		t.Errorf("it says %q", p.took)
 	}
-	p, _ = p.with(p.beside, "")
+	p, _ = p.with(p.beside, thingEnd{})
 	if p == nil || len(p.things) != 23 || p.took != "" || p.label(22) != "Desserts 3" {
 		t.Fatalf("with the desserts it's %+v", p)
 	}
@@ -145,14 +145,14 @@ func TestHydraAsksWhatElseBelongsToIt(t *testing.T) {
 		things          int
 		last, took      string
 	}{
-		"both others": {menu(), "dish", `{"checks": [], "needs": "nothing", "others": [1, 2]}`,
-			[]string{"besides the 12 dishs you named, from “1” to “12”", "1) 8 things under “Mains”, from “1. Roast 1” to “8. Roast 8”", "2) 3 things under “Desserts”"}, 23, "3. Tart 3", ""},
-		"one of them": {menu(), "dish", `{"checks": [], "needs": "nothing", "others": ["2"]}`, nil, 15, "3. Tart 3", "Taken were the 15 dishs from Starters 1 to Desserts 3. Not taken: 8 more that look like them, from “1. Roast 1” on."},
-		"none":        {menu(), "dish", `{"checks": [], "needs": "nothing", "others": []}`, nil, 12, "12. Soup 12", "Taken were the 12 dishs from 1 to 12. Not taken: 11 more that look like them, from “1. Roast 1” on."},
+		"both others": {menu(), "dish", `{"checks": [], "needs": "nothing", "others": {"P1": "dishs", "P2": "Dish"}}`,
+			[]string{"besides the 12 dishs from “1” to “12”, these stand in the request and look like them:\n   P1: under “Mains” 8 from “1. Roast 1” to “8. Roast 8”\n   P2: under “Desserts” 3 from “1. Tart 1” to “3. Tart 3”\n", `As an object: {"P1": …, "P2": …}}`}, 23, "3. Tart 3", ""},
+		"one of them": {menu(), "dish", `{"checks": [], "needs": "nothing", "others": {"P2": "dishs", "P1": "other"}}`, nil, 15, "3. Tart 3", "Taken were the 15 dishs from Starters 1 to Desserts 3. Not taken: 8 more that look like them, from “1. Roast 1” on."},
+		"none":        {menu(), "dish", `{"checks": [], "needs": "nothing", "others": {"P1": "rules", "P2": "example"}}`, nil, 12, "12. Soup 12", "The 8 from “1. Roast 1” on were taken for rules. The 3 from “1. Tart 1” on were taken for an example."},
 		"no answer":   {menu(), "dish", `nothing I can say`, nil, 12, "12. Soup 12", "Taken were the 12 dishs from 1 to 12. Not taken: 11 more that look like them, from “1. Roast 1” on."},
-		"the last one's words": {"Answer them.\n\n" + mails, "mail", `{"checks": [], "needs": "nothing", "rest": "its"}`,
-			[]string{"after the last of them the request goes on with these words:\n<<<\nGive everybody the money back.\n\nMia\n>>>", "still a piece of the last mail"}, 12, "## Mail 12\n\nHello.\n\nIt broke.\n\nGive everybody the money back.\n\nMia", ""},
-		"words for all":  {"Answer them.\n\n" + strings.Replace(mails, "Give everybody the money back.\n\nMia", "All of it in French, please.", 1), "mail", `{"checks": [], "needs": "nothing", "rest": "all"}`, nil, 12, "## Mail 12\n\nHello.\n\nIt broke.", ""},
+		"the last one's words": {"Answer them.\n\n" + mails, "mail", `{"checks": [], "needs": "nothing", "ends": {"says": "Mia, about her money", "last": 4}}`,
+			[]string{"\n   1) “## Mail 12\n\nHello.”\n   2) “It broke.”\n   3) “Give everybody the money back.”\n   4) “Mia”\n   The last of them may still be a piece of this mail,", "who says paragraph 4 and"}, 12, "## Mail 12\n\nHello.\n\nIt broke.\n\nGive everybody the money back.\n\nMia", ""},
+		"words for all":  {"Answer them.\n\n" + strings.Replace(mails, "Give everybody the money back.\n\nMia", "All of it in French, please.", 1), "mail", `{"checks": [], "needs": "nothing", "ends": 2}`, nil, 12, "## Mail 12\n\nHello.\n\nIt broke.", ""},
 		"nothing to ask": {"Answer them.\n\n" + lots(1, 12, "@. Where is order @?\n"), "mail", `{"checks": [], "needs": "nothing"}`, nil, 12, "12. Where is order 12?", ""},
 	} {
 		var asked string
@@ -172,10 +172,10 @@ func TestHydraAsksWhatElseBelongsToIt(t *testing.T) {
 				t.Errorf("%s: it's asked\n%s\nwithout %q", name, asked, w)
 			}
 		}
-		if n := len(p.things); n != c.things || p.things[n-1].text != c.last || p.took != c.took {
-			t.Errorf("%s: %d things, the last %q, and it says %q", name, n, p.things[n-1].text, p.took)
+		if n := len(p.things); n != c.things || p.things[n-1].text != c.last || strings.TrimSpace(p.took+" "+p.held) != c.took || p.held != "" && p.took != "" {
+			t.Errorf("%s: %d things, the last %q, and it says %q %q", name, n, p.things[n-1].text, p.took, p.held)
 		}
-		if name == "nothing to ask" && (asked != fmt.Sprintf(alikeMore, "", "") || strings.Contains(asked, "others") || strings.Contains(asked, "rest")) {
+		if name == "nothing to ask" && (asked != fmt.Sprintf(alikeMore, "", "") || strings.Contains(asked, "others") || strings.Contains(asked, "ends")) {
 			t.Errorf("it's asked\n%s", asked)
 		}
 		if shown := pileMessages(p, []int{0, 1})[1].Content; strings.Contains(shown, "may still be a piece") || strings.Contains(shown, "Give everybody") || name == "words for all" && !strings.Contains(shown, "Yours are below.]\n\nAll of it in French, please.") {
@@ -209,5 +209,55 @@ func TestALastMailsWordsAreNoRule(t *testing.T) {
 	p, _ = last("Answer these mails.\n\n" + loose)
 	if ask := pileMessages(p, []int{0, 1})[1].Content; !strings.Contains(ask, "[What follows here may still be a piece of the last mail.]\n\nEverybody gets") {
 		t.Errorf("whoever does the first two reads\n%s", ask)
+	}
+}
+
+// Where a model says that the last thing ends, a program goes over it: a wish that isn't in its writer's voice may be meant for all,
+// and one that is may not. Such words go to everybody with a doubt, whatever the model said, and to nobody as an order.
+func TestAWishAtTheEndIsGoneOver(t *testing.T) {
+	mails := lots(1, 5, "## Mail @\n\nHello.\n\n") + lots(6, 11, "## Mail @\n\nHello.\n\nIt broke.\n\n") + "## Mail 12\n\nHello, my cup is broken.\n\n"
+	for _, c := range []struct {
+		more   string
+		says   int // the paragraph that a model takes for its last one
+		own    int // and the last that's its own for sure
+		unsure bool
+	}{
+		{"Please answer in Spanish, my English isn't good.", 2, 2, false},
+		{"All of my friends got their money back, so give me mine.", 2, 2, false},
+		{"It was a present.", 2, 2, false},
+		{"Answer soon, please.\n\nGreta Hahn", 3, 3, false},
+		{"Bitte antworten Sie bald, ich brauche sie.", 2, 2, false},
+		{"In French, please.", 2, 1, true},
+		{"Be friendly.\n\nDon't promise a date.", 3, 1, true},
+		{"It was a present.\n\nKeep all of them short.", 3, 2, true},
+		{"I want my money back, all of it.", 1, 1, true},
+		{"Sign all of them with “Your team at Acme”.", 1, 1, false},
+		{"It was a present.\n\nNo more than 50 words each.", 2, 2, false},
+	} {
+		goal := "Answer them.\n\n" + mails + c.more + "\n"
+		p, why := alikeOf(taskReq{Goal: goal}, listsIn(goal), false, func(q submitReq) (string, error) {
+			if len(q.Messages) == 2 {
+				return saysText("mail"), nil
+			}
+			return fmt.Sprintf(`{"checks": [], "needs": "nothing", "ends": {"says": "somebody", "last": %d}}`, c.says), nil
+		})
+		if p == nil {
+			t.Fatalf("%q: %s", c.more, why)
+		}
+		parts := strings.Split("## Mail 12\n\nHello, my cup is broken.\n\n"+c.more, "\n\n")
+		own := strings.Join(parts[:c.own+1], "\n\n")
+		rest := strings.Join(parts[c.own+1:], "\n\n")
+		if got := p.things[11].text; got != own {
+			t.Errorf("%q, and it says %d: the last is %q, want %q", c.more, c.says, got, own)
+		}
+		first, last := pileMessages(p, []int{0, 1})[1].Content, pileMessages(p, []int{11})[1].Content
+		switch doubt := "[What follows here may still be a piece of the last mail.]\n\n" + rest; {
+		case rest == "":
+			if strings.Contains(first, "may still be a piece") || strings.Contains(first, c.more) {
+				t.Errorf("%q is the last one's own, and whoever does the first two reads\n%s", c.more, first)
+			}
+		case c.unsure != strings.Contains(first, doubt) || !strings.Contains(first, rest) || c.unsure != strings.Contains(last, "(After it the request goes on: “"+rest+"”"):
+			t.Errorf("%q: unsure should be %v, and whoever does the first two reads\n%s\nand the last one\n%s", c.more, c.unsure, first, last)
+		}
 	}
 }

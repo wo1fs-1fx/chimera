@@ -94,18 +94,16 @@ const alikeMore = `It's a pile, then. Before the parts are handed out, go throug
 const alikeWeb = `,
    "web" when the answers are facts about real things in the world that stand nowhere in the request, so that somebody would have to search the web for each: prices of today, sizes, years, addresses`
 
-// alikeOthers and alikeRest are asked with it where the request holds something that a program can't place: more that looks like
-// the things, and words after the last of them (hydra_pile_beside.go).
+// alikeOthers and alikeEnds are asked with it where the request holds something that a program can't place: more that looks like
+// the things, and paragraphs at the end that may be the last one's own or said about all (hydra_pile_beside.go). It says first who
+// speaks there: without that a small model had 8 of 14 such ends right, and with it 11. So a program goes over it (endSaid).
 const (
 	alikeOthers = `,
- "others": besides the %s %s you named, from “%s” to “%s”, these stand in the request and look like them:%s
-   The numbers of those that the job is wanted for as well, by what the request says, like [1]. [] when they're anything else, like rules, an example, or what's told about something`
-	alikeRest = `,
- "rest": after the last of them the request goes on with these words:
-<<<
-%s
->>>
-   "its" when they're still a piece of the last %s, "all" when they say what's wanted for all of them`
+ "others": besides the %s %s from “%s” to “%s”, these stand in the request and look like them:%s
+   What is each of them? One of these words: "%s" when they're more %s that the same is wanted for, "rules" when they say how the answers are to be or what's to be known for them, "example" when they show one, "other" for anything else. As an object: %s`
+	alikeEnds = `,
+ "ends": the last %s and what stands after it, paragraph by paragraph:
+%s   The last of them may still be a piece of this %s, or the person's words again, who gives you this job and says something about all %s. As an object: {"says": "in a few words, who says paragraph %d and what it's about", "last": the number of the last paragraph that's a piece of this %s}`
 )
 
 // asksMore is the second question for a pile.
@@ -115,43 +113,53 @@ func (p *pile) asksMore(goal string, web bool) string {
 		needs = alikeWeb
 	}
 	if len(p.beside) > 0 {
-		more += fmt.Sprintf(alikeOthers, fmtNum(len(p.things)), p.many, p.which([]int{0}), p.which([]int{len(p.things) - 1}), saidBeside(goal, p.beside))
+		var like []string
+		for k := range p.beside {
+			like = append(like, fmt.Sprintf(`"P%d": …`, k+1))
+		}
+		more += fmt.Sprintf(alikeOthers, fmtNum(len(p.things)), p.many, p.which([]int{0}), p.which([]int{len(p.things) - 1}), saidBeside(goal, p.beside), p.many, p.many, "{"+strings.Join(like, ", ")+"}")
 	}
-	if p.after != "" {
-		more += fmt.Sprintf(alikeRest, middleOut(p.after, 1500, 700), p.one)
+	if len(p.ends) > 0 {
+		var b strings.Builder
+		for k, it := range p.ends {
+			fmt.Fprintf(&b, "   %d) “%s”\n", k+1, middleOut(strings.TrimSpace(goal[it.From:it.To]), 400, 150))
+		}
+		more += fmt.Sprintf(alikeEnds, p.one, b.String(), p.one, p.many, len(p.ends), p.one)
 	}
 	return fmt.Sprintf(alikeMore, needs, more)
 }
 
-// placed is the pile with what a model says of those: the others that it takes along, and whose the last words are. The pile
+// placed is the pile with what a model says of those: the others that it takes along, and where the last thing ends. The pile
 // itself when it said nothing that can be used; what was taken is told then (tookWords).
-func (p *pile) placed(raw map[string]json.RawMessage) *pile {
+func (p *pile) placed(goal string, raw map[string]json.RawMessage) *pile {
 	var others []textList
-	var nums []json.RawMessage
-	if _ = json.Unmarshal(raw["others"], &nums); len(nums) == 0 && len(raw["others"]) > 0 {
-		nums = []json.RawMessage{raw["others"]} // 1 instead of [1]
-	}
-	for _, n := range nums {
-		if k, err := strconv.Atoi(strings.Trim(saidMark(n), ") ")); err == nil && k > 0 && k <= len(p.beside) {
-			others = append(others, p.beside[k-1])
+	says, is := map[string]flexText{}, map[int]string{}
+	if _ = json.Unmarshal(raw["others"], &says); len(says) > 0 {
+		for k, l := range p.beside {
+			if is[l.from()] = alikeText(string(says[fmt.Sprintf("P%d", k+1)])); is[l.from()] == strings.ToLower(p.many) || is[l.from()] == strings.ToLower(p.one) {
+				others = append(others, l)
+			}
 		}
 	}
-	var rest flexText
-	_ = json.Unmarshal(raw["rest"], &rest)
-	said := strings.ToLower(strings.TrimSpace(string(rest)))
-	last := 0
+	last, end := 0, thingEnd{}
 	for _, l := range p.lists {
 		last = max(last, l.to())
 	}
-	if said != restIts && said != restAll || p.after == "" || slices.ContainsFunc(others, func(l textList) bool { return l.to() > last }) { // another one is the last now
-		said = ""
+	var ends struct {
+		Last json.RawMessage `json:"last"`
 	}
-	if len(others) == 0 && said == "" {
-		return p
+	if json.Unmarshal(raw["ends"], &ends) != nil {
+		ends.Last = raw["ends"] // only the number
 	}
-	if with, _ := p.with(others, said); with != nil {
-		return with
+	if k, err := strconv.Atoi(saidMark(ends.Last)); err == nil && k > 0 && k <= len(p.ends) && !slices.ContainsFunc(others, func(l textList) bool { return l.to() > last }) { // else another one is the last now
+		end = endSaid(goal, p.ends, k)
 	}
+	if len(others) > 0 || end.at > 0 {
+		if with, _ := p.with(others, end); with != nil {
+			p = with
+		}
+	}
+	p.heldFor(goal, is)
 	return p
 }
 
@@ -271,7 +279,7 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	case "computer":
 		return nil, alikeByTools
 	}
-	p = p.placed(raw)
+	p = p.placed(req.Goal, raw)
 	if says, ok := readPileSays(fmt.Sprintf(`{"pile": true, "checks": %s}`, raw["checks"])); ok {
 		if rules := pileRules(says.Rules, p.common, p.fields, p.number); len(rules) > len(p.rules) {
 			p.rules = rules
@@ -418,7 +426,8 @@ func (h *alikeRun) work(l *hydraLead) hydraEnd {
 	if n := len(h.sent); n > 0 {
 		says += fmt.Sprintf(", %s of them after a program had sent them back", fmtNum(n))
 	}
-	return hydraEnd{Text: end.text, Note: strings.TrimSpace(amiss + " " + read), Says: strings.TrimSpace(firstOf(amiss, says+".") + " " + read)} // under the reply, and under the block's title
+	says += ". " + h.r.p.held
+	return hydraEnd{Text: end.text, Note: strings.TrimSpace(amiss + " " + read), Says: strings.TrimSpace(strings.TrimSpace(firstOf(amiss, says)) + " " + read)} // under the reply, and under the block's title
 }
 
 // amiss is what's missing in the end or still wrong, "" when nothing is.

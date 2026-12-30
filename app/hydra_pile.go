@@ -89,21 +89,22 @@ type pileThing struct {
 type pile struct {
 	title, one, many string
 	things           []pileThing
-	made             bool                                               // a model wrote the list
-	notes            string                                             // what the person keeps for their chats, as a chat's model is told it: every part gets that, too
-	today            string                                             // the day and the time it was asked at, as the chat's message has it: every part gets that, too
-	common           string                                             // the request without its things: what every part gets
-	short            int                                                // characters that were left out in the middle of it, since it's too long for a part
-	rest             string                                             // what follows the last of them and may still be a piece of it
-	head             string                                             // what it takes to read a thing: a table's first lines
-	inJSON           bool                                               // the things are objects in JSON themselves
-	lists            []textList                                         // where they stand in the request,
-	beside           []textList                                         // what stands beside them and looks like them (hydra_pile_beside.go),
-	with             func(more []textList, rest string) (*pile, string) // and the pile with some of that
-	after            string                                             // what stands after the last of them, where only whoever reads it can say whose it is
-	asked            string                                             // the request's own words, without its things and what was said before it
-	commas           bool                                               // its amounts have a comma before their cents: 12,50
-	took             string                                             // what's to be said of what was taken, where one can count otherwise (tookWords)
+	made             bool                                                // a model wrote the list
+	notes            string                                              // what the person keeps for their chats, as a chat's model is told it: every part gets that, too
+	today            string                                              // the day and the time it was asked at, as the chat's message has it: every part gets that, too
+	common           string                                              // the request without its things: what every part gets
+	short            int                                                 // characters that were left out in the middle of it, since it's too long for a part
+	rest             string                                              // what follows the last of them and may still be a piece of it
+	head             string                                              // what it takes to read a thing: a table's first lines
+	inJSON           bool                                                // the things are objects in JSON themselves
+	lists            []textList                                          // where they stand in the request,
+	beside           []textList                                          // what stands beside them and looks like them (hydra_pile_beside.go),
+	with             func(more []textList, end thingEnd) (*pile, string) // and the pile with some of that, and where its last thing ends
+	ends             []textItem                                          // the paragraphs of the last thing and of what follows it, where only whoever reads them can say which of them are its own
+	asked            string                                              // the request's own words, without its things and what was said before it
+	commas           bool                                                // its amounts have a comma before their cents: 12,50
+	took             string                                              // what's to be said of what was taken, where one can count otherwise (tookWords)
+	held             string                                              // and of what a model has held for something else than things: "The 4 from … on were taken for rules."
 
 	form    string
 	answer  string          // what an answer holds, so that several writers write alike
@@ -435,9 +436,12 @@ func newPile(earlier, goal string, lists []textList, asked int, says pileSays) (
 	}
 	switch {
 	case made && asked < pileLeast:
+		if same := manyAlike(lists); len(same) > 1 { // nothing is to be made up, so its things stand on several of them: the starters and the mains
+			return pileFrom(earlier, goal, same, says, thingEnd{})
+		}
 		return nil, "the request names no number of things to make up"
 	case made:
-		return pileFrom(earlier, goal, nil, says, "") // its things come with the list (takeList)
+		return pileFrom(earlier, goal, nil, says, thingEnd{}) // its things come with the list (takeList)
 	case at < 0:
 		return nil, "it named no list of the request"
 	}
@@ -445,17 +449,12 @@ func newPile(earlier, goal string, lists []textList, asked int, says pileSays) (
 	if several := says.several(lists); len(several) > 1 && slices.ContainsFunc(several, func(l textList) bool { return sameList(l, lists[at]) }) {
 		taken = several
 	}
-	return pileFrom(earlier, goal, taken, says, "")
+	return pileFrom(earlier, goal, taken, says, thingEnd{})
 }
 
-// Whose the words are that stand after the last thing, where a model has said so (alikeRest).
-const (
-	restIts = "its" // the last one's
-	restAll = "all" // the request's own again
-)
-
-// pileFrom is the pile of the lists that were taken, or of things that are to be made up when there's none.
-func pileFrom(earlier, goal string, taken []textList, says pileSays, rest string) (*pile, string) {
+// pileFrom is the pile of the lists that were taken, or of things that are to be made up when there's none. end is where the last
+// thing ends, when a model has said so (alikeEnds).
+func pileFrom(earlier, goal string, taken []textList, says pileSays, end thingEnd) (*pile, string) {
 	p := &pile{one: pileWord(says.One, "thing"), many: pileWord(says.Many, "things"), answer: says.Answer, form: says.Form, words: clampInt(says.Words, 1, 4000), hard: says.Hard,
 		also: says.Also, first: says.Where == "before", made: len(taken) == 0, lists: taken}
 	if says.Words <= 0 {
@@ -472,14 +471,14 @@ func pileFrom(earlier, goal string, taken []textList, says pileSays, rest string
 		}
 		cut := slices.Clone(taken)
 		cut[0] = cut[0].without(earlier, goal, says.First)
-		p.takeThings(earlier, goal, together(goal, cut), says.After, rest)
+		p.takeThings(earlier, goal, together(goal, cut), says.After, end)
 		for i := range p.things {
 			p.things[i].ai = speaksToAI(p.things[i].text)
 		}
 		p.beside = slices.DeleteFunc(listsBeside(goal, taken[0]), func(l textList) bool { return slices.ContainsFunc(taken, l.touches) })
-		p.took = p.tookWords(goal)
-		p.with = func(more []textList, rest string) (*pile, string) {
-			return pileFrom(earlier, goal, append(slices.Clone(taken), more...), says, rest)
+		p.took = p.tookWords(goal, p.beside)
+		p.with = func(more []textList, end thingEnd) (*pile, string) {
+			return pileFrom(earlier, goal, append(slices.Clone(taken), more...), says, end)
 		}
 	}
 	if why := p.takeForm(says, p.made || p.byNumbers()); why != "" {
@@ -540,22 +539,27 @@ func pileWord(s, other string) string {
 }
 
 // takeThings cuts a list's things out of the request. after is the first words of what's meant for all at the end of its last
-// thing, and rest whose the words are that follow it (restIts, restAll). What nobody can place for sure is given to all of them
-// as just that, and never as the request's own words: a mail that says "Everybody gets all of the money back" was read as a
-// rule by whoever answered the others.
-func (p *pile) takeThings(earlier, goal string, l textList, after, rest string) {
+// thing, and end where that ends, when somebody has said so. What nobody can place for sure is given to all of them as just
+// that, and never as the request's own words: a mail that says "Everybody gets all of the money back" was read as a rule by
+// whoever answered the others.
+func (p *pile) takeThings(earlier, goal string, l textList, after string, end thingEnd) {
 	items := slices.Clone(l.Items)
 	last := &items[len(items)-1]
-	next, whole := restOf(goal, *last), endBefore(goal, *last, after)
-	switch end := signedOff(goal, items); {
+	whole := endBefore(goal, *last, after)
+	switch signed, sure := signedOff(goal, items); {
+	case end.at > last.From:
+		last.To = end.at
+		if end.unsure {
+			p.rest = middleOut(strings.TrimSpace(restOf(goal, *last)), 1000, 500)
+		}
 	case whole < last.To:
 		last.To = whole
-	case end > 0: // "Best, Mia", as the others end
-		last.To = end
-	case rest == restIts:
-		last.To += len(next)
-	case rest == "" && next != "" && slices.ContainsFunc(items, func(it textItem) bool { return strings.Contains(goal[it.From:it.To], "\n") }):
-		p.after = strings.TrimSpace(next)
+	case sure: // "Best, Mia", as the others end
+		last.To = signed
+	default:
+		if slices.ContainsFunc(items, func(it textItem) bool { return strings.Contains(goal[it.From:it.To], "\n") }) { // a line of its own ends with it
+			p.ends = lastParagraphs(goal, *last)
+		}
 		if last.More > last.To {
 			p.rest = middleOut(strings.TrimSpace(goal[last.To:last.More]), 1000, 500)
 		}

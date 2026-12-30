@@ -235,7 +235,7 @@ func TestAnAnswerThatLacksAFieldIsGiven(t *testing.T) {
 // as well; when it says nothing of it, the reply's note names what was taken.
 func TestTwoListsThroughTheNetwork(t *testing.T) {
 	goal := "Write a menu text of 80 words for every dish.\n\nStarters:\n" + lots(1, 12, "@. Soup @\n") + "\nMains:\n" + lots(1, 11, "@. Roast @\n")
-	for others, want := range map[string]int{"[1]": 23, "[]": 12} {
+	for others, want := range map[string]int{`{"P1": "dishes"}`: 23, `{"P1": "other"}`: 12} {
 		_, a, by := pileNet(t, "Studio", "Laptop")
 		for _, o := range by {
 			o.says = func(q pileAsked) string {
