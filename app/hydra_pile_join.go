@@ -229,12 +229,16 @@ func (p *pile) ownTitle(i int, text string) (title, marks, rest string) {
 // "3. Oktober" are answers themselves, and so is "4." with nothing behind it.
 func (p *pile) saysNumber(i int, text string) bool {
 	line, n := strings.TrimLeft(text, "#>*_-\"' "), p.here(i)
-	return !isDate(strings.SplitN(line, "\n", 2)[0]) && slices.ContainsFunc([]string{n + ".", n + ")", n + ":", "[" + n + "]", "(" + n + ")"}, func(s string) bool {
+	first, _, _ := strings.Cut(line, "\n")
+	return (!isDate(first) || dayBehindRe.MatchString(first)) && slices.ContainsFunc([]string{n + ".", n + ")", n + ":", "[" + n + "]", "(" + n + ")"}, func(s string) bool {
 		rest, is := strings.CutPrefix(line, s)
 		rest = strings.TrimLeft(rest, "*_")
 		return is && rest != "" && strings.TrimSpace(rest[:1]) == ""
 	})
 }
+
+// dayBehindRe is a number with a whole day behind it: the 3 of "3. July 4, 1776" is none of that day's.
+var dayBehindRe = regexp.MustCompile(`^\d{1,4}[.):\]]\s+\p{L}+\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:\D|$)`)
 
 // titled says whether a text begins with a name as its title: "## Mail 17", "**The Clock Mender** at the gate", "Bergen: …".
 // One whose first sentence happens to begin with it, "Bergen swallows you in colours", isn't.

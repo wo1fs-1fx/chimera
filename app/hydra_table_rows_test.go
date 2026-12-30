@@ -292,6 +292,36 @@ func TestASentenceAgainstTheRows(t *testing.T) {
 	}
 }
 
+// Of what a model writes over a table only sentences about the table are shown, each as it wrote it: not where they begin, not a mark that
+// stood between two lines' numbers, and not what it thought of them.
+func TestWhatIsSaidOverATable(t *testing.T) {
+	for _, x := range []struct{ first, again, want string }{
+		{"SENTENCES: The largest is Red Canyon with 1,366.2 km² [2].\nEND", "", "The largest is Red Canyon with 1,366.2 km²."},
+		{"**SENTENCES:**\nThe largest is Red Canyon with 1,366.2 km² [2], [1].\nElk Canyon was founded in 1929 [4] and [2].\nEND", "", "The largest is Red Canyon with 1,366.2 km².|Elk Canyon was founded in 1929."},
+		{"SENTENCES\nWait, I have to check the largest against [2].\nIt holds, so I can keep it as it stands [2].\nThe largest is Red Canyon with 1,366.2 km² [2].\nThe smallest is Elk Canyon with 145.02 km² [2].\nEND", "", "The largest is Red Canyon with 1,366.2 km².|The smallest is Elk Canyon with 145.02 km²."},
+		{"SENTENCES\nLe plus grand est Red Canyon avec 1 366,2 km² [2].\nElk Canyon fait 145,02 km² [2].\nEND", "", "Le plus grand est Red Canyon avec 1 366,2 km².|Elk Canyon fait 145,02 km²."},
+		{"I only need the counted lines for this, [2] and [3].", "SENTENCES\nThe largest is Red Canyon with 1,366.2 km² [2].\nEND", "The largest is Red Canyon with 1,366.2 km²."},
+		{"Let me think about it for a while.", "I'm still thinking about [2].", ""},
+	} {
+		l, m := tableLead(t)
+		asked := 0
+		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			if asked++; asked == 1 {
+				return x.first, nil, true
+			}
+			return x.again, nil, true
+		}
+		p := &tablePlan{message: "national parks with size and year", One: "park", Columns: []*tableColumn{aColumn(tableNumber, "Size", "km²"), aColumn(tableYear, "Founded", "")}}
+		p.tidy()
+		r := l.newTable(p)
+		year := func(y float64) tableCell { return tableCell{Value: fmt.Sprint(y), Num: y} }
+		in := []*tableThing{aRow("Red Canyon", tableCell{Value: "1,366.2", Num: 1366.2}, year(1964)), aRow("Elk Canyon", tableCell{Value: "145.02", Num: 145.02}, year(1929)), aRow("Cedar Ridge", tableCell{Value: "593.26", Num: 593.26}, year(1932))}
+		if got := strings.Join(r.says(in), "|"); got != x.want {
+			t.Errorf("%q\nand then %q\nis shown as %q\nand not as %q", x.first, x.again, got, x.want)
+		}
+	}
+}
+
 // Two columns that the message asks for both stay, however much alike they are: the few rows in which they differ are why
 // somebody asks.
 func TestTwoColumnsTheMessageWants(t *testing.T) {

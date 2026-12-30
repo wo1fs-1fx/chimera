@@ -484,6 +484,49 @@ func TestAPostscriptIsNobodysOrder(t *testing.T) {
 	}
 }
 
+// Where the last of some mails ends, and what of the words behind it everybody gets: as the person's own, with a doubt, or not at all.
+func TestWhereTheLastMailEnds(t *testing.T) {
+	mails := "Answer these mails.\n\n" + lots(1, 11, "## Mail @\n\nHello.\n\nMy cup @ is broken.\n\nBest, C@\n\n") + "## Mail 12\n\nIt's gone.\n\n"
+	parted := "Answer these mails.\n\n" + lots(1, 11, "Mail @\nHello, my cup @ is broken.\nBest, C@\n---\n") + "Mail 12\nIt's gone.\n"
+	mixed := "Answer these mails.\n\n"
+	for i := range 11 {
+		mixed += fmt.Sprintf("## Mail %d\n\nHello.\n\nMy cup %d is broken.\n\n%s\nC%d\n\n", i+1, i+1, []string{"Thanks,", "Best,", "Cheers,"}[i%3], i+1)
+	}
+	mixed += "## Mail 12\n\nIt's gone.\n\n"
+	const doubt = "[What follows here may still be a piece of the last mail.]\n\n"
+	for name, c := range map[string]struct{ goal, after, own, all string }{
+		"a wish and then thanks":              {mails + "Best, C12\n\nAll of it in French.\n\nThanks!", "", "Best, C12", "All of it in French.\n\nThanks!"},
+		"a wish and then danke":               {mails + "Best, C12\n\nBitte alle auf Deutsch, höchstens 50 Wörter.\n\nDanke!", "", "Best, C12", "Bitte alle auf Deutsch, höchstens 50 Wörter.\n\nDanke!"},
+		"a wish and the person's own name":    {mails + "Best, C12\n\nKeep them under 50 words.\n\nThank you,\nAlex", "", "Best, C12", "Keep them under 50 words.\n\nThank you,\nAlex"},
+		"others end with thanks as well":      {mixed + "Best,\nC12\n\nAll of it in French.\n\nThanks!", "", "Best,\nC12", doubt + "All of it in French.\n\nThanks!"},
+		"thanks in the middle of the mail":    {mixed + "Many thanks in advance!\n\nPlease send it soon.\n\nBest,\nC12", "", "Best,\nC12", ""},
+		"and a wish below that one":           {mixed + "Many thanks in advance!\n\nPlease send it soon.\n\nBest,\nC12\n\nAll of it in French.", "", "Best,\nC12", "All of it in French."},
+		"a P.S. and a wish on the next line":  {mails + "Best, C12\n\nP.S. My number is 555-0123.\nKeep all of them under 50 words.", "", "555-0123.", doubt + "Keep all of them under 50 words."},
+		"and a model says where that begins":  {mails + "Best, C12\n\nP.S. My number is 555-0123.\nKeep all of them under 50 words.", "Keep all of them", "555-0123.", "Keep all of them under 50 words."},
+		"a P.S., a line of dashes and a wish": {mails + "Best, C12\n\nP.S. My number is 555-0123.\n---\nKeep all of them under 50 words.", "", "555-0123.", "---\nKeep all of them under 50 words."},
+		"mails parted by lines of dashes":     {parted + "Best, C12\nPS: Call me on 555-0123.\n---\nKeep all of them under 50 words.", "", "555-0123.", "---\nKeep all of them under 50 words."},
+		"a P.S., a wish and thanks":           {mails + "Best, C12\n\nP.S. My number is 555-0123.\n\nAll of it in French, please.\n\nThanks!", "", "555-0123.", "All of it in French, please.\n\nThanks!"},
+		"a P.S. about the answers":            {mails + "Best, C12\n\nP.S. All answers in French.", "", "Best, C12", doubt + "P.S. All answers in French."},
+		"and a model says it's the person's":  {mails + "Best, C12\n\nP.S. All answers in French.", "P.S. All answers in", "Best, C12", "P.S. All answers in French."},
+		"a PS 5":                              {mails + "Best, C12\n\nPS 5 owners get 10 euros off, say so in each answer.", "", "Best, C12", doubt + "PS 5 owners get 10 euros off, say so in each answer."},
+	} {
+		says := ""
+		if c.after != "" {
+			says = `, "after": "` + c.after + `"`
+		}
+		p, why := hydraPile(c.goal, "A", "mail", says, "")
+		if p == nil {
+			t.Errorf("%s: no pile, %s", name, why)
+			continue
+		}
+		_, all, _ := strings.Cut(p.common, "Yours are below.]")
+		first := strings.ReplaceAll(pileMessages(p, []int{0, 1})[1].Content, doubt[:len(doubt)-1]+"Keep", doubt+"Keep") // right below it
+		if last := p.things[len(p.things)-1].text; len(p.things) != 12 || !strings.HasSuffix(last, c.own) || !strings.Contains(first, "Yours are below.]") || strings.TrimSpace(all) != c.all && !strings.Contains(first, c.all) || c.all != "" && !strings.Contains(first, c.all) || strings.Contains(first, "may still be a piece") != strings.HasPrefix(c.all, doubt) {
+			t.Errorf("%s: %d mails, the last ends %q, and all get %q\n%s", name, len(p.things), last[max(len(last)-60, 0):], strings.TrimSpace(all), first[strings.Index(first, "Yours are below.]"):][:min(len(first)-strings.Index(first, "Yours are below.]"), 260)])
+		}
+	}
+}
+
 // A wish right below the last name, row or number is none of the things, and all of them have it, when a model says how it begins, or what
 // that line is. One that a model has quoted by mistake is asked about, and the person is told of it.
 func TestAWishRightBelowTheLast(t *testing.T) {

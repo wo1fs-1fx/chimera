@@ -593,26 +593,54 @@ func closingLine(text string) (end int, word string) {
 // is the person's for sure. "PS: Everybody who has written today gets the full price back" was, and all the others read it as an order.
 // from is where the closing ends, and between that and end stands a P.S., if there's one: that's its own whatever a model says.
 func signedOff(goal string, items []textItem) (from, end int, sure bool) {
-	closed := 0
+	closed, named, words := 0, 0, map[string]bool{}
 	for _, it := range items[:len(items)-1] {
 		text := strings.TrimSpace(goal[it.From:it.To])
-		if at, _ := closingLine(text); at == len(text) {
+		if at, word := closingLine(text); at == len(text) {
 			closed++
+			words[word] = true
+			if signsName(text) {
+				named++
+			}
 		}
 	}
 	it := items[len(items)-1]
 	text := goal[it.From:it.To] + restOf(goal, it)
-	at, _ := closingLine(text)
+	at, word := closingLine(text)
 	if at == 0 || 3*closed < 2*(len(items)-1) {
 		return 0, 0, false
+	}
+	doubt := false
+	for cut := strings.LastIndexByte(strings.TrimRight(text[:at], " \t\r\n"), '\n'); cut > 0; cut = strings.LastIndexByte(strings.TrimRight(text[:cut], " \t\r\n"), '\n') {
+		before, _ := closingLine(text[:cut])
+		if before == 0 {
+			break
+		}
+		if 2*named > closed && !signsName(text[:before]) { // "Many thanks in advance!" in the middle of it
+			continue
+		}
+		// "Best, Mia", then "All of it in French." and then "Thanks!": that's how the person closes, and no closing of the mail's. Where the
+		// others end with that word too a model says whose it is.
+		if slices.ContainsFunc(strings.Split(text[before:cut], "\n\n"), func(s string) bool { return !ownVoice(s) && (wishRe.MatchString(s) || orderRe.MatchString(s)) }) {
+			at, doubt = before, words[word]
+			break
+		}
 	}
 	from = at
 	for {
 		next := len(text[at:]) - len(strings.TrimLeft(text[at:], " \t\r\n"))
 		ps := firstParagraph(text[at+next:])
 		m := postscriptRe.FindString(ps)
-		if m == "" {
+		if says := ps[len(m):]; m == "" || !strings.ContainsAny(m, ".:") && says != "" && hasDigit(says[:1]) { // "PS 5 owners get 10 euros off"
 			break
+		}
+		wish := false // on the line right below, "Keep all of them short.", which may be the mail's as well
+		for _, l := range linesOfText(ps)[1:] {
+			wish = (wishBeginsRe.MatchString(l.s) || isOrder(l.s)) && !ownVoiceRe.MatchString(l.s)
+			if wish || partingLine(l.s) {
+				ps = strings.TrimRight(ps[:l.from], " \t\r\n")
+				break
+			}
 		}
 		says := ps[len(m):]
 		if strings.TrimSpace(says) == "" { // "P.S." has its line for itself
@@ -621,14 +649,32 @@ func signedOff(goal string, items []textItem) (from, end int, sure bool) {
 			says = firstParagraph(after[gap:])
 			ps = text[at+next : at+next+len(ps)+gap+len(says)]
 		}
-		if wishBeginsRe.MatchString(says) && !ownVoiceRe.MatchString(says) { // "P.S. Please sign with our name"
+		if (wishBeginsRe.MatchString(says) || aboutAnswersRe.MatchString(says)) && !ownVoiceRe.MatchString(says) { // "P.S. Please sign with our name", "PS: All answers in French"
 			break
 		}
-		at += next + len(ps)
+		at, doubt = at+next+len(ps), doubt || wish
+		if wish {
+			break
+		}
 	}
 	rest := strings.TrimSpace(text[at:])
-	return it.From + from, it.From + at, rest == "" || !ownVoice(rest) && (wishRe.MatchString(rest) || orderRe.MatchString(rest))
+	return it.From + from, it.From + at, !doubt && (rest == "" || !ownVoice(rest) && (wishRe.MatchString(rest) || orderRe.MatchString(rest)))
 }
+
+// signsName is whether a text ends with somebody's name, "Best, Mia", and not with the closing alone, "Many thanks in advance!".
+func signsName(text string) bool {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	return slices.ContainsFunc(strings.Fields(alikeText(lines[len(lines)-1])), func(w string) bool {
+		w = strings.Trim(w, ",.!:;-–—")
+		return w != "" && !closings[w] && !slices.Contains(closingWith, w)
+	})
+}
+
+// closingWith are words that stand in a closing beside those that make it one.
+var closingWith = strings.Fields("in advance again so much very for your the help to you all a have nice day and wishes dank im voraus schon jetzt für ihre die hilfe grüßen grüssen einen schönen tag noch d'avance pour votre aide por su ayuda de antemano")
+
+// aboutAnswersRe is something said about the answers, which whoever wrote one of the mails has no reason to.
+var aboutAnswersRe = regexp.MustCompile(`(?i)\b(?:(?:all|each|every|the|your) (?:answers?|repl(?:y|ies)|letters?)|(?:alle|jede|die) (?:antwort(?:en)?|briefe?)|(?:toutes les|chaque|les) réponses?|(?:todas las|cada|las) respuestas?)\b`)
 
 // postscriptRe is how a P.S. begins.
 var postscriptRe = regexp.MustCompile(`(?i)^\W{0,3}(?:p\. ?p?\.? ?s\b|pp?s\b)[.:, \t–—-]*`)

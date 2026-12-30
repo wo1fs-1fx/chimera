@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"net/http"
@@ -114,7 +115,7 @@ func TestTheThingsAMessageLists(t *testing.T) {
 		{"Weight and price of the Harbor X1, Harbor X2 (2014), Cedar Q and Elk 7, please", "Harbor X1", "Elk 7", "Harbor X1; Harbor X2 (2014); Cedar Q; Elk 7"},
 		{"Population of Portland, Oregon; Salem, Oregon; Cedar, Norland", "Portland, Oregon", "Cedar, Norland", "Portland, Oregon; Salem, Oregon; Cedar, Norland"},
 		{"The parks:\n\nIn the north: Arches, Zion, Bryce Canyon\nIn the south: Saguaro, Elk Canyon, Gull Point\n", "Arches", "Gull Point", "Arches; Zion; Bryce Canyon; Saguaro; Elk Canyon; Gull Point"},
-		{"Films with year and length:\n1. Lantern: The Way of Water\n2. The Harbor Is Not Enough (my favorite)\n3. Star Harbor – I've seen it twice\n4. A Very Long Title of a Film That Nobody Ever Could Remember Whole", "Lantern: The Way of Water", "A Very Long Title", "Lantern: The Way of Water; The Harbor Is Not Enough; Star Harbor; A Very Long Title of a Film That Nobody Ever Could Remember Whole"},
+		{"Films with year and length:\n1. Lantern: The Way of Water\n2. The Harbor Is Not Enough (my favorite)\n3. Star Harbor – I've seen it twice\n4. A Very Long Title of a Film That Nobody Ever Could Remember Whole", "Lantern: The Way of Water", "A Very Long Title", "Lantern: The Way of Water; The Harbor Is Not Enough (my favorite); Star Harbor; A Very Long Title of a Film That Nobody Ever Could Remember Whole"},
 		{"| Book | Author |\n|---|---|\n| The Lantern | Mara Ellery |\n| The Tide | Alex Rivera |\n| The Moor | Kim Sato |", "The Lantern", "The Moor", "The Lantern; The Tide; The Moor"},
 		{"Compare C, R, Go and C++ by year and maker", "C", "C++", "C; R; Go; C++"},
 		{"Twenty classic cameras like the Harbor X1, the Harbor X2 and the Cedar Q", "Harbor X1", "Cedar Q", ""},
@@ -328,7 +329,7 @@ func ownModels(m *tableModels, plan, knows string, stays func(line string) bool)
 		case q.Title == "The names in the list": // it knows a note from a name
 			var out []string
 			for _, x := range regexp.MustCompile(`(?m)^(\d+)\. behind “.*?”: (.*)$`).FindAllStringSubmatch(q.Words, -1) {
-				out = append(out, x[1]+": "+map[bool]string{true: "NOTE", false: "PLACE"}[regexp.MustCompile(`^(?:they|their|seen|owes|paid|in court|Alex$)`).MatchString(x[2])])
+				out = append(out, x[1]+": "+map[bool]string{true: "NOTE", false: map[bool]string{true: "TITLE", false: "PLACE"}[strings.HasPrefix(x[2], "my name")]}[regexp.MustCompile(`^(?:they|seen|owes|paid|pays|in court|call|been|never|me encantó|ne paie|appeler|返事|支払|Alex$)`).MatchString(x[2])])
 			}
 			return strings.Join(out, "\n"), nil, true
 		}
@@ -348,6 +349,13 @@ func TestWhatStandsBesideANameStaysHere(t *testing.T) {
 		{"My customers. The size and the year of each:\n- Acme Tools owes me $4,200\n- Bank of Harland pays late\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `owes|pays|late|4,200`, "Acme Tools, Bank of Harland, Dune Optics"},
 		{"My customers. The size and the year of each:\n- Acme Tools\n- Cedar  Mills they never answer\n- Harbor Bank (Alex)\n- Elk Hill, Norland\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `never|answer|Alex`, "Acme Tools, Cedar Mills, Harbor Bank, Elk Hill, Norland, Dune Optics"},
 		{"Films I like, with the size and the year of each:\n- Lantern\n- Hello, my name is Ida\n- The Moor, 1984\n- The Moor, 2021\n- Harbor, seen twice, 1995\n- Heat", "film", "Lantern", "Heat", `twice`, "Lantern, Hello, my name is Ida, The Moor, 1984, The Moor, 2021, Harbor, 1995, Heat"},
+		{"The size and the year of these cities:\n- Berlin, been there\n- Paris, Texas\n- Portland, US\n- Rome", "city", "Berlin", "Rome", `been`, "Berlin, Paris, Texas, Portland, US, Rome"},
+		{"The size and the year of these cities:\n- Portland, Oregon, been there\n- Paris, Texas\n- Springfield, Illinois\n- Rome", "city", "Portland, Oregon", "Rome", `been`, "Portland, Oregon, Paris, Texas, Springfield, Illinois, Rome"},
+		{"Los libros, con páginas y año:\n- Rayuela me encantó\n- Cien años de soledad\n- La casa de los espíritus\n- La ciudad y los perros\n- Ficciones", "libro", "Rayuela", "Ficciones", `encantó`, "Rayuela, Cien años de soledad, La casa de los espíritus, La ciudad y los perros, Ficciones"},
+		{"The size and the year of these:\n- bosch never pays\n- borel bakery\n- cedar freight they owe me money\n- dune optics", "company", "bosch", "dune optics", `pays|owe`, "bosch, borel bakery, cedar freight, dune optics"},
+		{"Mes clients, avec leur taille et l'année :\n- Renault, ne paie jamais : appeler Julie\n- Peugeot\n- Citroën", "client", "Renault", "Citroën", `paie|Julie`, "Renault, Peugeot, Citroën"},
+		{"My customers. The size and the year of each:\n- Acme Tools, owes me $4,200\n- Borel Bakery\n- Acme Tools, their boss is Jo Park\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `owes|boss|Park`, "Acme Tools, Borel Bakery, Dune Optics"},
+		{"My customers. The size and the year of each:\n- ボッシュ、返事が来ない\n- トヨタ（支払いが遅い）\n- ソニー", "company", "ボッシュ", "ソニー", `返事|支払`, "ボッシュ, トヨタ, ソニー"},
 		{"Who talks about which poet. The size and the year of each poet:\nMia Berg – Ida Moor\nNoah Lund – Finn Vale\nLeo Cruz – Sappho", "poet", "Ida Moor", "Sappho", `Berg|Lund|Cruz`, "Ida Moor, Finn Vale, Sappho"},
 	} {
 		sent := sentOut(t)
@@ -377,6 +385,37 @@ func TestWhatStandsBesideANameStaysHere(t *testing.T) {
 		if len(all) < 2*len(rows) {
 			t.Errorf("only %q was looked up", all)
 		}
+	}
+}
+
+// When no model says what the pieces are, a program goes by what they look like: somebody or a sum is spoken of, or ordinary words stand
+// behind a mark.
+func TestNotesWhereNoModelAnswers(t *testing.T) {
+	sent := sentOut(t)
+	l, m := tableLead(t)
+	l.goal = "The size and the year of each:\n- Acme Tools owes me $4,200\n- Cedar Mills, always late\n- Elk Hill, Norland\n- Harbor Bank (ask for Kim)\n- The Moor, the Tide and the Harbor\n- Dune Optics"
+	ownModels(m, ownPlan("company", "Acme Tools", "Dune Optics"), "", func(string) bool { return true })
+	says := m.hook
+	m.hook = func(ctx context.Context, on hydraLane, q hydraPrompt) (string, error, bool) {
+		if q.Title == "The names in the list" {
+			return "", errors.New("out of memory"), true
+		}
+		return says(ctx, on, q)
+	}
+	p, err := l.tablePlanned("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	things, _ := l.newTable(p).find()
+	for _, x := range things {
+		rows = append(rows, x.name)
+	}
+	if got := strings.Join(rows, "|"); got != "Acme Tools|Cedar Mills|Elk Hill, Norland|Harbor Bank|The Moor, the Tide and the Harbor|Dune Optics" {
+		t.Errorf("the rows are %q", got)
+	}
+	if all := strings.Join(sent(), "|"); regexp.MustCompile(`owes|late|Kim`).MatchString(all) {
+		t.Errorf("goes out: %q", all)
 	}
 }
 

@@ -779,6 +779,15 @@ func TestAResultThatIsItsNumber(t *testing.T) {
 			t.Errorf("the fourth one's result is 4, and the reply has\n%s", text)
 		}
 	}
+	// A quiz about days: the number before a whole day is the question's.
+	days := madePile(t, "Answer each.\n\n"+lots(1, 9, "@. When was event @?\n"), saysText("question"))
+	when := map[int]pileAnswer{}
+	for i, s := range strings.Split("1. March 15, 44 BC|2. July 14, 1789|3. July 4, 1776|In 1492|5. May 8, 1945|6. Juni 1944|7. December 7th, 1941|8. October 1066|In 1989", "|") {
+		when[i] = pileAnswer{text: s}
+	}
+	if want := "1. March 15, 44 BC\n2. July 14, 1789\n3. July 4, 1776\n4. In 1492\n5. May 8, 1945\n6. 6. Juni 1944\n7. December 7th, 1941\n8. 8. October 1066\n9. In 1989"; days.join(when) != want {
+		t.Errorf("the days are\n%s\nwant\n%s", days.join(when), want)
+	}
 	shops := madePile(t, "When does each of these open?\n\n"+lots(1, 12, "@. The shop @\n"), saysText("shop"))
 	got := map[int]pileAnswer{}
 	for i, s := range strings.Split("9:00,9:30,3. Oktober,4.5 h,5. At five,6:30,[7] at seven,8.,9:00,10:00,12:00,**12.** at noon", ",") {

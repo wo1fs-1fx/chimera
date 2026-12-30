@@ -609,7 +609,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 	case sure: // "Best, Mia", as the others end
 		last.To = signed
 	case signed > 0: // and below that a P.S., or the mail it answers
-		if !ownVoice(goal[signed:max(signed, last.To)]) {
+		if more := goal[signed:max(signed, last.To)]; !ownVoice(more) || postscriptRe.MatchString(strings.TrimSpace(more)) { // one that signedOff left out may be about the answers
 			last.To = signed
 		}
 		p.ends, p.rest = lastParagraphs(goal, *last), middleOut(strings.TrimSpace(restOf(goal, *last)), 1000, 500)

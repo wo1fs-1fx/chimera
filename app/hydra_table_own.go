@@ -29,10 +29,10 @@ const (
 var (
 	exampleBeforeRe = regexp.MustCompile(`(?i)(?:\blike|\bsuch as|\be\.\s?g\.|\bfor example|\bfor instance|\bincluding|\bwie|\bz\.\s?B\.|\bzum Beispiel|\bcomme|\bcomo)(?:\s+(?:the|an?|die|der|das))?[\s,:;–-]*$`)
 	moreAfterRe     = regexp.MustCompile(`(?i)^\W{0,3}(?:etc\b|and (?:so on|others?|more|similar|the like)\b|or similar\b|\.{3}|…|usw\b|und (?:so weiter|andere|weitere)\b)`)
-	betweenOwnRe    = regexp.MustCompile(`\s*,\s*(?:(?:and|or|und|oder|et|y|e|&)\s+)?|\s+(?:and|or|und|oder|et|y|&)\s+`)
+	betweenOwnRe    = regexp.MustCompile(`\s*[,、，]\s*(?:(?:and|or|und|oder|et|y|e|&)\s+)?|\s+(?:and|or|und|oder|et|y|&)\s+`)
 	justAMarkRe     = regexp.MustCompile(`^\W*\d*\W*$`)
 	ownNumberRe     = regexp.MustCompile(`^\W*\d+\W+`)
-	ownCommaRe      = regexp.MustCompile(`\s*,\s*(?:` + ownAnds + `\s+)?`)
+	ownCommaRe      = regexp.MustCompile(`\s*[,、，]\s*(?:` + ownAnds + `\s+)?`)
 	ownAndRe        = regexp.MustCompile(`\s+` + ownAnds + `\s+`)
 	ownGoesOnRe     = regexp.MustCompile(`(?:,|\s` + ownAnds + `)\s*$`) // a line that goes on in the next
 	ownAndFirstRe   = regexp.MustCompile(`^\s*` + ownAnds + `\s+$`)     // or the next one with it
@@ -43,17 +43,22 @@ var (
 	ownPriceRe      = regexp.MustCompile(`(?i)(?:\s(?:for|at|für|à|por))?[\s,:;–—-]+(?:[$€£¥]\s?\d[\d.,]*|\d[\d.,]*\s?(?:[$€£¥]|(?:usd|eur|gbp|chf|dollars?|euros?)\b))\.?$`)
 	ownNameEndsRe   = regexp.MustCompile(`^["”»*_']* *(?:$|[\r\n\t,;:|(]|[–—-]\s|[$€£¥])`)
 	ownRemarkRe     = regexp.MustCompile(`^\p{Ll}`)
-	ownNotedRe      = regexp.MustCompile(`\s*[(\[](?:(\p{Ll}[^()\[\]]*)|[^()\[\]]*(?:@|[$€£¥]\s?\d|\d\s?[$€£¥])[^()\[\]]*)[)\]]\s*$`)
+	ownNoteWordRe   = regexp.MustCompile(`^(?:` + ownNoteWords + `)[.,;:!?]?$`)
+	ownNoteRe       = regexp.MustCompile(`(?:^|[^\p{L}])(?:` + ownNoteWords + `)(?:[^\p{L}]|$)|[$€£¥]\s?\d|\d\s?[$€£¥]|\S@\S`)
 	ownSmallRe      = regexp.MustCompile(`^(?:an?|the|and|or|of|to|in|on|at|by|for|from|with|without|into|over|under|upon|as|vs?\.?|n|de|la|le|les|du|des|del|della|di|da|do|dos|das|der|die|den|dem|und|von|vom|van|zu|zum|zur|am|im|el|los|las|y|e|et|og|och|en|i|och)$`) // what a name may have in it
 	ownTitleRe      = regexp.MustCompile(`^(?:the|an?|and|or|of|de|la|le|el|der|die|das|und|et|y|e)\b`)                                                                                                                                                                     // "The Moor, the Tide and the Harbor"
 )
 
 const ownAnds = `(?:and|or|und|oder|sowie|et|y|e|&|as well as|en|og|och|i|и|ve)`
 
+// ownNoteWords are words of somebody who notes something for themselves: of people they know, of money, of what's to be done. Not with
+// a capital, as in "Toyota, US" and "Mi Band 8".
+const ownNoteWords = `[Ii]|[Ii]['’]m|[Ii]['’]ve|my|me|mine|we|us|our|he|she|him|her|his|they|them|their|you|your|owes?|paid|pays|unpaid|never|call|ask|ich|mein\p{L}*|mir|mich|wir|uns\p{L}*|nie|ruf\p{L}*|zahl\p{L}*|je|j['’]\p{L}+|mon|ma|mes|nous|notre|jamais|yo|mis?|nosotros|nunca|io|mi[ao]|mai`
+
 // ownMarks are what parts the cells of a line, and a name from what's said of it. Those of a pasted table come first.
 var ownMarks = []*regexp.Regexp{regexp.MustCompile(`\t`), regexp.MustCompile(`\s*\|\s*`), ownDashRe, regexp.MustCompile(`\s*;\s*`), regexp.MustCompile(`:(?:\s+|$)`), ownPauseRe}
 
-var ownDashRe, ownPauseRe = regexp.MustCompile(`\s+[–—-]\s+`), regexp.MustCompile(`\s*,\s*`)
+var ownDashRe, ownPauseRe = regexp.MustCompile(`\s+[–—-]\s+`), regexp.MustCompile(`\s*[,、，]\s*`)
 
 // wordPlaces is where some words stand in a text by themselves: of "Compare C with Go" the C behind the first word.
 func wordPlaces(text, words string) (at []int) {
@@ -137,11 +142,6 @@ func (p *tablePlan) ownThings() (names []string) {
 	default:
 		parts = partOfLines(lines, [2]string{head, lastHead}, [2]string{tail, lastTail})
 	}
-	if len(parts) > 0 && (noteBehind(parts[0], first) || noteBehind(parts[len(parts)-1], last)) { // "Acme Tools owes me $4,200", without a mark
-		for i, s := range parts {
-			parts[i] = nameBefore(s)
-		}
-	}
 	whole := slices.ContainsFunc(p.Listed, dashName) || dashesTell(parts)
 	for _, s := range parts {
 		s, _, _ = strings.Cut(strings.Trim(s, "| \t\r"), "\t") // of a table that was pasted only what's named
@@ -154,11 +154,10 @@ func (p *tablePlan) ownThings() (names []string) {
 		if s = ownPriceRe.ReplaceAllString(s, ""); !whole || !dashName(s) {
 			s = nameOfLine(s)
 		}
-		if s = cutAtWord(strings.TrimPrefix(strings.Trim(lineAlone(s), "\"“”`*_ ,;|"), "the "), tableOwnName); squashed(s) != "" {
+		if s = cutAtWord(strings.TrimPrefix(strings.Trim(lineAlone(s), "\"“”„«»`*_ ,;|"), "the "), tableOwnName); squashed(s) != "" {
 			names = append(names, s)
 		}
 	}
-	names = p.withoutRemarks(names)
 	if len(names) < 2 || p.many > len(names)+len(names)/4 {
 		return nil
 	}
@@ -174,7 +173,7 @@ func beginsBy(mark *regexp.Regexp, s string) bool {
 // figure, or before the "Inc." of a company.
 func partsNames(s string, at []int) bool {
 	a, b := s[:at[0]], s[at[1]:]
-	if a == "" || strings.Count(a, "(") > strings.Count(a, ")") || strings.Count(a, "“") > strings.Count(a, "”") || strings.Count(a, `"`)%2 == 1 {
+	if a == "" || strings.Count(a, "(") > strings.Count(a, ")") || strings.Count(a, "“") > strings.Count(a, "”")+strings.Count(a, "„") || strings.Count(a, "„") > strings.Count(a, "“")+strings.Count(a, "”") || strings.Count(a, `"`)%2 == 1 {
 		return false
 	}
 	return !strings.Contains(s[at[0]:at[1]], ",") || !ownFirmRe.MatchString(b) && !(at[1]-at[0] == 1 && figureDigit(a[len(a)-1]) && ownThousandRe.MatchString(b))
@@ -228,13 +227,23 @@ func partOfLines(lines []string, heads, tails [2]string) (parts []string) {
 			break
 		}
 	}
-	var ends []*regexp.Regexp
-	for _, s := range tails {
+	behind := [2]int{-1, -1}
+	for k, s := range tails {
 		s = strings.TrimLeft(s, "\"“”'*_")
-		if at := namesAsideRe.FindStringIndex(s); at != nil && strings.TrimSpace(s[:at[0]]) == "" { // "Zion (Utah): hiking"
+		if at := namesAsideRe.FindStringIndex(s); at != nil && strings.TrimSpace(s[:at[0]]) == "" { // "Zion (Utah): Hiking"
 			s = s[at[1]:]
 		}
-		if i := slices.IndexFunc(ownMarks, func(re *regexp.Regexp) bool { return beginsBy(re, s) }); i >= 0 {
+		i := slices.IndexFunc(ownMarks, func(re *regexp.Regexp) bool { return beginsBy(re, s) })
+		if i > 1 && ownRemarkRe.MatchString(s[ownMarks[i].FindStringIndex(s)[1]:]) { // ordinary words behind this one: a model says of each line what they are (namesAlone)
+			continue
+		}
+		behind[k] = i
+	}
+	// The cells of a pasted table end the name in every line. Any other mark does so only where it ends both of these names: "Rome, Geburtsort"
+	// may stand in one list with "Paris, Texas".
+	var ends []*regexp.Regexp
+	for k, i := range behind {
+		if i >= 0 && (i < 2 || behind[0] == behind[1]) && (k == 0 || i != behind[0]) {
 			ends = append(ends, ownMarks[i])
 		}
 	}
@@ -261,18 +270,13 @@ func partOfLines(lines []string, heads, tails [2]string) (parts []string) {
 	return parts
 }
 
-// commaNote is whether what stands behind a line's comma isn't written like a part of a name: "Acme Tools, owes me $4,200".
-func commaNote(s string) bool {
-	a := upToMark(s, ownPauseRe)
-	tail := strings.TrimLeft(s[len(a):], ", ")
-	return namedLike(a) && ownRemarkRe.MatchString(tail) && !ownTitleRe.MatchString(tail)
-}
-
-// nameBefore is a line up to where it goes on in ordinary words: "Bank of Harland" of "Bank of Harland owes me $4,200".
+// nameBefore is a line up to where it goes on in ordinary words: "Bank of Harland" of "Bank of Harland owes me $4,200". In one without
+// capitals that's where somebody is spoken of: "cedar freight" of "cedar freight they never call".
 func nameBefore(s string) string {
 	ws := strings.Fields(s)
+	low := len(ws) > 0 && ownRemarkRe.MatchString(ws[0])
 	for i, w := range ws {
-		if i > 0 && ownRemarkRe.MatchString(w) && !ownSmallRe.MatchString(w) {
+		if i > 0 && ownRemarkRe.MatchString(w) && (low && ownNoteWordRe.MatchString(w) || !low && !ownSmallRe.MatchString(w)) {
 			for i > 1 && ownSmallRe.MatchString(ws[i-1]) {
 				i--
 			}
@@ -280,34 +284,6 @@ func nameBefore(s string) string {
 		}
 	}
 	return s
-}
-
-// noteBehind is whether a line goes on in ordinary words right behind its name.
-func noteBehind(line, name string) bool {
-	a := nameBefore(lineAlone(line))
-	return a != lineAlone(line) && squashed(a) == squashed(name)
-}
-
-// withoutRemarks takes off some names what's noted in brackets behind them, "Acme Tools (owes me $4,200)", since that would go out
-// with them. What says of which kind a thing is stays, "The Moor (film)", and so does what alone tells two of them apart.
-func (p *tablePlan) withoutRemarks(names []string) []string {
-	short := func(s string) string {
-		at := ownNotedRe.FindStringSubmatchIndex(s)
-		if at == nil || at[2] >= 0 && slices.ContainsFunc(nameTokens(s[at[2]:at[3]]), func(w string) bool { return p.kind[w] }) {
-			return s
-		}
-		return strings.TrimSpace(s[:at[0]])
-	}
-	n := map[string]int{}
-	for _, s := range names {
-		n[squashed(short(s))]++
-	}
-	for i, s := range names {
-		if a := short(s); squashed(a) != "" && n[squashed(a)] == 1 {
-			names[i] = a
-		}
-	}
-	return names
 }
 
 const ownPiecesWords = `%s
@@ -324,7 +300,7 @@ NOTE: something they noted for themselves, like what they think of it, whom they
 Answer with a line for each piece and nothing else: its number and one of these words.`
 
 var (
-	ownPieceRe = regexp.MustCompile(`\s*,\s+|\s*;\s*|:\s+|\s*[(\[]|\s+[–—-]\s+`)
+	ownPieceRe = regexp.MustCompile(`\s*,\s*|\s*;\s*|\s*:\s+|\s*[(\[]\s*|\s+[–—-]\s*|\s*[–—]\s+|\s*[、，；：（［【]\s*`)
 	ownSaidRe  = regexp.MustCompile(`(?m)^\W*(\d{1,2})\W+(PLACE|YEAR|WHO|KIND|TITLE|NOTE)\b`)
 )
 
@@ -332,7 +308,13 @@ var (
 type ownPiece struct {
 	line, from, to int
 	before, text   string
+	bare           bool // no mark stands before it
 }
+
+const (
+	ownOpens, ownCloses = "([（［【", ")]）］】"
+	ownEdges            = " \t,.;:、，；：–—-"
+)
 
 // ownPieces is what stands behind the name in a line, piece by piece: behind a comma, a dash or in brackets, or where it goes on in
 // ordinary words.
@@ -351,8 +333,14 @@ func ownPieces(line int, s string) (out []ownPiece) {
 		if k+1 < len(marks) {
 			end = marks[k+1][0]
 		}
-		if text := strings.Trim(s[at[1]:end], " \t,.;:()[]"); text != "" {
-			out = append(out, ownPiece{line, at[0], end, strings.TrimSpace(s[:at[0]]), text})
+		if mark := strings.TrimSpace(s[at[0]:at[1]]); mark != "" && strings.Contains(ownOpens, mark) { // what's in brackets ends with them: "Dune (seen twice) Part Two"
+			if i := strings.LastIndexAny(s[at[1]:end], ownCloses); i >= 0 {
+				_, size := utf8.DecodeRuneInString(s[at[1]+i:])
+				end = at[1] + i + size
+			}
+		}
+		if text := strings.Trim(s[at[1]:end], ownEdges+ownOpens+ownCloses); text != "" {
+			out = append(out, ownPiece{line, at[0], end, strings.TrimSpace(s[:at[0]]), text, at[0] == at[1]})
 		}
 	}
 	return out
@@ -402,21 +390,33 @@ func (r *tableRun) namesAlone(names []string) []string {
 	for _, got := range said {
 		maps.Copy(is, got)
 	}
-	out, times := slices.Clone(names), map[string]int{}
+	out, figure, times := slices.Clone(names), map[int]bool{}, map[string]int{}
 	for k, x := range slices.Backward(all) { // from the end, so that the places before it stay right
-		if is[k] == "NOTE" || is[k] == "" && commaNote(names[x.line]) { // or nobody said, and it isn't written like a part of a name
-			out[x.line] = strings.TrimRight(out[x.line][:x.from], " ,;:–—-") + out[x.line][x.to:]
+		// A sure sign counts for more than the model's word, which now and then took "their boss is Jo Park" for who runs it, but for a title:
+		// "Hello, my name is Ida".
+		if is[k] == "NOTE" || is[k] != "TITLE" && ownNoteRe.MatchString(x.text) || is[k] == "" && r.p.noted(x) {
+			out[x.line] = out[x.line][:x.from] + out[x.line][x.to:]
+			figure[x.line] = figure[x.line] || hasDigit(x.text) && !ownNoteRe.MatchString(x.text)
 		}
 	}
-	for _, s := range out {
-		times[squashed(s)]++
+	for i, s := range out {
+		if s != names[i] {
+			out[i] = strings.Trim(s, ownEdges)
+		}
+		times[squashed(out[i])]++
 	}
 	for i, s := range out {
-		if s != names[i] && (squashed(s) == "" || times[squashed(s)] > 1) { // it's what tells two of them apart
+		if s != names[i] && (squashed(s) == "" || times[squashed(s)] > 1 && figure[i]) { // a year or a version, which tells two of them apart
 			out[i] = names[i]
 		}
 	}
 	return out
+}
+
+// noted is whether a piece looks like a note, where no model said what it is: it goes on in ordinary words behind a mark, and not as a title
+// does or with a word for what kind of thing it is.
+func (p *tablePlan) noted(x ownPiece) bool {
+	return !x.bare && namedLike(x.before) && ownRemarkRe.MatchString(x.text) && !ownTitleRe.MatchString(x.text) && !slices.ContainsFunc(nameTokens(x.text), func(w string) bool { return p.kind[w] })
 }
 
 // ownCandidates is what stands in lists of the message that the plan says nothing of. What of it belongs is decided as with

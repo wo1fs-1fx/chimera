@@ -129,9 +129,9 @@ func (r *tableRun) factRow(t *tableThing) string {
 }
 
 var (
-	saysHereRe = regexp.MustCompile(`(?im)^\W*SENTENCES\W*$`)
+	saysHereRe = regexp.MustCompile(`(?im)^\W*SENTENCES(?:\W*$|[*_ ]*:[*_ ]*)`)
 	saysEndRe  = regexp.MustCompile(`(?m)^\W*END\W*$`)
-	saysToRe   = regexp.MustCompile(`\]\s*[–—-]\s*\[`)                            // [1, 3]–[14]
+	saysToRe   = regexp.MustCompile(`\]\s*(?:[–—,;&-]|and|und|et|y|e|en)\s*\[`)   // [1, 3]–[14], and "[3] and [8]"
 	saysFromRe = regexp.MustCompile(`\[[\d\s,;&]*\d\s*[–—-]\s*\d[\d\s,;&–—-]*\]`) // [1, 3–14]
 	refsRe     = regexp.MustCompile(`\s*\[\s*(\d{1,3}(?:\s*[,;&]\s*\d{1,3})*)\s*\]`)
 	countedRe  = regexp.MustCompile(`(?i)\b(?:most|least|largest|biggest|smallest|highest|lowest|longest|shortest|heaviest|lightest|newest|oldest|latest|earliest|cheapest|fewest|majority|average|all|none|only|every|half)\b`)
@@ -174,6 +174,29 @@ func saidSentences(text string) (all []string) {
 	return all[:min(len(all), 6)]
 }
 
+// hangsRe is a sentence that hangs in the air once its lines are taken out of it: "The largest has to come from [2]."
+var hangsRe = regexp.MustCompile(`(?i)(?:\b(?:lines?|from|on|in|against|see|and|with|of|by|to|at|as|or|the|zeilen?|aus|von|mit|und|lignes?|de|et|líneas?|con|y|righ[ae])|[,(])[\s.!?)]*$`)
+
+// spacesHeld is a sentence with the plain spaces in its figures made ones that don't break, as French has them: "1 366,2 km²" is no 1.
+func spacesHeld(s string) string {
+	for {
+		now := spacedRe.ReplaceAllString(s, "$1\u202f$2")
+		if now == s {
+			return s
+		}
+		s = now
+	}
+}
+
+var spacedRe = regexp.MustCompile(`(\d) (\d{3})\b`)
+
+// speaksOf is whether a sentence has anything of the table in it: a figure, a row, a column, or a word for what its things are.
+func (r *tableRun) speaksOf(s string, in []*tableThing) bool {
+	words := nameTokens(s)
+	return hasDigit(s) || slices.ContainsFunc(words, func(w string) bool { return countNames[w] > 1 || r.p.kind[w] }) || slices.ContainsFunc(in, func(t *tableThing) bool { return t.named(s) }) ||
+		slices.ContainsFunc(r.p.Columns, func(c *tableColumn) bool { return c.about(s) })
+}
+
 // refsLast is whether a sentence names its lines where it was asked to, at its end: "[2]: Population stats" is none.
 func refsLast(s string) bool {
 	at := refsRe.FindAllStringIndex(s, -1)
@@ -198,6 +221,9 @@ func holdsSentence(s string, lines []string, facts int, message string, own ...s
 	}
 	if !refsLast(s) {
 		return "the lines it rests on don't stand at its end"
+	}
+	if hangsRe.MatchString(refsRe.ReplaceAllString(s, "")) {
+		return "it speaks of the lines, not of the table"
 	}
 	s = refsRe.ReplaceAllString(s, "")
 	from := append([]string{lines[0]}, own...) // how many rows there are everybody may say
@@ -323,7 +349,7 @@ func (r *tableRun) says(in []*tableThing) []string {
 				return nil, errors.New("it wrote nothing")
 			}
 		}
-		wrong := func(s string) string {
+		holds := func(s string) string {
 			var own []string
 			for _, t := range in {
 				if t.named(refsRe.ReplaceAllString(s, "")) {
@@ -336,7 +362,17 @@ func (r *tableRun) says(in []*tableThing) []string {
 			if t := r.ownFigures(s, in); t != "" {
 				return "it names " + t + ", and none of the figures in it is its own"
 			}
+			if !r.speaksOf(refsRe.ReplaceAllString(s, ""), in) {
+				return "it says nothing of the table"
+			}
 			return ""
+		}
+		wrong := func(s string) string {
+			why := holds(s)
+			if t := spacesHeld(s); why != "" && t != s && holds(t) == "" {
+				return ""
+			}
+			return why
 		}
 		var bad []string
 		good := slices.DeleteFunc(slices.Clone(all), func(s string) bool {
