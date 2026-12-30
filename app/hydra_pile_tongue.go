@@ -500,10 +500,11 @@ func (r pileRule) otherTongue(p *pile, a pileAnswer) string {
 
 // tongueOf is the language of an answer that's held against its thing's, "" when one of the two isn't clear, and whether it's a wrong
 // one. Of an answer with several texts, like a reply and a note for the person, it's the first that has strayed; and where a request
-// doesn't say which is to be in the thing's language, one that is will do. A language that the thing asks for or names is never wrong:
-// "Could you please answer in German?"
+// doesn't say which is to be in the thing's language, one that is will do. A language that the thing names is never wrong, and none is
+// where it asks for one without a name: "Could you please answer in German?"
 func (r pileRule) tongueOf(p *pile, a pileAnswer) (what, is string, wrong bool) {
 	var names map[string]bool
+	asks := false // "Please write to me in my own language"
 	for _, t := range r.tonguesIn(p, a) {
 		in := t[1]
 		if in == a.tongue && r.Tongue {
@@ -512,8 +513,9 @@ func (r pileRule) tongueOf(p *pile, a pileAnswer) (what, is string, wrong bool) 
 		if in != a.tongue && !wrong && (r.Tongue && !p.spoken[in] || r.Stray && p.stray[in]) {
 			if names == nil {
 				names = namedTongues(a.of)
+				asks = len(names) == 0 && asksTongue(a.of)
 			}
-			if !names[in] {
+			if !names[in] && !asks {
 				what, is, wrong = t[0], in, true
 				continue
 			}
@@ -583,20 +585,28 @@ func withoutQuotes(said, of string) string {
 	}), "\n")
 }
 
-// writeIn parts what the model is to do from what's wrong. Told only that, it wrote the answer in the same language again, 6 times of
-// 8, and with this in the right one, 66 times of 67 (Dec 30 2026). The person is told only what's wrong (onlyWhy).
-const writeIn = ". Write it in "
-
-// inTongue is a language as a model is told of it: "a language with Greek letters" is the mail's.
-func (p *pile) inTongue(in string) string {
-	if strings.Contains(in, " ") {
-		return "the " + firstOf(p.one, "thing") + "'s language"
+// writeIn is what the model is to do, behind what's wrong. Told only that, it wrote the answer in the same language again, 6 times of 8.
+// With the language to write in it still did so 1 time of 10, and with the mail's own words as well never in 140 (Dec 30 2026). The
+// person is told only what's wrong (onlyWhy).
+func (p *pile) writeIn(i int, in string) string {
+	th, said := p.things[i], writeInWords+in
+	if strings.Contains(in, " ") { // "a language with Greek letters" is the mail's
+		said = writeInWords + "the " + firstOf(p.one, "thing") + "'s language"
 	}
-	return in
+	if in != th.tongue || th.ai {
+		return said
+	}
+	text := firstOf(longestField(th.text), th.text)
+	for _, own := range []string{th.own, p.label(i)} { // "4. Can I get …", "T-107: Guten Tag"
+		text = strings.TrimPrefix(text, own)
+	}
+	return said + `, as the ` + firstOf(p.one, "thing") + ` is: "` + cutWords(strings.TrimLeft(text, " .:)-*\t"), 90) + `"`
 }
 
+const writeInWords = ". Write it in "
+
 func onlyWhy(said string) string {
-	if why, _, is := strings.Cut(said, writeIn); is {
+	if why, _, is := strings.Cut(said, writeInWords); is {
 		return why + "."
 	}
 	return said

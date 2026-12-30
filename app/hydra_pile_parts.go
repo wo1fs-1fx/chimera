@@ -103,9 +103,8 @@ type pileRun struct {
 	pace  map[string]float64 // seconds a thing took, by computer
 	long  int                // tokens a thing took, the most so far
 	watch ruleWatch
-	told  map[int]bool // the things whose answers went back to their model at least once
-	anew  bool         // those that never did, and have strayed into another language, have been asked for once more (again)
-	shut  bool         // the task goes on without whoever is still at something
+	anew  bool // those that never did, and have strayed into another language, have been asked for once more (again)
+	shut  bool // the task goes on without whoever is still at something
 
 	saving sync.Mutex // held while the chat is written: by one at a time, and by nobody once it's shut (keep)
 	trying sync.Mutex // held while a program that came back is run (tryOut)
@@ -450,9 +449,10 @@ func (r *pileRun) work(ctx context.Context) {
 	}
 }
 
-// again asks once more, when all is done, for the answers that have strayed into another language and never went back for it. While they
-// came nobody could know that, since theirs were the first: a whole part in German, of 24 in English (Dec 30 2026). What there is of
-// them stays until something better comes (endGo). Not for any other rule: some aren't the request's ("free", since returns are).
+// again asks once more, when all is done, for the answers that are in a wrong language: those that never went back for it,
+// since while the first ones came nobody could know (a whole part in German, of 24 in English, Dec 30 2026), and those whose model stood
+// by them. What there is of them stays until something better comes (endGo). Not for any other rule: some aren't the request's ("free",
+// since returns are).
 func (r *pileRun) again() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -465,7 +465,9 @@ func (r *pileRun) again() bool {
 		var bad []int
 		for _, i := range part.all {
 			a, ok := r.got[i]
-			if ok && !r.told[i] && slices.ContainsFunc(r.p.rules, func(u pileRule) bool { return u.Stray && u.breaks(r.p, a) != "" && r.watch.slip(r.p, u, a) }) {
+			if ok && slices.ContainsFunc(r.p.rules, func(u pileRule) bool {
+				return (u.Tongue || u.Stray) && u.breaks(r.p, a) != "" && r.watch.slip(r.p, u, a)
+			}) {
 				bad = append(bad, i)
 			}
 		}
@@ -816,7 +818,7 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 			r.shown().cameBack(at, bad)
 			return got
 		}
-		taken, fresh := false, r.p.readBack(again, bad, ev.DoneReason == "length")
+		taken, fresh := false, r.p.read(again, bad, ev.DoneReason == "length")
 		r.lasted(ev, fresh)
 		r.tryOut(g.ctx, fresh)
 		for i, a := range fresh {
@@ -957,12 +959,6 @@ func (r *pileRun) goesBack(g *pileGo, bad []int, said []string) int {
 	defer r.mu.Unlock()
 	if r.shut || g.part.over {
 		return -1
-	}
-	if r.told == nil {
-		r.told = map[int]bool{}
-	}
-	for _, i := range bad {
-		r.told[i] = true
 	}
 	return r.shown().back(g, bad, said)
 }

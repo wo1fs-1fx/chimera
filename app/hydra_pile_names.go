@@ -517,7 +517,7 @@ func (p *pile) places(said []string, things []int) map[int]int {
 }
 
 // byMark is that by what the things go by. One that a part doesn't have is nobody's, and of two that say the same the first counts, or
-// the last (readBack). A number alone will do where only one of the part's things has it, "7" for "007" or "Mains 7"; of several with
+// the last (read). A number alone will do where only one of the part's things has it, "7" for "007" or "Mains 7"; of several with
 // the same all have to be there, in their order.
 func (p *pile) byMark(said []string, things []int) map[int]int {
 	out, taken := map[int]int{}, map[int]bool{}

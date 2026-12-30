@@ -135,8 +135,21 @@ func (r *pileRun) toRead() string {
 }
 
 // read takes a part's answers out of a model's reply, by thing. cut: it stopped at its limit, so the last one may not
-// be all there. One that has no answer isn't in it.
-func (p *pile) read(reply string, things []int, cut bool) (got map[int]pileAnswer) {
+// be all there. One that has no answer isn't in it. A model that writes without thinking first may think in its reply: it repeats a mail's
+// question, or answers in German, goes on with "wait, that's English", and writes the number again with the right answer below it (Dec 30
+// 2026, in 2 of 12 piles, and the customer would have got the first). So of two answers to a thing the later counts (corrects).
+func (p *pile) read(reply string, things []int, cut bool) map[int]pileAnswer {
+	got, q := p.readOnce(reply, things, cut), *p
+	q.last = true
+	for i, a := range q.readOnce(reply, things, cut) {
+		if was, had := got[i]; !had || a.text != was.text && p.corrects(a, was) {
+			got[i] = a
+		}
+	}
+	return got
+}
+
+func (p *pile) readOnce(reply string, things []int, cut bool) (got map[int]pileAnswer) {
 	if p.form == pileText || p.form == pileCode {
 		got = p.readTexts(reply, things, cut)
 	} else {
@@ -149,18 +162,19 @@ func (p *pile) read(reply string, things []int, cut bool) (got map[int]pileAnswe
 	return got
 }
 
-// readBack takes the answers out of what came back. Told that its answer is in German, a model wrote that one once more, and the English
-// one right below it under the same number (Dec 30 2026). So where there are two the later counts, if it keeps more of the rules.
-func (p *pile) readBack(reply string, things []int, cut bool) map[int]pileAnswer {
-	q := *p
-	q.last = true
-	got := p.read(reply, things, cut)
-	for i, a := range q.read(reply, things, cut) {
-		if was, had := got[i]; !had || !better(was, a, true, p) {
-			got[i] = a
-		}
+// corrects is whether the later of two answers to one thing takes the first one's place: unless it keeps fewer of the rules, or is so much
+// shorter that it's a source or a remark. The thing's own words are no answer beside another one.
+func (p *pile) corrects(now, was pileAnswer) bool {
+	long := func(times int) bool { return times*len(now.text) >= len(was.text) }
+	switch {
+	case !now.whole():
+		return false
+	case !was.whole() || len(strings.Fields(was.text)) > 3 && strings.Contains(alikeText(was.of), alikeText(was.text)):
+		return true
+	case !better(was, now, true, p): // it keeps more of them
+		return long(5)
 	}
-	return got
+	return better(now, was, true, p) && long(2)
 }
 
 // ---------- texts ----------
@@ -193,6 +207,8 @@ func (p *pile) readTexts(reply string, things []int, cut bool) map[int]pileAnswe
 		}
 		if a.text != "" {
 			out[m.of] = a
+		} else if k+1 < len(marks) && marks[k+1].of < 0 && marks[k+1].says == m.says { // "[[1]]" twice, and the answer below the second
+			marks[k+1].of = m.of
 		}
 	}
 	return out
@@ -773,7 +789,7 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 			for k, r := range p.rules {
 				if b := r.breaks(p, a); b != "" && w.holds(p, k) && w.slip(p, r, a) {
 					if r.Tongue || r.Stray {
-						b += writeIn + p.inTongue(w.writes(p, r, a))
+						b += p.writeIn(i, w.writes(p, r, a))
 					}
 					why = append(why, b)
 				}
@@ -802,11 +818,11 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 func (p *pile) backWords(bad []int, said []string, got map[int]pileAnswer) string {
 	more, wrong, tongues := "", " Where the program is wrong about one, send that one as it was.", 0
 	for _, i := range bad {
-		if slices.ContainsFunc(p.rules, func(r pileRule) bool { return r.Tongue && r.breaks(p, got[i]) != "" }) {
+		if slices.ContainsFunc(p.rules, func(r pileRule) bool { return (r.Tongue || r.Stray) && r.breaks(p, got[i]) != "" }) {
 			tongues++
 		}
 	}
-	if tongues == len(said) { // with a way out a model stays with the language it has
+	if tongues == len(said) { // with a way out a model stays with the language it has, one time of ten
 		wrong = ""
 	} else if tongues > 0 {
 		wrong = " Where the program is wrong about anything but a language, send that one as it was."

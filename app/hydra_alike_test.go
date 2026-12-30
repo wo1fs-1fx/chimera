@@ -964,10 +964,11 @@ func TestATinyOneOfItsOwnDoesNoPart(t *testing.T) {
 	}
 	a.node.Disconnect("now")
 	b.node.Disconnect("now")
-	hereUntil(t, "the other two don't lend", func() bool { signal1(c.node.beatNow); return len(c.node.othersModels()) == 0 })
-	if m, ok := c.tasks.takeHere(submitReq{Prefer: "part", NeedCtx: 8000}, true); !ok || m.Name != "tiny:4b" {
-		t.Errorf("nobody does a part that the big one has no window for: %v %s", ok, m.Name)
-	}
+	hereUntil(t, "the tiny one does the part, since the big one has no window for it and the other two are gone", func() bool {
+		signal1(c.node.beatNow) // what was on its way may still have those two in it
+		m, ok := c.tasks.takeHere(submitReq{Prefer: "part", NeedCtx: 8000}, true)
+		return ok && m.Name == "tiny:4b"
+	})
 }
 
 // With "Keep improving" a pile's programs are run, and what one stops with goes back to its model, in the step's chat.

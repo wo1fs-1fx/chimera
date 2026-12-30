@@ -624,9 +624,15 @@ func (h *alikeRun) went(g *pileGo, got map[int]pileAnswer, why string) func() {
 	if st == nil { // it broke off before anything was asked
 		return func() {}
 	}
-	for i, mended := range st.sent { // only those that the reply has from it: another computer may have been at the same part
-		if a, ok := h.r.got[i]; ok && a.text == got[i].text {
+	for _, i := range g.things {
+		a, ok := got[i]
+		if !ok || h.r.got[i].text != a.text { // the reply has it from somebody else, who was at the same part
+			continue
+		}
+		if mended, went := st.sent[i]; went {
 			h.sent[i] = mended
+		} else if _, before := h.sent[i]; before { // it went back in vain then, was asked for once more, and is right at once (pileRun.again)
+			h.sent[i] = true
 		}
 	}
 	if delete(h.at, g); n == 0 && h.why == "" {
