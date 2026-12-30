@@ -325,6 +325,9 @@ func ownModels(m *tableModels, plan, knows string, stays func(line string) bool)
 				out = append(out, x[1]+": "+map[bool]string{true: "IN", false: "OUT"}[stays(x[2])])
 			}
 			return strings.Join(out, "\n"), nil, true
+		case q.Title == "The names in the list": // it knows a note from a name, and adds what isn't there
+			said := regexp.MustCompile(`(?m), (?:they never|ask for) .*$|(?m) \(Alex\)$`).ReplaceAllString(q.Words[strings.Index(q.Words, "\n1. ")+1:], "")
+			return strings.Replace(said, "Elk Hill", "Elk Hill Mining Corporation", 1), nil, true
 		}
 		return "", nil, false
 	}
@@ -340,6 +343,8 @@ func TestWhatStandsBesideANameStaysHere(t *testing.T) {
 		{"My customers. The size and the year of each:\n- Acme Tools\n- Borel Bakery, paid late\n- Cedar Freight, in court with them\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `paid|court`, "Acme Tools, Borel Bakery, Cedar Freight, Dune Optics"},
 		{"My customers. The size and the year of each:\n- Acme Tools (owes me $4,200)\n- Bank of Harland (paid late)\n- Dune Optics (call Alex)", "company", "Acme Tools", "Dune Optics", `owes|paid|call|Alex|4,200`, "Acme Tools, Bank of Harland, Dune Optics"},
 		{"My customers. The size and the year of each:\n- Acme Tools owes me $4,200\n- Bank of Harland pays late\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `owes|pays|late|4,200`, "Acme Tools, Bank of Harland, Dune Optics"},
+		{"My customers. The size and the year of each:\n- Acme Tools\n- Cedar Mills, they never answer\n- Harbor Bank (Alex)\n- Elk Hill, Norland\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `never|answer|Alex|Corporation`, "Acme Tools, Cedar Mills, Harbor Bank, Elk Hill, Norland, Dune Optics"},
+		{"Films I like, with the size and the year of each:\n- Lantern\n- Hello, my name is Ida\n- The Moor, 1984\n- The Moor, 2021\n- Heat", "film", "Lantern", "Heat", `never`, "Lantern, Hello, my name is Ida, The Moor, 1984, The Moor, 2021, Heat"},
 		{"Who talks about which poet. The size and the year of each poet:\nMia Berg – Ida Moor\nNoah Lund – Finn Vale\nLeo Cruz – Sappho", "poet", "Ida Moor", "Sappho", `Berg|Lund|Cruz`, "Ida Moor, Finn Vale, Sappho"},
 	} {
 		sent := sentOut(t)

@@ -213,6 +213,8 @@ func (m *tableModels) answer(on hydraLane, q hydraPrompt, first string, again bo
 		return "I don't know these parks."
 	case strings.HasPrefix(q.Title, "What it knows"):
 		return "Let me think. Moose Bay?\nNAMES:\n1. **Cedar Ridge**\n2. Elk Canyon National Park\n- Zanzibar Peaks (made up)\nNorland\nEND\nThat's all."
+	case q.Title == "The names in the list": // nobody noted anything there
+		return strings.Join(regexp.MustCompile(`(?m)^\d+\. .*$`).FindAllString(q.Words, -1), "\n")
 	case strings.HasPrefix(q.Title, "Names on a page"):
 		if strings.Contains(q.Words, "L1 (") {
 			return "LISTS: L1\nNONE"
