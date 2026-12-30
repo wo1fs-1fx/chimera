@@ -149,6 +149,7 @@ func TestWhatTellsNamesApart(t *testing.T) {
 		{[]string{"Elk (2,019 m)", "Elk (2,021 m)"}, "Elk"},
 		{[]string{"Lantern: The Way of Water", "Lantern", "Cedar Ridge: a film from Norland", "Cedar Ridge"}, "Lantern: The Way of Water, Lantern, Cedar Ridge"},
 		{[]string{"Go", "C", "C++"}, "Go, C, C++"},
+		{[]string{"Harbor α7R", "Harbor Alpha A7R", "Harbor Alpha 7R", "Alpha Harbor", "Harbor Alpha"}, "Harbor α7R, Alpha Harbor, Harbor Alpha"},
 		{[]string{"🇳🇴 Acme Holdings", "Acme", "ACME Inc.", "Borel Group", "Borel Bank"}, "Acme Holdings, Borel Group, Borel Bank"},                                            // where the rows are companies
 		{[]string{"The World's 30 Largest Companies by Revenue in 2026", "Acme", "Top 100 Companies of Norland", "Company of Heroes 3 Ltd"}, "Acme, Company of Heroes 3 Ltd"}, // titles of lists
 		{[]string{"Bad Company", "Bad"}, "Bad Company, Bad"},                                                                                                                  // and here they're films

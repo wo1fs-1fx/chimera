@@ -1149,6 +1149,12 @@ func nameTokens(s string) (out []string) {
 		}
 	}
 	end()
+	for i := 0; i+1 < len(out); i++ { // Alpha 7, Alpha A7 and α7 are one
+		if a, _ := utf8.DecodeRuneInString(out[i+1]); out[i] == "alpha" && (unicode.IsDigit(a) || a == 'a' && len(out[i+1]) > 1 && unicode.IsDigit(rune(out[i+1][1]))) {
+			out[i+1] = "a" + strings.TrimPrefix(out[i+1], "a")
+			out = slices.Delete(out, i, i+1)
+		}
+	}
 	return out
 }
 
