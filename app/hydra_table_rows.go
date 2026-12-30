@@ -48,6 +48,8 @@ type tableRun struct {
 	forms sync.Map // how each page writes its figures, by its address
 
 	shown tableShown // hydra_table_out.go
+	heart []tableFar // what a model knows of the figures by heart, and
+	first []string   // which to check first for that (hydra_table_looks.go)
 }
 
 // tableRead is how far a thing's row is.

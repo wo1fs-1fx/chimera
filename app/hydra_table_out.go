@@ -179,6 +179,9 @@ func (r *tableRun) page(in []*tableThing, out []tableLeft, says []string, final 
 	if !final {
 		section("Still growing", "More is being read at this moment, and a newer version takes this one's place.")
 	}
+	if final {
+		section("Check these first", r.first...)
+	}
 	section("What stands out", says...)
 	rules := []string{}
 	if len(p.Belongs) > 0 {
@@ -260,6 +263,9 @@ func (r *tableRun) made(in []*tableThing) (out []string) {
 			same = " once"
 		}
 		s += fmt.Sprintf(" %s read by two computers, which said the same%s.", countOf(a+d, "cell was", "cells were"), same)
+	}
+	if n := r.n["cells read again"]; n > 0 {
+		s += fmt.Sprintf(" %s read again in another unit, since a model had %s in mind that way.", countOf(n, "figure was", "figures were"), map[bool]string{true: "it", false: "them"}[n == 1])
 	}
 	out = append(out, s)
 	if r.web != nil && r.web.noSearch != "" {
@@ -361,6 +367,11 @@ func (r *tableRun) reply(in []*tableThing, out []tableLeft, says []string, final
 	}
 	parts = append(parts, r.markdown(in))
 	var notes []string
+	if final {
+		for _, s := range r.first {
+			notes = append(notes, "**"+strings.Replace(tableMarks.Replace(s), ": ", ":** ", 1))
+		}
+	}
 	if n := len(in) - tableRowsShown; n > 0 {
 		notes = append(notes, fmt.Sprintf("And %d more are on the page.", n))
 	}

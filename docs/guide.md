@@ -353,7 +353,7 @@ Ask for a table of many real things, like *all national parks in Utah and Arizon
 - **What no page says stays empty,** and so does a figure that can be read in two ways. Money is never converted. What was left out is listed with why.
 - **Keep improving** has a second computer read every value. Without it, a second one only looks at gaps and doubts.
 
-In our last tries, all 27 values for nine parks and all 40 sums for the largest companies were what their pages say, checked by hand. Look up what matters all the same: Chimera can't tell whether a page is right.
+In our last tries, all 27 values for nine parks and all 40 sums for the largest companies were what their pages say, checked by hand. At the end a model goes over the finished figures, and the reply says which look wrong to it, so you check those first. Look up what matters all the same: Chimera can't tell whether a page is right.
 
 ### A pile, from the message or a file
 

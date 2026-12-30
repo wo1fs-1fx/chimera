@@ -21,6 +21,7 @@ import (
 //	hydra_table_cells.go  what a program checks of every cell: hydra_table_figures.go reads a page's figures, in whatever
 //	                      language it writes them, and hydra_table_units.go knows what they're measured in
 //	hydra_table_web.go    how the web is read: politely, hydra_table_lines.go a page as numbered lines
+//	hydra_table_looks.go  a model goes over the finished figures, and says which to check first
 //	hydra_table_says.go   the few sentences over it, hydra_table_out.go the page, the CSV and the reply
 //
 // A script did this first, in the night to Dec 29 2026: 110 open models, every cell with the words it was taken from, in
@@ -125,6 +126,7 @@ func (l *hydraLead) table() hydraEnd {
 	if !l.stopped() {
 		r.readAll(r.most(things))
 		r.twins()
+		r.looksOver()
 	}
 	l.phaseOver("rows")
 	return r.finish()
@@ -192,6 +194,7 @@ func (r *tableRun) finish() hydraEnd {
 		if _, reply := r.bring(nil, false); reply != "" { // all rows are there while the sentences are being written
 			r.replies(reply)
 		}
+		r.first = r.checkFirst(in)
 		says = r.says(in)
 	}
 	_, reply := r.bring(says, true)

@@ -209,6 +209,8 @@ func (m *tableModels) answer(on hydraLane, q hydraPrompt, first string, again bo
 	switch {
 	case q.Phase == "columns":
 		return parkPlan
+	case q.Title == tableLooksTitle:
+		return "I don't know these parks."
 	case strings.HasPrefix(q.Title, "What it knows"):
 		return "Let me think. Moose Bay?\nNAMES:\n1. **Cedar Ridge**\n2. Elk Canyon National Park\n- Zanzibar Peaks (made up)\nNorland\nEND\nThat's all."
 	case strings.HasPrefix(q.Title, "Names on a page"):
