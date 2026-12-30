@@ -66,8 +66,9 @@ type tableRead struct {
 	asks    []int // columns for a second reader
 	second  *tableTold
 
-	differ []int  // columns two differ on, -1 for whether it belongs
-	sameAs string // the row it's the same as, under another name (twins)
+	differ []int       // columns two differ on, -1 for whether it belongs
+	sameAs string      // the row it's the same as, under another name (twins)
+	orig   *tableThing // of a copy as rows gives them: the thing itself
 }
 
 // tableTold is what a reader said of a thing.
@@ -973,7 +974,7 @@ func (r *tableRun) rows() (in []*tableThing, out []tableLeft) {
 				continue
 			}
 			now := *t
-			now.cells = slices.Clone(t.cells)
+			now.cells, now.orig = slices.Clone(t.cells), t
 			in = append(in, &now)
 		}
 	}
@@ -1189,15 +1190,8 @@ func (r *tableRun) twins() {
 		if !one[i+1] {
 			continue
 		}
-		var a, b *tableThing // as they are, not their copies
-		for _, t := range r.things {
-			if t.name == p[0].name && t.sameAs == "" {
-				a = t
-			} else if t.name == p[1].name && t.sameAs == "" {
-				b = t
-			}
-		}
-		if a == nil || b == nil {
+		a, b := p[0].orig, p[1].orig // as they are, not their copies, and not by their names: two may have the same
+		if a == nil || b == nil || a.sameAs+b.sameAs != "" {
 			continue
 		}
 		weigh := func(t *tableThing) (n int) { // the fuller row stays, else the one with the word the message has for it

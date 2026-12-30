@@ -213,6 +213,7 @@ func TestOneThingInTwoLanguages(t *testing.T) {
 	castle, alone := aRow("Castle Peak (Norland)", aFigure(4350.2), year(1873)), aRow("Castle Peak", aFigure(4352.2), year(1873))
 	r.things = []*tableThing{castle, alone, aRow("Bear Lake (Norland)", aFigure(870), year(1901)), aRow("Bear Lake (Sudland)", aFigure(871), year(1901))}
 	castle.aside, r.things[2].aside, r.things[3].aside = "norland", "norland", "sudland"
+	castle.name = "Castle Peak (Norland)" // the two lakes have one name here, and nobody takes them for one by that
 	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
 		asked = q.Words
 		return "1: SAME", nil, true
