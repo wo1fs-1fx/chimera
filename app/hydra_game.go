@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -134,9 +135,9 @@ type gameWork struct {
 	moves bool      // the chat has got another folder since: all of the game goes there, and the old one stays as it is
 	want  gameWant
 	plan  *gamePlan
-	none  []string // names that exist in other games
-	blind bool     // there's no Chrome to try anything in
-	dir   string   // pictures and versions, until it's over
+	none  []string    // names that exist in other games
+	blind atomic.Bool // there's no Chrome to try anything in, or none that starts
+	dir   string      // pictures and versions, until it's over
 	began time.Time
 
 	mu    sync.Mutex
@@ -172,11 +173,11 @@ type gameVersion struct {
 	plan   *gamePlan
 	pieces gamePieces
 	played *gamePlayed // nil: nobody could play it
-	fine   bool        // it was opened, and nothing was wrong
 }
 
 func newGameWork(l *hydraLead) *gameWork {
-	g := &gameWork{l: l, goal: l.goal, made: map[string][]*gameMade{}, brought: map[string]string{}, blind: chromePath() == "", began: time.Now()}
+	g := &gameWork{l: l, goal: l.goal, made: map[string][]*gameMade{}, brought: map[string]string{}, began: time.Now()}
+	g.blind.Store(chromePath() == "")
 	if l.app != nil && l.app.skills != nil {
 		g.goal = withoutCallsOf(l.goal, l.app.skills.List())
 	}
@@ -247,13 +248,19 @@ func (g *gameWork) run() hydraEnd {
 // opensNow opens the game that's there before anything is added: what's wrong with it now isn't the new pieces' fault, and to
 // one that doesn't even begin nothing is added.
 func (g *gameWork) opensNow() (why string) {
-	if g.old == nil || g.blind {
+	if g.old == nil || g.blind.Load() {
 		return ""
 	}
 	g.l.phase("plan", 0, "The game is tried as it is now")
 	faults, err := g.opens(g.l.ctx, g.old)
-	if err != nil {
+	if err != nil && !errors.Is(err, errNoStart) {
+		faults, err = g.opens(g.l.ctx, g.old) // (a Chrome that was ended, or a computer that was too busy)
+	}
+	switch {
+	case g.l.stopped(), g.cannotTry(err):
 		return ""
+	case err != nil:
+		return "The game doesn't begin as it is now: " + strings.TrimPrefix(err.Error(), "it ") + ". Nothing was added, and nothing of it was changed."
 	}
 	g.had = faults
 	if i := slices.IndexFunc(faults, func(f string) bool {
@@ -766,7 +773,7 @@ func (g *gameWork) makePieces() {
 	for try := 1; try <= 3; try++ {
 		for _, k := range keys {
 			kind, _ := gamePieceOf(k)
-			if try == 1 || g.l.req.Better && !g.blind && try <= gameTwice[kind] {
+			if try == 1 || g.l.req.Better && !g.blind.Load() && try <= gameTwice[kind] {
 				list = append(list, gameJob{k, try})
 			}
 		}
@@ -947,7 +954,7 @@ func (g *gameWork) shows(chat, title, file string) {
 // tried tries a version. Without a Chrome, or when none comes up, it's looked at as text only.
 func (g *gameWork) tried(ctx context.Context, j gameJob, js string, look int) *gameMade {
 	m := &gameMade{key: j.key, js: js, try: j.try}
-	if g.blind {
+	if g.blind.Load() {
 		m.gameTried = readPiece(g.plan, j.key, js)
 		return m
 	}
@@ -961,7 +968,7 @@ func (g *gameWork) tried(ctx context.Context, j gameJob, js string, look int) *g
 	g.mu.Unlock()
 	defer g.tries.Done()
 	m.gameTried = tryPiece(ctx, g.plan, j.key, js, g.worlds(), look)
-	if m.err != nil && ctx.Err() == nil {
+	if m.err != nil && ctx.Err() == nil { // no Chrome came up. (A piece that doesn't answer is none that can be used: tryPiece)
 		log.Printf("hydra: %s couldn't be tried: %v", j.key, m.err)
 		m.gameTried = readPiece(g.plan, j.key, js)
 	}

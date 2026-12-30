@@ -360,3 +360,55 @@ func TestTheWaysThatAreSaidToWork(t *testing.T) {
 		})
 	}
 }
+
+// A piece that fills the memory in a loop without an end is stopped long before that hurts, is a fault with its line, and is
+// never one that "works": on Dec 29 2026 four hidden Chromes had 24 GB of such a one, and the game got it all the same.
+func TestAPieceThatFillsTheMemory(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	p := standGame(t, gameWant{worlds: exactly(2), monsters: exactly(3), weapons: exactly(1), pickups: exactly(2), bosses: "last"}, nil)
+	g := &gameWork{plan: p, made: map[string][]*gameMade{}, dir: t.TempDir()}
+	stop, most := make(chan bool), make(chan int64)
+	go func() { // what all of them hold together
+		n := int64(0)
+		for {
+			select {
+			case <-stop:
+				most <- n
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			all := int64(0)
+			gameHolders.Lock()
+			for h := range gameHolders.list {
+				all += h.now.Load()
+			}
+			gameHolders.Unlock()
+			n = max(n, all)
+		}
+	}()
+	for _, x := range [][2]string{{"world-alba-place-a", "fills"}, {"monster-alba-beast-a", "fills"}, {"monster-alba-beast-b", "fills in blocks"}} {
+		kind, id := gamePieceOf(x[0])
+		js := standCode(kind, id, p.brief(x[0], 1), x[1])
+		at := time.Now()
+		m := g.tried(t.Context(), gameJob{x[0], 1}, js, 0)
+		t.Logf("%s, %s: %v in %.1f s: %s", x[0], x[1], faultKeys(m.faults), time.Since(at).Seconds(), faultLines(m.faults, 3))
+		if usable(m.gameTried) || !slices.Contains(faultKeys(m.faults), "hangs") || time.Since(at) > 40*time.Second {
+			t.Errorf("%s, %s: usable %v, %v after %v", x[0], x[1], usable(m.gameTried), faultKeys(m.faults), time.Since(at))
+		}
+		if !strings.Contains(faultLines(m.faults, 3), "fills the memory") || m.faults[len(m.faults)-1].line == 0 {
+			t.Errorf("its maker isn't told what's wrong, and where: %s", faultLines(m.faults, 3))
+		}
+	}
+	close(stop)
+	if n := <-most; n > 2500<<20 {
+		t.Errorf("a hidden Chrome had up to %s", humanBytes(n))
+	} else {
+		t.Logf("up to %s", humanBytes(n))
+	}
+	// and a good one after it is still a good one
+	if m := (&gameWork{plan: p, made: map[string][]*gameMade{}, dir: t.TempDir()}).tried(t.Context(), gameJob{"hero", 1}, standCode("hero", "", p.brief("hero", 1), ""), 0); !usable(m.gameTried) || len(m.faults) > 0 {
+		t.Errorf("a good one after it: %v", faultKeys(m.faults))
+	}
+}

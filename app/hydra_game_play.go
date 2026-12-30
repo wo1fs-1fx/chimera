@@ -695,7 +695,7 @@ func (v *gameVisit) look() error {
 			if down {
 				kind, points = "touchStart", []any{map[string]any{"x": w * .8, "y": h * .6}}
 			}
-			_, err := t.rig.cc.call(t.ctx, "Input.dispatchTouchEvent", map[string]any{"type": kind, "touchPoints": points})
+			_, err := t.call("Input.dispatchTouchEvent", map[string]any{"type": kind, "touchPoints": points})
 			return err
 		}
 	} else if err := errors.Join(t.key("Space", true), t.wait(120*time.Millisecond), t.key("Space", false)); err != nil {

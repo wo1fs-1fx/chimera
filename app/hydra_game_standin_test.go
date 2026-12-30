@@ -262,6 +262,9 @@ func standCode(kind, id, text, wrong string) string {
 		if wrong == "paint" {
 			sky = ""
 		}
+		if wrong == "fills" { // x is never counted up
+			sky += "\n    const hills = []; let x = 0; while (x <= w) hills.push([x, 90 + Math.sin(x / 40) * 20]);"
+		}
 		return strings.NewReplacer("ID", id, "FAR", far, "SKY", sky, "C1", k[2], "C2", k[3], "C4", k[5]).Replace(`world("ID", {
   air: "dust", rim: "C4",
   ridges: [ { shape: "peaks", colour: "C1", light: .4, high: 90, rough: 4, speed: .1 }, { shape: "hills", colour: "C2", light: .4, high: 45, rough: 3, speed: .25 } ],
@@ -296,6 +299,7 @@ func standCode(kind, id, text, wrong string) string {
 			shoots = "if (m.wait <= 0 && m.x < G.W) { m.wait = 1.6; " + shoots + " }"
 		}
 		does += map[string]string{"breaks": "\n    m.legs.forEach((l) => l.move());", "no number": "\n    m.x += m.speed * dt;", "loop": "\n    while (m.t > .5) { m.n = 1; }", "breaks late": "\n    if (G.t > 34) m.legs.move();",
+			"fills": "\n    const seen = []; let k = 0; while (k <= m.t) seen.push([m.x, k]);", "fills late": "\n    if (G.t > 34) { const seen = []; let k = 0; while (k <= m.t) seen.push([m.x, k]); }", "fills in blocks": "\n    const seen = []; while (m.t >= 0) seen.push(new Float64Array(200000).fill(m.t));",
 			"timer": " if (!m.told) { m.told = true; setTimeout(() => { m.pose = 'angry'; }, 300); }", "page": "\n    document.title = 'x';"}[wrong]
 		go_ := standPic(38, 34, c, "#f8f0d0", true)
 		if wrong == "still" {

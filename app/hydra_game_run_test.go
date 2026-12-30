@@ -312,37 +312,50 @@ func TestAPieceThatBreaksInTheJoinedGame(t *testing.T) {
 	}
 	a := gameApp(t)
 	stand := &gameStand{wrong: func(key string, n int) string {
-		if key == "monster-alba-beast-c" { // it breaks once a run is half a minute old: nobody sees that when it's tried alone
+		switch key { // once a run is half a minute old: nobody sees that when it's tried alone
+		case "monster-alba-beast-c":
 			return "breaks late"
+		case "monster-alba-beast-b":
+			return "fills late"
 		}
 		return ""
 	}}
-	first := true
+	var once sync.Once
+	var run string
 	stand.before = func(_ context.Context, _ hydraLane, q hydraPrompt) error {
-		if strings.HasPrefix(q.Title, "Mending: ") && first {
-			first = false
-			stand.mu.Lock()
-			stand.wrong = nil
-			stand.mu.Unlock()
+		if strings.HasPrefix(q.Title, "Mending: ") {
+			once.Do(func() {
+				stand.mu.Lock()
+				stand.wrong = nil
+				stand.mu.Unlock()
+				if s, err := a.sessions.Get(run); err == nil { // the version that's in the chat until then
+					for name, b := range readAll(t, longRunOf(s).Folder) {
+						if strings.Contains(b, "while (k <= m.t)") || strings.Contains(b, "m.legs") {
+							t.Errorf("%s is in the chat as it was", name)
+						}
+					}
+				}
+			})
 		}
 		return nil
 	}
-	_, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, three monsters and one weapon."}, nil)
-	var mended *gameAsked
-	for _, x := range stand.of("monster-alba-beast-c") {
-		if x.q.Phase == "mend" {
-			mended = &x
-		}
+	_, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, four monsters and one weapon."}, func(l *hydraLead) { run = l.run })
+	last := func(key string) string {
+		x := stand.of(key)
+		return x[len(x)-1].q.Words
 	}
-	if r.State != "done" || mended == nil || !strings.Contains(mended.q.Words, "In the joined game it breaks in move(): Cannot read properties of undefined") || !strings.Contains(mended.q.Words, "(line ") || !strings.Contains(mended.q.Words, "m.legs.move()") {
-		t.Fatalf("%+v: %+v", r, mended)
+	if s := last("monster-alba-beast-c"); !strings.Contains(s, "In the joined game it breaks in move(): Cannot read properties of undefined") || !strings.Contains(s, "(line ") || !strings.Contains(s, "m.legs.move()") {
+		t.Errorf("the one that breaks: %s", s)
+	}
+	if s := last("monster-alba-beast-b"); !strings.Contains(s, "In the joined game it breaks in a loop without an end: it takes more and more memory") || !strings.Contains(s, "while (k <= m.t)") {
+		t.Errorf("the one that fills the memory: %s", s)
 	}
 	g, err := readGame(r.Folder)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(g.plan.Monsters) != 3 || strings.Contains(string(g.pieces["monster-alba-beast-c"].file), "m.legs") {
-		t.Errorf("%d monsters", len(g.plan.Monsters))
+	if r.State != "done" || len(g.plan.Monsters) != 4 || strings.Contains(string(g.pieces["monster-alba-beast-c"].file), "m.legs") {
+		t.Errorf("%s, %d monsters", r.State, len(g.plan.Monsters))
 	}
 }
 

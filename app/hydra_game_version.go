@@ -58,7 +58,7 @@ func (g *gameWork) ripe() {
 	case enough && g.early == 0 && !all: // with everything there, the version with everything comes at once
 		g.early = 1
 		g.aside(func() { g.join(0, "A first version") })
-	case all && g.early < 2 && g.l.req.Better && !g.blind:
+	case all && g.early < 2 && g.l.req.Better && !g.blind.Load():
 		g.early = 2
 		g.aside(func() { g.join(1, "A version with everything in it") })
 	}
@@ -98,7 +98,7 @@ func (g *gameWork) join(rank int, name string) {
 			return
 		}
 		v := &gameVersion{rank: rank, plan: laid.plan, pieces: laid.pieces}
-		if g.blind {
+		if g.blind.Load() {
 			g.show(laid, v, name)
 			return
 		}
@@ -106,11 +106,7 @@ func (g *gameWork) join(rank int, name string) {
 		if ctx.Err() != nil {
 			return
 		}
-		if played != nil && g.broken(best, played) {
-			continue
-		}
-		var stuck *gameHangs
-		if errors.As(err, &stuck) && g.hung(best, stuck) {
+		if played != nil && g.broken(best, played) || g.hung(best, err) || g.cannotTry(err) {
 			continue
 		}
 		if err != nil {
@@ -119,26 +115,31 @@ func (g *gameWork) join(rank int, name string) {
 				again = true
 				continue
 			}
-			played = nil
+			g.last = "it stops answering while it's played" // whoever got that would sit before a picture that stands still
+			return
 		}
-		if played == nil {
-			laid = laid.with(laid.plan, g.even(laid.plan))
-		} else {
-			laid = laid.with(laid.plan, played.tune)
-		}
+		laid = laid.with(laid.plan, played.tune)
 		v.played = played
 		faults, err := g.opens(ctx, laid)
 		if ctx.Err() != nil {
 			return
 		}
+		if g.hung(best, err) || g.cannotTry(err) {
+			continue
+		}
 		if err != nil {
 			log.Printf("hydra: the finished page couldn't be opened (%s): %v", name, err)
+			if !again {
+				again = true
+				continue
+			}
+			g.last = "its page stops answering"
+			return
 		}
 		faults = slices.DeleteFunc(faults, func(f string) bool { return slices.Contains(g.had, f) }) // the game that's there has them too
 		if key := g.faultyIn(faults, best); key != "" && g.leaves(best, key, &gameBroke{Key: key, Where: "the finished page", Message: faults[0]}) {
 			continue
 		}
-		v.fine = len(faults) == 0 && err == nil
 		log.Printf("hydra: %s: %d pieces, faults %q, won %v, %.0f s", name, len(laid.pieces), faults, playedWords(played), time.Since(began).Seconds())
 		if why := g.worse(v, faults); why != "" {
 			g.last = why
@@ -147,6 +148,17 @@ func (g *gameWork) join(rank int, name string) {
 		g.show(laid, v, name)
 		return
 	}
+	g.last = "too many of its pieces break when they're joined"
+}
+
+// cannotTry is whether no Chrome starts any more. Then the game goes on as on a computer without one, and the reply says so.
+func (g *gameWork) cannotTry(err error) bool {
+	if !errors.Is(err, errNoStart) {
+		return false
+	}
+	log.Printf("hydra: %v, so the game isn't tried out", err)
+	g.blind.Store(true)
+	return true
 }
 
 func playedWords(p *gamePlayed) string {
@@ -235,13 +247,33 @@ func (m *gameMade) brokeJoined() bool {
 
 const gameBrokeJoined = "In the joined game it breaks"
 
-func (g *gameWork) hung(best map[string]*gameMade, h *gameHangs) bool {
-	for key := range best {
-		if strings.Contains(h.where, key+".js") {
-			return g.leaves(best, key, &gameBroke{Key: key, Where: "a loop without an end", Message: h.where, Stack: h.where})
+// hung takes the piece out that keeps the game from going on, when it's known which one that is.
+func (g *gameWork) hung(best map[string]*gameMade, err error) (found bool) {
+	for _, h := range hangsIn(err) {
+		for key := range best {
+			if strings.Contains(h.where, key+".js") {
+				found = g.leaves(best, key, &gameBroke{Key: key, Where: "a loop without an end", Message: h.Error(), Stack: h.where}) || found
+				break
+			}
 		}
 	}
-	return false
+	return found
+}
+
+// hangsIn is all the pages that hung, of the several that played at once.
+func hangsIn(err error) (out []*gameHangs) {
+	switch x := err.(type) {
+	case nil:
+	case *gameHangs:
+		out = append(out, x)
+	case interface{ Unwrap() []error }:
+		for _, e := range x.Unwrap() {
+			out = append(out, hangsIn(e)...)
+		}
+	case interface{ Unwrap() error }:
+		out = hangsIn(x.Unwrap())
+	}
+	return out
 }
 
 // faultyIn is the piece a fault of the finished page names.
@@ -303,8 +335,7 @@ func (g *gameWork) worse(v *gameVersion, faults []string) string {
 		return faults[0]
 	}
 	switch {
-	case v.played == nil && (g.old != nil || g.shown != nil):
-		return "it couldn't be played through"
+	case v.played == nil: // nobody can play here
 	case g.old != nil && !v.played.plays():
 		return "in one of its worlds more than half fell"
 	case g.shown != nil && v.played.worst() < .25 && v.played.worst() < g.shown.played.worst():
@@ -323,7 +354,7 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 		return
 	}
 	defer os.RemoveAll(dir)
-	if laid.tune == nil || g.blind {
+	if laid.tune == nil || g.blind.Load() {
 		laid = laid.with(laid.plan, g.even(laid.plan))
 	}
 	files, err := laid.files(false)
@@ -391,7 +422,7 @@ func (g *gameWork) mend() {
 	for _, m := range best {
 		if slices.ContainsFunc(m.faults, func(f gameFault) bool {
 			return f.line > 0 && f.key != "drowns" || f.key == "breaks" || strings.HasPrefix(f.key, "lacks")
-		}) && !g.blind {
+		}) && !g.blind.Load() {
 			faulty = append(faulty, m)
 		}
 	}
@@ -622,13 +653,15 @@ func (g *gameWork) missing(p *gamePlan) string {
 
 // triedOut is what a program measured of the version that's shown.
 func (g *gameWork) triedOut(v *gameVersion) string {
-	if g.blind {
+	p := v.played
+	switch {
+	case p == nil && chromePath() == "":
 		return "**Not tried out:** there's no Chrome on this computer to play it in" + getChrome() + ", so nobody has checked it. A piece that breaks is left out by itself, and the game goes on."
-	}
-	if v.played == nil || v.played.of == 0 {
+	case p == nil:
+		return "**Not tried out:** the hidden browser doesn't start on this computer just now, so nobody has checked it. A piece that breaks is left out by itself, and the game goes on."
+	case p.of == 0:
 		return "**Tried out:** the page opens and begins, but nobody could play it to its end."
 	}
-	p := v.played
 	s := fmt.Sprintf("**Tried out:** a program with a person's hands played it from the beginning %d times and got to the end %d times. Such a game takes it about %s.", p.of, p.won, gameMinutesWords(p.middle))
 	if p.bare != nil {
 		s += " It's made for somebody who buys things on the way."

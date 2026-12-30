@@ -203,29 +203,50 @@ func tryPiece(ctx context.Context, plan *gamePlan, key, js string, worlds gamePi
 	if alikeSample(js, kind) > .45 {
 		t.bad("sample", 0, "It repeats the sample. The sample only shows the form: make the piece that was asked for.")
 	}
-	tab, over, err := t.alone(ctx, worlds)
-	if err != nil {
-		r.err = err
-		return r
-	}
-	defer over()
-	var stuck *gameHangs
-	switch done, err := t.measure(tab, worlds); {
-	case errors.As(err, &stuck):
-		line := gameLineIn(key, stuck.where)
-		if line == 0 {
-			line = slices.IndexFunc(t.lines, gameLoops.MatchString) + 1
+	for try, had := 1, len(t.faults); ; try++ {
+		tab, over, err := t.alone(ctx, worlds)
+		if err != nil { // no Chrome came up: that says nothing about the piece
+			r.err = err
+			return r
 		}
-		t.bad("hangs", line, "It never comes to an end: an endless loop, or far too much work in one step.")
-	case err != nil:
-		r.err = err
-	case done:
-		r.stage = 2
-		if look > 0 {
+		done, err := t.measure(tab, worlds)
+		if done && err == nil && look > 0 {
 			r.picture, _ = tab.sheet(key, t.placeOf(worlds), look)
 		}
+		over()
+		if ctx.Err() != nil {
+			r.err = ctx.Err()
+			return r
+		}
+		if errors.Is(err, errGameSilent) && try == 1 { // that may be Chrome's own doing: another one says whether it is
+			t.faults, t.pics = t.faults[:had], nil
+			continue
+		}
+		var stuck *gameHangs
+		switch {
+		case errors.As(err, &stuck):
+			line := gameLineIn(key, stuck.where)
+			if line == 0 {
+				line = slices.IndexFunc(t.lines, gameLoops.MatchString) + 1
+			}
+			round := "" // what the loop goes over, as far as that's known (page_stuck.go)
+			if _, s, ok := strings.Cut(stuck.where, "; "); ok {
+				round = " " + sentence(upperFirst(s))
+			}
+			if stuck.held > 0 {
+				t.bad("hangs", line, "It fills the memory: it had %s, more than the whole game ever needs, and went on. Something grows in a loop that never ends: count up in it, or give it an end.%s", humanBytes(stuck.held), round)
+			} else {
+				t.bad("hangs", line, "It never comes to an end: an endless loop, or far too much work in one step.%s", round)
+			}
+		case errors.Is(err, errGameSilent):
+			t.bad("hangs", slices.IndexFunc(t.lines, gameLoops.MatchString)+1, "With it the page stops answering, or dies: an endless loop, far too much work in one step, or something that grows and grows.")
+		case err != nil:
+			t.bad("breaks", 0, "It could not be tried: %v", err)
+		case done:
+			r.stage = 2
+		}
+		return r
 	}
-	return r
 }
 
 // alone lays a piece with nothing but the worlds into a folder of its own, for a hidden Chrome.
@@ -466,7 +487,7 @@ func (t *gameTab) sheet(key, world string, times int) ([]byte, error) {
 	if len(size) != 2 {
 		return nil, errors.New("it has no picture")
 	}
-	if _, err := t.rig.cc.call(t.ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": false}); err != nil {
+	if _, err := t.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": false}); err != nil {
 		return nil, err
 	}
 	return t.picture(size[0], size[1])
