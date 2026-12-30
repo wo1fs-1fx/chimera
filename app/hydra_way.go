@@ -34,7 +34,7 @@ type hydraWay struct {
 // hydraWays are those a model may pick. A pile of things that are there already is known by its lists (alike).
 func (l *hydraLead) hydraWays(s *Session) []*hydraWay {
 	if worksOnFiles(s) { // only its own model can read them: but a game that Hydra made there may grow
-		return slices.DeleteFunc([]*hydraWay{hydraMoreGameWay(l.app, s)}, func(w *hydraWay) bool { return w == nil })
+		return slices.DeleteFunc([]*hydraWay{hydraMoreGameWay(l.app, s), hydraChangeGameWay(s)}, func(w *hydraWay) bool { return w == nil })
 	}
 	ways := []*hydraWay{hydraPiecesWay(), hydraTableWay(), hydraGameWay()}
 	if l.req.NoWeb || s.NoWeb || !l.app.webOn() {
@@ -44,7 +44,7 @@ func (l *hydraLead) hydraWays(s *Session) []*hydraWay {
 		ways = slices.DeleteFunc(ways, func(w *hydraWay) bool { return w.id == "pieces" })
 	}
 	if w := hydraMoreGameWay(l.app, s); w != nil {
-		ways = append(ways, w)
+		ways = append(ways, w, hydraChangeGameWay(s))
 	}
 	return ways
 }
@@ -53,6 +53,9 @@ func (l *hydraLead) hydraWays(s *Session) []*hydraWay {
 func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, m hydraMessage) (*hydraWay, string) {
 	if why := l.fromOneHand(gen, s); why != "" {
 		return nil, why
+	}
+	if way, why := l.gameMeant(s); way != nil { // clearly a pixel game, or a change to the one here: nobody has to be asked
+		return way, why
 	}
 	gen.emit(genEvent{Type: "status", Reason: "Hydra looks at how your computers do this best…"})
 	if way, why := l.alike(ctx, gen, m); way != nil || why != "" || ctx.Err() != nil { // a why alone: one computer does it
