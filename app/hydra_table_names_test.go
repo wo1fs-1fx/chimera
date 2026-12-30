@@ -197,6 +197,19 @@ func TestALongerNameIsAnotherThing(t *testing.T) {
 			t.Errorf("%s from %q: %q, %s", all[x.of].name, x.words, cell.Value, why)
 		}
 	}
+	// A table with a column for each: what stands under another's name is that one's, also when it isn't a row here.
+	beside := []tableLine{{"Model: Weight (g) | Harbor 7: 138 | Harbor 8: 148 | Harbor 8S III: 151", "a"}, {"Model: Announced | Harbor 7: 7 Sep 2016 | Harbor 8: 12 Sep 2017 | Harbor 8S III: 12 Sep 2019", "a"}}
+	day := aColumn(tableDate, "Announced", "", "announced")
+	for _, x := range []struct {
+		c     *tableColumn
+		value string
+		at    int
+		want  string
+	}{{p.Columns[0], "151", 1, ""}, {p.Columns[0], "148", 1, "148"}, {day, "2019-09-12", 2, ""}, {day, "2017-09-12", 2, "2017-09-12"}, {aColumn(tableYear, "Year", "", "announced"), "2019", 2, ""}, {aColumn(tableYear, "Year", "", "announced"), "2017", 2, "2017"}} {
+		if cell, why, _ := x.c.hold(tableSaid{x.value, []int{x.at}}, beside, all[0], all); cell.Value != x.want {
+			t.Errorf("%s of the Harbor 8 from line %d: %q, %s", x.value, x.at, cell.Value, why)
+		}
+	}
 	if pg := (&tablePage{title: "Harbor 8 Plus - all it can do", lines: []string{"The Harbor 8 is smaller."}}); pg.speaksOf(all[0], all...) || !pg.speaksOf(all[1], all...) {
 		t.Error("a page about the larger one is taken for one about the smaller")
 	}

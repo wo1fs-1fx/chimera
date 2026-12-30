@@ -116,6 +116,16 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 				return false
 			}
 		}
+		if cells := t.ownCells(words); len(cells) > 0 && !slices.ContainsFunc(cells, func(at [2]int) bool {
+			if got.at >= 0 {
+				return got.at >= at[0] && got.at < at[1]
+			}
+			_, missing := c.check(value, words[at[0]:at[1]], form(url)...)
+			return missing == ""
+		}) {
+			why = firstOf(why, "in that row "+t.name+" has \""+cutAtWord(words[cells[0][0]:cells[0][1]], 80)+"\"")
+			return false
+		}
 		if own := c.headedElsewhere(words, got.at, form(url)...); own != "" {
 			why = firstOf(why, "in that row it's \""+own+"\"")
 			return false
@@ -171,6 +181,18 @@ var (
 	thenRe = regexp.MustCompile(`(?i)\b(?:launch(?:ed)?|introduct\w*|introductory|original(?:ly)?|debut|first (?:sold|sale|price|day)|at release|back then)\b`)
 	nowRe  = regexp.MustCompile(`(?i)\b(?:currently|nowadays|today|right now|these days|used|second[- ]hand|refurbished|pre-owned)\b`)
 )
+
+// ownCells is where a row that sets several things beside each other has this one's: "Announced | X5: 2013 | X5 II: 2015".
+func (t *tableThing) ownCells(words string) (cells [][2]int) {
+	from := 0
+	for _, part := range strings.Split(words, " | ") {
+		if label, _, ok := strings.Cut(part, ": "); ok && t.named(label) {
+			cells = append(cells, [2]int{from, from + len(part)})
+		}
+		from += len(part) + len(" | ")
+	}
+	return cells
+}
 
 // headedElsewhere is the cell of a row that stands under the column's own heading, where a value was taken from another one:
 // "Founded: 2006 | Note: its predecessor 1990". "" when it's the right one, or no heading speaks of the column.
