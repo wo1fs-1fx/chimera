@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -92,7 +94,7 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "/" + called[0] + " is made in one go"
 	case l.filed == "" && worksOnFiles(s) && hydraMoreGameWay(l.app, s) == nil:
 		return "this chat has files, which only its own model can read"
-	case l.filed == "" && l.hasTools(s) && aboutFiles.MatchString(l.goal):
+	case l.filed == "" && l.hasTools(s) && (aboutFiles.MatchString(l.goal) || namesAFile(l.goal)):
 		return "it's about files, which this chat's own model can work with"
 	case len(l.lanes()) == 0:
 		return "no other computer is there for it"
@@ -104,10 +106,20 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 // looked up comes with one.)
 var aboutFiles = regexp.MustCompile(`(?i)\b(files?|folders?|word document|docx?|pdfs?|power ?point|pptx|zip|desktop|downloads)\b`)
 
+// namesAFile is whether one of a message's words is a file or a folder with its path, or the name of a document: "for each thing in
+// ~/Documents/prices.csv". Not what only looks like a file's name, as Node.js does, nor the address of a page.
+func namesAFile(text string) bool {
+	return slices.ContainsFunc(strings.Fields(text), func(w string) bool {
+		w = strings.Trim(w, "\"'`“”‘’()[]<>,;:.!?*")
+		return !strings.Contains(w, "://") && (onDiskRe.MatchString(w) || documentRe.MatchString(w))
+	})
+}
+
+var documentRe = regexp.MustCompile(`(?i)^[^/@]*[^/@.]\.(txt|md|csv|tsv|jsonl?|xml|log|rtf|pdf|docx?|xlsx?|pptx?|od[tsp]|epub|zip|html?|py)$`)
+
 // hasTools is whether the chat's own model may work on this computer.
 func (l *hydraLead) hasTools(s *Session) bool {
-	_, engine := engineID(l.req.Model)
-	return engine || s.ToolsOn
+	return l.onEngine() || s.ToolsOn
 }
 
 // worksOnFiles is whether a chat is about files: you picked its folder, sent some along, or its model has worked in the
@@ -159,25 +171,36 @@ var (
 	hydraWayLoads = 3 * time.Minute
 )
 
-// hydraWaySoon is when a free computer is asked as well (shorter in a test).
-var hydraWaySoon = 15 * time.Second
+// hydraWaySoon is when a free computer is asked as well, and hydraWayLoad when the one that has the question only loads the model
+// for it, as far as that's known (shorter in a test).
+var (
+	hydraWaySoon = 15 * time.Second
+	hydraWayLoad = time.Minute
+)
 
-// asking gives a way to ask short questions of the chat's model, just as the reply will be asked for: on the same computer and
-// in the same window, so that nothing is loaded twice. Where the chat's model is an engine, which reads for long and may not
-// even be up, another computer is asked. And when the answer isn't there after a moment, since that computer is busy, one
-// that's free is asked as well, and the first answer counts: on Dec 29 2026 a pile of mails waited six minutes for a busy
-// Mac Studio beside two idle computers, and then one computer did it all. nil when nobody is there. over ends it.
+// asking gives a way to ask short questions of the chat's model, just as the reply will be asked for: of the same model, on the
+// same computer and in the same window, so that nothing is loaded twice. Where the chat's model is an engine, which reads for
+// long and may not even be up, another computer is asked. And when the answer isn't there after a moment, since that computer
+// is busy, one that's free is asked as well, and the first answer counts: on Dec 29 2026 a pile of mails waited six minutes for
+// a busy Mac Studio beside two idle computers, and then one computer did it all. nil when nobody is there. over ends it.
 func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage, need int) (ask func(q submitReq) (string, bool), over func()) {
 	who := l.planners()
 	if len(who) == 0 {
 		return nil, nil
 	}
-	first := hydraRoute{model: who[0].model, target: who[0].device, here: who[0].here, at: who[0].computer(), loads: hydraWayTime}
-	if _, engine := engineID(l.req.Model); !engine {
+	engine := l.onEngine()
+	on := who[max(0, slices.IndexFunc(who, func(x hydraLane) bool { return !x.starts }))]
+	first := hydraRoute{model: on.model, target: on.device, here: on.here, at: l.idOf(on), loads: hydraWayTime}
+	if !engine {
 		reply := historyTokens(m.history) + 2048
-		first = hydraRoute{model: l.req.Model, target: l.req.Target, here: l.req.Here && l.req.Model != "", at: who[0].computer(), loads: hydraWayLoads, need: max(need, reply+l.app.thinkingRoom(l.req, reply))}
+		first = hydraRoute{model: l.req.Model, target: l.req.Target, here: l.req.Here && l.req.Model != "", at: l.req.Target, loads: hydraWayLoads, need: reply + l.app.thinkingRoom(l.req, reply)}
+		if gen.tools != nil { // with its tools it may be another model's, and its window is always the same
+			if t, ok := l.app.ollamaModel(gen.tools.model); ok {
+				first.model, first.target, first.here, first.window = t.Name, "", true, toolsWindow(t)
+			}
+		}
 		if m.ready != nil {
-			m.ready()
+			m.ready(ctx)
 		}
 	}
 	first.need = max(first.need, need)
@@ -189,24 +212,41 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 			said string
 			ok   bool
 		}
-		got := make(chan answer, 2)
-		one := func(r hydraRoute) {
-			said, ok := l.askOn(ctx, gen, r, q)
+		got := make(chan answer, 2) // no more than two are at it at a time
+		one := func(r hydraRoute, hears func(genEvent)) {
+			said, ok := l.askOn(ctx, gen, r, q, hears)
 			got <- answer{said, ok}
-		}
-		go one(first)
-		waits, late, asked := 1, false, map[string]bool{first.at: true}
-		another := func() {
-			on, ok := l.freeBeside(asked, max(need, q.NeedCtx))
-			if !ok {
-				return
-			}
-			log.Printf("hydra: its question isn't answered yet, so %s on %s is asked as well", on.model, on.name)
-			waits, asked[on.computer()] = waits+1, true
-			go one(hydraRoute{model: on.model, target: on.device, here: on.here, at: on.computer(), loads: hydraWayTime, need: need, beside: true})
 		}
 		soon := time.NewTimer(hydraWaySoon)
 		defer soon.Stop()
+		var at atomic.Value // the computer that has the first one, as far as that's known
+		var loads atomic.Bool
+		at.Store(first.at)
+		go one(first, func(ev genEvent) { // (it waits for nobody: also the slower one has to come to its end)
+			switch ev.Type {
+			case "assigned":
+				at.Store(ev.Device)
+				if loads.Store(!engine && l.onlyLoads(gen, ev)); loads.Load() {
+					soon.Reset(hydraWayLoad)
+				}
+			case "delta", "requeued":
+				if loads.Swap(false) {
+					soon.Reset(hydraWaySoon)
+				}
+			}
+		})
+		waits, late, asked := 1, false, map[string]bool{}
+		another := func() {
+			asked[at.Load().(string)] = true
+			on, ok := l.freeBeside(asked, max(need, q.NeedCtx))
+			if !ok { // somebody may be free soon
+				soon.Reset(hydraLook)
+				return
+			}
+			log.Printf("hydra: its question isn't answered yet, so %s on %s is asked as well", on.model, on.name)
+			waits, asked[l.idOf(on)] = waits+1, true
+			go one(hydraRoute{model: on.model, target: on.device, here: on.here, at: l.idOf(on), loads: hydraWayTime, need: need, beside: true}, func(genEvent) {})
+		}
 		for waits > 0 {
 			select {
 			case a := <-got:
@@ -217,8 +257,9 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 					another()
 				}
 			case <-soon.C:
-				late = true
-				another()
+				if late = true; waits < 2 {
+					another()
+				}
 			}
 		}
 		return "", false
@@ -230,14 +271,16 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 type hydraRoute struct {
 	model, target string
 	here          bool
-	at            string        // the computer, as far as that's known (hydraLane.computer)
+	at            string        // the computer it goes to, "" for whichever the network finds
 	loads         time.Duration // how long it may take once the computer has it
 	need          int
+	window        int  // the one it's asked in, where that's always the same: another would have the model loaded again
 	beside        bool // it's asked only because another one is busy
 }
 
 // askOn asks one question by one route. Nobody waits long for a word: only while a model is loaded that the reply needs too.
-func (l *hydraLead) askOn(ctx context.Context, gen *generation, r hydraRoute, q submitReq) (string, bool) {
+// hears is told of what comes, and mustn't wait.
+func (l *hydraLead) askOn(ctx context.Context, gen *generation, r hydraRoute, q submitReq, hears func(genEvent)) (string, bool) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	late := time.AfterFunc(hydraWayTime, stop)
@@ -247,8 +290,12 @@ func (l *hydraLead) askOn(ctx context.Context, gen *generation, r hydraRoute, q 
 	}
 	req := submitReq{Model: r.model, Target: r.target, Private: l.req.Private, Think: "off", NoShift: true, NeedCtx: max(r.need, q.NeedCtx),
 		Messages: q.Messages, Options: q.Options, Purpose: "Hydra: how to do it"}
+	if r.window > 0 && q.NeedCtx <= r.window {
+		req.NeedCtx, req.Options = r.window, maps.Clone(q.Options)
+		req.Options["num_ctx"] = r.window
+	}
 	var said strings.Builder
-	hear := func(ev genEvent) {
+	ev := l.prompt(ctx, gen, r, req, func(ev genEvent) {
 		switch ev.Type {
 		case "assigned":
 			late.Reset(r.loads)
@@ -259,8 +306,8 @@ func (l *hydraLead) askOn(ctx context.Context, gen *generation, r hydraRoute, q 
 			said.WriteString(ev.Content)
 			late.Reset(hydraWayTime) // it's at work on it, and what's said of a pile takes longer than a word or two
 		}
-	}
-	ev := l.prompt(ctx, gen, r, req, hear)
+		hears(ev)
+	})
 	if ev.Type == "error" {
 		log.Printf("hydra: its question came to nothing with %s: %s", firstOf(r.model, "the best available"), ev.Error)
 	}
@@ -280,14 +327,40 @@ func (l *hydraLead) throughTheNetwork(ctx context.Context, gen *generation, r hy
 	return l.app.gens.promptOn(ctx, gen, req, r.here, hear)
 }
 
-// freeBeside is the best computer with nothing to do and room for the question, other than those that were asked.
+// idOf is the id of a lane's computer.
+func (l *hydraLead) idOf(on hydraLane) string {
+	if on.here {
+		return l.app.config().DeviceID
+	}
+	return on.device
+}
+
+// onlyLoads is whether the computer that has just taken the question has to load its model for it and has nothing else to do,
+// as far as that's known. It gets more time then: the reply needs that model, and a load that's called off, since somebody else
+// was quicker with the answer, would begin anew for it.
+func (l *hydraLead) onlyLoads(gen *generation, ev genEvent) bool {
+	models := l.app.ollama.State().Models
+	for _, d := range l.app.node.devices() {
+		if d.ID == ev.Device && (d.Busy > 1 || d.Elsewhere > 0) {
+			return false
+		}
+		if d.ID == ev.Device && !ev.Local {
+			models = d.Models
+		}
+	}
+	i := slices.IndexFunc(models, func(m ModelInfo) bool { return normModel(m.Name) == normModel(ev.Model) })
+	return i >= 0 && !models[i].Loaded && !(ev.Local && l.app.gens.anyLocalBut(func(x *generation) bool { return x == gen }))
+}
+
+// freeBeside is the best computer with nothing to do and room for the question, other than those that were asked (by their
+// ids), and that needn't start an engine for it.
 func (l *hydraLead) freeBeside(asked map[string]bool, need int) (hydraLane, bool) {
 	busy := map[string]bool{}
 	for _, d := range l.app.node.devices() {
 		busy[d.ID] = d.Busy > 0
 	}
 	for _, on := range l.planners() {
-		if !asked[on.computer()] && !busy[on.device] && on.holds(need) {
+		if id := l.idOf(on); !asked[id] && !busy[id] && !on.starts && on.holds(need) {
 			return on, true
 		}
 	}
@@ -323,9 +396,34 @@ func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWa
 				return nil, unsure
 			}
 		}
+		if !w.web && l.onEngine() && l.needsWeb(one) {
+			return nil, "it needs the web, which this chat's own model searches itself"
+		}
 		return w, firstOf(why, "It's many separate things, so all your computers take part.")
 	}
 	return nil, firstOf(why, unsure)
+}
+
+// needsWeb is whether a message in an engine's chat wants something from the web, asked with the words any message is asked
+// about before its reply (web_chat.go). one asks whoever has just said which way is best: a small model of Ollama's here would
+// be loaded beside the engine, and so it would for each piece that's looked up.
+func (l *hydraLead) needsWeb(one func(q submitReq) (string, bool)) bool {
+	s, err := l.app.sessions.Get(l.run)
+	if err != nil || l.req.NoWeb || s.NoWeb || !l.app.webOn() {
+		return false
+	}
+	if webAskRe.MatchString(l.goal) {
+		return true
+	}
+	said, _ := one(submitReq{Messages: webQuestion(s.Messages[:max(0, len(s.Messages)-2)], l.goal), Options: map[string]any{"num_predict": 120, "temperature": 0}})
+	searches, _ := readSearches(said)
+	return len(searches) > 0
+}
+
+// onEngine is whether the chat's own model is an engine of this computer's.
+func (l *hydraLead) onEngine() bool {
+	_, engine := engineID(l.req.Model)
+	return engine
 }
 
 func beginsWith(answer, word string) bool {

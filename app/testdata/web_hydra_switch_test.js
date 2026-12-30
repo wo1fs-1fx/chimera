@@ -130,9 +130,11 @@ same([p.said.length, /^Your computers are still at work in this chat\. Stop them
   same(stops, [["run", "c1"], ["POST", "/api/chat/g1/cancel"], ["waits"]], "Stop by the message box stops the run");
   const row = (role, more = {}) => ({ _m: { role, status: "", ...more }, regen: { hidden: false }, edit: { hidden: false } });
   const chatOf = [row("user"), row("assistant"), row("user"), row("assistant", { long_run: {} }), row("user"), row("assistant")];
-  const regen = (list) => { new Function("$", "$$", "chat", "liveUnsaved", "setProp", "syncChange", cut(app, "syncRegen") + "\nsyncRegen();")((q, x) => (x ? (/edit/.test(q) ? (x._m.role === "user" ? x.edit : null) : x._m.role === "user" ? null : x.regen) : {}), (q) => list.filter((x) => !/assistant/.test(q) || x._m.role === "assistant"), { current: "c1" }, () => false, (e, k, v) => { e[k] = v; }, () => {}); return [list.filter((x) => x._m.role === "user").map((x) => !x.edit.hidden), list.filter((x) => x._m.role !== "user").map((x) => !x.regen.hidden)]; };
+  const regen = (list) => { new Function("$", "$$", "chat", "liveUnsaved", "setProp", "syncChange", read("long-run.js").match(/^const lrNothing = .*$/m)[0] + "\n" + cut(app, "syncRegen") + "\nsyncRegen();")((q, x) => (x ? (/edit/.test(q) ? (x._m.role === "user" ? x.edit : null) : x._m.role === "user" ? null : x.regen) : {}), (q) => list.filter((x) => !/assistant/.test(q) || x._m.role === "assistant"), { current: "c1" }, () => false, (e, k, v) => { e[k] = v; }, () => {}); return [list.filter((x) => x._m.role === "user").map((x) => !x.edit.hidden), list.filter((x) => x._m.role !== "user").map((x) => !x.regen.hidden)]; };
   same(regen(chatOf), [[false, false, true], [false, false, true]], "no Edit on a message with a run after it: the run would go with it");
   same(regen(chatOf.slice(0, 4)), [[false, false], [false, false]], "and no Write again on the run");
+  const ran = (run, more = {}) => regen([row("user"), row("assistant", { long_run: { hydra: true, state: "stopped", ...run }, ...more })]);
+  same([ran({}), ran({ state: "working" }), ran({}, { content: "Buds." }), ran({ made: 1 }), ran({ hydra: false })], [[[true], [true]], ...Array(4).fill([[false], [false]])], "both where nothing came of a run of Hydra's: there's nothing that would go");
   same(regen([row("user"), row("assistant"), row("user"), row("assistant")]), [[true, true], [false, true]], "without one, both as ever");
 
   // ---------- live refresh ----------
