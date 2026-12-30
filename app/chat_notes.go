@@ -154,7 +154,13 @@ func (a *App) notesNow(sess *Session) ChatNotes {
 		n.Memory = a.memory.Active()
 		folderFiles = !a.memory.Get().FolderFilesOff
 	}
-	if group := a.groupOf(sess); group != "" {
+	group := sess.Group
+	if group == "" && sess.StepOf != "" { // a step of a run stands in no group: its run's chat does
+		if run, err := a.sessions.Get(sess.StepOf); err == nil {
+			group = run.Group
+		}
+	}
+	if group != "" {
 		for _, g := range a.sessions.Groups() {
 			if g.ID == group && g.Notes != "" {
 				n.GroupName, n.Group = g.Name, g.Notes
@@ -165,19 +171,6 @@ func (a *App) notesNow(sess *Session) ChatNotes {
 		n.FolderFile, n.Folder, n.FolderSkip = folderNotes(sess.Folder)
 	}
 	return n
-}
-
-// groupOf is the group whose notes go with a chat: a step of Hydra's is in none itself, and its run's chat may be in one. (A
-// script says itself what its steps are to know.)
-func (a *App) groupOf(sess *Session) string {
-	if sess.StepOf != "" {
-		if run, err := a.sessions.Get(sess.StepOf); err == nil {
-			if m := runMessage(run, sess.ID); m != nil && m.LongRun.Hydra {
-				return run.Group
-			}
-		}
-	}
-	return sess.Group
 }
 
 // toldNotes is what the model has been told so far in a chat: the notes after the
@@ -496,7 +489,7 @@ func hasHeadReply(msgs []SessionMessage) bool {
 // chatPicturesOn says whether a chat's replies may show pictures from the web: web search on in
 // Settings, the chat not kept off the web, and the message not sent Offline.
 func (a *App) chatPicturesOn(sess *Session, req chatReq) bool {
-	return a.webOn() && sess != nil && !sess.NoWeb && !req.Offline
+	return a.webOn() && sess != nil && !sess.NoWeb && !req.Offline && !req.plain // (a run puts only the words together)
 }
 
 // chatPagesNote tells a chat model what the page does with its reply (Nov 27, the user's ask:

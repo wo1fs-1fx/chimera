@@ -112,7 +112,7 @@ const lrTokens = (list) => list.reduce((n, s) => n + (s.tokens || 0), 0);
 // lrFar is what stands beside the title: how far it is and how long it still takes, or what it came to.
 function lrFar(r, bs, folded, now = Date.now()) {
   const n = lrSums(r, now), on = n.devices > 1 ? ` on ${n.devices} computers` : "", all = lrTokens(r.steps || []), prompts = plural(n.steps, "prompt");
-  if (r.state === "stopped") return `Stopped after ${lrTime(n.past)}: ${prompts}${on}`;
+  if (r.state === "stopped") return `${r.naught ? "Came to nothing" : "Stopped"} after ${lrTime(n.past)}: ${prompts}${on}`;
   if (r.state === "done") return [`Done: ${bs.length > 1 ? plural(bs.length, "step") : prompts}${on}`, r.folded ? "" : lrTime(n.past), all ? `${fmtNum(all)} tokens in total` : ""].filter(Boolean).join(" · ");
   const at = bs.filter((b) => b.stands === "now"), next = bs.find((b) => b.stands === "next"), i = bs.indexOf(at[0]) + 1;
   // Whatever leads it may be gone, or may be at something of its own: how long nothing has happened says so.
@@ -125,7 +125,7 @@ function lrFar(r, bs, folded, now = Date.now()) {
 function lrStepHTML(r, b, i, open, now = Date.now()) {
   const seen = new Map(b.prompts.filter((s) => s.device).map((s) => [s.device, s])), names = [...seen.values()].map(lrName), live = r.state === "working" && b.stands === "now";
   const on = names.length ? `On ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]}` : "", left = live && b.phases.length === 1 ? lrLeft(r, b.phases[0], now) : 0;
-  const says = b.stands === "done" ? [on, b.prompts.length ? plural(b.prompts.length, "prompt") : r.hydra ? "By Chimera, without a model" : plural(0, "prompt"), b.tokens ? `${fmtNum(b.tokens)} tokens` : "", b.secs ? lrSpan(b.secs) : ""]
+  const says = b.stands === "done" ? [on, b.prompts.length ? plural(b.prompts.length, "prompt") : r.hydra ? (/mend/i.test(b.id) ? "Nothing to mend" : "By Chimera, without a model") : plural(0, "prompt"), b.tokens ? `${fmtNum(b.tokens)} tokens` : "", b.secs ? lrSpan(b.secs) : ""]
     : live ? [on, b.rounds > 1 ? `round ${b.round} of ${b.rounds}` : "", `${fmtNum(b.over)} of ${plural(b.of, "prompt")} done`, left ? lrLeftWords(left) : ""]
     : r.state !== "working" ? ["Not reached"] : [i ? `After step ${i}` : "First", b.rounds > 1 ? plural(b.rounds, "round") : "", b.usual ? `usually ${lrTime(b.usual)}` : ""];
   const led = b.stands === "done" ? "ice" : live ? "wait pulse" : "wait", is = b.stands === "done" ? "done" : live ? "at work" : "not begun";

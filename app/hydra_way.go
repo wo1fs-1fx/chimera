@@ -26,7 +26,7 @@ type hydraWay struct {
 	when     string // what it's right for, for the question
 	sure     string // a second question, for what takes all computers a good while ("": none), and
 	saysSure string // the word its answer has to begin with
-	byHeart  bool   // nobody looks anything up for it, so what needs the web isn't for it
+	web      bool   // what comes of it stands on the web
 	phases   func(l *hydraLead) []RunPhase
 	work     func(l *hydraLead) hydraEnd
 }
@@ -58,7 +58,7 @@ func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, m hyd
 	if way, why := l.alike(ctx, gen, m); way != nil || why != "" || ctx.Err() != nil { // a why alone: one computer does it
 		return way, why
 	}
-	if !mayBeMore(l.goal) && hydraMoreGameWay(l.app, s) == nil { // "make it bigger" says little, but not where there's a game
+	if !mayBeMore(l.goal) && longRunOf(s) == nil { // "now with Nevada as well" says little, but not where there's a table
 		return nil, "it's one thing, so one computer does it"
 	}
 	return l.askWay(ctx, gen, l.hydraWays(s), m)
@@ -119,8 +119,7 @@ var documentRe = regexp.MustCompile(`(?i)^[^/@]*[^/@.]\.(txt|md|csv|tsv|jsonl?|x
 
 // hasTools is whether the chat's own model may work on this computer.
 func (l *hydraLead) hasTools(s *Session) bool {
-	_, engine := engineID(l.req.Model)
-	return engine || s.ToolsOn
+	return l.onEngine() || s.ToolsOn
 }
 
 // worksOnFiles is whether a chat is about files: you picked its folder, sent some along, or its model has worked in the
@@ -189,7 +188,7 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 	if len(who) == 0 {
 		return nil, nil
 	}
-	_, engine := engineID(l.req.Model)
+	engine := l.onEngine()
 	on := who[max(0, slices.IndexFunc(who, func(x hydraLane) bool { return !x.starts }))]
 	first := hydraRoute{model: on.model, target: on.device, here: on.here, at: l.idOf(on), loads: hydraWayTime}
 	if !engine {
@@ -397,18 +396,18 @@ func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWa
 				return nil, unsure
 			}
 		}
-		if w.byHeart && l.needsWeb(ctx, gen, one) {
-			return nil, "it needs the web, and one computer looks that up for all of it"
+		if !w.web && l.onEngine() && l.needsWeb(one) {
+			return nil, "it needs the web, which this chat's own model searches itself"
 		}
 		return w, firstOf(why, "It's many separate things, so all your computers take part.")
 	}
 	return nil, firstOf(why, unsure)
 }
 
-// needsWeb is whether a message wants something from the web, as every message is looked at before its reply (web_chat.go).
-// Whoever cuts it into pieces knows nothing of today, and the pages a piece was written from would stand under none of them.
-// one asks whoever has just said which way is best: a small model of Ollama's here would be loaded beside a chat's engine.
-func (l *hydraLead) needsWeb(ctx context.Context, gen *generation, one func(q submitReq) (string, bool)) bool {
+// needsWeb is whether a message in an engine's chat wants something from the web, asked with the words any message is asked
+// about before its reply (web_chat.go). one asks whoever has just said which way is best: a small model of Ollama's here would
+// be loaded beside the engine, and so it would for each piece that's looked up.
+func (l *hydraLead) needsWeb(one func(q submitReq) (string, bool)) bool {
 	s, err := l.app.sessions.Get(l.run)
 	if err != nil || l.req.NoWeb || s.NoWeb || !l.app.webOn() {
 		return false
@@ -416,16 +415,15 @@ func (l *hydraLead) needsWeb(ctx context.Context, gen *generation, one func(q su
 	if webAskRe.MatchString(l.goal) {
 		return true
 	}
-	gen.emit(genEvent{Type: "status", Reason: "Seeing whether this needs the web…"})
-	earlier := s.Messages[:max(0, len(s.Messages)-2)]
-	var searches []string
-	if _, engine := engineID(l.req.Model); engine {
-		said, _ := one(submitReq{Messages: webQuestion(earlier, l.goal), Options: map[string]any{"num_predict": 120, "temperature": 0}})
-		searches, _ = readSearches(said)
-	} else {
-		searches, _ = l.app.webQueries(ctx, earlier, l.goal)
-	}
+	said, _ := one(submitReq{Messages: webQuestion(s.Messages[:max(0, len(s.Messages)-2)], l.goal), Options: map[string]any{"num_predict": 120, "temperature": 0}})
+	searches, _ := readSearches(said)
 	return len(searches) > 0
+}
+
+// onEngine is whether the chat's own model is an engine of this computer's.
+func (l *hydraLead) onEngine() bool {
+	_, engine := engineID(l.req.Model)
+	return engine
 }
 
 func beginsWith(answer, word string) bool {

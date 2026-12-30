@@ -252,8 +252,10 @@ type chatReq struct {
 	// Step: the message is a step of a long run, whose chat shows it (long_run.go). A later message in the step's chat
 	// goes on with it.
 	Step *runStepReq `json:"step,omitempty"`
-	// plain: Hydra's own prompt to one of the computers. A /name in it is only quoted, and calls no skill.
-	plain bool
+	// plain: Hydra's own prompt to one of the computers. A /name in it is only quoted, and calls no skill. lookUp: what's asked
+	// in it, the last of these, where something may have to be looked up on the web for it.
+	plain  bool
+	lookUp []SessionMessage
 
 	phone bool // it came from a paired phone (phoneOf)
 }
@@ -1806,7 +1808,8 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		history, need = g.fitEdits(gen, req, history, need, picTokens)
 	}
 	sreq := submitReq{Model: req.Model, Target: req.Target, Private: req.Private, Messages: history,
-		NeedCtx: need + g.app.thinkingRoom(req, need), Think: g.app.chatThink(req), NoShift: true, offline: req.Offline}
+		NeedCtx: need + g.app.thinkingRoom(req, need), Think: g.app.chatThink(req), NoShift: true, offline: req.Offline,
+		TaskWork: req.plain} // a step of a big job: the owner's other computers connect for it (Settings, Lending)
 	if route.sees && req.Model == "" && stepImages(history) {
 		sreq.NeedCaps = []string{"vision"} // Best available: a model that sees
 	}

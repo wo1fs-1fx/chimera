@@ -306,7 +306,7 @@ func TestHydraStoppedWhileItLooks(t *testing.T) {
 	}
 	waitSaved(t, a, gen)
 	s, _ := a.sessions.Get(gen.sessionID)
-	if m := s.Messages[1]; m.Status != "cancelled" || m.LongRun != nil || a.hydraLeads(gen.sessionID) {
+	if m := s.Messages[1]; m.Status != "cancelled" || m.LongRun != nil || m.Hydra != "" || a.hydraLeads(gen.sessionID) {
 		t.Errorf("%+v", m)
 	}
 }
@@ -760,7 +760,7 @@ func TestAPieceThatBreaksOff(t *testing.T) {
 	gen := hydraSends(t, a, chatReq{Message: seasons})
 	s, r := hydraDone(t, a, gen.sessionID)
 	m := s.Messages[1]
-	if m.Content != "Buds.\n\nThe heat is so" || r.State != "done" || r.phase("join").Began != nil {
+	if m.Content != "Buds.\n\nThe heat is so" || r.State != "done" || r.phase("join").Began == nil {
 		t.Errorf("%q, %s", m.Content, r.State)
 	}
 	if want := "Not in it: Autumn. No computer got that done. Breaks off in the middle: Summer."; m.Note != want || r.Says != want {

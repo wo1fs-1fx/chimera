@@ -870,7 +870,11 @@ func (g *GenManager) applyWeb(ctx context.Context, gen *generation, history []Ch
 		return history, 0
 	}
 	gen.emit(genEvent{Type: "status", Reason: "Seeing whether this needs the web…"})
-	queries, by := g.app.webQueries(ctx, sess.Messages[:ui], user.Content)
+	earlier, asked := sess.Messages[:ui], user.Content
+	if n := len(req.lookUp); n > 0 { // of Hydra's: its words around it say nothing of what to look for
+		earlier, asked = req.lookUp[:n-1], req.lookUp[n-1].Content
+	}
+	queries, by := g.app.webQueries(ctx, earlier, asked)
 	if ctx.Err() != nil || len(queries) == 0 {
 		gen.webNone = ctx.Err() == nil && by != "" // kept with the message (saveResult)
 		return history, 0
@@ -932,7 +936,7 @@ func (g *GenManager) applyWeb(ctx context.Context, gen *generation, history []Ch
 		return history, 0
 	}
 	gen.emit(genEvent{Type: "status", Reason: "Reading the top results' pages…"})
-	pages := g.app.readTop(ctx, picked, webTerms(queries, user.Content, time.Now()))
+	pages := g.app.readTop(ctx, picked, webTerms(queries, asked, time.Now()))
 	if ctx.Err() != nil {
 		return history, 0
 	}

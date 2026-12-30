@@ -386,7 +386,7 @@ func TestAMessageWithHydraOn(t *testing.T) {
 
 	// A message after it is one computer's again, and that one can be changed.
 	o.answers = nil
-	o.next(toolsSay("Snow."))
+	o.next(toolsSay(fromOneHand), toolsSay("Snow.")) // after a run a short one is asked about as well
 	p.says("Thanks.")
 	p.untilTrue(`last()._m.content === "Snow." && last()._m.status === "" && edits() === "false,false,true" && !last().querySelector("[data-msg-act=regen]").hidden`, "answering the next")
 

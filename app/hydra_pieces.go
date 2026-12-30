@@ -19,7 +19,7 @@ import (
 // made a long task slow.
 
 func hydraPiecesWay() *hydraWay {
-	return &hydraWay{id: "pieces", name: "In pieces", byHeart: true,
+	return &hydraWay{id: "pieces", name: "In pieces",
 		when: `several separate texts, each of a paragraph or more, that need nothing from each other and only stand one after another in the end: ten product descriptions, twelve poems, a quiz with fifty questions, thirty flashcards, lesson plans for eight weeks. Not for one text with sections, which has to hang together`,
 		phases: func(*hydraLead) []RunPhase {
 			return []RunPhase{{ID: "cut", Name: "Cut into pieces", Of: 1}, {ID: "pieces", Name: "The pieces"}, {ID: "join", Name: "Put together"}}
@@ -58,33 +58,42 @@ func (l *hydraLead) inPieces() hydraEnd {
 	l.phase("pieces", len(cut.Pieces), says)
 	var jobs []hydraJob[string]
 	var cutOff sync.Mutex
+	web := !l.onEngine() // what needs the web there the engine does (askWay)
 	for _, p := range cut.Pieces {
-		takes := estimateTokens(l.pieceWords(cut, p)) + 4096
+		asked := []SessionMessage{{Role: "user", Content: firstOf(p.Ask, l.goal)}}
+		words := l.pieceWords(cut, p, l.lately)
+		if !l.anyHolds(estimateTokens(words) + pieceRoom) { // where windows are small, whoever writes gets the chat so far in short
+			words = l.pieceWords(cut, p, l.before)
+		}
+		takes := estimateTokens(words) + pieceRoom
+		if !l.anyHolds(takes) {
+			takes = 0 // nobody has room for sure: they try
+		}
 		jobs = append(jobs, hydraJob[string]{Key: p.key(), Fit: func(on hydraLane) bool { return on.holds(takes) }, Do: func(ctx context.Context, on hydraLane) (string, error) {
-			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Notes: true, Words: l.pieceWords(cut, p)}
+			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Notes: true, Web: web, LookUp: asked, Words: words}
 			said, err := l.send(ctx, on, q)
 			if why := pieceFault(said.Msg); err == nil && why != "" {
 				if err = errors.New(why); breaksOff(said.Msg) {
 					cutOff.Lock()
 					if len(said.Text) > len(p.part) {
-						p.part = said.Text
+						p.part = linkCites(said.Text, said.Hits)
 					}
 					cutOff.Unlock()
 				}
 			}
 			if slips := cut.slips(p, said.Text); err == nil && len(slips) > 0 { // back it goes, once, with just that
-				q.Chat, q.Words = said.Chat, "A program went over your piece. "+strings.Join(slips, " ")+"\n\nSend the whole piece again with that put right and everything else as it is, and nothing besides."
+				q.Chat, q.LookUp, q.Words = said.Chat, nil, "A program went over your piece. "+strings.Join(slips, " ")+"\n\nSend the whole piece again with that put right and everything else as it is, and nothing besides."
 				again, err := l.send(ctx, on, q)
 				if err == nil && pieceFault(again.Msg) == "" && cut.mends(p, said.Text, again.Text) {
 					l.says(said.Chat, "mended")
-					return again.Text, nil
+					return linkCites(again.Text, said.Hits), nil
 				}
 				if ctx.Err() != nil {
 					return "", ctx.Err()
 				}
 				l.says(said.Chat, strings.TrimSuffix(slips[0], "."))
 			}
-			return said.Text, err
+			return linkCites(said.Text, said.Hits), err
 		}, Done: func(text string) {
 			p.text = text
 			l.soFar(cut.Pieces)
@@ -119,10 +128,47 @@ func (l *hydraLead) inPieces() hydraEnd {
 	if len(broken) > 0 {
 		end.Note = strings.TrimSpace(end.Note + " Breaks off in the middle: " + andList(broken) + ".")
 	}
-	if end.Says = end.Note; end.Note == "" {
-		l.phase("join", 0, "")
-	}
+	end.Says = end.Note
+	l.phase("join", 0, "") // also with one missing: what's there is put together
 	return end
+}
+
+const pieceRoom = 4096 // tokens for what's written
+
+func (l *hydraLead) anyHolds(tokens int) bool {
+	return slices.ContainsFunc(l.lanes(), func(on hydraLane) bool { return on.holds(tokens) })
+}
+
+var pieceCite = regexp.MustCompile(`\[(\d{1,3}(?:\s*,\s*\d{1,3})*)\](\()?`)
+
+// linkCites has the numbers a piece cites lead to their pages. Each writer's own search numbers from 1, and the list of them
+// stays in that step's chat: put together, [1] would mean another page in each text, and none of them would be named.
+func linkCites(text string, hits []DocHit) string {
+	at := map[string]string{}
+	for i, h := range hits {
+		if n := max(h.N, i+1); strings.HasPrefix(h.Path, "http") && !strings.ContainsAny(h.Path, "() <>") {
+			at[fmt.Sprint(n)] = h.Path
+		}
+	}
+	if len(at) == 0 {
+		return text
+	}
+	return eachLine(text, func(line string) string {
+		return pieceCite.ReplaceAllStringFunc(line, func(cite string) string {
+			if strings.HasSuffix(cite, "(") || strings.Count(line[:strings.Index(line, cite)], "`")%2 == 1 { // a link already, or code
+				return cite
+			}
+			var out []string
+			for _, n := range strings.Split(strings.Trim(cite, "[]"), ",") {
+				n = strings.TrimSpace(n)
+				if at[n] == "" {
+					return cite
+				}
+				out = append(out, "["+n+"]("+at[n]+")")
+			}
+			return strings.Join(out, " ")
+		})
+	})
 }
 
 // soFar has the reply show the first pieces while the others are still written: as many as stand there without a gap, so
@@ -166,6 +212,9 @@ func (l *hydraLead) cutUp() (*hydraCut, error) {
 	}
 	most := clampInt(3*len(l.lanes()), 6, hydraPiecesMost)
 	q := hydraPrompt{Phase: "cut", Title: "How to cut it", Doing: "thinking", Notes: true, Words: fmt.Sprintf(hydraCutWords, most, before, l.goal)}
+	if s, err := l.app.sessions.Get(l.run); err == nil && !l.onEngine() { // "this week's five biggest news stories": nobody can name them who hasn't looked
+		q.Web, q.LookUp = true, s.Messages[:max(0, len(s.Messages)-1)]
+	}
 	var cut *hydraCut
 	var said hydraSaid
 	for _, on := range firstFew(l.planners(), 3) { // the next one, where one breaks off
@@ -174,7 +223,7 @@ func (l *hydraLead) cutUp() (*hydraCut, error) {
 		if said, err = l.send(l.ctx, on, one); err == nil {
 			ok := false
 			if cut, ok = readCut(said.Text, most); !ok {
-				one.Chat, one.Words = said.Chat, "That can't be read. Answer with the JSON alone, in the form I gave."
+				one.Chat, one.LookUp, one.Words = said.Chat, nil, "That can't be read. Answer with the JSON alone, in the form I gave."
 				if said, err = l.send(l.ctx, on, one); err == nil {
 					cut, _ = readCut(said.Text, most)
 				}
@@ -247,10 +296,10 @@ func pieceFault(m SessionMessage) string {
 	return ""
 }
 
-func (l *hydraLead) pieceWords(cut *hydraCut, p *hydraPiece) string {
+func (l *hydraLead) pieceWords(cut *hydraCut, p *hydraPiece, lately string) string {
 	before := ""
-	if l.lately != "" {
-		before = l.lately + "\n"
+	if lately != "" {
+		before = lately + "\n"
 	}
 	if p.Ask == "" { // all of it, in its own words
 		return before + l.goal

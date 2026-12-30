@@ -81,18 +81,20 @@ type hydraPrompt struct {
 	Phase, Title, Doing string // its row (runStepReq)
 	Chat                string // the chat it goes on in; "" begins a new one
 	Words               string
-	Pics                []string      // pictures that go with it, files on this computer: only to a lane that sees
-	Think               bool          // a little; nobody thinks otherwise
-	Web                 bool          // it may look something up first, as a chat's own messages do, where the chat may
-	Notes               bool          // your notes go with it, as with a chat's own messages: for what you'll read
-	Most                time.Duration // an answer that takes longer is called off; hydraMost when 0
-	Tokens              int           // and one that's longer is cut off there; 0: as long as its window has room
+	Pics                []string         // pictures that go with it, files on this computer: only to a lane that sees
+	Think               bool             // a little; nobody thinks otherwise
+	Web                 bool             // it may look something up first, as a chat's own messages do, where the chat may:
+	LookUp              []SessionMessage // for what's asked in the last of these, without Hydra's words around it; its Words when there are none
+	Notes               bool             // your notes go with it, as with a chat's own messages: for what you'll read
+	Most                time.Duration    // an answer that takes longer is called off; hydraMost when 0
+	Tokens              int              // and one that's longer is cut off there; 0: as long as its window has room
 }
 
 type hydraSaid struct {
 	Text string
 	Chat string
 	Msg  SessionMessage
+	Hits []DocHit // what was looked up for it, by the numbers it cites
 }
 
 // hydraEnd is what came of a run.
@@ -162,10 +164,13 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, m hydraMessage) bo
 	way, why := l.pick(ctx, gen, s, m)
 	gen.mu.Lock()
 	gone = gen.cancelled
-	if way == nil {
+	if way == nil && !gone { // stopped, nobody has decided anything
 		gen.hydra = why
 	}
 	gen.mu.Unlock()
+	if way == nil && !gone && gameOfChat(s) != "" && !l.hasTools(s) {
+		gen.addNote("This model can't open the game's files. To have it change something in there, switch on Let it use this computer (Session, Connectors) and write that again.")
+	}
 	return !gone && way != nil && g.becomesRun(gen, l, way, why)
 }
 
@@ -219,7 +224,7 @@ func (a *App) newHydraLead(chat string, req chatReq, text string) *hydraLead {
 func (g *GenManager) becomesRun(gen *generation, l *hydraLead, way *hydraWay, why string) bool {
 	a, now := g.app, time.Now()
 	l.began = now
-	run := &LongRun{Hydra: true, Kind: "hydra-" + way.id, Title: firstOf(l.title, way.name), Says: shortLine(why, 300), State: "working", Began: now, Phases: way.phases(l)}
+	run := &LongRun{Hydra: true, Kind: "hydra-" + way.id, Title: firstOf(l.title, way.name), Says: shortLine(why, 300), State: "working", Began: now, Phases: way.phases(l), Web: way.web}
 	a.runTimes().usual(run.Kind, run.Phases)
 	a.hydraGoing.Store(l.run, l) // before anybody reads the chat: a run that nobody leads reads as one Chimera was closed on
 	there := false
@@ -518,7 +523,7 @@ func (l *hydraLead) ask(ctx context.Context, on hydraLane, q hydraPrompt) (said 
 		return said, err
 	}
 	g := l.app.gens
-	req := chatReq{SessionID: q.Chat, Message: q.Words, Model: on.model, Target: on.device, Here: on.here, Private: l.req.Private, Thinking: "off", Detail: "off", plain: true,
+	req := chatReq{SessionID: q.Chat, Message: q.Words, Model: on.model, Target: on.device, Here: on.here, Private: l.req.Private, Thinking: "off", Detail: "off", plain: true, lookUp: q.LookUp,
 		NoWeb: l.req.NoWeb || l.noWeb || !q.Web, NoNotes: l.noNote || !q.Notes, Step: &runStepReq{Run: l.run, Phase: q.Phase, Title: q.Title, Doing: q.Doing, Tokens: q.Tokens}}
 	if q.Think {
 		req.Thinking = "low"
@@ -589,6 +594,12 @@ func (l *hydraLead) ask(ctx context.Context, on hydraLane, q hydraPrompt) (said 
 		return said, errors.New("its chat is gone")
 	}
 	said.Msg = s.Messages[len(s.Messages)-1]
+	if n := len(s.Messages); n > 1 {
+		said.Hits = s.Messages[n-2].DocHits
+	}
+	if readTheWeb(s.Messages) {
+		l.fromTheWeb()
+	}
 	said.Text = strings.TrimSpace(said.Msg.Content)
 	switch {
 	case err != nil:
@@ -674,6 +685,11 @@ func (l *hydraLead) says(chat, words string) {
 	})
 }
 
+// fromTheWeb marks the run: some of its words come from the web, so its chat has read it from now on.
+func (l *hydraLead) fromTheWeb() {
+	_ = l.app.changeRun(l.run, func(r *LongRun, _ *SessionMessage) error { r.Web = true; return nil })
+}
+
 // brings puts what was made into the chat's folder and shows it under the block, again with each better version.
 func (l *hydraLead) brings(folder string, show ...string) {
 	if err := l.app.runBrings(context.Background(), l.run, runBrought{Folder: folder, Show: show}); err != nil {
@@ -698,6 +714,7 @@ func (l *hydraLead) over(end hydraEnd) {
 				r.Says = "Chimera was closed while your computers were at work on this."
 			}
 		case !made && !l.stopped():
+			r.Naught = true
 			r.Says = shortLine(sentence(firstOf(end.Why, end.Says, "nothing came of it")), 300)
 		case end.Says != "":
 			r.Says = shortLine(end.Says, 300)

@@ -110,17 +110,7 @@ func TestAChatsEngineIsLeftAlone(t *testing.T) {
 			t.Errorf("the engine is %s, and %s is to be loaded beside it", status, lanes[0].model)
 		}
 	}
-	setStatus(a, "one", "ready")
-	// Whether a message needs the web is asked elsewhere too: where the other question went.
-	var where []ChatMessage
-	news := a.newHydraLead(s.ID, chatReq{Model: "engine:one"}, "Write a paragraph about each of this week's five biggest news stories.")
-	needs := news.needsWeb(t.Context(), &generation{}, func(q submitReq) (string, bool) {
-		where = q.Messages
-		return `{"searches": ["biggest news this week"]}`, true
-	})
-	if !needs || len(where) != 2 || where[0].Content != webQueriesPrompt || !strings.Contains(where[1].Content, "The message before it:\necho "+seasons+"\n\nThe message:\nWrite a paragraph") || loaded() > 0 {
-		t.Errorf("it needs the web: %v, and Ollama was asked %d times: %.300v", needs, loaded(), where)
-	}
+	setStatus(a, "one", "ready") // as it is
 }
 
 // Hydra's question goes to the model that writes the reply, in the window the reply has. Another model or another window is
@@ -509,37 +499,100 @@ func TestAScriptsRunGoesOnBesideAMessage(t *testing.T) {
 	}
 }
 
-// What needs the web is one computer's, which looks it up and shows where it's from. Whoever cuts a message into pieces knows
-// nothing of today, and what each piece was written from would stand under none of them.
+// Whoever cuts a message looks up what's asked in it: nobody else can name this week's five biggest news stories. Whoever
+// writes a piece looks up what that one asks, and the numbers it cites lead to their pages. What's to be looked for is decided by
+// the person's own words and the piece's, not by Hydra's around them.
 func TestWhatNeedsTheWebIsLookedUp(t *testing.T) {
 	web := newWebStandIns(t)
 	a, o := switchApp(t)
-	const news = "Write a paragraph about each of this week's five biggest news stories, with the date of each."
-	searched := func() int { q, _ := web.asked(); return len(q) }
+	const news = "Write a paragraph about each of this week's three biggest news stories, with the date of each."
 	for _, x := range []struct {
-		words, small string // what the small model says that decides about searches
-		off          bool
-		cut          bool
+		small string // what the small model says that decides about searches
+		off   bool   // the chat keeps off the web
+		looks bool
 	}{
-		{words: news, small: `{"searches": ["biggest news stories this week"]}`},
-		{words: "Search the web for the moons of Mars, and write three separate texts of a paragraph about them.", small: "Hm."}, // it says so itself
-		{words: news, small: `{"searches": ["biggest news stories this week"]}`, off: true, cut: true},
-		{words: seasons, small: `{"searches": []}`, cut: true},
+		{small: `{"searches": ["biggest news stories this week"]}`, looks: true},
+		{small: `{"searches": ["biggest news stories this week"]}`, off: true},
+		{small: `{"searches": []}`},
 	} {
 		o.next()
 		o.mu.Lock()
-		o.answers, o.summary = inThree("Five stories [1]."), x.small
+		o.answers, o.summary = inThree("It rained [1]."), x.small
 		o.mu.Unlock()
-		before := searched()
-		gen := hydraSends(t, a, chatReq{Message: x.words, NoWeb: x.off})
+		before, _ := web.asked()
+		gen := hydraSends(t, a, chatReq{Message: news, NoWeb: x.off})
 		s, r := hydraDone(t, a, gen.sessionID)
-		if (r != nil) != x.cut || (searched() > before) == x.cut || (len(s.Messages[0].DocHits) > 0) == x.cut {
-			t.Errorf("%q, off the web %v: cut up %v, %d searches, %d sources", x.words, x.off, r != nil, searched()-before, len(s.Messages[0].DocHits))
+		after, _ := web.asked()
+		if r == nil || (len(after) > len(before)) != x.looks || r.Web != x.looks || strings.Contains(s.Messages[1].Content, "[1](http") != x.looks {
+			t.Fatalf("%s, kept off the web %v: %d searches, and the reply is %q in %+v", x.small, x.off, len(after)-len(before), s.Messages[1].Content, r)
 		}
-		if asked, _, _ := o.got(); !x.cut && !strings.Contains(lastOf(asked[len(asked)-1]), "results of a web search") {
-			t.Errorf("%q was answered from memory", x.words)
+		asked, _, _ := o.got()
+		for i, req := range asked[1:] {
+			if strings.Contains(lastOf(req), "results of a web search") != x.looks {
+				t.Errorf("%s, kept off the web %v: prompt %d of 4 comes with what was found: %v", x.small, x.off, i+1, !x.looks)
+			}
+		}
+		o.mu.Lock()
+		var about []string
+		for _, req := range o.quick {
+			_, words, _ := strings.Cut(lastOf(req), "The message:\n")
+			about = append(about, words)
+		}
+		o.mu.Unlock()
+		slices.Sort(about)
+		if want := []string{news, "Write about autumn.", "Write about spring.", "Write about summer."}; !x.off && !slices.Equal(about, want) || x.off && len(about) > 0 {
+			t.Errorf("it's decided about searches by %q", about)
 		}
 	}
+}
+
+// In a chat on an engine, what needs the web is the engine's, which searches with its own tools. Whether it does is asked where
+// the other question went, and nothing is looked up for a piece there: this computer's Ollama would load a model beside the
+// engine for that.
+func TestAnEngineSearchesTheWebItself(t *testing.T) {
+	a, o := switchApp(t)
+	s := a.sessions.New()
+	s.Messages = []SessionMessage{{Role: "user", Content: "Hello."}, {Role: "assistant", Content: "Hello."}, {Role: "user", Content: seasons}, {Role: "assistant", Status: "pending", GenID: "g"}}
+	if err := a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	for searches, way := range map[string]string{`{"searches": ["seasons 2027"]}`: "", `{"searches": []}`: "pieces"} {
+		l := a.newHydraLead(s.ID, chatReq{Model: "engine:one"}, seasons)
+		l.lanes = func() []hydraLane {
+			return []hydraLane{{device: "attic", model: "mid:14b"}, {device: "tower", model: "mid:14b"}}
+		}
+		var asked []submitReq
+		l.prompt = func(_ context.Context, _ *generation, _ hydraRoute, q submitReq, hear func(genEvent)) genEvent {
+			if asked = append(asked, q); len(asked) == 1 {
+				hear(genEvent{Type: "delta", Content: inPieces})
+			} else {
+				hear(genEvent{Type: "delta", Content: searches})
+			}
+			return genEvent{Type: "done"}
+		}
+		w, why := l.askWay(t.Context(), &generation{}, l.hydraWays(s), hydraMessage{text: seasons})
+		if (w == nil) != (way == "") || w == nil && !strings.Contains(why, "searches itself") || len(asked) != 2 || asked[1].Messages[0].Content != webQueriesPrompt ||
+			!strings.Contains(asked[1].Messages[1].Content, "The message before it:\nHello.\n\nThe message:\n"+seasons) {
+			t.Errorf("%s: %v, %q after %d questions", searches, w, why, len(asked))
+		}
+		l.send = func(_ context.Context, _ hydraLane, q hydraPrompt) (hydraSaid, error) {
+			if q.Web {
+				t.Errorf("something is looked up for %q", q.Title)
+			}
+			said := "Text."
+			if q.Phase == "cut" {
+				said = threePieces
+			}
+			return hydraSaid{Text: said, Msg: SessionMessage{Content: said}}, nil
+		}
+		if end := l.inPieces(); end.Text != "Text.\n\nText.\n\nText." {
+			t.Errorf("%+v", end)
+		}
+	}
+	if o.mu.Lock(); len(o.asked)+len(o.quick) > 0 {
+		t.Errorf("Ollama here was asked %d times", len(o.asked)+len(o.quick))
+	}
+	o.mu.Unlock()
 }
 
 // A message that calls a skill is made in one go, also in a chat on a model in Ollama, which gets the skill only as its reply
