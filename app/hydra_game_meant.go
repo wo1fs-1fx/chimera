@@ -24,7 +24,7 @@ var (
 // meansGame is whether a message asks for a new game of this kind so clearly that a program can say so: it names a pixel or
 // 2D game, and at least two of worlds, monsters, weapons and bosses by a number above one.
 func meansGame(message string) bool {
-	if !gameKindRe.MatchString(message) || !gameNounRe.MatchString(message) || gameOtherRe.MatchString(message) || gameAboutRe.MatchString(message) {
+	if len(message) > 4000 || !gameKindRe.MatchString(message) || !gameNounRe.MatchString(message) || gameOtherRe.MatchString(message) || gameAboutRe.MatchString(message) {
 		return false
 	}
 	return readAsks(message, false).numbered() > 1

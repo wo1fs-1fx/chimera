@@ -31,7 +31,10 @@ import (
 // The models give all that's content: a program only says what form an answer has, tries it, sets numbers and joins. A first
 // version is in the chat as soon as it can be played, and a better one takes its place; never a worse one.
 //
-// A later message that wants more in it goes on from the folder as it is then (_folder.go): what's there is never changed.
+// How much of everything there's to be is read out of the message (_asks.go), and a plan with less than that goes back. A later
+// message that wants more in it goes on from the folder as it is then (_folder.go), and one that wants something in it to be
+// different has only that made again (_change.go). What somebody has changed there by hand stays (_hands.go). A hidden Chrome
+// is stopped before a piece can fill the memory (_memory.go).
 
 func hydraGameWay() *hydraWay {
 	return &hydraWay{id: "game", name: "A pixel game",

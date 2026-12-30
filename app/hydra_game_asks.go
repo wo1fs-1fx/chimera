@@ -386,6 +386,7 @@ func (r *wishReader) at(i int) wishWord {
 func readAsks(message string, more bool) (a gameAsks) {
 	a = gameAsks{n: map[string]int{}, each: map[string]int{}, shop: gameShopRe.MatchString(message) && !gameNoShopRe.MatchString(message)}
 	r := &wishReader{of: map[int]*wishItem{}}
+	message = truncate(message, 20000)
 	most := -1
 	for _, x := range wishLexicons {
 		if w, known := x.words(message); known > most {
