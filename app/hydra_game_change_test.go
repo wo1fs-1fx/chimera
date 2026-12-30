@@ -23,7 +23,7 @@ func TestHydraChangesAGame(t *testing.T) {
 	byHand(t, dir, "tune.js", `"boss": {"alba-giant-a":{"hp":35,"ease":0.8}}`, `"boss": {"alba-giant-a":{"hp":400,"ease":1.8}}`)
 	before := readAll(t, dir)
 	stand := &gameStand{
-		wish: []string{`{"parts": [{"key": "the hero", "different": "red"}]}`, `{"parts": [{"key": "hero", "different": "His coat is blue instead of red."}], "numbers": [{"of": "boss-alba-giant-a", "make it": "easier"}, {"of": "hearts", "make it": 5}], "names": [{"key": "monster-alba-beast-a", "name": "Bert"}], "out": []}`},
+		wish: []string{`{"parts": [{"key": "the hero", "different": "red"}]}`, `{"parts": [{"key": "hero", "different": "His coat is blue instead of red."}], "numbers": [{"of": "boss-alba-giant-a", "make it": "easier"}, {"of": "hearts", "make it": 5}], "names": [{"key": "monster-alba-beast-a", "name": "Bert"}], "lives": [{"key": "monster-alba-beast-b", "in": ["world-alba-place-b"]}], "out": []}`},
 		wrong: func(key string, n int) string {
 			return map[bool]string{true: "same"}[key == "hero" && n == 1]
 		},
@@ -49,14 +49,14 @@ func TestHydraChangesAGame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := g.tune.boss["alba-giant-a"]; b.HP >= 400 || b.Ease >= 1.8 || g.plan.monster("alba-beast-a").Name != "Bert" || g.tune.more["hearts"] != 5.0 || !strings.Contains(g.plan.Hero.What, "His coat is blue instead of red") {
+	if b := g.tune.boss["alba-giant-a"]; b.HP >= 400 || b.Ease >= 1.8 || g.plan.monster("alba-beast-a").Name != "Bert" || !slices.Equal(g.plan.monster("alba-beast-b").Worlds, []string{"alba-place-b"}) || g.tune.more["hearts"] != 5.0 || !strings.Contains(g.plan.Hero.What, "His coat is blue instead of red") {
 		t.Errorf("the boss %+v, hearts %v, %s", b, g.tune.more["hearts"], g.plan.inWords())
 	}
 	stamps, kept := keptIn(t, dir)
 	if len(stamps) != 1 || kept["pieces/hero.js"] != before["pieces/hero.js"] || kept["tune.js"] != before["tune.js"] {
 		t.Errorf("no copy of what was there: %q", stamps)
 	}
-	for _, want := range []string{"**Alba Run** is changed.", "- The hero, Alba: his coat is blue instead of red.", "- Alba Giant A is easier now: of 100 tries a program with a person's hands gets past in ", "- Alba Beast A is called Bert now.", "- The hero begins with 5 hearts now.",
+	for _, want := range []string{"**Alba Run** is changed.", "- The hero, Alba: his coat is blue instead of red.", "- Alba Giant A is easier now: of 100 tries a program with a person's hands gets past in ", "- Alba Beast A is called Bert now.", "- Alba Beast B lives in Alba Place B now.", "- The hero begins with 5 hearts now.",
 		"Everything else in it is as it was.", "**Tried out:**", "`pieces/hero.js` is new. As it was before, it's in `before/" + stamps[0] + "`"} {
 		if !strings.Contains(says, want) {
 			t.Errorf("the reply doesn't say %q", want)
@@ -114,6 +114,35 @@ func TestAChangeThatDoesNotWork(t *testing.T) {
 	}
 }
 
+// How hard a world is goes for that world, up as well as down, also where no robot can play.
+func TestAWorldGetsEasier(t *testing.T) {
+	for _, chrome := range []bool{true, false} {
+		if chrome && chromePath() == "" {
+			continue
+		}
+		a := gameApp(t)
+		chat, dir := smallGame(t, a)
+		byHand(t, dir, "tune.js", `"hard": [0.85,0.85]`, `"hard": [2.6,0.4]`)
+		if !chrome {
+			noChrome(t)
+		}
+		wish := `{"numbers": [{"of": "world-alba-place-a", "make it": "easier"}, {"of": "world-alba-place-b", "make it": "harder"}]}`
+		s, r := gameChanges(t, a, &gameStand{wish: []string{wish}}, chat, "The first world is too hard, the second too easy")
+		g, err := readGame(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range r.Phases {
+			if p.Began == nil || p.Ended == nil {
+				t.Errorf("the block says that %q was never reached", p.Name)
+			}
+		}
+		if h := g.tune.hard; r.Made != 1 || h[0] >= 2.2 || h[1] <= .45 || !strings.Contains(gameReply(s), "- Alba Place A is easier now") || !strings.Contains(gameReply(s), "- Alba Place B is harder now") {
+			t.Errorf("with Chrome %v: brought %d times, %v: %s", chrome, r.Made, h, gameReply(s))
+		}
+	}
+}
+
 // What a clear change to a game is, that a program can say so without asking anybody.
 func TestAMessageThatClearlyChangesTheGame(t *testing.T) {
 	p := standGame(t, gameWant{worlds: exactly(2), monsters: exactly(3), weapons: exactly(2), pickups: exactly(2), bosses: "last"}, nil)
@@ -143,7 +172,43 @@ func TestAMessageThatClearlyChangesTheGame(t *testing.T) {
 	if len(faults) != 7 || len(w.parts) != 1 || len(w.numbers) != 1 || w.names["hero"] != "Okno" || !slices.Equal(w.out, []string{"monster-ember-crab"}) {
 		t.Errorf("%d faults: %q, %+v", len(faults), faults, w)
 	}
-	if _, faults = readGameWish(gameJSON(`{"parts": [], "why not": ""}`), laid); len(faults) != 1 || !strings.Contains(faults[0], "All four lists are empty") {
+	// each world is called by its place, since that's how people speak of it
+	if s := laid.listed(); !strings.Contains(s, "- world-alba-place-a: Alba Place A, the first world. ") || !strings.Contains(s, "- world-alba-place-b: Alba Place B, the second world. ") || !strings.Contains(s, "(at the end of Alba Place B, the second world)") {
+		t.Errorf("the parts:\n%s", s)
+	}
+	// what's said of one world isn't about another
+	p = standGame(t, gameWant{worlds: exactly(3), monsters: exactly(3), weapons: exactly(1), pickups: exactly(2), bosses: "each"}, nil)
+	for i, m := range p.Monsters {
+		m.Worlds = []string{p.Worlds[i].ID}
+	}
+	all := `{"parts": [{"key": "hero", "different": "x"}`
+	for _, k := range p.keys() {
+		if k != "hero" && k != "effects" {
+			all += `, {"key": "` + k + `", "different": "x"}`
+		}
+	}
+	for message, want := range map[string]string{
+		"make everything in the second world darker":         "world-alba-place-b monster-alba-beast-b boss-alba-giant-b music-alba-place-b",
+		"Alles in Welt 3 dunkler":                            "world-alba-place-c monster-alba-beast-c boss-alba-giant-c music-alba-place-c",
+		"The monsters of Alba Place A should be blue":        "world-alba-place-a monster-alba-beast-a boss-alba-giant-a music-alba-place-a",
+		"die letzte Welt soll heller sein":                   "world-alba-place-c monster-alba-beast-c boss-alba-giant-c music-alba-place-c",
+		"make the first world like the second world":         "world-alba-place-a monster-alba-beast-a boss-alba-giant-a music-alba-place-a world-alba-place-b monster-alba-beast-b boss-alba-giant-b music-alba-place-b",
+		"make everything in both worlds and all monsters":    "",
+		"the first world is too dark, the second too bright": "",
+	} {
+		w, _ := readGameWish(gameJSON(all+"]}"), standLaid(p))
+		w.only(worldsSaid(message, p), p)
+		var got []string
+		for _, x := range w.parts {
+			if kind, id := gamePieceOf(x.key); (kind == "world" || kind == "monster" || kind == "boss" || kind == "music") && id != "boss" {
+				got = append(got, x.key)
+			}
+		}
+		if want := strings.Fields(want); len(want) > 0 && (len(got) == 0 || slices.ContainsFunc(got, func(k string) bool { return !slices.Contains(want, k) })) || len(want) == 0 && len(got) < 7 {
+			t.Errorf("%q is about %q", message, got)
+		}
+	}
+	if _, faults = readGameWish(gameJSON(`{"parts": [], "why not": ""}`), laid); len(faults) != 1 || !strings.Contains(faults[0], "All five lists are empty") {
 		t.Errorf("nothing, and nobody says why: %q", faults)
 	}
 }

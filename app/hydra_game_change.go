@@ -82,15 +82,16 @@ const gameWhichWords = `There is a pixel art game: the hero runs to the right by
 These are its parts, each with its key:
 %s
 
-Say what has to be different so that the person gets that, and nothing else. There are four lists, and each may be empty:
+Say what has to be different so that the person gets that, and nothing else. There are five lists, and each may be empty:
 - "parts": what a part looks like, how it moves, shoots, hits or sounds. Give the key and, in one or two plain sentences, what is to be different about it. Name only parts the message is about, and leave out all others: what it says of the second world is not about the first. When it says "all monsters" or "the whole game", name each of them.
 - "numbers": how hard or how quick something is. "of" is the key of a world, a monster, a boss or a weapon, or "game" for all of it, and "make it" is what it is to become, one of: easier, harder, slower, quicker, stronger, weaker. So what is "too hard" now becomes easier, "too easy" harder, "too fast" slower, "too weak" stronger. Whoever is only to be easier, harder, slower or quicker stands here and not under "parts". For the hero's hearts "of" is "hearts" and "make it" is the number.
 - "names": a part that is to have another name: its key and the new name.
-- "out": the keys of what is to be taken out of the game.
-If the message is about nothing that is in the game, or can't be done by changing these parts, all four lists are empty, and "why not" tells that person why in one short plain sentence, without a word about these lists.
+- "lives": a monster that is to live in other worlds than now: its key, and the keys of all worlds it lives in then.
+- "out": the keys of what is to be taken out of the game. "Take it out" means out of all of it, unless the message names the world it has to leave: that goes into "lives".
+If the message is about nothing that is in the game, or can't be done by changing these parts, all five lists are empty, and "why not" tells that person why in one short plain sentence, without a word about these lists.
 
 Answer with this JSON and nothing else:
-{"parts": [{"key": "…", "different": "…"}], "numbers": [{"of": "…", "make it": "…"}], "names": [{"key": "…", "name": "…"}], "out": ["…"], "why not": ""}`
+{"parts": [{"key": "…", "different": "…"}], "numbers": [{"of": "…", "make it": "…"}], "names": [{"key": "…", "name": "…"}], "lives": [{"key": "…", "in": ["…"]}], "out": ["…"], "why not": ""}`
 
 const gameChangeWords = `This is a piece of a pixel art game that a ready frame joins with others. It works. The person who plays the game wants something about it changed.
 
@@ -112,7 +113,8 @@ Change exactly that, so that anybody sees it at the first glance, and keep every
 type gameWish struct {
 	parts   []gamePartWish
 	numbers []gameNumberWish
-	names   map[string]string // by their keys
+	names   map[string]string   // by their keys
+	lives   map[string][]string // the worlds a monster lives in then
 	out     []string
 	whyNot  string
 }
@@ -122,7 +124,7 @@ type gamePartWish struct{ key, different string }
 type gameNumberWish struct{ of, make string }
 
 func (w *gameWish) nothing() bool {
-	return len(w.parts)+len(w.numbers)+len(w.names)+len(w.out) == 0
+	return len(w.parts)+len(w.numbers)+len(w.names)+len(w.lives)+len(w.out) == 0
 }
 
 var gameNumberWays = []string{"easier", "harder", "slower", "quicker", "stronger", "weaker"}
@@ -141,7 +143,7 @@ func gameMaps(v any) (out []map[string]any) {
 
 // readGameWish holds an answer against the game: what isn't in it is a fault.
 func readGameWish(raw map[string]any, g *gameLaid) (w *gameWish, faults []string) {
-	w = &gameWish{names: map[string]string{}, whyNot: gameText(raw["why not"], 200)}
+	w = &gameWish{names: map[string]string{}, lives: map[string][]string{}, whyNot: gameText(raw["why not"], 200)}
 	p := g.plan
 	has := func(key string) bool { _, ok := g.pieces[key]; return ok && p.names(key) }
 	bad := func(format string, args ...any) { faults = append(faults, "- "+fmt.Sprintf(format, args...)) }
@@ -190,6 +192,25 @@ func readGameWish(raw map[string]any, g *gameLaid) (w *gameWish, faults []string
 			w.names[key] = s
 		}
 	}
+	for _, m := range gameMaps(raw["lives"]) {
+		key := gameText(m["key"], 80)
+		kind, _ := gamePieceOf(key)
+		var in []string
+		for _, v := range gameList(m["in"]) {
+			k, id := gamePieceOf(gameText(v, 80))
+			if k != "world" || p.world(id) == nil {
+				bad(`"%s" is no key of a world.`, gameText(v, 80))
+			} else if !slices.Contains(in, id) {
+				in = append(in, id)
+			}
+		}
+		switch {
+		case kind != "monster" || !p.names(key):
+			bad(`"%s" is no key of a monster.`, key)
+		case len(in) > 0:
+			w.lives[key] = in
+		}
+	}
 	for _, v := range gameList(raw["out"]) {
 		key := gameText(v, 80)
 		if kind, _ := gamePieceOf(key); !p.names(key) || slices.Contains([]string{"hero", "effects", "music", "coin"}, kind) {
@@ -200,9 +221,82 @@ func readGameWish(raw map[string]any, g *gameLaid) (w *gameWish, faults []string
 	}
 	w.parts = slices.DeleteFunc(w.parts, func(x gamePartWish) bool { return slices.Contains(w.out, x.key) })
 	if w.nothing() && len(faults) == 0 && w.whyNot == "" {
-		bad(`All four lists are empty, and "why not" doesn't say why. If the message is about a part of the game, name that part.`)
+		bad(`All five lists are empty, and "why not" doesn't say why. If the message is about a part of the game, name that part.`)
 	}
 	return w, faults
+}
+
+var (
+	worldSaidRe  = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:(first|erste[nrsm]?|premi(?:er|ère)|primer|primo)|(second|zweite[nrsm]?|deuxième|segundo|secondo)|(third|dritte[nrsm]?|troisième|tercer|terzo)|(fourth|vierte[nrsm]?|quatrième|cuarto|quarto)|(fifth|fünfte[nrsm]?|cinquième|quinto)|(sixth|sechste[nrsm]?|sixième|sexto|sesto)|(last|final|letzte[nrsm]?|derni(?:er|ère)|último|ultimo)) (?:world|level|stage|zone|welt|ebene|monde|niveau|mundo|nivel|mondo|livello)(?:$|[^\pL])`)
+	worldOrderRe = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:first|second|third|fourth|fifth|sixth|erste[nrsm]?|zweite[nrsm]?|dritte[nrsm]?|vierte[nrsm]?|premi(?:er|ère)|deuxième|troisième|primero?|segundo|tercero?|primo|secondo|terzo)(?:$|[^\pL])`)
+	worldNoRe    = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:world|level|stage|welt|monde|mundo|mondo) (\d)(?:$|[^\pL\d])`)
+	worldsAllRe  = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:(?:all|every|each|both|other|alle|jede[rsnm]?|beide|anderen?|tous|toutes|chaque|todos|cada|tutti|ogni) (?:\pL+ )?(?:worlds?|levels?|stages?|welt(?:en)?|mondes?|niveaux|mundos?|niveles|mondi|mondo)|everywhere|whole game|überall)(?:$|[^\pL])`)
+)
+
+// worldsSaid are the worlds a message speaks of, by their names or as the second one. nil: of none, or of all.
+func worldsSaid(message string, p *gamePlan) (ids []string) {
+	if worldsAllRe.MatchString(message) || len(worldOrderRe.FindAllString(message, -1)) > len(worldSaidRe.FindAllString(message, -1)) { // "the first world is too hard, the second too easy"
+		return nil
+	}
+	add := func(i int) {
+		if i >= 0 && i < len(p.Worlds) && !slices.Contains(ids, p.Worlds[i].ID) {
+			ids = append(ids, p.Worlds[i].ID)
+		}
+	}
+	for _, m := range worldSaidRe.FindAllStringSubmatch(message, -1) {
+		for i := 1; i <= 6; i++ {
+			if m[i] != "" {
+				add(i - 1)
+			}
+		}
+		if m[7] != "" {
+			add(len(p.Worlds) - 1)
+		}
+	}
+	for _, m := range worldNoRe.FindAllStringSubmatch(message, -1) {
+		add(int(m[1][0]-'0') - 1)
+	}
+	said := "-" + gameSlug(message) + "-"
+	for i, w := range p.Worlds {
+		if strings.Contains(said, "-"+gameSlug(w.Name)+"-") {
+			add(i)
+		}
+	}
+	return ids
+}
+
+func gameSlug(s string) string {
+	return strings.Trim(pictureSlugRe.ReplaceAllString(plainLetters.Replace(strings.ToLower(s)), "-"), "-")
+}
+
+// only leaves out what belongs to other worlds than those the message speaks of: "everything in the second world darker" had
+// come back with the first one as well, twice of two times.
+func (w *gameWish) only(worlds []string, p *gamePlan) {
+	if len(worlds) == 0 {
+		return
+	}
+	out := func(key string) bool {
+		kind, id := gamePieceOf(key)
+		switch kind {
+		case "world", "music":
+			return p.world(id) != nil && !slices.Contains(worlds, id)
+		case "monster":
+			m := p.monster(id)
+			return m != nil && len(m.Worlds) > 0 && !slices.ContainsFunc(m.Worlds, func(w string) bool { return slices.Contains(worlds, w) })
+		case "boss":
+			b := p.bossOf(id)
+			return b != nil && b.World != "" && !slices.Contains(worlds, b.World)
+		}
+		return false
+	}
+	w.parts = slices.DeleteFunc(w.parts, func(x gamePartWish) bool { return out(x.key) })
+	w.numbers = slices.DeleteFunc(w.numbers, func(x gameNumberWish) bool { return out(x.of) })
+	w.out = slices.DeleteFunc(w.out, out)
+}
+
+// worldAt is the place of a world in the game, from 0. -1: it isn't in it.
+func (p *gamePlan) worldAt(id string) int {
+	return slices.IndexFunc(p.Worlds, func(w *gameWorld) bool { return w.ID == id })
 }
 
 // listed is the game's parts for whoever is to say which of them is meant.
@@ -211,7 +305,7 @@ func (g *gameLaid) listed() string {
 	ranks := []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"}
 	which := func(world string) string { // "the second world" is said more often than its name
 		s := p.worldName(world)
-		if i := worldRank(p, world); i < len(ranks) && i < len(p.Worlds) {
+		if i := p.worldAt(world); i >= 0 && i < len(ranks) {
 			s += ", the " + ranks[i] + " world"
 		}
 		return s
@@ -310,6 +404,7 @@ func (g *gameWork) whichParts() *gameWish {
 			faults := []string{"- " + gameNoJSON()[0].text}
 			if raw != nil {
 				w, faults = readGameWish(raw, g.old)
+				w.only(worldsSaid(g.goal, g.old.plan), g.old.plan)
 			}
 			if len(faults) == 0 || k == 2 && w != nil && !w.nothing() { // what's right of it counts
 				g.l.says(said.Chat, w.says(g.old.plan))
@@ -344,6 +439,9 @@ func (w *gameWish) says(p *gamePlan) string {
 	}
 	for k := range w.names {
 		out = append(out, p.titleOf(k)+": another name")
+	}
+	for k := range w.lives {
+		out = append(out, p.titleOf(k)+": other worlds")
 	}
 	for _, k := range w.out {
 		out = append(out, p.titleOf(k)+": taken out")
@@ -394,6 +492,20 @@ func (g *gameWork) renamed(w *gameWish) {
 	}
 	if p.deep() {
 		p.sortBosses()
+	}
+	for k, in := range w.lives {
+		_, id := gamePieceOf(k)
+		m := p.monster(id)
+		in = slices.DeleteFunc(slices.Clone(in), func(w string) bool { return p.world(w) == nil })
+		if m == nil || len(in) == 0 || slices.Equal(in, m.Worlds) {
+			continue
+		}
+		var names []string
+		for _, w := range in {
+			names = append(names, p.worldName(w))
+		}
+		m.Worlds = in
+		g.told, g.replans = append(g.told, m.Name+" lives in "+andList(names)+" now."), true
 	}
 	for k, name := range w.names {
 		n := p.nameOf(k)
@@ -459,11 +571,12 @@ func codeIn(file []byte) string {
 var gameAround = regexp.MustCompile(`(?s)^/\*.*?\*/ \(\(setTimeout\) => \{ (.*)\n\}\)\(FRAME\.soon\);\s*$`)
 
 func (g *gameWork) changeParts(w *gameWish) {
-	if len(w.parts) == 0 {
+	defer g.l.phaseOver("pieces")
+	if len(w.parts) == 0 { // it's only about numbers, or names
+		g.l.phase("pieces", 0, "")
 		return
 	}
 	g.l.phase("pieces", len(w.parts), "")
-	defer g.l.phaseOver("pieces")
 	until := gameUntil(4*g.longest(9000), 5*time.Minute, time.Hour)
 	var jobs []hydraJob[*gameMade]
 	for _, x := range w.parts {
@@ -611,7 +724,7 @@ func (g *gameWork) changeNumbers(w *gameWish) {
 				bosses, harder[-1-i] = append(bosses, i), more
 			}
 		case kind == "world":
-			if i := worldRank(p, id); i >= 0 && i < len(p.Worlds) {
+			if i := p.worldAt(id); i >= 0 {
 				worlds, harder[i] = append(worlds, i), more
 			}
 		case x.of == "game":
@@ -803,7 +916,7 @@ func (g *gameWork) changed(w *gameWish) hydraEnd {
 		}
 		s := fmt.Sprintf("\n\n%s %s new.", andList(files), map[bool]string{true: "is", false: "are"}[len(files) == 1])
 		if len(g.kept) > 0 {
-			s += fmt.Sprintf(" As %s before, %s in `%s/%s`: put it back, and load the page again, if you liked that better.", map[bool]string{true: "it was", false: "they were"}[n == 1], map[bool]string{true: "it's", false: "they're"}[n == 1], gameBefore, g.kept[len(g.kept)-1])
+			s += fmt.Sprintf(" As %s before, %s in `%s/%s`: put %s back, and load the page again, if you liked that better.", map[bool]string{true: "it was", false: "they were"}[n == 1], map[bool]string{true: "it's", false: "they're"}[n == 1], gameBefore, g.kept[len(g.kept)-1], map[bool]string{true: "it", false: "them"}[n == 1])
 		}
 		b.WriteString(s)
 	}
