@@ -258,12 +258,6 @@ func partOfLines(lines []string, heads, tails [2]string) (parts []string) {
 		}
 		parts = append(parts, s)
 	}
-	n := len(slices.DeleteFunc(slices.Clone(parts), func(s string) bool { return !commaNote(s) }))
-	for i, s := range parts {
-		if n > 1 && 3*n >= len(parts) && commaNote(s) {
-			parts[i] = upToMark(s, ownPauseRe)
-		}
-	}
 	return parts
 }
 
@@ -316,86 +310,111 @@ func (p *tablePlan) withoutRemarks(names []string) []string {
 	return names
 }
 
-const ownNamesWords = `%s
+const ownPiecesWords = `%s
 
-They list the things themselves, and in these lines there may be more than the name, like a note of their own:
+They list the things themselves, and behind some names there's something else. Say of each piece what it is:
 %s
 
-Write for each line only the thing's own name, copied from the line as it stands there. A place, a year or a version that tells it from others belongs to the name. What somebody noted about it doesn't, nor does a person they know there. What you leave out isn't looked up anywhere.
-Answer with a line for each and nothing else: its number, a dot, and the name.`
+PLACE: where the thing is or comes from
+YEAR: a year or a day of it
+WHO: who wrote, made, played or runs it
+KIND: which form of it, like a version, a color, a size, an edition, or another name for it
+TITLE: it's a part of its name or title
+NOTE: something they noted for themselves, like what they think of it, whom they know there, what happened with it or what's still to be done
+Answer with a line for each piece and nothing else: its number and one of these words.`
 
-// namesAlone is the names of a list in the message without what's noted beside them, where a program can't tell: "Cedar Mills, they
-// never answer" has a note, and a film called "Hello, my name is Ida" has none. A model says so before anything is looked up, and
-// only what it leaves out counts.
-func (r *tableRun) namesAlone(names []string) []string {
-	const each = 40
-	var at []int
-	for i, s := range names {
-		if strings.ContainsAny(s, ",;:([") || ownDashRe.MatchString(s) || nameBefore(s) != s {
-			at = append(at, i)
+var (
+	ownPieceRe = regexp.MustCompile(`\s*,\s+|\s*;\s*|:\s+|\s*[(\[]|\s+[–—-]\s+`)
+	ownSaidRe  = regexp.MustCompile(`(?m)^\W*(\d{1,2})\W+(PLACE|YEAR|WHO|KIND|TITLE|NOTE)\b`)
+)
+
+// ownPiece is something that stands behind a name of the message's list, from its mark on.
+type ownPiece struct {
+	line, from, to int
+	before, text   string
+}
+
+// ownPieces is what stands behind the name in a line, piece by piece: behind a comma, a dash or in brackets, or where it goes on in
+// ordinary words.
+func ownPieces(line int, s string) (out []ownPiece) {
+	var marks [][]int
+	for _, at := range ownPieceRe.FindAllStringIndex(s, -1) {
+		if at[0] > 0 && partsNames(s, at) {
+			marks = append(marks, at)
 		}
 	}
-	if len(at) == 0 || r.l.stopped() {
-		return names
+	if n := len(nameBefore(s)); n < len(s) && (len(marks) == 0 || n < marks[0][0]) {
+		marks = slices.Insert(marks, 0, []int{n, n})
 	}
-	var jobs []hydraJob[map[int]string]
-	for part := range slices.Chunk(at, each) {
-		var b strings.Builder
-		for k, i := range part {
-			fmt.Fprintf(&b, "%d. %s\n", k+1, names[i])
+	for k, at := range marks {
+		end := len(s)
+		if k+1 < len(marks) {
+			end = marks[k+1][0]
 		}
-		jobs = append(jobs, hydraJob[map[int]string]{Key: fmt.Sprint(part[0]), Do: func(ctx context.Context, on hydraLane) (map[int]string, error) {
-			most := 60 + 24*len(part)
-			said, err := r.ask(ctx, on, hydraPrompt{Phase: "find", Title: "The names in the list", Doing: "reading", Most: answerTime(on, most), Tokens: most, Words: fmt.Sprintf(ownNamesWords, r.p.frameFor(tableAsked), strings.TrimSpace(b.String()))})
-			if err != nil {
-				return nil, err
-			}
-			got := map[int]string{}
-			for _, m := range ownSaidRe.FindAllStringSubmatch(strings.ReplaceAll(said.Text, "**", ""), -1) {
-				if n, _ := strconv.Atoi(m[1]); n > 0 && n <= len(part) {
-					if s := copiedFrom(names[part[n-1]], m[2]); s != "" {
-						got[part[n-1]] = s
-					}
-				}
-			}
-			if 2*len(got) < len(part) {
-				return nil, errors.New("it didn't copy the names")
-			}
-			return got, nil
-		}})
-	}
-	out, times := slices.Clone(names), map[string]int{}
-	said := tableShare(r.l, hydraPool{Until: time.Now().Add(45 * time.Second), Tries: 2}, jobs)
-	for _, i := range at {
-		for _, got := range said {
-			if got[i] != "" {
-				out[i] = got[i]
-			}
-		}
-		if out[i] == names[i] && len(said) < len(jobs) && commaNote(names[i]) { // nobody said
-			out[i] = upToMark(names[i], ownPauseRe)
-		}
-	}
-	for _, s := range out {
-		times[squashed(s)]++
-	}
-	for _, i := range at {
-		if times[squashed(out[i])] > 1 { // it's what tells two of them apart
-			out[i] = names[i]
+		if text := strings.Trim(s[at[1]:end], " \t,.;:()[]"); text != "" {
+			out = append(out, ownPiece{line, at[0], end, strings.TrimSpace(s[:at[0]]), text})
 		}
 	}
 	return out
 }
 
-var ownSaidRe = regexp.MustCompile(`(?m)^\s*(\d{1,2})\s*[.):|]\s*(\S.*?)\s*$`)
-
-// copiedFrom is a name that somebody copied out of a line, as the line has it, "" where it doesn't stand there.
-func copiedFrom(line, name string) string {
-	name = strings.Trim(name, "\"“”`*_ ")
-	if i := strings.Index(strings.ToLower(line), strings.ToLower(name)); squashed(name) != "" && i >= 0 && len(strings.ToLower(line)) == len(line) && len(strings.ToLower(name)) == len(name) {
-		return line[i : i+len(name)]
+// namesAlone is the names of a list in the message without what the person noted beside them, where a program can't tell: "Cedar Mills,
+// they never answer" has a note, and a film called "Hello, my name is Ida" has none. A model says what each piece is, before anything is
+// looked up. Asked for the name alone it made Paris of "Paris, Texas" now and then, and a choice between kinds it gets right.
+func (r *tableRun) namesAlone(names []string) []string {
+	const each = 40
+	var all []ownPiece
+	for i, s := range names {
+		all = append(all, ownPieces(i, s)...)
 	}
-	return ""
+	if len(all) == 0 || r.l.stopped() {
+		return names
+	}
+	var jobs []hydraJob[map[int]string]
+	for from := 0; from < len(all); from += each {
+		part := all[from:min(from+each, len(all))]
+		var b strings.Builder
+		for k, x := range part {
+			fmt.Fprintf(&b, "%d. behind “%s”: %s\n", k+1, x.before, x.text)
+		}
+		jobs = append(jobs, hydraJob[map[int]string]{Key: fmt.Sprint(from), Do: func(ctx context.Context, on hydraLane) (map[int]string, error) {
+			most := 60 + 8*len(part)
+			said, err := r.ask(ctx, on, hydraPrompt{Phase: "find", Title: "The names in the list", Doing: "reading", Most: answerTime(on, most), Tokens: most, Words: fmt.Sprintf(ownPiecesWords, r.p.frameFor(tableAsked), strings.TrimSpace(b.String()))})
+			if err != nil {
+				return nil, err
+			}
+			is := map[int]string{}
+			for _, m := range ownSaidRe.FindAllStringSubmatch(said.Text, -1) {
+				if n, _ := strconv.Atoi(m[1]); n > 0 && n <= len(part) {
+					is[from+n-1] = m[2]
+				}
+			}
+			if 2*len(is) < len(part) {
+				return nil, errors.New("it didn't say what they are")
+			}
+			return is, nil
+		}})
+	}
+	said := tableShare(r.l, hydraPool{Until: time.Now().Add(45 * time.Second), Tries: 2}, jobs)
+	is := map[int]string{}
+	for _, got := range said {
+		maps.Copy(is, got)
+	}
+	out, times := slices.Clone(names), map[string]int{}
+	for k, x := range slices.Backward(all) { // from the end, so that the places before it stay right
+		if is[k] == "NOTE" || is[k] == "" && commaNote(names[x.line]) { // or nobody said, and it isn't written like a part of a name
+			out[x.line] = strings.TrimRight(out[x.line][:x.from], " ,;:–—-") + out[x.line][x.to:]
+		}
+	}
+	for _, s := range out {
+		times[squashed(s)]++
+	}
+	for i, s := range out {
+		if s != names[i] && (squashed(s) == "" || times[squashed(s)] > 1) { // it's what tells two of them apart
+			out[i] = names[i]
+		}
+	}
+	return out
 }
 
 // ownCandidates is what stands in lists of the message that the plan says nothing of. What of it belongs is decided as with

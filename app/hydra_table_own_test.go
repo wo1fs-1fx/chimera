@@ -325,9 +325,12 @@ func ownModels(m *tableModels, plan, knows string, stays func(line string) bool)
 				out = append(out, x[1]+": "+map[bool]string{true: "IN", false: "OUT"}[stays(x[2])])
 			}
 			return strings.Join(out, "\n"), nil, true
-		case q.Title == "The names in the list": // it knows a note from a name, and adds what isn't there
-			said := regexp.MustCompile(`(?m), (?:they never|ask for) .*$|(?m) \(Alex\)$`).ReplaceAllString(q.Words[strings.Index(q.Words, "\n1. ")+1:], "")
-			return strings.Replace(said, "Elk Hill", "Elk Hill Mining Corporation", 1), nil, true
+		case q.Title == "The names in the list": // it knows a note from a name
+			var out []string
+			for _, x := range regexp.MustCompile(`(?m)^(\d+)\. behind “.*?”: (.*)$`).FindAllStringSubmatch(q.Words, -1) {
+				out = append(out, x[1]+": "+map[bool]string{true: "NOTE", false: "PLACE"}[regexp.MustCompile(`^(?:they|their|seen|owes|paid|in court|Alex$)`).MatchString(x[2])])
+			}
+			return strings.Join(out, "\n"), nil, true
 		}
 		return "", nil, false
 	}
@@ -343,8 +346,8 @@ func TestWhatStandsBesideANameStaysHere(t *testing.T) {
 		{"My customers. The size and the year of each:\n- Acme Tools\n- Borel Bakery, paid late\n- Cedar Freight, in court with them\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `paid|court`, "Acme Tools, Borel Bakery, Cedar Freight, Dune Optics"},
 		{"My customers. The size and the year of each:\n- Acme Tools (owes me $4,200)\n- Bank of Harland (paid late)\n- Dune Optics (call Alex)", "company", "Acme Tools", "Dune Optics", `owes|paid|call|Alex|4,200`, "Acme Tools, Bank of Harland, Dune Optics"},
 		{"My customers. The size and the year of each:\n- Acme Tools owes me $4,200\n- Bank of Harland pays late\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `owes|pays|late|4,200`, "Acme Tools, Bank of Harland, Dune Optics"},
-		{"My customers. The size and the year of each:\n- Acme Tools\n- Cedar Mills, they never answer\n- Harbor Bank (Alex)\n- Elk Hill, Norland\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `never|answer|Alex|Corporation`, "Acme Tools, Cedar Mills, Harbor Bank, Elk Hill, Norland, Dune Optics"},
-		{"Films I like, with the size and the year of each:\n- Lantern\n- Hello, my name is Ida\n- The Moor, 1984\n- The Moor, 2021\n- Heat", "film", "Lantern", "Heat", `never`, "Lantern, Hello, my name is Ida, The Moor, 1984, The Moor, 2021, Heat"},
+		{"My customers. The size and the year of each:\n- Acme Tools\n- Cedar Mills, they never answer\n- Harbor Bank (Alex)\n- Elk Hill, Norland\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `never|answer|Alex`, "Acme Tools, Cedar Mills, Harbor Bank, Elk Hill, Norland, Dune Optics"},
+		{"Films I like, with the size and the year of each:\n- Lantern\n- Hello, my name is Ida\n- The Moor, 1984\n- The Moor, 2021\n- Harbor, seen twice, 1995\n- Heat", "film", "Lantern", "Heat", `twice`, "Lantern, Hello, my name is Ida, The Moor, 1984, The Moor, 2021, Harbor, 1995, Heat"},
 		{"Who talks about which poet. The size and the year of each poet:\nMia Berg – Ida Moor\nNoah Lund – Finn Vale\nLeo Cruz – Sappho", "poet", "Ida Moor", "Sappho", `Berg|Lund|Cruz`, "Ida Moor, Finn Vale, Sappho"},
 	} {
 		sent := sentOut(t)
@@ -373,6 +376,29 @@ func TestWhatStandsBesideANameStaysHere(t *testing.T) {
 		}
 		if len(all) < 2*len(rows) {
 			t.Errorf("only %q was looked up", all)
+		}
+	}
+}
+
+// What stands behind a name is taken apart by a program, and only what a model calls a note goes.
+func TestThePiecesBehindAName(t *testing.T) {
+	for s, want := range map[string]string{
+		"Zion":                           "",
+		"Cedar Mills, they never answer": "Cedar Mills|they never answer",
+		"Heat, 1995 (dad's favorite)":    "Heat|1995; Heat, 1995|dad's favorite",
+		"Tower Bridge - walked over it":  "Tower Bridge|walked over it",
+		"Bank of Harland owes me $4,200": "Bank of Harland|owes me $4,200",
+		"Moors, Inc.":                    "",
+		"Eat, pray, love":                "Eat|pray; Eat, pray|love",
+		"The Moor: The Uncut Edition":    "The Moor|The Uncut Edition",
+		"Harbor Bank (Alex, his boss)":   "Harbor Bank|Alex, his boss",
+	} {
+		var got []string
+		for _, x := range ownPieces(0, s) {
+			got = append(got, x.before+"|"+x.text)
+		}
+		if strings.Join(got, "; ") != want {
+			t.Errorf("%q: %q, not %q", s, strings.Join(got, "; "), want)
 		}
 	}
 }
