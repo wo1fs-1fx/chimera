@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,19 +26,43 @@ var gameGate = make(chan struct{}, gameChromes)
 
 // gameTab is a hidden Chrome with a page of a game's folder in it.
 type gameTab struct {
-	ctx context.Context
-	rig *pageRig
-	log *pageLog
-	dir string
+	ctx   context.Context
+	calm  context.Context // it's over as soon as the page takes much more memory than a game does
+	upset context.CancelFunc
+	rig   *pageRig
+	log   *pageLog
+	dir   string
+	holds *gameHolder
+	dead  atomic.Bool // Chrome gave the page up
 }
 
-// gameHangs is what a page ends with that never answers: a loop without an end, and where it was.
-type gameHangs struct{ where string }
+// gameHangs is what a page ends with that never answers: a loop without an end, and where it was ("": nobody knows). full: it
+// fills the memory, and held is how much it had when it was stopped, 0 when nobody could say.
+type gameHangs struct {
+	where string
+	full  bool
+	held  int64
+}
 
-func (h *gameHangs) Error() string { return "it never comes to an end: " + h.where }
+func (h *gameHangs) Error() string {
+	s := "it never comes to an end"
+	if h.full {
+		s = "it takes more and more memory"
+		if h.held > 0 {
+			s += ", " + humanBytes(h.held) + " so far"
+		}
+	}
+	if h.where != "" {
+		s += ": " + h.where
+	}
+	return s
+}
 
-// errNoChrome is when there's none on this computer.
-var errNoChrome = errors.New("there's no Chrome here to try it in")
+var (
+	errNoChrome   = errors.New("there's no Chrome here to try it in")
+	errNoStart    = errors.New("the hidden browser doesn't start")
+	errGameSilent = errors.New(silentWords) // it was asked, and nothing came: the page's doing when another Chrome is silent with it as well
+)
 
 // gameTabIn opens one for the folder. With wait it waits for a free place, else it's nil when there's none.
 func gameTabIn(ctx context.Context, dir string, wait bool) (*gameTab, error) {
@@ -68,12 +94,17 @@ func gameTabIn(ctx context.Context, dir string, wait bool) (*gameTab, error) {
 		}
 		// Held: it's kept off the internet. The second switch takes the place of the one that lets code libraries through.
 		start, over := context.WithTimeout(ctx, 40*time.Second)
-		rig, no := startPageRig(start, true, "--disable-gpu", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
+		rig, no := startPageRig(start, true, "--disable-gpu", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", gameHeap)
 		over()
 		if rig != nil {
 			rig.play.Store(true) // a dialog is answered: it would hold the page
 			rig.focus(ctx)
-			return &gameTab{ctx: ctx, rig: rig, dir: dir}, nil
+			t := &gameTab{ctx: ctx, rig: rig, dir: dir}
+			t.calm, t.upset = context.WithCancel(ctx)
+			pieces, _ := filepath.Glob(filepath.Join(dir, gameIn, "*.js"))
+			t.holds = &gameHolder{pid: rig.h.cmd.Process.Pid, may: gameMuch + int64(len(pieces))*gamePieceHolds, much: t.upset, end: func() { t.upset(); killGroup(rig.h.cmd) }}
+			t.holds.watch()
+			return t, nil
 		}
 		why = no
 	}
@@ -81,13 +112,15 @@ func gameTabIn(ctx context.Context, dir string, wait bool) (*gameTab, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return nil, errors.New(why)
+	return nil, fmt.Errorf("%w: %s", errNoStart, why)
 }
 
 func (t *gameTab) close() {
 	if t == nil || t.rig == nil {
 		return
 	}
+	t.holds.stop()
+	t.upset()
 	t.rig.cur.Store(nil)
 	t.rig.stop()
 	t.rig = nil
@@ -106,26 +139,26 @@ const gameLoads = 12 * time.Second // a page has its few files from this compute
 
 // open loads a page of the folder.
 func (t *gameTab) open(page string, scr gameScreen) error {
-	cc := t.rig.cc
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", t.rig.port, t.rig.pa.previews.addFile(page, t.dir))
-	t.log = &pageLog{base: base, folder: t.dir, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: true}
+	t.log = &pageLog{base: base, folder: t.dir, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: true,
+		crash: func() { t.dead.Store(true); t.upset() }}
 	t.rig.cur.Store(t.log)
-	if _, err := cc.call(t.ctx, "Emulation.setDeviceMetricsOverride", map[string]any{"width": scr.w, "height": scr.h, "deviceScaleFactor": scr.scale, "mobile": scr.phone}); err != nil {
+	if _, err := t.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": scr.w, "height": scr.h, "deviceScaleFactor": scr.scale, "mobile": scr.phone}); err != nil {
 		return err
 	}
-	if _, err := cc.call(t.ctx, "Emulation.setTouchEmulationEnabled", map[string]any{"enabled": scr.phone, "maxTouchPoints": 1 + 4*map[bool]int{true: 1}[scr.phone]}); err != nil {
+	if _, err := t.call("Emulation.setTouchEmulationEnabled", map[string]any{"enabled": scr.phone, "maxTouchPoints": 1 + 4*map[bool]int{true: 1}[scr.phone]}); err != nil {
 		return err
 	}
-	if _, err := cc.call(t.ctx, "Page.navigate", map[string]any{"url": base + page}); err != nil {
+	if _, err := t.call("Page.navigate", map[string]any{"url": base + page}); err != nil {
 		return err
 	}
 	for try := 1; ; try++ {
 		select {
 		case <-t.log.loaded:
-		case <-t.ctx.Done():
-			return t.ctx.Err()
+		case <-t.calm.Done():
+			return t.hangs()
 		case <-time.After(gameLoads):
-			if try < 4 && answers(t.ctx, t.rig.cc, gameLoads/4) { // it's only slow
+			if try < 4 && answers(t.calm, t.rig.cc, gameLoads/4) && t.calm.Err() == nil { // it's only slow
 				continue
 			}
 			return t.hangs()
@@ -148,27 +181,58 @@ func (t *gameTab) open(page string, scr gameScreen) error {
 
 // hangs stops a page that doesn't answer, and says where it was.
 func (t *gameTab) hangs() error {
-	where, stuck := t.log.halt(t.ctx, t.rig.cc)
 	if t.ctx.Err() != nil {
 		return t.ctx.Err()
 	}
-	if !stuck || t.log.silent.Load() {
-		return errors.New(silentWords)
+	where, stuck, dead := "", false, t.dead.Load() || !t.alive()
+	if t.log != nil && !dead {
+		where, stuck = t.log.halt(t.ctx, t.rig.cc)
 	}
-	return &gameHangs{where}
+	switch held := t.holds.was.Load(); {
+	case t.ctx.Err() != nil:
+		return t.ctx.Err()
+	case held > 0 || t.dead.Load():
+		return &gameHangs{where, true, max(held, t.holds.most.Load())}
+	case !stuck || t.log.silent.Load():
+		return errGameSilent
+	}
+	return &gameHangs{where: where}
+}
+
+// alive is whether its Chrome still runs.
+func (t *gameTab) alive() bool {
+	select {
+	case <-t.rig.h.exited:
+		return false
+	default:
+		return true
+	}
+}
+
+// call has Chrome do something with the page. A page that's at a loop without an end lets none of it through.
+func (t *gameTab) call(method string, params any) (json.RawMessage, error) {
+	return t.within(gameLoads, method, params)
+}
+
+func (t *gameTab) within(most time.Duration, method string, params any) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(t.calm, most)
+	defer cancel()
+	res, err := t.rig.cc.call(ctx, method, params)
+	switch {
+	case t.ctx.Err() != nil:
+		return nil, t.ctx.Err()
+	case err != nil && (ctx.Err() != nil || t.holds.was.Load() > 0):
+		return nil, t.hangs()
+	case err != nil: // its Chrome is gone, or the page in it
+		return nil, fmt.Errorf("%w (%v)", errGameSilent, err)
+	}
+	return res, nil
 }
 
 // ask has the page work something out, and reads what comes back into into (nil: nobody wants it).
 func (t *gameTab) ask(js string, most time.Duration, into any) error {
-	ctx, cancel := context.WithTimeout(t.ctx, most)
-	defer cancel()
-	res, err := t.rig.cc.call(ctx, "Runtime.evaluate", map[string]any{"expression": js, "returnByValue": true})
-	switch {
-	case t.ctx.Err() != nil:
-		return t.ctx.Err()
-	case err != nil && ctx.Err() != nil:
-		return t.hangs()
-	case err != nil:
+	res, err := t.within(most, "Runtime.evaluate", map[string]any{"expression": js, "returnByValue": true})
+	if err != nil {
 		return err
 	}
 	var v struct {
@@ -200,7 +264,7 @@ func (t *gameTab) picture(w, h int) ([]byte, error) {
 	if w > 0 {
 		q["clip"], q["captureBeyondViewport"] = map[string]any{"x": 0, "y": 0, "width": w, "height": h, "scale": 1}, true
 	}
-	res, err := t.rig.cc.call(t.ctx, "Page.captureScreenshot", q)
+	res, err := t.call("Page.captureScreenshot", q)
 	if err != nil {
 		return nil, err
 	}
@@ -223,13 +287,13 @@ func (t *gameTab) tap(x, y float64, phone bool) error {
 			if down {
 				points, kind = []any{map[string]any{"x": x, "y": y}}, "touchStart"
 			}
-			_, err = t.rig.cc.call(t.ctx, "Input.dispatchTouchEvent", map[string]any{"type": kind, "touchPoints": points})
+			_, err = t.call("Input.dispatchTouchEvent", map[string]any{"type": kind, "touchPoints": points})
 		} else {
 			kind, buttons := "mouseReleased", 0
 			if down {
 				kind, buttons = "mousePressed", 1
 			}
-			_, err = t.rig.cc.call(t.ctx, "Input.dispatchMouseEvent", map[string]any{"type": kind, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": 1})
+			_, err = t.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": 1})
 		}
 		if err != nil {
 			return err
@@ -248,14 +312,14 @@ func (t *gameTab) key(code string, down bool) error {
 	if down {
 		kind = "keyDown"
 	}
-	_, err := t.rig.cc.call(t.ctx, "Input.dispatchKeyEvent", map[string]any{"type": kind, "code": code, "key": k.key, "windowsVirtualKeyCode": k.code})
+	_, err := t.call("Input.dispatchKeyEvent", map[string]any{"type": kind, "code": code, "key": k.key, "windowsVirtualKeyCode": k.code})
 	return err
 }
 
 func (t *gameTab) wait(d time.Duration) error {
 	select {
-	case <-t.ctx.Done():
-		return t.ctx.Err()
+	case <-t.calm.Done():
+		return t.hangs()
 	case <-time.After(d):
 		return nil
 	}

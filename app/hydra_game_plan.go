@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -33,6 +35,8 @@ type gamePlan struct {
 	Money    *gameMoney     `json:"money,omitempty"`
 	Shop     *gameShop      `json:"shop,omitempty"`
 	Wares    []*gameWare    `json:"wares,omitempty"`
+
+	own map[string]any // what somebody wrote into plan.js besides (hydra_game_hands.go)
 }
 
 // gameNamed is what every thing in a plan has. Its id is its file's name, after its kind.
@@ -41,7 +45,8 @@ type gameNamed struct {
 	ID   string `json:"id,omitempty"`
 	What string `json:"what"`
 
-	isNew bool // it's to be made: it isn't in the game that's there
+	isNew bool           // it's to be made: it isn't in the game that's there
+	own   map[string]any // what somebody wrote beside these
 }
 
 type gameHero struct{ gameNamed }
@@ -138,37 +143,38 @@ func (p *gamePlan) clone() *gamePlan {
 	var q gamePlan
 	b, _ := json.Marshal(p)
 	_ = json.Unmarshal(b, &q)
+	q.own = p.own
 	for i, x := range p.Worlds {
-		q.Worlds[i].isNew = x.isNew
+		q.Worlds[i].isNew, q.Worlds[i].own = x.isNew, x.own
 	}
 	for i, x := range p.Monsters {
-		q.Monsters[i].isNew = x.isNew
+		q.Monsters[i].isNew, q.Monsters[i].own = x.isNew, x.own
 	}
 	for i, x := range p.Weapons {
-		q.Weapons[i].isNew = x.isNew
+		q.Weapons[i].isNew, q.Weapons[i].own = x.isNew, x.own
 	}
 	for i, x := range p.Pickups {
-		q.Pickups[i].isNew = x.isNew
+		q.Pickups[i].isNew, q.Pickups[i].own = x.isNew, x.own
 	}
 	for i, x := range p.Bosses {
-		q.Bosses[i].isNew = x.isNew
+		q.Bosses[i].isNew, q.Bosses[i].own = x.isNew, x.own
 	}
 	for i, x := range p.Wares {
-		q.Wares[i].isNew = x.isNew
+		q.Wares[i].isNew, q.Wares[i].own = x.isNew, x.own
 	}
 	if p.Shop != nil {
-		q.Shop.isNew = p.Shop.isNew
+		q.Shop.isNew, q.Shop.own = p.Shop.isNew, p.Shop.own
 	}
 	if p.Money != nil {
-		q.Money.isNew = p.Money.isNew
+		q.Money.isNew, q.Money.own = p.Money.isNew, p.Money.own
 	}
 	if p.Hero != nil {
-		q.Hero.isNew = p.Hero.isNew
+		q.Hero.isNew, q.Hero.own = p.Hero.isNew, p.Hero.own
 	}
 	if n := len(q.Bosses); q.deep() && n > 0 {
 		q.Boss = q.Bosses[n-1]
 	} else if p.Boss != nil {
-		q.Boss.isNew = p.Boss.isNew
+		q.Boss.isNew, q.Boss.own = p.Boss.isNew, p.Boss.own
 	}
 	return &q
 }
@@ -216,11 +222,16 @@ func (p *gamePlan) keys() (out []string) {
 	return append(out, "effects")
 }
 
+// names is whether it names a piece.
+func (p *gamePlan) names(key string) bool { return slices.Contains(p.keys(), key) }
+
 // without is the plan with only what there are pieces for. What one collects, the shop and what's in it have a plain
 // picture in the frame until theirs come.
 func (p *gamePlan) without(there func(key string) bool) *gamePlan {
 	q := p.clone()
-	has := func(kind string, id string) bool { return there(kind + "-" + id) }
+	has := func(kind string, id string) bool { // what was there before stays, also when somebody has taken its file away
+		return there(kind+"-"+id) || !p.isNew(kind+"-"+id)
+	}
 	worlds := slices.DeleteFunc(slices.Clone(q.Worlds), func(w *gameWorld) bool { return !has("world", w.ID) })
 	if len(worlds) > 0 {
 		q.Worlds = worlds
@@ -240,8 +251,8 @@ func (p *gamePlan) without(there func(key string) bool) *gamePlan {
 	} else if q.Boss != nil && gone(q.Boss) {
 		q.Boss = nil
 	}
-	for _, w := range q.Worlds { // a world whose monsters didn't come gets the others
-		if q.livingIn(w.ID) < min(2, len(q.Monsters)) {
+	for _, w := range q.Worlds { // a new world whose monsters didn't come gets the others
+		if w.isNew && q.livingIn(w.ID) < min(2, len(q.Monsters)) {
 			for _, m := range q.Monsters {
 				if !slices.Contains(m.Worlds, w.ID) {
 					m.Worlds = append(m.Worlds, w.ID)
@@ -346,6 +357,41 @@ func gameJSON(answer string) map[string]any {
 		v = nil
 		if json.Unmarshal([]byte(tidyJSON(s)), &v) == nil {
 			return v
+		}
+	}
+	return nil
+}
+
+// gameJSONOf is gameJSON for an answer that was asked for only some parts of a plan. Many leave the braces around them away:
+// "monsters": [ … ], or only the list when it's one part.
+func gameJSONOf(answer string, parts []string) map[string]any {
+	if v := gameJSON(answer); v != nil && (len(parts) == 0 || slices.ContainsFunc(parts, func(p string) bool { return v[p] != nil })) || len(parts) == 0 {
+		return v
+	}
+	answer = gameThought.ReplaceAllString(answer, "")
+	tries := []string{answer}
+	for _, b := range gameBlocks(answer) {
+		tries = append(tries, b.text)
+	}
+	slices.SortStableFunc(tries, func(a, b string) int { return len(a) - len(b) })
+	for _, s := range tries {
+		at := len(s)
+		for _, p := range parts {
+			if m := regexp.MustCompile(`"?` + p + `"?\s*:\s*[\[{"]`).FindStringIndex(s); m != nil {
+				at = min(at, m[0])
+			}
+		}
+		var v map[string]any
+		if to := strings.LastIndexAny(s, `]}"`); to > at {
+			if one := "{" + s[at:to+1] + "}"; json.Unmarshal([]byte(tidyJSON(one)), &v) == nil {
+				return v
+			}
+		}
+		if from, to := strings.IndexByte(s, '['), strings.LastIndexByte(s, ']'); len(parts) == 1 && from >= 0 && to > from {
+			var list []any
+			if json.Unmarshal([]byte(tidyJSON(s[from:to+1])), &list) == nil && len(list) > 0 {
+				return map[string]any{parts[0]: list}
+			}
 		}
 	}
 	return nil
@@ -503,13 +549,18 @@ var plainLetters = strings.NewReplacer("à", "a", "á", "a", "â", "a", "ã", "a
 	"ì", "i", "í", "i", "î", "i", "ï", "i", "ī", "i", "ł", "l", "ñ", "n", "ń", "n", "ň", "n", "ò", "o", "ó", "o", "ô", "o", "õ", "o", "ö", "o", "ø", "o", "ō", "o", "ő", "o", "œ", "oe", "ř", "r", "ś", "s", "š", "s", "ş", "s", "ß", "ss",
 	"ť", "t", "ù", "u", "ú", "u", "û", "u", "ü", "u", "ū", "u", "ů", "u", "ű", "u", "ý", "y", "ÿ", "y", "ź", "z", "ż", "z", "ž", "z", "'", "", "’", "")
 
-// gameID is a name as its file has it.
+// gameID is a name as its file has it. One with letters no file's name can have gets a short sum of itself, so that two such
+// names stay two.
 func gameID(name string) string {
-	s := strings.Trim(pictureSlugRe.ReplaceAllString(plainLetters.Replace(strings.ToLower(name)), "-"), "-")
-	if len(s) > 28 {
-		s = strings.Trim(s[:28], "-")
+	plain := plainLetters.Replace(strings.ToLower(gameSounds.Replace(name)))
+	s, most, sum := strings.Trim(pictureSlugRe.ReplaceAllString(plain, "-"), "-"), 28, ""
+	if strings.ContainsFunc(plain, func(r rune) bool { return r > unicode.MaxASCII && unicode.IsLetter(r) }) {
+		most, sum = 21, "-"+gameSum([]byte(plain))[:6]
 	}
-	return firstOf(s, "x")
+	if len(s) > most {
+		s = strings.Trim(s[:most], "-")
+	}
+	return firstOf(strings.Trim(s+sum, "-"), "x")
 }
 
 // gameWordOf is one of the agreed words, also when it came in another form ("fly", "shooting").
@@ -584,9 +635,26 @@ func (s gameSpan) middle() float64 { return float64(s.least+s.most) / 2 }
 // gameWant is how much of everything a plan is asked for. What has 0 isn't asked for.
 type gameWant struct {
 	worlds, monsters, weapons, pickups, wares gameSpan
-	bosses                                    string   // "last": one at the end of the last world, "each": at the end of every world that has none, "one": of any of those, "": none
+	bosses                                    string   // where there's one: gameBossesLast …
+	some                                      int      // how many bosses, for gameBossesSome
+	own                                       int      // how many monsters every world has at least, when the message says so (0: perWorld)
 	shop                                      bool     // what one collects, a shop, and things to buy there
 	less                                      []string // what was asked for and is more than is made in one go, in words
+	notes                                     []string // and what else isn't as it was asked for, for the reply
+}
+
+// Where the bosses are. "" is none.
+const (
+	gameBossesLast = "last" // at the end of the last world
+	gameBossesOne  = "one"  // of any world that has none
+	gameBossesNew  = "new"  // of every new world
+	gameBossesEach = "each" // of every world that has none, also of those that were there
+	gameBossesSome = "some" // of so many worlds
+)
+
+// bossesIn is how many there will be: with so many new worlds, and so many old ones that have none.
+func (w gameWant) bossesIn(worlds, bare int) int {
+	return map[string]int{gameBossesLast: 1, gameBossesOne: 1, gameBossesNew: worlds, gameBossesEach: worlds + bare, gameBossesSome: w.some}[w.bosses]
 }
 
 // more than that isn't made in one go: a plan of it comes back cut off, and it would take hours.
@@ -595,6 +663,14 @@ const (
 	gameMonstersMost = 24
 	gameWaresMost    = 8 // as many as the shop has room for
 )
+
+// deep is whether the frame is to play it the deeper way: a boss at any world, a map, something to collect.
+func (w gameWant) deep(old *gamePlan) bool {
+	if old != nil {
+		return w.shop || w.worlds.most > 0 || w.bosses != ""
+	}
+	return w.shop || w.bosses != "" && w.bosses != gameBossesLast
+}
 
 // parts is the parts a plan of this has, in their order. more: it's added to a game that's there.
 func (w gameWant) parts(more bool) (out []string) {
@@ -614,7 +690,7 @@ func (w gameWant) parts(more bool) (out []string) {
 		}
 	}
 	switch {
-	case w.bosses == "last" && !more && !w.shop:
+	case w.bosses == gameBossesLast && !more && !w.shop:
 		out = append(out, "boss")
 	case w.bosses != "":
 		out = append(out, "bosses")
@@ -641,19 +717,19 @@ func kindsAmong(n, most int) int { return min(most, max(1, n-n/4)) }
 
 // gameLadder is how large a game is when nobody says, from the smallest that's still one.
 var gameLadder = []gameWant{
-	{worlds: exactly(2), monsters: gameSpan{4, 5}, weapons: exactly(2), pickups: exactly(2), bosses: "last"},
-	{worlds: exactly(3), monsters: gameSpan{7, 8}, weapons: gameSpan{3, 4}, pickups: exactly(3), bosses: "last"},
-	{worlds: exactly(4), monsters: gameSpan{10, 12}, weapons: exactly(5), pickups: gameSpan{3, 4}, bosses: "last"},
-	{worlds: gameSpan{4, 5}, monsters: gameSpan{12, 14}, weapons: gameSpan{5, 6}, pickups: gameSpan{4, 5}, bosses: "last"},
-	{worlds: exactly(5), monsters: gameSpan{14, 15}, weapons: exactly(6), pickups: exactly(5), wares: gameSpan{6, 8}, bosses: "each", shop: true},
+	{worlds: exactly(2), monsters: gameSpan{4, 5}, weapons: exactly(2), pickups: exactly(2), bosses: gameBossesLast},
+	{worlds: exactly(3), monsters: gameSpan{7, 8}, weapons: gameSpan{3, 4}, pickups: exactly(3), bosses: gameBossesLast},
+	{worlds: exactly(4), monsters: gameSpan{10, 12}, weapons: exactly(5), pickups: gameSpan{3, 4}, bosses: gameBossesLast},
+	{worlds: gameSpan{4, 5}, monsters: gameSpan{12, 14}, weapons: gameSpan{5, 6}, pickups: gameSpan{4, 5}, bosses: gameBossesLast},
+	{worlds: exactly(5), monsters: gameSpan{14, 15}, weapons: exactly(6), pickups: exactly(5), wares: gameSpan{6, 8}, bosses: gameBossesEach, shop: true},
 }
 
 // gameMoreLadder is that for what's added.
 var gameMoreLadder = []gameWant{
-	{worlds: exactly(1), monsters: exactly(3), weapons: exactly(1), bosses: "last"},
-	{worlds: exactly(2), monsters: gameSpan{5, 6}, weapons: exactly(2), wares: exactly(6), bosses: "last", shop: true},
-	{worlds: exactly(3), monsters: gameSpan{8, 9}, weapons: gameSpan{3, 4}, wares: gameSpan{6, 8}, bosses: "each", shop: true},
-	{worlds: exactly(4), monsters: gameSpan{10, 12}, weapons: gameSpan{4, 5}, wares: gameSpan{6, 8}, bosses: "each", shop: true},
+	{worlds: exactly(1), monsters: exactly(3), weapons: exactly(1), bosses: gameBossesLast},
+	{worlds: exactly(2), monsters: gameSpan{5, 6}, weapons: exactly(2), wares: exactly(6), bosses: gameBossesLast, shop: true},
+	{worlds: exactly(3), monsters: gameSpan{8, 9}, weapons: gameSpan{3, 4}, wares: gameSpan{6, 8}, bosses: gameBossesEach, shop: true},
+	{worlds: exactly(4), monsters: gameSpan{10, 12}, weapons: gameSpan{4, 5}, wares: gameSpan{6, 8}, bosses: gameBossesEach, shop: true},
 }
 
 // What a piece takes to write, in tokens, with what goes back and forth over its faults: the middle of the three games of
@@ -665,12 +741,7 @@ func (w gameWant) tokens(first bool, bare int) float64 {
 	t := gameTokens
 	n := w.worlds.middle()
 	sum := n*(t["world"]+t["music"]) + w.monsters.middle()*t["monster"] + w.weapons.middle()*t["weapon"] + w.pickups.middle()*t["pickup"] + w.wares.middle()*t["ware"]
-	switch w.bosses {
-	case "last", "one":
-		sum += t["boss"]
-	case "each":
-		sum += (n + float64(bare)) * t["boss"]
-	}
+	sum += float64(w.bossesIn(w.worlds.most, bare)) * t["boss"]
 	if w.shop {
 		sum += t["coin"] + t["shop"] + t["music"]
 	}
@@ -680,123 +751,16 @@ func (w gameWant) tokens(first bool, bare int) float64 {
 	return sum
 }
 
-// gameAsks is what a message asks for, by its words: "four more worlds, a boss at the end of each, and a shop". Something
-// it asks for without a number is -1, something it only speaks of ("the monsters", "each world") isn't in it.
-type gameAsks struct {
-	n    map[string]int // worlds, monsters, weapons, pickups, wares, bosses
-	each bool           // a boss for every world
-	shop bool
-}
-
-var (
-	gameNouns = []struct {
-		what string
-		re   *regexp.Regexp
-	}{
-		{"worlds", nounRe(`worlds?|levels?|stages?|lands?|zones?|realms?|biomes?|places? on the way`)},
-		{"monsters", nounRe(`monsters?|enem(?:y|ies)|creatures?|foes?|beasts?|bad guys|baddies`)},
-		{"weapons", nounRe(`weapons?|guns?`)},
-		{"pickups", nounRe(`things? (?:to|you can|one can|i can) (?:pick up|collect)|pick-?ups?|power-?ups?`)},
-		{"wares", nounRe(`things? (?:to|you can|one can|i can) buy|upgrades?|(?:shop )?items? (?:to|you can|i can) buy`)},
-		{"bosses", nounRe(`boss(?:es)?`)},
-	}
-	gameShopRe   = regexp.MustCompile(`(?i)\b(shops?|an? (?:\w+ )?store|merchants?|to buy|can buy|buy (?:things|stuff|upgrades)|spend (?:them|it|my|the|coins?|money|gold|points|what))\b`)
-	gameNoShopRe = regexp.MustCompile(`(?i)\b(?:no|without|not|need) (?:a |any |the )?(?:shops?|stores?|merchants?)\b`)
-	gameEachRe   = regexp.MustCompile(`(?i)\bboss(?:es)?\b[^.!?\n]{0,60}\b(?:each|every)\b|\b(?:each|every) (?:\w+ )?(?:world|level|stage|zone|land|realm|place)\b[^.!?\n]{0,40}\bboss(?:es)?\b|\bboss(?:es)? (?:for|in|to|at the end of) all\b`)
-	// What stands before a noun is what it's like, up to a number, or to one of these: then the number before it is about
-	// something else ("16 bit worlds", "a game with monsters").
-	gameStops = strings.Fields("with and or in for where that which to from at on about by x game games bit bits pixel pixels point points percent minutes minute seconds second hours years year players player people art are is has have like but then than as")
-	// with these it isn't asked for, only spoken of
-	gameThose = strings.Fields("the this that these those each every all first last next my your its their our whole")
-	// and with these it is, without a number
-	gameSomes = strings.Fields("more new extra additional few several many some lots lot plenty bunch other different various further add adding")
-	gameTeens = map[string]int{"a": 1, "an": 1, "one": 1, "another": 1, "couple": 2, "eleven": 11, "twelve": 12, "dozen": 12, "thirteen": 13, "fourteen": 14, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "no": 0, "without": 0}
-)
-
-func nounRe(noun string) *regexp.Regexp { return regexp.MustCompile(`(?i)\b(?:` + noun + `)\b`) }
-
-// gameCountOf is a number in words or digits, -1 for none.
-func gameCountOf(word string) int {
-	if v, ok := gameTeens[word]; ok {
-		return v
-	}
-	if v := countOfWord(word); v > 0 {
-		return v
-	}
-	return -1
-}
-
-func readAsks(message string) (a gameAsks) {
-	a.n = map[string]int{}
-	for _, x := range gameNouns {
-		for _, at := range x.re.FindAllStringIndex(message, -1) {
-			n, asked := countBefore(message[:at[0]], message[at[0]:at[1]])
-			if !asked {
-				continue
-			}
-			if was, ok := a.n[x.what]; !ok || n > was {
-				a.n[x.what] = n
-			}
-		}
-	}
-	a.each = gameEachRe.MatchString(message)
-	a.shop = gameShopRe.MatchString(message) && !gameNoShopRe.MatchString(message)
-	return a
-}
-
-// countBefore reads backwards from a noun: how many of it (-1: no number), and whether they're asked for at all.
-func countBefore(before, noun string) (n int, asked bool) {
-	words := strings.Fields(strings.ToLower(before))
-	some, plural := false, strings.HasSuffix(strings.ToLower(noun), "s") || strings.HasSuffix(strings.ToLower(noun), "ies") || strings.Contains(noun, " ")
-	for i := len(words) - 1; i >= 0 && i >= len(words)-6; i-- {
-		w := strings.Trim(words[i], `"'(*_`)
-		if strings.HasSuffix(w, ",") || strings.HasSuffix(w, ".") || strings.HasSuffix(w, ";") || strings.HasSuffix(w, ":") || strings.HasSuffix(w, "!") || strings.HasSuffix(w, "?") || strings.HasSuffix(w, ")") {
-			return -1, some || plural // another part of the sentence
-		}
-		prev := ""
-		if i > 0 {
-			prev = strings.Trim(words[i-1], `"'(*_`)
-		}
-		switch v := gameCountOf(w); {
-		case w == "of" && slices.Contains([]string{"kinds", "types", "sorts", "sort", "kind", "type"}, prev):
-			i--
-		case w == "of" && prev == "couple":
-			return 2, true
-		case w == "of" && slices.Contains(gameSomes, prev):
-			return -1, true
-		case w == "of", slices.Contains(gameThose, w):
-			return -1, some
-		case slices.Contains(gameStops, w):
-			return -1, some || plural
-		case v == 1 && prev == "without":
-			return 0, true
-		case v == 1 && prev != "" && slices.Contains(gameSomes, words[min(i+1, len(words)-1)]) && w != "another" && w != "one":
-			return -1, true // "a few", "a new"
-		case v >= 0:
-			if w == "dozen" && gameCountOf(prev) > 1 {
-				v *= gameCountOf(prev)
-			}
-			return v, true
-		case slices.Contains(gameSomes, w):
-			some = true
-		}
-	}
-	return -1, some || plural
-}
-
-func (a gameAsks) nothing() bool { return len(a.n) == 0 && !a.shop }
-
-// sized puts what the message says in the place of what a program would have picked.
-func (w gameWant) sized(a gameAsks) gameWant {
+// sized puts what the message says in the place of what a program would have picked. old is the game that's there, or nil.
+func (w gameWant) sized(a gameAsks, old *gamePlan) gameWant {
+	tooMany := func(n int, words string) { w.less = append(w.less, numberWord(n)+" "+words) }
 	put := func(s *gameSpan, what, words string, most int) {
-		n, ok := a.n[what]
-		if !ok || n < 0 {
-			return
+		if n, ok := a.n[what]; ok && n >= 0 {
+			if n > most {
+				tooMany(n, words)
+			}
+			*s = exactly(min(n, most))
 		}
-		if n > most {
-			w.less = append(w.less, fmt.Sprintf("%s %s", numberWord(n), words))
-		}
-		*s = exactly(min(n, most))
 	}
 	worlds := w.worlds.most
 	put(&w.worlds, "worlds", "worlds", gameWorldsMost)
@@ -806,17 +770,62 @@ func (w gameWant) sized(a gameAsks) gameWant {
 	put(&w.monsters, "monsters", "monsters", gameMonstersMost)
 	put(&w.weapons, "weapons", "weapons", len(gameShoots))
 	put(&w.pickups, "pickups", "things to pick up", len(gameDoes))
-	if a.each {
-		w.bosses = "each"
-	} else if n, ok := a.n["bosses"]; ok {
-		switch {
-		case n == 0:
-			w.bosses = ""
-		case n > 1:
-			w.bosses = "each"
-		case n == 1 || w.bosses == "":
-			w.bosses = "last"
+
+	// what's said of each world
+	places := w.worlds.least
+	if old != nil && w.worlds.most == 0 {
+		places = len(old.Worlds)
+	}
+	each := func(s *gameSpan, what, words string, usual, most int) (n int) {
+		n = a.each[what]
+		if n < 1 || places == 0 {
+			return 0
 		}
+		w.worlds.most = w.worlds.least // else nobody knows how many that is
+		if all := n * places; all <= most {
+			*s = exactly(all)
+		} else if n > usual { // "four worlds, each with a boss, twelve monsters and five weapons": that's for all of them together
+			*s = exactly(min(n, most))
+			return 0
+		} else {
+			tooMany(n, words+" in each world")
+			*s = exactly(most / places * places)
+			n = most / places
+		}
+		return n
+	}
+	w.own = each(&w.monsters, "monsters", "monsters", 6, gameMonstersMost)
+	each(&w.weapons, "weapons", "weapons", 2, len(gameShoots))
+	each(&w.pickups, "pickups", "things to pick up", 2, len(gameDoes))
+	if n := a.each["monsters"]; n < 0 && places > 0 { // its own monsters
+		w.own = 2
+		w.monsters = gameSpan{clampInt(max(w.monsters.least, 2*places), 2, gameMonstersMost), clampInt(max(w.monsters.most, 3*places), 3, gameMonstersMost)}
+	}
+
+	bare, every := 0, gameBossesEach // for a new game every world is a new one
+	if old != nil {
+		bare = len(old.bare())
+		if w.worlds.most > 0 && !a.all {
+			every = gameBossesNew
+		}
+	}
+	n, ok := a.n["bosses"]
+	if most := w.worlds.most + bare; ok && n > most && most > 0 {
+		w.notes = append(w.notes, fmt.Sprintf("You asked for %s bosses: a world has one at its end, so there's room for %s.", numberWord(n), numberWord(most)))
+	}
+	switch {
+	case a.each["bosses"] > 0, ok && n < 0: // a boss at the end of each; "bosses"
+		w.bosses = every
+	case ok && n == 0:
+		w.bosses = ""
+	case ok && n == 1:
+		w.bosses = gameBossesLast
+	case ok && n >= w.worlds.most+bare:
+		w.bosses = gameBossesEach
+	case ok && old != nil && n == w.worlds.most:
+		w.bosses = gameBossesNew
+	case ok:
+		w.bosses, w.some = gameBossesSome, n
 	}
 	if a.shop && w.wares.most == 0 {
 		w.shop, w.wares = true, gameSpan{6, 8}
@@ -829,11 +838,10 @@ func (w gameWant) sized(a gameAsks) gameWant {
 
 // firstWant is how large a new game is: as large as the message says, and as large as these computers make in about half an
 // hour where it doesn't. rate is how many tokens a second they write together.
-func firstWant(message string, rate float64, better bool) gameWant {
-	asks := readAsks(message)
-	pick := gameLadder[0].sized(asks)
+func firstWant(asks gameAsks, rate float64, better bool) gameWant {
+	pick := gameLadder[0].sized(asks, nil)
 	for i, w := range gameLadder[1:] {
-		if w = w.sized(asks); i+1 <= asks.rung() && w.tokens(true, 0)*gameTimes(better)/rate <= gameMinutes(better)*60 {
+		if w = w.sized(asks, nil); i+1 <= asks.rung() && w.tokens(true, 0)*gameTimes(better)/rate <= gameMinutes(better)*60 {
 			pick = w
 		}
 	}
@@ -874,37 +882,34 @@ func gameTimes(better bool) float64 {
 }
 
 // moreWant is how much is added to a game: what the message speaks of, and some of everything when it speaks of nothing.
-func moreWant(message string, old *gamePlan, rate float64, better bool) (want gameWant) {
-	asks := readAsks(message)
+func moreWant(asks gameAsks, old *gamePlan, rate float64, better bool) (want gameWant) {
 	bare := len(old.bare())
 	for i, w := range gameMoreLadder {
 		if !asks.nothing() { // only what it speaks of, and what that needs
-			spoken := func(what string) bool { _, ok := asks.n[what]; return ok }
-			if !spoken("worlds") {
+			if !asks.spoken("worlds") {
 				w.worlds = gameSpan{}
 				w.monsters = gameSpan{clampInt(2+i, 2, 6), clampInt(3+i, 3, 6)}
 			}
-			if !spoken("monsters") && !spoken("worlds") {
+			if !asks.spoken("monsters") && !asks.spoken("worlds") {
 				w.monsters = gameSpan{}
 			}
-			if !spoken("weapons") {
+			if !asks.spoken("weapons") {
 				w.weapons = gameSpan{}
 			}
-			if spoken("pickups") {
+			if asks.spoken("pickups") {
 				w.pickups = exactly(2)
 			}
-			if !spoken("bosses") && !spoken("worlds") {
+			if !asks.spoken("bosses") && !asks.spoken("worlds") {
 				w.bosses = ""
 			}
-			if !spoken("bosses") && w.bosses == "each" {
-				w.bosses = "last"
+			if !asks.spoken("bosses") && w.bosses == gameBossesEach {
+				w.bosses = gameBossesLast
 			}
-			if !asks.shop && !spoken("wares") {
+			if !asks.shop && !asks.spoken("wares") {
 				w.shop, w.wares = false, gameSpan{}
 			}
 		}
-		w = w.sized(asks)
-		w = w.fitting(old)
+		w = w.sized(asks, old).fitting(old)
 		if i == 0 || w.tokens(false, bare)*gameTimes(better)/rate <= gameMinutes(better)*60 {
 			want = w
 		}
@@ -924,12 +929,16 @@ func (w gameWant) fitting(old *gamePlan) gameWant {
 			w.wares = gameSpan{min(w.wares.least, max(0, n)), max(0, n)}
 		}
 	}
+	if n := len(shootsFree(old, 1)); len(old.Weapons) > 0 && w.weapons.most > n { // each shoots another way
+		w.weapons = gameSpan{min(w.weapons.least, n), n}
+	}
 	if w.worlds.most == 0 && w.bosses != "" { // for the worlds that are there
-		if w.bosses == "last" {
-			w.bosses = "one"
-		}
-		if len(old.bare()) == 0 {
+		if bare := len(old.bare()); bare == 0 {
 			w.bosses = ""
+		} else if w.bosses == gameBossesLast {
+			w.bosses = gameBossesOne
+		} else if w.bosses == gameBossesSome && w.some >= bare {
+			w.bosses = gameBossesEach
 		}
 	}
 	return w
@@ -963,6 +972,7 @@ type gameFault struct {
 	key, text string
 	line      int
 	part      string // of a plan
+	small     bool   // worth one more try, and not a second one
 }
 
 func faultKeys(list []gameFault) (out []string) {
@@ -986,10 +996,84 @@ type gameReader struct {
 	banned map[string]bool
 	there  map[string]bool // what the game has already
 	used   map[string]bool
+	called map[string]string // the new worlds' ids by their names, as they were written
 }
 
 func (r *gameReader) bad(key, part, format string, args ...any) {
 	r.faults = append(r.faults, gameFault{key: key, part: part, text: fmt.Sprintf(format, args...)})
+}
+
+// little is bad for what does no harm when it stays.
+func (r *gameReader) little(key, part, format string, args ...any) {
+	r.bad(key, part, format, args...)
+	r.faults[len(r.faults)-1].small = true
+}
+
+// pairsFree says which attacks nobody has yet who moves like that.
+func pairsFree(moves string, had ...map[[2]string]string) string {
+	free := slices.DeleteFunc(gameWordsOf(gameAttacks), func(a string) bool {
+		if a == "drops" && !slices.Contains([]string{"flies", "swoops", "circles"}, moves) {
+			return true
+		}
+		return slices.ContainsFunc(had, func(m map[[2]string]string) bool { _, ok := m[[2]string{moves, a}]; return ok })
+	})
+	if len(free) == 0 {
+		return fmt.Sprintf(` With "%s" there's none left: it has to move another way.`, moves)
+	}
+	return fmt.Sprintf(` Free with "%s": %s.`, moves, strings.Join(free, ", "))
+}
+
+// gameLifted puts the parts of a plan side by side that a model has put into one another: what's to buy into the shop, a boss
+// or its monsters into the world they belong to, or all of it into a "plan". On Dec 29 2026 that cost a minute's round, in
+// which all of it came again.
+func gameLifted(raw map[string]any) map[string]any {
+	if len(raw) == 1 {
+		for _, v := range raw {
+			if m, ok := v.(map[string]any); ok && (m["story"] != nil || m["worlds"] != nil || m["monsters"] != nil) {
+				raw = m
+			}
+		}
+	}
+	out := maps.Clone(raw)
+	none := func(part string) bool { return len(gameList(out[part])) == 0 }
+	if shop, ok := out["shop"].(map[string]any); ok {
+		for _, k := range []string{"wares", "things", "items", "goods", "things to buy"} {
+			if l, ok := shop[k].([]any); ok && none("wares") {
+				out["wares"] = l
+			}
+		}
+		if m, ok := shop["money"].(map[string]any); ok && none("money") {
+			out["money"] = m
+		}
+	}
+	var bosses, monsters []any
+	for _, x := range gameList(out["worlds"]) {
+		w, ok := x.(map[string]any)
+		if !ok {
+			continue
+		}
+		if b, ok := w["boss"].(map[string]any); ok {
+			b = maps.Clone(b)
+			b["world"] = w["name"]
+			bosses = append(bosses, b)
+		}
+		for _, v := range gameList(w["monsters"]) {
+			if m, ok := v.(map[string]any); ok {
+				m = maps.Clone(m)
+				if m["worlds"] == nil {
+					m["worlds"] = []any{w["name"]}
+				}
+				monsters = append(monsters, m)
+			}
+		}
+	}
+	if none("bosses") && out["boss"] == nil && len(bosses) > 0 {
+		out["bosses"], out["boss"] = bosses, bosses[len(bosses)-1]
+	}
+	if none("monsters") && len(monsters) > 0 {
+		out["monsters"] = monsters
+	}
+	return out
 }
 
 // readGamePlan makes a plan of an answer, and says what's wrong with it. nil: there's nothing in it that can be read.
@@ -997,7 +1081,8 @@ func readGamePlan(raw map[string]any, want gameWant, old *gamePlan, banned []str
 	if raw == nil {
 		return nil, gameNoJSON()
 	}
-	r := &gameReader{raw: raw, want: want, old: old, plan: &gamePlan{}, banned: map[string]bool{}, there: map[string]bool{}, used: map[string]bool{}}
+	raw = gameLifted(raw)
+	r := &gameReader{raw: raw, want: want, old: old, plan: &gamePlan{}, banned: map[string]bool{}, there: map[string]bool{}, used: map[string]bool{}, called: map[string]string{}}
 	for _, b := range banned {
 		if id := gameID(b); len(id) > 2 {
 			r.banned[id] = true
@@ -1065,8 +1150,15 @@ func (r *gameReader) dict(part string) map[string]any {
 // name takes a thing's name: not one of a known game's, and none twice.
 func (r *gameReader) name(part string, m map[string]any) gameNamed {
 	n := gameText(m["name"], 40)
+	said := n
+	if s, drawn := gameDrawn(n); drawn {
+		n = s
+	} else {
+		r.bad("letters "+n, part, `The name "%s" can't be drawn: the game has only the letters A to Z. Write it with them, as it sounds.`, n)
+	}
 	id := gameID(n)
 	switch {
+	case id == "x": // nothing of it can be in a file's name: a number tells them apart
 	case r.banned[id]:
 		r.bad("copied "+id, part, `The name "%s" is already in an existing game. Give your own.`, n)
 	case r.there[id]:
@@ -1078,6 +1170,9 @@ func (r *gameReader) name(part string, m map[string]any) gameNamed {
 		id = fmt.Sprintf("%s-%d", base, i)
 	}
 	r.used[id] = true
+	if part == "worlds" {
+		r.called[strings.ToLower(said)] = id
+	}
 	return gameNamed{Name: n, ID: id, What: gameText(m["what"], 600), isNew: true}
 }
 
@@ -1095,7 +1190,10 @@ func (p *gamePlan) newest() string {
 
 func (r *gameReader) beginning() {
 	p := r.plan
-	story := gameText(r.raw["story"], 170)
+	story, drawn := gameDrawn(gameText(r.raw["story"], 170))
+	if !drawn {
+		r.bad("letters story", "story", `"story" can't be drawn: the game has only the letters A to Z. Write it with them, in English if need be.`)
+	}
 	if r.old != nil {
 		if story != "" {
 			p.Later = append(slices.Clone(p.Later), story)
@@ -1103,6 +1201,11 @@ func (r *gameReader) beginning() {
 		return
 	}
 	p.Title, p.Story, p.Look = gameText(r.raw["title"], 60), story, gameText(r.raw["look"], 400)
+	if s, drawn := gameDrawn(p.Title); drawn {
+		p.Title = s
+	} else {
+		r.bad("letters title", "title", `The title "%s" can't be drawn: the game has only the letters A to Z. Write it with them, as it sounds.`, p.Title)
+	}
 	if n := len([]rune(p.Title)); n == 0 || n > 26 {
 		r.bad("title", "title", `"title" has %d letters: 1 to 22 are allowed.`, n)
 	}
@@ -1169,14 +1272,21 @@ func (r *gameReader) newOne(word string) string {
 
 // where is the world a name means.
 func (r *gameReader) where(v any) string {
-	id := gameID(gameText(v, 80))
+	if id := r.called[strings.ToLower(gameText(v, 40))]; id != "" {
+		return id
+	}
+	name, _ := gameDrawn(gameText(v, 80))
+	id := gameID(name)
+	if id == "x" {
+		return ""
+	}
 	for _, w := range r.plan.Worlds {
 		if gameID(w.Name) == id || w.ID == id {
 			return w.ID
 		}
 	}
 	for _, w := range r.plan.Worlds {
-		if s := gameID(w.Name); id != "x" && (strings.Contains(id, s) || strings.Contains(s, id)) {
+		if s := gameID(w.Name); s != "x" && (strings.Contains(id, s) || strings.Contains(s, id)) {
 			return w.ID
 		}
 	}
@@ -1218,9 +1328,9 @@ func (r *gameReader) monsters() {
 		}
 		pair := [2]string{x.Moves, x.Attacks}
 		if old, ok := had[pair]; ok {
-			r.bad("old pair "+x.ID, "monsters", `"%s" has moves "%s" and attacks "%s", just like "%s", which is in the game already: give it another pair.`, x.Name, pair[0], pair[1], old)
+			r.little("old pair "+x.ID, "monsters", `"%s" has moves "%s" and attacks "%s", just like "%s", which is in the game already: give it another pair.%s`, x.Name, pair[0], pair[1], old, pairsFree(x.Moves, had, pairs))
 		} else if other, ok := pairs[pair]; ok {
-			r.bad("same "+x.ID, "monsters", `"%s" and "%s" both have moves "%s" and attacks "%s": give one of them another pair.`, x.Name, other, pair[0], pair[1])
+			r.little("same "+x.ID, "monsters", `"%s" and "%s" both have moves "%s" and attacks "%s": give one of them another pair.%s`, x.Name, other, pair[0], pair[1], pairsFree(x.Moves, had, pairs))
 		} else {
 			pairs[pair] = x.Name
 		}
@@ -1234,18 +1344,18 @@ func (r *gameReader) monsters() {
 		moves[m.Moves], attacks[m.Attacks] = true, true
 	}
 	if least := kindsAmong(len(fresh), 5); len(fresh) > 0 && len(moves) < least {
-		r.bad("moves", "monsters", `Only %d different "moves": at least %s.`, len(moves), numberWord(least))
+		r.little("moves", "monsters", `Only %d different "moves": at least %s.`, len(moves), numberWord(least))
 	}
 	if least := kindsAmong(len(fresh), 4); len(fresh) > 0 && len(attacks) < least {
-		r.bad("attacks", "monsters", `Only %d different "attacks": at least %s.`, len(attacks), numberWord(least))
+		r.little("attacks", "monsters", `Only %d different "attacks": at least %s.`, len(attacks), numberWord(least))
 	}
 	p.Monsters = append(p.Monsters, fresh...)
-	if r.want.worlds.most == 0 || r.want.monsters.least < 2*r.want.worlds.most { // with so few a program shares them out (settled)
+	if r.want.own == 0 && (r.want.worlds.most == 0 || r.want.monsters.least < 2*r.want.worlds.most) { // with so few a program shares them out (settled)
 		return
 	}
-	least := perWorld(r.want.monsters.least, r.want.worlds.most)
+	least := cmp.Or(r.want.own, perWorld(r.want.monsters.least, r.want.worlds.most))
 	for _, w := range p.Worlds {
-		if !w.isNew {
+		if !w.isNew && r.want.worlds.most > 0 {
 			continue
 		}
 		n := 0
@@ -1255,7 +1365,7 @@ func (r *gameReader) monsters() {
 			}
 		}
 		if n < least {
-			r.bad("few "+w.ID, "monsters", `The %s "%s" has %d of the monsters: at least %s of them have to name it in "worlds".`, r.newOne("world"), w.Name, n, numberWord(least))
+			r.bad("few "+w.ID, "monsters", `The %sworld "%s" has %d of the monsters: at least %s of them have to name it in "worlds".`, map[bool]string{true: "new "}[w.isNew && r.old != nil], w.Name, n, numberWord(least))
 		}
 	}
 }
@@ -1401,7 +1511,7 @@ func (r *gameReader) bosses() {
 		return
 	}
 	last := p.Worlds[len(p.Worlds)-1]
-	deeper := want.shop || want.bosses == "each" || r.old != nil && (want.worlds.most > 0 || want.bosses != "")
+	deeper := want.deep(r.old)
 	if deeper && !p.deep() { // from now on any world may have one
 		p.Bosses = []*gameBoss{}
 		if r.old != nil && p.Boss != nil {
@@ -1425,12 +1535,23 @@ func (r *gameReader) bosses() {
 		r.attacksOf(p.Boss, "boss", given[0]["attacks"])
 		return
 	}
-	need := p.bare()
-	if want.bosses == "last" {
+	need, fresh := p.bare(), 0
+	switch want.bosses {
+	case gameBossesLast:
 		need = slices.DeleteFunc(need, func(w *gameWorld) bool { return w != last })
+	case gameBossesNew:
+		need = slices.DeleteFunc(need, func(w *gameWorld) bool { return !w.isNew })
 	}
+	so := len(need) // how many
+	switch want.bosses {
+	case gameBossesOne:
+		so = min(so, 1)
+	case gameBossesSome:
+		so = min(so, want.some)
+	}
+	ends := slices.Contains(need, last) // the last world is where the game ends, so it's one of them
 	for _, m := range given {
-		if want.bosses == "one" && len(p.Bosses) > 0 && p.Bosses[len(p.Bosses)-1].isNew {
+		if fresh == so {
 			break
 		}
 		w := r.where(m["world"])
@@ -1442,29 +1563,32 @@ func (r *gameReader) bosses() {
 			r.bad("boss of "+gameID(gameText(m["name"], 40)), "bosses", `"%s": its world "%s" is none of the worlds.`, gameText(m["name"], 40), gameText(m["world"], 40))
 			continue
 		case !slices.ContainsFunc(need, func(x *gameWorld) bool { return x.ID == w }):
-			if want.bosses == "each" { // one more than was asked for does no harm: it's left out
-				r.bad("boss of "+gameID(gameText(m["name"], 40)), "bosses", `"%s": its world "%s" has a boss already. One for each world.`, gameText(m["name"], 40), p.worldName(w))
+			if want.bosses != gameBossesLast && want.bosses != gameBossesOne { // one more than was asked for does no harm: it's left out
+				r.bad("boss of "+gameID(gameText(m["name"], 40)), "bosses", `"%s": its world "%s" has a boss already, or is to have none. One for each of the others.`, gameText(m["name"], 40), p.worldName(w))
 			}
 			continue
+		case want.bosses == gameBossesSome && ends && fresh == so-1 && w != last.ID && !slices.ContainsFunc(p.Bosses, func(b *gameBoss) bool { return b.World == last.ID }):
+			continue // the last place is kept for the end
 		}
 		x := &gameBoss{gameNamed: r.name("bosses", m), World: w}
 		r.attacksOf(x, "bosses", m["attacks"])
 		need = slices.DeleteFunc(need, func(o *gameWorld) bool { return o.ID == w })
 		p.Bosses = append(p.Bosses, x)
-		if want.bosses == "one" {
-			need = nil
-		}
+		fresh++
 	}
-	if len(need) > 0 {
+	if fresh < so {
 		var names []string
 		for _, w := range need {
 			names = append(names, w.Name)
 		}
-		each := "Each needs"
-		if want.bosses == "one" {
-			each = "One of them needs"
+		each := "Each needs exactly one"
+		if left := so - fresh; left < len(need) {
+			each = fmt.Sprintf("%s of them %s one", upperFirst(numberWord(left)), map[bool]string{true: "needs", false: "need"}[left == 1])
+			if want.bosses == gameBossesSome && slices.Contains(need, last) {
+				each = fmt.Sprintf(`%s, and "%s" is among them`, each, last.Name)
+			}
 		}
-		r.bad("no boss", "bosses", `These worlds have no boss yet: %s. %s exactly one whose "world" is its name.`, strings.Join(names, ", "), each)
+		r.bad("no boss", "bosses", `These worlds have no boss yet: %s. %s, whose "world" is its name.`, strings.Join(names, ", "), each)
 	}
 	p.sortBosses()
 }
@@ -1537,6 +1661,24 @@ func (r *gameReader) shop() {
 	}
 }
 
+// lacks is what was asked for and isn't in a plan either, for the reply.
+func (p *gamePlan) lacks(want gameWant, old *gamePlan) (out []string) {
+	worlds, monsters, weapons, bosses, wares := p.counts(old != nil)
+	bare := 0
+	if old != nil {
+		bare = len(old.bare())
+	}
+	for _, x := range []struct {
+		has, least int
+		one, many  string
+	}{{worlds, want.worlds.least, "world", "worlds"}, {monsters, want.monsters.least, "monster", "monsters"}, {weapons, want.weapons.least, "weapon", "weapons"}, {bosses, want.bossesIn(worlds, bare), "boss", "bosses"}, {wares, want.wares.least, "thing to buy", "things to buy"}} {
+		if n := x.least - x.has; n > 0 {
+			out = append(out, exactly(n).of(x.one, x.many))
+		}
+	}
+	return out
+}
+
 // settled puts right what nobody mended any more, without an idea of its own: worlds with too few monsters get those of
 // their neighbors, and what still has the name of an existing game goes, as long as there's enough without it. nil when
 // there's too little in it for a game.
@@ -1567,6 +1709,7 @@ func (p *gamePlan) settled(want gameWant, faults []gameFault) *gamePlan {
 			monsters = append(monsters, m)
 		}
 	}
+	p.plainNames()
 	first := p.Hero != nil && p.Hero.isNew
 	switch {
 	case p.Hero == nil || len(p.Worlds) == 0 || len(p.Monsters) == 0 || len(p.Weapons) == 0:

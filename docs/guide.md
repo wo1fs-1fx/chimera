@@ -302,7 +302,7 @@ One switch, below the message box and in **Session → Model**. You can leave it
 | A set of texts that only stand under one another, like ten product texts or a long quiz | **All of them**, a few texts each |
 | The same job for many things, like 96 mails | **All of them**, as [a pile](#a-pile-of-equal-things) |
 | A table of many things with facts from the web | **All of them**, a row at a time |
-| A pixel game with many worlds, monsters and weapons, or more of them for one that Hydra made | **All of them**, piece by piece |
+| A pixel game with many worlds, monsters and weapons, and later more for it or a change to it | **All of them**, piece by piece |
 
 When one computer did it, the line under the reply ends with *Hydra: one computer*. Point at that, or press it, to see why.
 
@@ -333,13 +333,15 @@ Ask for a pixel art game with several worlds, like *a pixel game about a lightho
 
 - **Each hero, world, monster and weapon is made by itself** and tried in a hidden browser. A program then plays the game through and sets how hard it is.
 - **You can play a first version** while the rest is still being made. When a better one comes while you're in it, it waits until you press **Show it**.
-- **Later, write what else you want in it,** like two more worlds, a boss for each or a shop. It's built onto the game as it is in the chat's folder, so what you changed there by hand stays. If the addition comes out worse, the game stays as it was, and the reply says so.
+- **Later, write what else you want in it,** like two more worlds, a boss for each or a shop. If that comes out worse, the game stays as it was, and the reply says so.
+- **Or write what should be different,** like *make the hero's coat red*, *that boss is too hard* or *call the crab Pinch*. Only the pieces it's about are made again, and tried like new ones. How hard or how fast something is changes until the program that plays the game feels it.
+- **What you change by hand stays.** The game is a folder of small files in the chat's folder, and Chimera builds on them as they are. Before it writes over one that you've changed, or that a message has changed, it puts a copy into the folder `before` beside the game, for the last two times.
 - **How big it gets** goes by the numbers in your message, up to 8 worlds and 24 monsters. Where you give none, Chimera makes as much as your computers manage in about 25 minutes, or 40 with **Keep improving**.
 - **Stop** keeps the last version that plays.
 
 It needs Chrome on this computer, or on a Mac the **Browser for checking pages** from **Models → Browse**. On a Mac without that one, a click on your own Chrome [may open nothing](#troubleshooting) for a moment while pieces are tried.
 
-Changing something that's already in it, like "make the hero red", goes to one computer. Its model can open the game's files once **Let it use this computer** is on, which Chimera offers as you write.
+A question about the game goes to one computer. How loud the music is can't be changed yet.
 
 ### A big table from the web
 
