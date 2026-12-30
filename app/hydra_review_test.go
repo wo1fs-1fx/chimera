@@ -266,15 +266,16 @@ func TestNobodyWaitsForWhoIsBusy(t *testing.T) {
 // where the chat is for no others, and none that would have to start an engine for it. A computer that just loads the model is
 // waited for, since the reply needs that too, and a load that's called off begins anew.
 func TestWhoIsAskedAsWell(t *testing.T) {
-	soon := hydraWaySoon
+	soon, load := hydraWaySoon, hydraWayLoad
 	hydraWaySoon = 20 * time.Millisecond
-	t.Cleanup(func() { hydraWaySoon = soon })
+	t.Cleanup(func() { hydraWaySoon, hydraWayLoad = soon, load })
 	a, _ := switchApp(t)
 	for _, x := range []struct {
 		what   string
 		only   bool // only my devices
 		has    bool // the studio has taken the question,
 		writes bool // and begun to answer
+		long   bool // it has loaded the model for a minute
 		change func(studio, attic *DeviceView)
 		later  func(studio, attic *DeviceView) // and after a while
 		who    string
@@ -286,6 +287,7 @@ func TestWhoIsAskedAsWell(t *testing.T) {
 		{what: "an engine that's up", only: true, change: func(_, attic *DeviceView) { attic.Models[0].Engine, attic.Models[0].Loaded = true, true }, who: "attic"},
 		{what: "one that's free a little later", only: true, change: func(_, attic *DeviceView) { attic.Busy = 1 }, later: func(_, attic *DeviceView) { attic.Busy = 0 }, who: "attic"},
 		{what: "it only loads its model", has: true},
+		{what: "it loads that for very long", has: true, long: true, who: "attic"},
 		{what: "it has loaded it, and takes long for the answer", has: true, writes: true, who: "attic"},
 		{what: "it loads its model beside other work", has: true, change: func(studio, _ *DeviceView) { studio.Busy = 2 }, who: "attic"},
 		{what: "its model is loaded, and it says nothing", has: true, change: func(studio, _ *DeviceView) { studio.Models[0].Loaded = true }, who: "attic"},
@@ -299,6 +301,9 @@ func TestWhoIsAskedAsWell(t *testing.T) {
 				}
 			}
 			inANetwork(a, "127.0.0.1:1", studio, attic, pats)
+		}
+		if hydraWayLoad = load; x.long {
+			hydraWayLoad = 30 * time.Millisecond
 		}
 		network(x.change)
 		if x.later != nil {

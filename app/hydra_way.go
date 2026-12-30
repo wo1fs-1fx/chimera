@@ -172,8 +172,12 @@ var (
 	hydraWayLoads = 3 * time.Minute
 )
 
-// hydraWaySoon is when a free computer is asked as well (shorter in a test).
-var hydraWaySoon = 15 * time.Second
+// hydraWaySoon is when a free computer is asked as well, and hydraWayLoad when the one that has the question only loads the model
+// for it, as far as that's known (shorter in a test).
+var (
+	hydraWaySoon = 15 * time.Second
+	hydraWayLoad = time.Minute
+)
 
 // asking gives a way to ask short questions of the chat's model, just as the reply will be asked for: of the same model, on the
 // same computer and in the same window, so that nothing is loaded twice. Where the chat's model is an engine, which reads for
@@ -224,7 +228,7 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 			case "assigned":
 				at.Store(ev.Device)
 				if loads.Store(!engine && l.onlyLoads(gen, ev)); loads.Load() {
-					soon.Stop()
+					soon.Reset(hydraWayLoad)
 				}
 			case "delta", "requeued":
 				if loads.Swap(false) {
@@ -333,7 +337,7 @@ func (l *hydraLead) idOf(on hydraLane) string {
 }
 
 // onlyLoads is whether the computer that has just taken the question has to load its model for it and has nothing else to do,
-// as far as that's known. It's waited for then: the reply needs that model, and a load that's called off, since somebody else
+// as far as that's known. It gets more time then: the reply needs that model, and a load that's called off, since somebody else
 // was quicker with the answer, would begin anew for it.
 func (l *hydraLead) onlyLoads(gen *generation, ev genEvent) bool {
 	models := l.app.ollama.State().Models
