@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Hydra's way with the same job for many things that are there, like 96 mails to answer by the same rules (hydra_way.go).
@@ -48,12 +49,17 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 	if err != nil {
 		return nil, no
 	}
-	if n := len(s.Messages) - 2; n > 0 {
+	n := len(s.Messages) - 2 // the message, and the reply to it
+	if n < 0 {
+		return nil, no
+	}
+	if n > 0 {
 		req.history = buildHistory(s.Messages[:n])
+		req.earlier = earlierWhole(req.history)
 	}
 	p, why := l.pileIn(ctx, gen, m, req, lists, !l.req.NoWeb && !s.NoWeb && l.app.webOn())
 	if p == nil {
-		if why == alikeByTools || why == alikeOffWeb {
+		if why == alikeByTools || why == alikeOffWeb || why == alikeTooLong {
 			return nil, why // nor has any other way what it takes
 		}
 		if why != "" && ctx.Err() == nil {
@@ -61,7 +67,10 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 		}
 		return nil, no
 	}
-	p.each, p.notes = alikeEach, notesSaid(l.app.notesNow(s)) // one computer would be told them, so all are
+	if len(req.history) > 0 && req.earlier == "" { // one computer has all of it
+		return nil, alikeTooMuch
+	}
+	p.each, p.notes, p.today = alikeEach, notesSaid(l.app.notesNow(s)), s.Messages[n].TimeLine // one computer would be told them, so all are
 	h := &alikeRun{l: l, r: l.app.tasks.newPileRun(l.run, req, p, l.alone), at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
 	h.r.seen, h.r.like = h, l.lent(l.req.Model)
 	places := h.r.places()
@@ -166,7 +175,33 @@ const (
 	alikeOnWeb   = "it wants facts from the web"
 	alikeOffWeb  = "it's about pages on the web, which is off here"
 	alikeByTools = "it's work on this computer, not only writing" // no part of a pile has tools
+	alikeTooLong = "it's about a text that's too long to go with every part"
+	alikeTooMuch = "more was said in this chat than can go with every part"
 )
+
+// alikeRoom is the characters of a request without its things, with what was said before it, that go with every part: with them
+// and its answers a part fills the window that every computer has.
+const alikeRoom = taskTextMost + pileEarlier
+
+// earlierWhole is what was said in the chat before a pile, for whoever does a part of it: all that you wrote and the last reply,
+// whole, since the rules may stand in any of it, and the replies before that in short. "" when it's more than can go with every
+// part: the middle of your rules left out, nobody would know of it (lastWhole does the same for those who write one thing).
+func earlierWhole(history []ChatMessage) string {
+	said, replied := make([]string, len(history)), false
+	for i, m := range slices.Backward(history) {
+		text := m.Content
+		if m.Role == "assistant" && replied {
+			text = middleOut(text, pileReplyMost*2/3, pileReplyMost/3)
+		}
+		replied = replied || m.Role == "assistant"
+		said[i] = fmt.Sprintf("\n[%s]\n%s\n", m.Role, text)
+	}
+	all := "Earlier in this chat (for context only):\n" + strings.Join(said, "") + "\n---\nThe task:\n"
+	if utf8.RuneCountInString(all) > hydraLately {
+		return ""
+	}
+	return all
+}
 
 var (
 	listMarkRe = regexp.MustCompile(`^\s*(?:[-*•·▪◦‣–—+]\s+|[\[(]?\d{1,4}[.)\]:]*\s+)`)
@@ -210,6 +245,8 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 		return nil, why
 	case p.made:
 		return nil, "its things are to be made up" // in pieces (hydra_pieces.go)
+	case p.short > 0 || utf8.RuneCountInString(p.common) > alikeRoom: // whoever does a part would answer from half of it
+		return nil, alikeTooLong
 	case p.mostAre(onlyAPage) && web:
 		return nil, alikeOnWeb
 	case p.mostAre(onlyAPage):
@@ -323,11 +360,11 @@ func (l *hydraLead) withFile(asked SessionMessage) string {
 // ---------- what's wrong in the end ----------
 
 // wrongLocked is the answers that are there and still break a rule a program can test, with what's to be said of each.
-// Programs that stop when they're run are told of by themselves (stillStops).
+// Programs that stop when they're run and answers that lack a field are told of by themselves (stillStops).
 func (r *pileRun) wrongLocked() (bad []int, said []string) {
 	for i := range r.p.things {
 		a, ok := r.got[i]
-		if !ok || a.fails != "" {
+		if !ok || a.fails != "" || len(a.lacks) > 0 {
 			continue
 		}
 		if b, s := r.p.faults([]int{i}, map[int]pileAnswer{i: a}, &r.watch); len(b) > 0 {

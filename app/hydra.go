@@ -175,6 +175,7 @@ type taskReq struct {
 	Loop      bool   `json:"loop"` // iterate until the result meets the goal
 
 	history []ChatMessage // earlier messages in the chat, for context
+	earlier string        // the same as whoever does a part of a pile of Hydra's has it (earlierWhole); "" for earlierWords
 }
 
 func (t *TaskManager) Start(req taskReq) (*taskRun, error) {

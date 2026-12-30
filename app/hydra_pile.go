@@ -91,7 +91,9 @@ type pile struct {
 	things           []pileThing
 	made             bool                                               // a model wrote the list
 	notes            string                                             // what the person keeps for their chats, as a chat's model is told it: every part gets that, too
+	today            string                                             // the day and the time it was asked at, as the chat's message has it: every part gets that, too
 	common           string                                             // the request without its things: what every part gets
+	short            int                                                // characters that were left out in the middle of it, since it's too long for a part
 	rest             string                                             // what follows the last of them and may still be a piece of it
 	head             string                                             // what it takes to read a thing: a table's first lines
 	inJSON           bool                                               // the things are objects in JSON themselves
@@ -100,6 +102,7 @@ type pile struct {
 	with             func(more []textList, rest string) (*pile, string) // and the pile with some of that
 	after            string                                             // what stands after the last of them, where only whoever reads it can say whose it is
 	asked            string                                             // the request's own words, without its things and what was said before it
+	commas           bool                                               // its amounts have a comma before their cents: 12,50
 	took             string                                             // what's to be said of what was taken, where one can count otherwise (tookWords)
 
 	form    string
@@ -130,11 +133,12 @@ type pileField struct {
 
 // pileRule is a rule of the request that a program can test on an answer without knowing the right one.
 type pileRule struct {
-	Field string
-	OneOf []string
-	Most  int
-	Has   string
-	Names string
+	Field  string
+	OneOf  []string
+	Most   int
+	nearly bool // the request says "80 words" and not "at most"
+	Has    string
+	Names  string
 }
 
 // pileMark is the field that holds a thing's number where the answers' own form has none: a program takes it out again.
@@ -213,6 +217,14 @@ func earlierWords(history []ChatMessage) string {
 	return "Earlier in this chat (for context only):\n" + strings.Join(said, "") + "\n---\nThe task:\n"
 }
 
+// before is what was said in the chat before the request, as the question and every part have it.
+func (req taskReq) before() string {
+	if req.earlier != "" {
+		return req.earlier
+	}
+	return earlierWords(req.history)
+}
+
 // pileQuestion asks whether a request is a pile. It asks for a window as big as the parts will need, so that a model of
 // Ollama's isn't loaded twice.
 func pileQuestion(req taskReq, lists []textList, asked string) submitReq {
@@ -229,7 +241,7 @@ func pileQuestionOf(req taskReq, lists []textList, asked, outline string) submit
 	if asked != "" {
 		counted = append(counted, "The request asks for "+asked+". If each of them is a thing of its own that has to be made up, a list of what each one will be is written first and everybody gets it, so no two come out alike: that they have to differ is no reason for no.")
 	}
-	earlier := earlierWords(req.history)
+	earlier := req.before()
 	msgs := []ChatMessage{{Role: "system", Content: pilePrompt},
 		{Role: "user", Content: earlier + outline + "\n\n---\n" + strings.Join(counted, " ") + pileAskEnd}}
 	need := max(historyTokens(msgs)+pileAskRoom, (len(earlier)+len(req.Goal)-longest)/3+pilePartRoom+taskThinkRoom)
@@ -355,7 +367,7 @@ func (t *TaskManager) sizeUp(ctx context.Context, run *taskRun, req taskReq, lis
 // to differ: the list that's written first sees to that (Dec 27 2026: "24 shops, no two may sell the same thing" was a no
 // for it, and took a quarter of an hour the usual way, to come out cut off).
 func pileOf(req taskReq, lists []textList, n int, asked string, q submitReq, ask func(q submitReq) (string, error)) (p *pile, why string, err error) {
-	earlier := earlierWords(req.history)
+	earlier := req.before()
 	var text string
 	var says pileSays
 	ok, steady := false, q.Options
@@ -611,8 +623,9 @@ func (p *pile) takeThings(earlier, goal string, l textList, after, rest string) 
 		}
 		p.things[k+1].over = over
 	}
-	p.asked = asked.String()
+	p.asked, p.commas = asked.String(), withCommas(goal)
 	p.common = earlier + middleOut(b.String(), taskTextMost*2/3, taskTextMost/3)
+	p.short = max(0, utf8.RuneCountInString(b.String())-taskTextMost)
 	if p.inJSON {
 		words := alikeText(saidWords(p.asked))
 		for k := range p.things {
@@ -998,11 +1011,12 @@ func pileRules(rules []pileRule, common string, fields []pileField, number strin
 			continue
 		}
 		one := pileRule{Field: name}
+		limit, outright := saysWords(plain, r.Most)
 		switch {
 		case len(r.OneOf) > 1 && len(r.OneOf) <= 40 && len(fields) > 0 && !slices.ContainsFunc(r.OneOf, func(v string) bool { return !has(v) }):
 			one.OneOf = r.OneOf
-		case r.Most > 2 && r.Most <= 5000 && aText(name) && saysWords(plain, r.Most):
-			one.Most = r.Most
+		case r.Most > 2 && r.Most <= 5000 && aText(name) && limit:
+			one.Most, one.nearly = r.Most, !outright
 		case utf8.RuneCountInString(r.Has) > 1 && utf8.RuneCountInString(r.Has) <= 80 && aText(name) && has(r.Has):
 			one.Has = r.Has
 		case r.Names != "" && len(fields) > 0 && aText(name):
@@ -1017,16 +1031,6 @@ func pileRules(rules []pileRule, common string, fields []pileField, number strin
 		out = append(out, one)
 	}
 	return out
-}
-
-// saysWords says whether a text names that number of words: "at most 80 words", not "80 mails".
-func saysWords(plain string, n int) bool {
-	for _, m := range wordLimitRe.FindAllStringSubmatch(plain, -1) {
-		if m[1] == strconv.Itoa(n) || m[1] != "" && m[1] == numberSaid(n) {
-			return true
-		}
-	}
-	return false
 }
 
 // wordLimitRe is a number, or a word for one, with a word for words behind it, in the languages people are likely to write in.

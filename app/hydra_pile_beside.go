@@ -236,14 +236,17 @@ func (p *pile) tookWords(goal string) string {
 			from, _, _ = strings.Cut(strings.TrimSpace(goal[l.from():l.Items[0].To]), "\n")
 		}
 	}
-	taken := fmt.Sprintf("Taken were the %s %s from %s to %s.", fmtNum(len(p.things)), p.many, p.which([]int{0}), p.which([]int{len(p.things) - 1}))
-	switch k := p.saidNumber(); {
+	said, k := "", p.saidNumber()
+	switch taken := fmt.Sprintf("Taken were the %s %s from %s to %s.", fmtNum(len(p.things)), p.many, p.which([]int{0}), p.which([]int{len(p.things) - 1})); {
 	case n > 0:
-		return fmt.Sprintf("%s Not taken: %s that look%s like them, from “%s” on.", taken, countOf(n, "more", "more"), map[bool]string{true: "s"}[n == 1], shortLine(from, 60))
+		said = fmt.Sprintf("%s Not taken: %s that look%s like them, from “%s” on.", taken, countOf(n, "more", "more"), map[bool]string{true: "s"}[n == 1], shortLine(from, 60))
 	case k > 0 && k != len(p.things):
-		return fmt.Sprintf("%s Your message speaks of %s.", taken, fmtNum(k))
+		said = fmt.Sprintf("%s Your message speaks of %s.", taken, fmtNum(k))
 	}
-	return ""
+	if p.short > 0 {
+		said += fmt.Sprintf(" The rest of your message is too long to go with every part: %s characters from its middle were left out.", fmtNum(p.short))
+	}
+	return strings.TrimSpace(said)
 }
 
 // saidNumberRe is a number of things that a request says are in it: "these 96 mails", "all twelve", "the following 40 short texts".

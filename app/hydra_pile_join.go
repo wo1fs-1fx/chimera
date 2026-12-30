@@ -62,14 +62,15 @@ func (p *pile) join(got map[int]pileAnswer) string {
 			row(func(f pileField) string { return valueWords(got[i].fields[f.name]) })
 		}
 	case pileCSV:
+		mark := p.csvMark()
 		b.WriteString("```csv\n")
 		row := func(cell func(f pileField) string) {
 			for k, f := range p.fields {
 				if k > 0 {
-					b.WriteString(",")
+					b.WriteString(mark)
 				}
 				s := cell(f)
-				if strings.ContainsAny(s, ",\"\n\r") {
+				if strings.ContainsAny(s, mark+"\"\n\r") {
 					s = `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 				}
 				b.WriteString(s)
@@ -256,7 +257,7 @@ func (p *pile) counted(got map[int]pileAnswer) string {
 			}
 			words := strings.TrimSpace(valueWords(v))
 			kinds[words]++
-			if num, is := asNumber(v); is && words != "" {
+			if num, is := p.asNumber(v); is && words != "" {
 				var x float64
 				_ = json.Unmarshal(num, &x)
 				numbers++

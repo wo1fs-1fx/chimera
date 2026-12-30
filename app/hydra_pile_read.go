@@ -13,7 +13,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -32,6 +31,7 @@ type pileAnswer struct {
 	lang   string                     // of code: the language its block says
 	fields map[string]json.RawMessage // of an object, by the names the request gives them
 	broken []string                   // what it breaks and can't be left out for: a field that's missing, say
+	lacks  []string                   // the same of one that was taken all the same, since nothing better came (takeSpare)
 	fails  string                     // what it stops with when it's run (tryOut)
 }
 
@@ -308,11 +308,13 @@ func (p *pile) objectAnswer(o map[string]json.RawMessage, i int) pileAnswer {
 			v = json.RawMessage(strconv.Itoa(p.things[i].n))
 		case p.things[i].key[f.name] != nil: // it goes by that, whatever a model has made of it
 			v = p.things[i].key[f.name]
+		case !ok && mayMissRe.MatchString(p.asked): // as the request lets it
+			continue
 		case !ok:
 			a.broken = append(a.broken, fmt.Sprintf("has no %q", f.name))
 			continue
 		case f.kind == "number":
-			v2, is := asNumber(v)
+			v2, is := p.numberField(v)
 			if !is {
 				a.broken = append(a.broken, fmt.Sprintf("%q has to be a number, and it's %s", f.name, truncate(string(v), 60)))
 				continue
@@ -327,26 +329,6 @@ func (p *pile) objectAnswer(o map[string]json.RawMessage, i int) pileAnswer {
 	}
 	a.text = p.objectText(a.fields)
 	return a
-}
-
-// asNumber is a value as a number: "$1,240.50" is one, null is 0.
-func asNumber(v json.RawMessage) (json.RawMessage, bool) {
-	s := strings.TrimSpace(string(v))
-	if s == "null" || s == `""` {
-		return json.RawMessage("0"), true
-	}
-	if json.Unmarshal(v, new(float64)) == nil {
-		return v, true
-	}
-	var words string
-	if json.Unmarshal(v, &words) != nil {
-		return nil, false
-	}
-	words = strings.TrimFunc(strings.ReplaceAll(words, ",", ""), func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Sc, r) })
-	if n, err := strconv.ParseFloat(words, 64); err == nil && !math.IsInf(n, 0) && !math.IsNaN(n) {
-		return json.RawMessage(strconv.FormatFloat(n, 'f', -1, 64)), true
-	}
-	return nil, false
 }
 
 // objectText is an object on one line, as the request's example has it.
@@ -391,19 +373,20 @@ func valueWords(v json.RawMessage) string {
 // breaks says which of the rules an answer breaks, each as a model is told of it.
 func (r pileRule) breaks(p *pile, a pileAnswer) string {
 	said, what := a.text, "it"
+	var v json.RawMessage
 	if len(p.fields) > 0 {
-		v, ok := a.fields[r.Field]
-		if !ok {
+		var ok bool
+		if v, ok = a.fields[r.Field]; !ok {
 			return ""
 		}
 		said, what = valueWords(v), strconv.Quote(r.Field)
 	}
+	mayBeEmpty := strings.TrimSpace(said) == "" && emptyAllowedRe.MatchString(p.common)
 	switch {
+	case mayBeEmpty:
+		return ""
 	case r.OneOf != nil:
-		if slices.ContainsFunc(r.OneOf, func(v string) bool { return alikeText(v) == alikeText(said) }) {
-			return ""
-		}
-		if strings.TrimSpace(said) == "" && emptyAllowedRe.MatchString(p.common) {
+		if r.oneOf(v, said) {
 			return ""
 		}
 		return fmt.Sprintf("%s is %q, and it has to be one of %s", what, truncate(said, 60), strings.Join(r.OneOf, ", "))
@@ -417,7 +400,7 @@ func (r pileRule) breaks(p *pile, a pileAnswer) string {
 		switch {
 		case strings.TrimSpace(said) == "":
 			return what + " is empty"
-		case n > r.Most+r.Most/20: // nobody counts a longer text to the word, but nine of eight are seen at once
+		case r.tooMany(n):
 			return fmt.Sprintf("%s has %d words, and %d are the most", what, n, r.Most)
 		}
 	case r.Has != "":
@@ -438,33 +421,6 @@ var emptyAllowedRe = regexp.MustCompile(`(?i)""|\bempty\b|\bblank\b|\bnull\b|\bl
 
 // alikeSigns is alikeText with "&" and "and" as the same.
 func alikeSigns(s string) string { return strings.ReplaceAll(alikeText(s), "&", "and") }
-
-// waysToName is the ways to name what a field holds: none when it holds nothing. An amount can go without its cents when it
-// has none, and with a comma in its thousands.
-func waysToName(v json.RawMessage) []string {
-	var x any
-	if json.Unmarshal(v, &x) != nil {
-		return nil
-	}
-	switch x := x.(type) {
-	case string:
-		if s := alikeText(x); s == "" || slices.Contains([]string{"none", "n/a", "na", "null", "-", "no", "unknown"}, s) {
-			return nil
-		}
-		return []string{strings.TrimSpace(x)}
-	case float64:
-		if x <= 0 {
-			return nil
-		}
-		cents := strconv.FormatFloat(x, 'f', 2, 64)
-		out := []string{strings.TrimSpace(string(v)), cents, strconv.FormatFloat(x, 'f', -1, 64), withThousands(cents)}
-		if whole, ok := strings.CutSuffix(cents, ".00"); ok {
-			out = append(out, withThousands(whole))
-		}
-		return out
-	}
-	return nil
-}
 
 func withThousands(s string) string {
 	whole, rest, _ := strings.Cut(s, ".")
@@ -543,7 +499,7 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 		case !ok || a.text == "" && a.fields == nil:
 			why = []string{"is missing"}
 		default:
-			why = slices.Clone(a.broken)
+			why = append(slices.Clone(a.broken), a.lacks...)
 			for k, r := range p.rules {
 				if b := r.breaks(p, a); b != "" && w.holds(p, k) {
 					why = append(why, b)

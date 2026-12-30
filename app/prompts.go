@@ -270,7 +270,7 @@ const pileMoreAgain = "\n\nNo answer comes up again in it. Begin with what's mis
 func pileMessages(p *pile, things []int) []ChatMessage {
 	var b strings.Builder
 	b.WriteString(p.notesFirst())
-	fmt.Fprintf(&b, "=== THE REQUEST ===\n%s\n=== END OF THE REQUEST ===\n\nYour part is %d of the %d %s: %s. Do these and no others.\n\n", p.common, len(things), len(p.things), p.many, p.names(things))
+	fmt.Fprintf(&b, "=== THE REQUEST ===\n%s\n=== END OF THE REQUEST ===\n\nYour part is %d of the %d %s: %s. Do these and no others.\n\n", p.request(), len(things), len(p.things), p.many, p.names(things))
 	if p.head != "" {
 		b.WriteString(p.head + "\n")
 	}
@@ -307,6 +307,10 @@ func pileMessages(p *pile, things []int) []ChatMessage {
 	}
 	return []ChatMessage{{Role: "system", Content: pilePartPrompt}, {Role: "user", Content: strings.TrimRight(b.String(), "\n") + "\n\n---\n" + pileFormAsk(p, things)}}
 }
+
+// request is the request without its things as every part reads it, with the day it was asked at below it, as below any message
+// of a chat: "which of these are overdue today" is one that a part has to know the day for.
+func (p *pile) request() string { return withNotesLine(p.common, p.today) }
 
 // notesFirst is the person's notes as they stand before the request, "" without any.
 func (p *pile) notesFirst() string {
