@@ -235,21 +235,28 @@ func pileNet(t *testing.T, names ...string) (h *Hub, asker *App, by map[string]*
 	t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() })
 	by = map[string]*pileOllama{}
 	for _, name := range names {
-		by[name] = newPileOllama(t)
+		by[name] = newPileOllama(t, pileModels[name]...)
 		a := hereJoin(t, h, hub.URL, strings.ToLower(name), name, &hereOllama{srv: by[name].srv}, 0)
 		if by[name].app = a; asker == nil {
 			asker = a
 		}
+	}
+	others := 0
+	for _, name := range names[1:] {
+		others += max(1, len(pileModels[name]))
 	}
 	hereUntil(t, "all of them lend, and the one that asks knows", func() bool {
 		signal1(asker.node.beatNow)
 		h.mu.Lock()
 		waiting := len(h.waiters) // each asks for work, which it does a second after it has joined at the latest
 		h.mu.Unlock()
-		return waiting == len(names) && len(asker.node.othersModels()) == len(names)-1 && asker.places(false) == len(names)
+		return waiting == len(names) && len(asker.node.othersModels()) == others && asker.places(false) == len(names)
 	})
 	return h, asker, by
 }
+
+// pileModels is what a computer of pileNet has, where it isn't mid:14b.
+var pileModels map[string][]string
 
 // pileRefuses has the hub take no step whose request it says so of.
 var pileRefuses func(body string) bool

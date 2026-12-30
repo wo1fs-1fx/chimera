@@ -432,7 +432,7 @@ func TestAPartsAnswersAreGoneOver(t *testing.T) {
 	if !slices.Equal(bad, []int{1, 2, 3, 4, 5}) || !slices.Equal(said, want) {
 		t.Errorf("%v\n%s\nwant\n%s", bad, strings.Join(said, "\n"), strings.Join(want, "\n"))
 	}
-	back := p.backWords(bad, said)
+	back := p.backWords(bad, said, got)
 	if !strings.Contains(back, "- Mail 6 is missing.") || !strings.Contains(back, "Send only these 5 again: 2 to 6, whole") || !strings.Contains(back, "Where the program is wrong about one, send that one as it was") {
 		t.Errorf("its model is told\n%s", back)
 	}

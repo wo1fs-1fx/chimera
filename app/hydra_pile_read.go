@@ -547,7 +547,7 @@ func valueWords(v json.RawMessage) string {
 
 // breaks says which of the rules an answer breaks, each as a model is told of it.
 func (r pileRule) breaks(p *pile, a pileAnswer) string {
-	if r.Tongue {
+	if r.Tongue || r.Stray {
 		return r.otherTongue(p, a)
 	}
 	said, what := a.text, "it"
@@ -618,8 +618,10 @@ func withThousands(s string) string {
 // ruleWatch finds the rules that aren't any of the request's. That a text has to have certain words in it, or to name
 // what another field holds, is easily read into one: such a rule counts only as long as at least half of the answers keep
 // it as they first come back. (On Dec 27 2026 one part had forgotten the number in seven of its eight mails, where the
-// others had it.) How long a text may be and which values there are stands in the request, and models do break that at
-// first, so it counts from the start. Any rule goes when answers that went back for it stay as they were.
+// others had it.) So does the one about languages, where nobody has named any (Stray). How long a text may be and which
+// values there are stands in the request, and models do break that at first, so it counts from the start. Any rule goes
+// when answers that went back for it stay as they were, but for those about languages: a program is sure of that, and
+// four answers in the wrong one had gone out as mended (Dec 30 2026).
 type ruleWatch struct {
 	tried, broke, stood, mended []int // by the rule's place
 }
@@ -664,10 +666,11 @@ func (w *ruleWatch) holds(p *pile, k int) bool {
 	if w.tried == nil {
 		return true
 	}
-	if r := p.rules[k]; (r.Has != "" || r.Names != "") && 2*w.broke[k] > w.tried[k] {
+	r := p.rules[k]
+	if (r.Has != "" || r.Names != "" || r.Stray) && 2*w.broke[k] > w.tried[k] {
 		return false
 	}
-	return w.stood[k] < pileStands || w.stood[k] <= 2*w.mended[k]
+	return r.Tongue || r.Stray || w.stood[k] < pileStands || w.stood[k] <= 2*w.mended[k]
 }
 
 // ---------- what goes back ----------
@@ -708,8 +711,18 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 }
 
 // backWords is what a model is told of its answers: what's wrong with which, and that only those are wanted again.
-func (p *pile) backWords(bad []int, said []string) string {
-	more := ""
+func (p *pile) backWords(bad []int, said []string, got map[int]pileAnswer) string {
+	more, wrong, tongues := "", " Where the program is wrong about one, send that one as it was.", 0
+	for _, i := range bad {
+		if slices.ContainsFunc(p.rules, func(r pileRule) bool { return r.Tongue && r.breaks(p, got[i]) != "" }) {
+			tongues++
+		}
+	}
+	if tongues == len(said) { // with a way out a model stays with the language it has
+		wrong = ""
+	} else if tongues > 0 {
+		wrong = " Where the program is wrong about anything but a language, send that one as it was."
+	}
 	if len(said) > pileBackMost {
 		more = fmt.Sprintf("\n- … and %d more like these", len(said)-pileBackMost)
 		said = said[:pileBackMost]
@@ -722,7 +735,7 @@ func (p *pile) backWords(bad []int, said []string) string {
 		how = "each after its line with the " + p.markWord() + ", like [[" + p.label(bad[0]) + "]]"
 	}
 	return "A program has read your answers and found this:\n- " + strings.Join(said, "\n- ") + more +
-		"\n\nPut it right. Send only " + which + ", whole, in the same form, " + how + ", and nothing else. Where the program is wrong about one, send that one as it was."
+		"\n\nPut it right. Send only " + which + ", whole, in the same form, " + how + ", and nothing else." + wrong
 }
 
 // better says whether an answer that was sent back is worth taking in the place of the one before.

@@ -1366,3 +1366,73 @@ func TestTheAlikeQuestionForReal(t *testing.T) {
 	}
 	t.Logf("%d of %d right", right, len(all))
 }
+
+// The network gives a part to whoever has the picked model before anybody else. One that's too small for a big job would have most
+// of a pile that way, while the list of who takes part says that those computers work with their biggest (Dec 30 2026).
+func TestASmallModelPickedIsntAskedFirst(t *testing.T) {
+	a, _ := toolsApp(t, newToolsOllama(t)) // plain:30b is its biggest
+	model := func(name string, size float64) ModelInfo {
+		return ModelInfo{Name: name, ParamsB: size, Caps: []string{"completion"}}
+	}
+	device := func(id string, models ...ModelInfo) DeviceView {
+		return DeviceView{ID: id, Name: id, Owner: "Alex", Online: true, Lending: true, OllamaOK: true, Slots: 1, Models: models}
+	}
+	a.updateConfig(func(c *Config) {
+		c.HubAddress, c.Token, c.DeviceID, c.DeviceName, c.Owner = "http://127.0.0.1:1", "tok", "me", "Studio", "Alex"
+	})
+	a.node.mu.Lock()
+	a.node.snap = &NetSnapshot{Devices: []DeviceView{device("tower", model("little:7b", 7), model("some:40b", 40)), device("den", model("little:7b", 7), model("mid:14b", 14), model("here:20b", 20))}}
+	a.node.mu.Unlock()
+	for picked, want := range map[string]string{"": "", "little:7b": "", "mid:14b": "mid:14b", "some:40b": "some:40b", "nobody:has": "", "engine:big": ""} {
+		l := &hydraLead{app: a, req: chatReq{Model: picked}}
+		l.lanes = func() []hydraLane { return a.hydraLanes(l.req.hydraAsker()) }
+		if got := l.liked(); got != want {
+			t.Errorf("%q picked: %q is asked first, not %q", picked, got, want)
+		}
+	}
+}
+
+// So the parts go to the bigger model, also at the computer the small one was picked on.
+func TestASmallModelPickedDoesNoPart(t *testing.T) {
+	pileModels = map[string][]string{"Laptop": {hereModel("little:3b", "3B", 2), hereModel("mid:14b", "14B", 9)}}
+	t.Cleanup(func() { pileModels = nil })
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	gen := alikeSends(t, a, chatReq{Message: pileMails(24), Model: "little:3b", Target: "laptop"})
+	if s, r := hydraDone(t, a, gen.sessionID); r == nil || r.State != "done" || !slices.Equal(theMails(t, s.Messages[1].Content), upTo(24)) {
+		t.Fatalf("%+v", r)
+	}
+	n := map[string]int{}
+	for name, o := range by {
+		for _, q := range o.was("part", "back") {
+			n[name+" "+q.model]++
+		}
+	}
+	if n["Laptop little:3b"] > 0 || n["Laptop mid:14b"] == 0 || n["Studio mid:14b"] == 0 {
+		t.Errorf("who did the parts: %v", n)
+	}
+}
+
+// Answers that stay as they were aren't mended, though their rule has been let go for that and nobody is told of it any more.
+func TestWhatStandsAsItWasIsntMended(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for _, o := range by {
+		o.says = func(q pileAsked) string {
+			if q.kind == "part" || q.kind == "back" {
+				return mailsOf(q.things, ": yes.", ": "+strings.Repeat("yes ", 100)+".")
+			}
+			return ""
+		}
+	}
+	goal := strings.Replace(pileMails(24), "# The rules", "At most 80 words a reply.\n\n# The rules", 1)
+	s, r := hydraDone(t, a, alikeSends(t, a, chatReq{Message: goal}).sessionID)
+	if r == nil || r.State != "done" || !slices.Equal(theMails(t, s.Messages[1].Content), upTo(24)) {
+		t.Fatalf("%+v", r)
+	}
+	backs := 0
+	for _, o := range by {
+		backs += len(o.was("back"))
+	}
+	if said := strings.Join(alikeSteps(r, "parts"), "\n"); backs == 0 || strings.Contains(said, "mended") || r.Says != "All 24 mails are done." {
+		t.Errorf("%d went back, and it says %q:\n%s", backs, r.Says, said)
+	}
+}

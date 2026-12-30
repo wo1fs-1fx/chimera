@@ -70,9 +70,11 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 	if len(req.history) > 0 && req.earlier == "" { // one computer has all of it
 		return nil, alikeTooMuch
 	}
-	p.each, p.notes, p.today = alikeEach, notesBlock(l.app.notesNow(s)), s.Messages[n].TimeLine
+	notes := l.app.notesNow(s)
+	p.each, p.notes, p.today = alikeEach, notesBlock(notes), s.Messages[n].TimeLine
+	p.chatTongues(req.history, notes)
 	h := &alikeRun{l: l, r: l.app.tasks.newPileRun(l.run, req, p, l.alone), at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
-	h.r.seen, h.r.like = h, l.lent(l.req.Model)
+	h.r.seen, h.r.like = h, l.liked()
 	places := h.r.places()
 	if n := len(p.things); n*p.perThing() < pileMadeLeast || places < 2 && n*p.perAnswer() < alikeAlone {
 		return nil, "it's little enough for one computer"
@@ -317,6 +319,15 @@ func (a *App) partTakers(private bool) []DeviceView {
 	})
 }
 
+// liked is the model that the network is asked for first. It gives a part to whoever has that one before anybody else, so one that's
+// too small for a big job (hydraLanesOf) isn't: it would have done most of the pile.
+func (l *hydraLead) liked() string {
+	if !slices.ContainsFunc(l.lanes(), func(on hydraLane) bool { return normModel(on.model) == normModel(l.req.Model) }) {
+		return ""
+	}
+	return l.lent(l.req.Model)
+}
+
 // lent is the model the person picked, when somebody lends it: whoever has it does the parts with that one. One that's only
 // here nobody else could be asked for, and this computer takes parts with it by itself (takeHere).
 func (l *hydraLead) lent(model string) string {
@@ -394,7 +405,7 @@ func (r *pileRun) wrongLocked() (bad []int, said []string) {
 			continue
 		}
 		if b, s := r.p.faults([]int{i}, map[int]pileAnswer{i: a}, &r.watch); len(b) > 0 {
-			bad, said = append(bad, i), append(said, s[0])
+			bad, said = append(bad, i), append(said, onlyWhy(s[0]))
 		}
 	}
 	return bad, said
@@ -409,8 +420,8 @@ type alikeRun struct {
 
 	mu    sync.Mutex // after pileRun.mu, where both are held
 	at    map[*pileGo]*alikeGo
-	backs []*alikeGo     // whose answers went back, each time
-	sent  map[int]bool   // the things whose answers did
+	backs []alikeBack    // the answers that went back, each time
+	sent  map[int]bool   // the things whose answers did, and whether they're mended
 	why   string         // why the first go came to nothing that did
 	over  bool           // nothing more is shown
 	open  sync.WaitGroup // the steps under way
@@ -446,7 +457,7 @@ func (h *alikeRun) work(l *hydraLead) hydraEnd {
 	}
 	read = strings.TrimSpace(h.r.p.straysWords(strays) + " " + read)
 	amiss, says := h.amiss(end), fmt.Sprintf("All %s %s are done", fmtNum(len(h.r.p.things)), h.r.p.many)
-	if n := len(h.sent); n > 0 {
+	if n := mendedOf(h.sent); n > 0 {
 		says += fmt.Sprintf(", %s of them after a program had sent them back", fmtNum(n))
 	}
 	says += ". " + h.r.p.held
@@ -504,8 +515,13 @@ type alikeGo struct {
 	note  string
 	off   bool // it was called off
 
-	sent map[int]bool // the things whose answers went back, and how many are still wrong (alikeRun.mu)
-	left int
+	sent map[int]bool // the things whose answers went back, and whether they're mended (alikeRun.mu)
+}
+
+// alikeBack is some of a go's answers that went back to its model.
+type alikeBack struct {
+	st  *alikeGo
+	bad []int
 }
 
 func (h *alikeRun) asks(g *pileGo, msgs []ChatMessage) {
@@ -560,17 +576,30 @@ func (h *alikeRun) back(g *pileGo, bad []int, _ []string) int {
 	defer h.mu.Unlock()
 	st := h.at[g]
 	for _, i := range bad {
-		h.sent[i], st.sent[i] = true, true
+		h.sent[i], st.sent[i] = false, false
 	}
-	st.left = len(bad)
-	h.backs = append(h.backs, st)
+	h.backs = append(h.backs, alikeBack{st, slices.Clone(bad)})
 	return len(h.backs) - 1
 }
 
 func (h *alikeRun) cameBack(at int, left []int) {
 	h.mu.Lock()
-	h.backs[at].left = len(left)
-	h.mu.Unlock()
+	defer h.mu.Unlock()
+	b := h.backs[at]
+	for _, i := range b.bad {
+		mended := !slices.Contains(left, i)
+		h.sent[i], b.st.sent[i] = mended, mended
+	}
+}
+
+// mendedOf is how many of those that went back came back right.
+func mendedOf(sent map[int]bool) (n int) {
+	for _, mended := range sent {
+		if mended {
+			n++
+		}
+	}
+	return n
 }
 
 // went puts a few words behind a go's row: how many of its things have an answer, and how many were mended.
@@ -588,7 +617,7 @@ func (h *alikeRun) went(g *pileGo, got map[int]pileAnswer, why string) func() {
 		h.why = why
 	}
 	said := fmt.Sprintf("%d of %d", n, len(g.things))
-	if mended := len(st.sent) - st.left; mended > 0 {
+	if mended := mendedOf(st.sent); mended > 0 {
 		said += fmt.Sprintf(", %d mended", mended)
 	}
 	h.open.Add(1) // the run doesn't end before its last row has them

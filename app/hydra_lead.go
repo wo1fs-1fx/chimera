@@ -367,8 +367,22 @@ func (a *App) hydraLanes(q hydraAsker) []hydraLane {
 }
 
 // hydraLanesOf works them out. Each has the chat's model where it's there, else its biggest; another computer's may be an
-// engine it lends. The page has the same rules once more (hydraWho in web/hydra.js).
-func hydraLanesOf(devices []DeviceView, cfg Config, here hydraHere, q hydraAsker) (lanes []hydraLane) {
+// engine it lends. A picked model that's far smaller than what the others have isn't for a big job: each has its biggest then.
+// Else whoever has the small one was left out with it, whatever else was there (Dec 30 2026: two of five computers, for a
+// 9B beside a 56B). The page has the same rules once more (hydraWho in web/hydra.js).
+func hydraLanesOf(devices []DeviceView, cfg Config, here hydraHere, q hydraAsker) []hydraLane {
+	lanes := hydraLanesWith(devices, cfg, here, q)
+	top := biggestOf(lanes)
+	if slices.ContainsFunc(lanes, func(l hydraLane) bool {
+		return normModel(l.model) == normModel(q.want) && tooSmallBeside(l.params, top)
+	}) {
+		q.want, q.target = "", ""
+		lanes = hydraLanesWith(devices, cfg, here, q)
+	}
+	return withoutSmall(lanes)
+}
+
+func hydraLanesWith(devices []DeviceView, cfg Config, here hydraHere, q hydraAsker) (lanes []hydraLane) {
 	at, me := 0, (*DeviceView)(nil) // where this computer stands among them
 	for i := range devices {
 		d := &devices[i]
@@ -387,7 +401,7 @@ func hydraLanesOf(devices []DeviceView, cfg Config, here hydraHere, q hydraAsker
 			lanes = append(lanes, d.seats(m)...)
 		}
 	}
-	return withoutSmall(slices.Insert(lanes, at, hydraLanesHere(me, cfg, here, q, len(lanes) > 0)...))
+	return slices.Insert(lanes, at, hydraLanesHere(me, cfg, here, q, len(lanes) > 0)...)
 }
 
 // hydraLanesHere is this computer's own. An engine that's up is what it works with, if it's lent; none is started for this,
@@ -448,11 +462,15 @@ func (d DeviceView) seats(m ModelInfo) []hydraLane {
 
 // withoutSmall leaves out models that are far smaller than the biggest: they'd be the quickest, and write most of it.
 func withoutSmall(lanes []hydraLane) []hydraLane {
-	top := 0.0
+	top := biggestOf(lanes)
+	return slices.DeleteFunc(lanes, func(l hydraLane) bool { return tooSmallBeside(l.params, top) })
+}
+
+func biggestOf(lanes []hydraLane) (top float64) {
 	for _, l := range lanes {
 		top = max(top, l.params)
 	}
-	return slices.DeleteFunc(lanes, func(l hydraLane) bool { return tooSmallBeside(l.params, top) })
+	return top
 }
 
 // tooSmallBeside: under a quarter of the biggest and under 10 billion parameters, or one of a phone's size beside a real one.

@@ -219,10 +219,19 @@ func (p *pile) ownTitle(i int, text string) (title, marks, rest string) {
 		title = strings.Trim(line, "#*_: ")
 	case is == n && strings.Trim(line, "*_ ") != n || is == bare(call) || is == bare(p.call(i)) || name != "" && slices.Contains([]string{n + ". " + bare(name), n + ") " + bare(name), bare(call) + ": " + bare(name), bare(call) + " - " + bare(name)}, is):
 		title = firstOf(name, call)
+	case name != "" && asksAgain(bare(name), is): // "Can I get it in green, too?", which stands above it with who asks
+		title = name
 	default:
 		return "", "", text
 	}
 	return title, line[:len(line)-len(strings.TrimLeft(line, "#*_ "))], rest
+}
+
+// asksAgain is whether a line is what a thing begins with, all but a word or three at its end: the question again, without the name of
+// who asks it.
+func asksAgain(name, line string) bool {
+	rest, is := strings.CutPrefix(name, line)
+	return is && strings.HasPrefix(rest, " ") && len(strings.Fields(rest)) <= 3 && len(strings.Fields(line)) >= 5
 }
 
 // saysNumber says whether an answer begins with its thing's number, as in a list: "17." or "[17]". "17.50 €", "9:00", "4.5 kg" and

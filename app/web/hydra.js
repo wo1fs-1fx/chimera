@@ -24,7 +24,14 @@ const hydraNeeded = () => (S.network.devices || []).some((d) => d.id === S.devic
 // hydraWho is the computers that take part now, each with the model it uses and how many answers that gives at once. It's
 // hydraLanesOf in Go once more, rule for rule: TestThePageKnowsWhoTakesPart holds the two against each other.
 function hydraWho() {
-  const pick = pickedModel(), want = normModel(pick.model), only = $("#chk-private").checked, up = (S.engines || []).some(hydraEngineUp), speed = (m) => m.tok_s || m.est_tok_s || 0;
+  const pick = pickedModel(), want = normModel(pick.model), top = (who) => Math.max(0, ...who.map((w) => w.size));
+  let who = hydraWith(want, pick.target);
+  if (who.some((w) => normModel(w.model) === want && hydraTooSmall(w.size, top(who)))) who = hydraWith("", ""); // far too small for a big job: each has its biggest
+  const most = top(who);
+  return who.filter((w) => !hydraTooSmall(w.size, most));
+}
+function hydraWith(want, target) {
+  const only = $("#chk-private").checked, up = (S.engines || []).some(hydraEngineUp), speed = (m) => m.tok_s || m.est_tok_s || 0;
   const best = (list, takes, named) => {
     const asked = (m) => want && normModel(m.name) === want, size = (m) => m.params_b || 0;
     const can = (list || []).filter((m) => forChat(m) && (!m.by_name_only || (named && asked(m))) && takes(m) && !m.remote && !m.fault && m.fits !== "too_big");
@@ -39,7 +46,7 @@ function hydraWho() {
   for (const d of all) {
     if (d === me) { at = out.length; continue; }
     if (!takesPart(d) || (only && !sameOwner(d.owner, S.device.owner))) continue;
-    const named = pick.target === d.id, m = best(d.models, (x) => x.engine || d.ollama_ok, named);
+    const named = target === d.id, m = best(d.models, (x) => x.engine || d.ollama_ok, named);
     if (!m || (named && normModel(m.name) !== want && (d.models || []).some((x) => normModel(x.name) === want))) continue; // the picked one doesn't take part, and another would push it out there
     out.push(seats(d, m, false));
   }
@@ -55,8 +62,7 @@ function hydraWho() {
   };
   const mine = own();
   if (mine) out.splice(at, 0, mine);
-  const top = Math.max(0, ...out.map((w) => w.size));
-  return out.filter((w) => !hydraTooSmall(w.size, top));
+  return out;
 }
 const hydraReached = () => !!S.network.joined && !S.network.away; // with the host out of reach nobody gets anything (askHub)
 

@@ -142,6 +142,11 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 	a.cable.mu.Lock()
 	a.cable.layers = nil
 	a.cable.mu.Unlock()
+	small, two := len(cases), []DeviceView{device("tower", "Tower", nil, model("little:7b", 7), model("some:40b", 40)), device("den", "Den", slots(2), model("little:7b", 7), model("mid:14b", 14))}
+	add("a small one picked, and who has it has a bigger one, too", "dev:tower:little:7b", false, false, append([]DeviceView{me(slots(4), false)}, two...)...)
+	add("a small one that somebody has nothing beside", "dev:tower:little:7b", false, false, me(slots(4), false), two[0], device("old", "Old", nil, model("little:7b", 7)))
+	add("a small one that all of them have", "dev:tower:little:7b", true, false, device("me", "Studio", nil, model("eyes:12b", 12)), two[0], two[1]) // an engine that isn't lent has this one
+	add("a small one picked here, beside bigger ones elsewhere", "here:tiny:4b", false, false, me(slots(4), false), attic)
 	b, err := json.Marshal(cases)
 	if err != nil {
 		t.Fatal(err)
@@ -153,6 +158,11 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 	for i, want := range map[int]string{0: "Studio: plain:30b x1", 2: "Studio: plain:30b x3, Attic: mid:14b-quick x2, Laptop: own:35b x4, Tower: theirs:20b x1", 8: "Attic: mid:14b-quick x2, Laptop: own:35b x4", 15: "Studio: big x4, Attic: mid:14b-quick x2, Laptop: own:35b x4", 17: "Attic: mid:14b-quick x2", 9: "Attic: mid:14b-quick x2", 20: "Attic: mid:14b-quick x2"} {
 		if cases[i].Who != want {
 			t.Errorf("%s: %s, want %s", cases[i].What, cases[i].Who, want)
+		}
+	}
+	for i, want := range []string{"Studio: plain:30b x3, Tower: some:40b x1, Den: mid:14b x2", "Studio: plain:30b x3, Tower: some:40b x1", "Tower: little:7b x1, Den: little:7b x2", "Studio: plain:30b x3, Attic: mid:14b-quick x2"} {
+		if c := cases[small+i]; c.Who != want {
+			t.Errorf("%s: %s, want %s", c.What, c.Who, want)
 		}
 	}
 	if out, err := exec.Command(node, "testdata/web_hydra_who_test.js", f).CombinedOutput(); err != nil {

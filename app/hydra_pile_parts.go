@@ -767,7 +767,7 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 		if len(bad) == 0 || over || g.ctx.Err() != nil {
 			return got
 		}
-		ask.Messages = append(slices.Clone(ask.Messages), ChatMessage{Role: "assistant", Content: text}, ChatMessage{Role: "user", Content: r.p.backWords(bad, said)})
+		ask.Messages = append(slices.Clone(ask.Messages), ChatMessage{Role: "assistant", Content: text}, ChatMessage{Role: "user", Content: r.p.backWords(bad, said, got)})
 		r.mu.Lock()
 		room, need, fits := r.roomLocked(ask.Messages, len(bad), false)
 		r.mu.Unlock()
@@ -801,10 +801,8 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 				got[i], taken = a, true
 			}
 		}
-		r.mu.Lock()
-		left, _ := r.p.faults(bad, got, &r.watch)
-		r.mu.Unlock()
-		if r.shown().cameBack(at, left); !taken { // it stands by what it wrote
+		left, _ := r.p.faults(bad, got, &ruleWatch{}) // one that stays as it was isn't mended, though its rule may have been let go for that
+		if r.shown().cameBack(at, left); !taken {     // it stands by what it wrote
 			return got
 		}
 		text = again
