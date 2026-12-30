@@ -1373,5 +1373,8 @@ func (t *tableThing) namedIn(words string) (it, other bool) {
 			other = true
 		}
 	}
+	if t.short != "" && strings.Contains(line, " "+t.short+" ") && (t.with == "" || strings.Contains(line, " "+t.with+" ")) {
+		return true, false
+	}
 	return false, other
 }

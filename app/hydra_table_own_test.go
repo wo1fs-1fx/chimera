@@ -326,7 +326,7 @@ func ownModels(m *tableModels, plan, knows string, stays func(line string) bool)
 				out = append(out, x[1]+": "+map[bool]string{true: "IN", false: "OUT"}[stays(x[2])])
 			}
 			return strings.Join(out, "\n"), nil, true
-		case q.Title == "The names in the list": // it knows a note from a name
+		case strings.HasPrefix(q.Title, "The names in the list"): // it knows a note from a name
 			var out []string
 			for _, x := range regexp.MustCompile(`(?m)^(\d+)\. behind “.*?”: (.*)$`).FindAllStringSubmatch(q.Words, -1) {
 				out = append(out, x[1]+": "+map[bool]string{true: "NOTE", false: map[bool]string{true: "TITLE", false: "PLACE"}[strings.HasPrefix(x[2], "my name")]}[regexp.MustCompile(`^(?:they|seen|owes|paid|pays|in court|call|been|never|me encantó|ne paie|appeler|返事|支払|Alex$)`).MatchString(x[2])])
@@ -397,7 +397,7 @@ func TestNotesWhereNoModelAnswers(t *testing.T) {
 	ownModels(m, ownPlan("company", "Acme Tools", "Dune Optics"), "", func(string) bool { return true })
 	says := m.hook
 	m.hook = func(ctx context.Context, on hydraLane, q hydraPrompt) (string, error, bool) {
-		if q.Title == "The names in the list" {
+		if strings.HasPrefix(q.Title, "The names in the list") {
 			return "", errors.New("out of memory"), true
 		}
 		return says(ctx, on, q)
@@ -416,6 +416,71 @@ func TestNotesWhereNoModelAnswers(t *testing.T) {
 	}
 	if all := strings.Join(sent(), "|"); regexp.MustCompile(`owes|late|Kim`).MatchString(all) {
 		t.Errorf("goes out: %q", all)
+	}
+}
+
+// "Michelin, Clermont-Ferrand" is Michelin, though nobody calls it so. But a town with another land behind it is another one, and so is a
+// film from another year. A line that has both of it somewhere is about it, too.
+func TestALongerNameInYourList(t *testing.T) {
+	for _, x := range []struct{ one, name, article string }{
+		{"company", "Michelin, Clermont-Ferrand", "Michelin"},
+		{"city", "London, Harland", ""},
+		{"city", "Paris, Texas", "Paris,_Texas"},
+		{"film", "The Moor, 1984", "The_Moor"},
+		{"film", "The Moor, 2021", ""},
+		{"museum", "Harbor Museum, Rome", "Harbor_Museum"},
+		{"museum", "Harbor Museum, Bern", ""},
+	} {
+		wikiKnows(t, map[string]string{"Michelin": "French tyre manufacturing company", "London": "Capital and largest city of England", "Paris": "Capital city of France", "Paris, Texas": "City in Texas",
+			"The Moor": "1984 film by Mara Ellery", "Harbor Museum": "Art museum in Rome, Norland"}, nil)
+		l, m := tableLead(t)
+		l.goal = "The size and the year of these:\n- Cedar Hall\n- " + x.name + "\n- Dune Hall"
+		ownModels(m, ownPlan(x.one, "Cedar Hall", "Dune Hall"), "", func(string) bool { return true })
+		p, err := l.tablePlanned("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		things := l.newTable(p).ownList()
+		if len(things) != 3 || things[1].name != x.name {
+			t.Fatalf("the rows are %+v", things)
+		}
+		if _, title, _ := strings.Cut(things[1].article, "/wiki/"); title != x.article {
+			t.Errorf("%s has the article %q, not %q", x.name, title, x.article)
+		}
+	}
+	bank := &tableThing{marks: []string{"harbor bank boston"}, short: "harbor bank", with: "boston"}
+	if !bank.named("Harbor Bank was founded in Boston in 1919") || !bank.named("Harbor Bank, Boston") || bank.named("Harbor Bank was founded in Rome") {
+		t.Error("what a line about it needs")
+	}
+}
+
+// Now and then a reading goes wrong. Most of three count.
+func TestThreeReadingsOfANote(t *testing.T) {
+	sent := sentOut(t)
+	l, m := tableLead(t)
+	l.goal = "The size and the year of each:\n- Acme Tools, all of it late\n- Portland, Oregon\n- Dune Optics"
+	ownModels(m, ownPlan("company", "Acme Tools", "Dune Optics"), "", func(string) bool { return true })
+	says := m.hook
+	m.hook = func(ctx context.Context, on hydraLane, q hydraPrompt) (string, error, bool) {
+		switch q.Title {
+		case "The names in the list":
+			return "1 WHO\n2 NOTE", nil, true
+		case "The names in the list, a second reading", "The names in the list, a third reading":
+			return "1. NOTE\n2. PLACE", nil, true
+		}
+		return says(ctx, on, q)
+	}
+	p, err := l.tablePlanned("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	things, _ := l.newTable(p).find()
+	for _, x := range things {
+		rows = append(rows, x.name)
+	}
+	if got := strings.Join(rows, "|"); got != "Acme Tools|Portland, Oregon|Dune Optics" || strings.Contains(strings.Join(sent(), "|"), "late") {
+		t.Errorf("the rows are %q, and %q goes out", got, sent())
 	}
 }
 

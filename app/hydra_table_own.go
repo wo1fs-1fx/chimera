@@ -24,6 +24,7 @@ const (
 	tableAsked     = 1500 // and whoever reads about one thing
 	tableOwnName   = 90
 	tableOwnSample = 2 * tableLookEach // of a list that somebody looks over
+	tableNoteVotes = 3                 // readings of what stands beside the names
 )
 
 var (
@@ -53,7 +54,7 @@ const ownAnds = `(?:and|or|und|oder|sowie|et|y|e|&|as well as|en|og|och|i|и|ve)
 
 // ownNoteWords are words of somebody who notes something for themselves: of people they know, of money, of what's to be done. Not with
 // a capital, as in "Toyota, US" and "Mi Band 8".
-const ownNoteWords = `[Ii]|[Ii]['’]m|[Ii]['’]ve|my|me|mine|we|us|our|he|she|him|her|his|they|them|their|you|your|owes?|paid|pays|unpaid|never|call|ask|ich|mein\p{L}*|mir|mich|wir|uns\p{L}*|nie|ruf\p{L}*|zahl\p{L}*|je|j['’]\p{L}+|mon|ma|mes|nous|notre|jamais|yo|mis?|nosotros|nunca|io|mi[ao]|mai`
+const ownNoteWords = `[Ii]|[Ii]['’]m|[Ii]['’]ve|my|me|mine|we|us|our|he|she|him|her|his|they|them|their|you|your|owes?|paid|pays|unpaid|never|call|ask|ich|mein\p{L}*|mir|mich|wir|uns\p{L}*|nie|ruf\p{L}*|zahl\p{L}*|je|j['’]\p{L}+|mon|ma|mes|nous|notre|jamais|leurs?|votre|vos|yo|mis?|nosotros|nuestr[oa]s?|sus?|nunca|io|mi[ao]|loro|nostr[oa]|mai|mijn|onze|nooit|nigdy`
 
 // ownMarks are what parts the cells of a line, and a name from what's said of it. Those of a pasted table come first.
 var ownMarks = []*regexp.Regexp{regexp.MustCompile(`\t`), regexp.MustCompile(`\s*\|\s*`), ownDashRe, regexp.MustCompile(`\s*;\s*`), regexp.MustCompile(`:(?:\s+|$)`), ownPauseRe}
@@ -293,10 +294,10 @@ They list the things themselves, and behind some names there's something else. S
 
 PLACE: where the thing is or comes from
 YEAR: a year or a day of it
-WHO: who wrote, made, played or runs it
+WHO: who wrote, made or played it
 KIND: which form of it, like a version, a color, a size, an edition, or another name for it
 TITLE: it's a part of its name or title
-NOTE: something they noted for themselves, like what they think of it, whom they know there, what happened with it or what's still to be done
+NOTE: something they noted for themselves, like what they think of it, whom they know there or who's the boss, what happened with it or what's still to be done
 Answer with a line for each piece and nothing else: its number and one of these words.`
 
 var (
@@ -361,15 +362,16 @@ func (r *tableRun) namesAlone(names []string) []string {
 		return names
 	}
 	var jobs []hydraJob[map[int]string]
-	for from := 0; from < len(all); from += each {
+	for n := range tableNoteVotes * ((len(all) + each - 1) / each) { // each part several times: now and then a model takes "their boss is Marc" for who made it
+		from, title := n/tableNoteVotes*each, "The names in the list"+[]string{"", ", a second reading", ", a third reading"}[n%tableNoteVotes]
 		part := all[from:min(from+each, len(all))]
 		var b strings.Builder
 		for k, x := range part {
 			fmt.Fprintf(&b, "%d. behind “%s”: %s\n", k+1, x.before, x.text)
 		}
-		jobs = append(jobs, hydraJob[map[int]string]{Key: fmt.Sprint(from), Do: func(ctx context.Context, on hydraLane) (map[int]string, error) {
+		jobs = append(jobs, hydraJob[map[int]string]{Key: fmt.Sprint(n), Do: func(ctx context.Context, on hydraLane) (map[int]string, error) {
 			most := 60 + 8*len(part)
-			said, err := r.ask(ctx, on, hydraPrompt{Phase: "find", Title: "The names in the list", Doing: "reading", Most: answerTime(on, most), Tokens: most, Words: fmt.Sprintf(ownPiecesWords, r.p.frameFor(tableAsked), strings.TrimSpace(b.String()))})
+			said, err := r.ask(ctx, on, hydraPrompt{Phase: "find", Title: title, Doing: "reading", Most: answerTime(on, most), Tokens: most, Words: fmt.Sprintf(ownPiecesWords, r.p.frameFor(tableAsked), strings.TrimSpace(b.String()))})
 			if err != nil {
 				return nil, err
 			}
@@ -386,15 +388,23 @@ func (r *tableRun) namesAlone(names []string) []string {
 		}})
 	}
 	said := tableShare(r.l, hydraPool{Until: time.Now().Add(45 * time.Second), Tries: 2}, jobs)
-	is := map[int]string{}
+	votes, notes, titles := map[int]int{}, map[int]int{}, map[int]int{}
 	for _, got := range said {
-		maps.Copy(is, got)
+		for k, kind := range got {
+			votes[k]++
+			switch kind {
+			case "NOTE":
+				notes[k]++
+			case "TITLE":
+				titles[k]++
+			}
+		}
 	}
 	out, figure, times := slices.Clone(names), map[int]bool{}, map[string]int{}
 	for k, x := range slices.Backward(all) { // from the end, so that the places before it stay right
-		// A sure sign counts for more than the model's word, which now and then took "their boss is Jo Park" for who runs it, but for a title:
-		// "Hello, my name is Ida".
-		if is[k] == "NOTE" || is[k] != "TITLE" && ownNoteRe.MatchString(x.text) || is[k] == "" && r.p.noted(x) {
+		// Most of them say so; or one word in it is a sure sign, and most don't call it a title, like "Hello, my name is Ida"; or as many say
+		// so as not, or nobody said anything, and it looks like one.
+		if 2*notes[k] > votes[k] || 2*titles[k] <= votes[k] && ownNoteRe.MatchString(x.text) || 2*notes[k] == votes[k] && r.p.noted(x) {
 			out[x.line] = out[x.line][:x.from] + out[x.line][x.to:]
 			figure[x.line] = figure[x.line] || hasDigit(x.text) && !ownNoteRe.MatchString(x.text)
 		}
@@ -503,6 +513,9 @@ func (r *tableRun) ownList() []*tableThing {
 	things := r.p.gather(found)
 	for _, t := range things {
 		r.p.settle(t)
+		if ps := ownPieces(0, t.name); len(ps) > 0 && len(squashed(ps[0].before)) > 3 { // "Michelin, Clermont-Ferrand": nobody calls it that
+			t.alone, t.short, t.with = ps[0].before, strings.Join(nameTokens(ps[0].before), " "), strings.Join(nameTokens(ps[0].text), " ")
+		}
 	}
 	var some []*tableThing
 	for i := 0; i < len(things); i += max(len(things)/tableOwnSample, 1) {

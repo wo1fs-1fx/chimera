@@ -38,6 +38,9 @@ type tableThing struct {
 	maybe   string          // the page of just its name, where those don't say that it's one of the kind
 	repo    *tableRepo      // its place at Hugging Face or GitHub (hydra_table_repos.go)
 	place   int             // in the message's own list, from 1 on; 0 for none
+	alone   string          // there, of a name with something behind it, the name by itself, "Michelin",
+	short   string          // as its tokens, "michelin",
+	with    string          // and what a line about it has as well, "clermont ferrand"; "" once its article is found
 
 	tableRead // hydra_table_rows.go
 }
@@ -1288,6 +1291,9 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 			if at := ownDashRe.FindStringIndex(t.name); at != nil && dashName(t.name) && !hasDigit(t.name[at[1]:]) { // the song of "Moor - Harbor Rhapsody"
 				ask[t] = append([]string{t.name[at[1]:]}, ask[t]...)
 			}
+			if t.short != "" {
+				ask[t] = append([]string{t.alone}, ask[t]...)
+			}
 			if own := p.thingTokens(t.name); len(own) == len(nameTokens(t.name)) && p.One != "" && t.aside == "" { // "Zion" alone is a hill
 				made[t] = t.name + " " + inCapitals(p.One)
 				ask[t] = append(ask[t], made[t])
@@ -1317,6 +1323,12 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 			if ns[i] == made[t] && strings.Join(p.thingTokens(a.Title), "") != strings.Join(p.thingTokens(t.name), "") {
 				continue
 			}
+			if t.short != "" && strings.Join(nameTokens(ns[i]), " ") == t.short {
+				if !a.goesWith(t.with) {
+					continue
+				}
+				t.with = ""
+			}
 			t.article = wikiPageURL(a.Title)
 			t.what, _ = guardWebText(shortLine(a.Description, 140))
 			break
@@ -1330,6 +1342,18 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 	r.count("things", len(things))
 	return things
 }
+
+// goesWith is whether an article may be about something that's called more in a list: Michelin for "Michelin, Clermont-Ferrand". Its few
+// words have that in them, or say neither that it's a place nor in which one it is: London isn't "London, Harland". A year has to be there.
+func (a *wikiArticle) goesWith(more string) bool {
+	about := " " + strings.Join(nameTokens(a.Description), " ") + " "
+	if slices.ContainsFunc(strings.Fields(more), func(w string) bool { return len(w) > 3 && strings.Contains(about, " "+w+" ") }) {
+		return true
+	}
+	return a.Description != "" && !yearRe.MatchString(more) && !aPlaceRe.MatchString(a.Description)
+}
+
+var aPlaceRe = regexp.MustCompile(`\b(?i:city|town|village|capital|municipality|commune|county|borough|district|region|province|state|country|island|river|lake|mountain|hamlet|suburb|neighbou?rhood|settlement|community|place)\b|\b(?:in|of|near) (?:the )?\p{Lu}`)
 
 // oneSideRe is a page about one side of a place, to which lists of figures lead: "Economy of the United States".
 var oneSideRe = regexp.MustCompile(`^(?:Demographics|Population|Economy|GDP|Geography|Climate|Education|Energy|Health(?: ?care)?|History|Military|Politics|Religion|Telecommunications|Tourism|Transport(?:ation)?) (?:of|in) (?:the )?(.+)$`)
