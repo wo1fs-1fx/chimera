@@ -64,6 +64,11 @@ const (
 // ---------- names put together ----------
 
 func (p *tablePlan) thingTokens(name string) []string {
+	for _, w := range strings.Fields(name) { // the Elk-Nationalpark is the Nationalpark Elk
+		if i := strings.LastIndexByte(w, '-'); i > 0 && p.kind[strings.ToLower(w[i+1:])] {
+			name = strings.Replace(name, w, w[:i]+" "+w[i+1:], 1)
+		}
+	}
 	ws := nameTokens(namesAsideRe.ReplaceAllString(name, " "))
 	if len(ws) == 0 {
 		ws = nameTokens(name)

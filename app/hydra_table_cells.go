@@ -116,6 +116,10 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 				return false
 			}
 		}
+		if own := c.headedElsewhere(words, got.at, form(url)...); own != "" {
+			why = firstOf(why, "in that row it's \""+own+"\"")
+			return false
+		}
 		if got.doubt == "" {
 			got.doubt = t.rowAbout(words)
 		}
@@ -167,6 +171,38 @@ var (
 	thenRe = regexp.MustCompile(`(?i)\b(?:launch(?:ed)?|introduct\w*|introductory|original(?:ly)?|debut|first (?:sold|sale|price|day)|at release|back then)\b`)
 	nowRe  = regexp.MustCompile(`(?i)\b(?:currently|nowadays|today|right now|these days|used|second[- ]hand|refurbished|pre-owned)\b`)
 )
+
+// headedElsewhere is the cell of a row that stands under the column's own heading, where a value was taken from another one:
+// "Founded: 2006 | Note: its predecessor 1990". "" when it's the right one, or no heading speaks of the column.
+func (c *tableColumn) headedElsewhere(words string, at int, form ...tableForm) (own string) {
+	if at < 0 || !strings.Contains(words, " | ") || c.Kind != tableNumber && c.Kind != tableYear {
+		return ""
+	}
+	f := wordsForm(words)
+	if len(form) > 0 {
+		f = form[0]
+	}
+	from := 0
+	for _, part := range strings.Split(words, " | ") {
+		to := from + len(part)
+		if label, says, ok := strings.Cut(part, ": "); ok && c.headsIt(label) {
+			has := c.Kind == tableYear && len(yearsIn(says)) > 0
+			if c.Kind == tableNumber {
+				has = slices.ContainsFunc(figuresOf(words, c.unit, f), func(a tableAmount) bool {
+					return a.at >= from && a.end <= to && a.unit.of == c.unit.of && !a.yearLike()
+				})
+			}
+			if has && at >= from && at < to {
+				return ""
+			}
+			if has && own == "" {
+				own = cutAtWord(part, 80)
+			}
+		}
+		from = to + len(" | ")
+	}
+	return own
+}
 
 // rowPart is what of a long row goes with a cell: how it begins, which says what it's about, and the part with the value.
 func rowPart(words string, at int) string {
@@ -302,9 +338,10 @@ func (y yearAt) String() string {
 const beforeChrist = `(?:B\.?C\.?E?\.?|v\.~?Chr\.?|v\.~?u\.~?Z\.?|av(?:ant|\.)~?J\.?-?C\.?|a\.~?C\.?|aC|avant~notre~ère|f\.~?Kr\.?|p\.~?n\.~?e\.?|до~н\.~?э\.?)(?:[^\p{L}]|$)`
 
 var (
-	yearNoRe = regexp.MustCompile(`\d+`)
-	eraRe    = withGaps(`^~?(?:(` + beforeChrist + `)|(?:[–—-]|~to~|~bis~|~à~)~?\d{1,4}~?(` + beforeChrist + `)|(?:A\.?D\.?|C\.?E\.?|n\.~?Chr\.?|apr?\.~?J\.?-?C\.?|d\.~?C\.?)(?:[^\p{L}]|$))`)
-	adRe     = withGaps(`(?:^|[^\p{L}])(?:A\.?D\.?|year|year~of|anno|Jahr|an)~$`)
+	dayBeforeRe = regexp.MustCompile(`(?:^|[^\d.,])\d{1,2}\.\s?\d{1,2}\.$`) // of 01.08.1978
+	yearNoRe    = regexp.MustCompile(`\d+`)
+	eraRe       = withGaps(`^~?(?:(` + beforeChrist + `)|(?:[–—-]|~to~|~bis~|~à~)~?\d{1,4}~?(` + beforeChrist + `)|(?:A\.?D\.?|C\.?E\.?|n\.~?Chr\.?|apr?\.~?J\.?-?C\.?|d\.~?C\.?)(?:[^\p{L}]|$))`)
+	adRe        = withGaps(`(?:^|[^\p{L}])(?:A\.?D\.?|year|year~of|anno|Jahr|an)~$`)
 )
 
 // yearsIn is every year in some words, with its era: 1919, 1970 BC, 79 where the words say AD.
@@ -312,7 +349,7 @@ func yearsIn(s string) (all []yearAt) {
 	for _, m := range yearNoRe.FindAllStringIndex(s, -1) {
 		n, _ := strconv.Atoi(s[m[0]:m[1]])
 		before, after := s[:m[0]], s[m[1]:]
-		if m[1]-m[0] > 4 || n == 0 || strings.HasSuffix(before, ".") && len(before) > 1 && figureDigit(before[len(before)-2]) || strings.HasSuffix(before, ",") && len(before) > 1 && figureDigit(before[len(before)-2]) ||
+		if m[1]-m[0] > 4 || n == 0 || strings.HasSuffix(before, ".") && len(before) > 1 && figureDigit(before[len(before)-2]) && !dayBeforeRe.MatchString(before) || strings.HasSuffix(before, ",") && len(before) > 1 && figureDigit(before[len(before)-2]) ||
 			len(after) > 1 && (after[0] == ',' || after[0] == '.') && figureDigit(after[1]) {
 			continue // a part of 1,919 or 19.1919
 		}

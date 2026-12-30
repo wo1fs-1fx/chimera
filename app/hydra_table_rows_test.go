@@ -253,6 +253,9 @@ func TestASentenceAgainstTheRows(t *testing.T) {
 		t.Error("its own row doesn't count")
 	}
 	// Sentences in one paragraph are held one by one.
+	if got := saidSentences("Let me see.\n- Gull Sun [6]\n- Elk Moon [7] = [8]\nCedar Star [5]. Elk Moon [7]."); len(got) > 0 {
+		t.Errorf("names are no sentences: %q", got)
+	}
 	got := saidSentences("The boats weigh 440 grams or more [2]. Two are of oak [4, 5], and one is of steel [6]. Half of them [2] weigh 650 grams or less [2].\n- **Gull Sun** is the newest [3].\nThat's it.")
 	if want := []string{"The boats weigh 440 grams or more [2].", "Two are of oak [4, 5], and one is of steel [6].", "Half of them [2] weigh 650 grams or less [2].", "Gull Sun is the newest [3]."}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)

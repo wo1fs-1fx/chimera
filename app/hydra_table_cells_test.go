@@ -577,6 +577,7 @@ func TestWhatARowIsAbout(t *testing.T) {
 		p.settle(x)
 	}
 	founded, year, day := aColumn(tableYear, "Founded", "", "founded", "established"), aColumn(tableYear, "Year", ""), aColumn(tableDate, "Founded", "", "founded")
+	sum := aColumn(tableNumber, "Revenue", "billion US dollars", "revenue")
 	for _, x := range []struct {
 		c           *tableColumn
 		of          int
@@ -591,6 +592,12 @@ func TestWhatARowIsAbout(t *testing.T) {
 		{founded, 2, "1962", "Title: Lantern | Year: 1962 | Box office: $59.5 million", "1962", ""},
 		{founded, 2, "1962", "Year: 1962 | Title: Lantern | Box office: $59.5 million", "1962", ""},
 		{year, 2, "1962", "Year: 1962 | Director: Kim Sato", "1962", ""},
+		{founded, 0, "1990", "Name: Acme | Founded: 01.01.2006 | Note: one before it 1990/94", "", ""}, // the row has another for it
+		{founded, 0, "2006", "Name: Acme | Founded: 01.01.2006 | Note: one before it 1990/94", "2006", ""},
+		{founded, 0, "1978", "Name: Acme | Land: BY BY | Gründung: 01.08.1978 | Größe [ha]: 20.804", "1978", ""},
+		{sum, 0, "77.7", "Name: Acme | Revenue USD (in billions): 717 | Profit USD (in billions): 77.7", "", ""},
+		{sum, 0, "717", "Name: Acme | Revenue USD (in billions): 717 | Profit USD (in billions): 77.7", "717", ""},
+		{sum, 0, "717", "Name: Acme | Sales USD (in billions): 717 | Profit USD (in billions): 77.7", "717", ""}, // no heading says it as the column does
 		{founded, 1, "1926", "Group company: Harbor Industries | Established: 1926 | Products: looms", "1926", "that row is about Harbor Industries"},
 		{founded, 1, "1937", "Name: Harbor | Established: 1937 | Products: boats", "1937", ""},
 		{founded, 1, "1937", "Rank: 3 | Name: Harbor Holdings Inc. | Established: 1937", "1937", ""},

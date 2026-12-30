@@ -180,3 +180,34 @@ func TestTheLargestIsntForgotten(t *testing.T) {
 		t.Errorf("%s and %s come first", got[0].name, got[1].name)
 	}
 }
+
+// One park under two names has one row. A program finds the rows that say the same, and a model says whether they're one.
+func TestOneThingInTwoLanguages(t *testing.T) {
+	newTableWorld(t)
+	l, m := tableLead(t)
+	p := &tablePlan{message: "Nationalparks mit Größe und Gründungsjahr", Row: "Each row is one Nationalpark.", One: "Nationalpark", Columns: []*tableColumn{{Name: "Größe", Kind: tableNumber, Unit: "km²", Asked: "Größe"}, {Name: "Gründungsjahr", Kind: tableYear, Asked: "Gründungsjahr"}}}
+	p.tidy()
+	r := l.newTable(p)
+	year := func(n int) tableCell {
+		return tableCell{Value: fmt.Sprint(n), Num: float64(n), URL: "https://a.example/", How: tableOnce}
+	}
+	r.things = []*tableThing{aRow("Western Elk Lagoon", aFigure(786), year(1990)), aRow("Nationalpark Westliche Elchlagune", aFigure(786), tableCell{}), aRow("Nationalpark Westliches Elchhaff", aFigure(785.9), year(1990)), aRow("Harbor Moor", aFigure(100), year(1990)), aRow("Hafenmoor", aFigure(103.23), year(1990)),
+		aRow("Cedar 5", aFigure(311.5), year(1990)), aRow("Zeder 6", aFigure(311.5), year(1990)), aRow("Pine", aFigure(20), year(1990)), aRow("Fir", aFigure(20), year(1990))}
+	asked := ""
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		asked = q.Words
+		return "1: SAME\n2: TWO", nil, true
+	}
+	r.twins()
+	in, out := r.rows()
+	if len(in) != 8 || len(out) != 1 || out[0].name != "Western Elk Lagoon" || out[0].why != "it's the same as Nationalpark Westliches Elchhaff" {
+		t.Errorf("%d rows, left out %+v", len(in), out)
+	}
+	if !strings.Contains(asked, "1. Western Elk Lagoon | Größe: 786 km² | Gründungsjahr: 1990\n   Nationalpark Westliches Elchhaff") || !strings.Contains(asked, "2. Harbor Moor") || strings.Contains(asked, "3. ") {
+		t.Errorf("asked about: %s", asked)
+	}
+	// And a German name with its hyphen is one from the beginning.
+	if got := p.gather([]tableFound{{name: "Elch-Nationalpark"}, {name: "Nationalpark Elch"}, {name: "Elch"}}); len(got) != 1 {
+		t.Errorf("%d of one", len(got))
+	}
+}

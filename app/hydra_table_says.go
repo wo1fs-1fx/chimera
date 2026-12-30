@@ -133,7 +133,7 @@ func saidSentences(text string) (all []string) {
 		l = strings.TrimSpace(strings.ReplaceAll(nameMarkRe.ReplaceAllString(l, ""), "**", ""))
 		from := 0
 		put := func(to int) {
-			if s := strings.TrimSpace(l[from:to]); len(strings.Fields(s)) >= 3 {
+			if s := strings.TrimSpace(l[from:to]); len(strings.Fields(refsRe.ReplaceAllString(s, ""))) >= 4 { // else it's only a name
 				all = append(all, s)
 			}
 			from = to

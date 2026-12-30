@@ -124,6 +124,7 @@ func (l *hydraLead) table() hydraEnd {
 	defer func() { _ = os.RemoveAll(r.shown.dir) }()
 	if !l.stopped() {
 		r.readAll(r.most(things))
+		r.twins()
 	}
 	l.phaseOver("rows")
 	return r.finish()

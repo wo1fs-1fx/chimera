@@ -66,7 +66,8 @@ type tableRead struct {
 	asks    []int // columns for a second reader
 	second  *tableTold
 
-	differ []int // columns two differ on, -1 for whether it belongs
+	differ []int  // columns two differ on, -1 for whether it belongs
+	sameAs string // the row it's the same as, under another name (twins)
 }
 
 // tableTold is what a reader said of a thing.
@@ -937,6 +938,8 @@ func (r *tableRun) rows() (in []*tableThing, out []tableLeft) {
 	for _, t := range r.things {
 		empty := !slices.ContainsFunc(t.cells, func(c tableCell) bool { return !c.empty() })
 		switch {
+		case t.sameAs != "":
+			left(t, "it's the same as "+t.sameAs)
 		case !t.read:
 			switch {
 			case t.got && len(t.pages) == 0 && len(t.facts) == 0:
@@ -1098,4 +1101,120 @@ func (r *tableRun) tell(now bool) {
 	}
 	r.mu.Unlock()
 	r.l.phase("rows", steps, fmt.Sprintf("%s %d of %d looked up, %s so far.", r.p.Row, read, all, countOf(len(in), "row", "rows")))
+}
+
+// ---------- one thing twice ----------
+
+const tableTwinsWords = `%s
+
+It's filled in, and in each of these pairs both rows say the same. So it may be one thing under two names, in two languages for instance, or two things that are only alike.
+%s
+
+Mark each pair by its number, a line for each and nothing else: "1: SAME" when both names mean one and the same thing, "1: TWO" when they don't, or when you aren't sure.`
+
+var twinRe = regexp.MustCompile(`(?im)^\W*(\d{1,2})\W+(SAME|TWO)\b`)
+
+const tableTwinsMost = 30 // pairs that are asked about
+
+// alikeRows is whether two rows say the same wherever both say something, with a figure in it that few others share.
+func (r *tableRun) alikeRows(a, b *tableThing) bool {
+	both, telling := 0, false
+	for k, c := range r.p.Columns {
+		x, y := a.cells[k], b.cells[k]
+		if x.empty() || y.empty() {
+			continue
+		}
+		both++
+		if c.Kind == tableNumber {
+			if math.Abs(x.Num-y.Num) > .05*max(math.Abs(x.Num), math.Abs(y.Num)) {
+				return false
+			}
+			telling = telling || len(strings.Trim(squashed(x.Value), "0")) > 2 || len(strings.Trim(squashed(y.Value), "0")) > 2
+		} else if !c.same(x, y) {
+			return false
+		}
+		telling = telling || c.Kind == tableDate && len(x.Value) > 7
+	}
+	return both > 1 && telling
+}
+
+// twins puts together what stands in the table twice: the Lower Elk Valley and the Unteres Elchtal. A program finds the rows
+// that say the same, and a model, who knows both names, says whether they mean one thing.
+func (r *tableRun) twins() {
+	if r.own || r.l.stopped() {
+		return
+	}
+	in, _ := r.rows()
+	var pairs [][2]*tableThing
+	var b strings.Builder
+	for i, t := range in {
+		for _, o := range in[:i] {
+			if len(pairs) == tableTwinsMost || t.aside != o.aside || r.p.figures(t.name) != r.p.figures(o.name) || !r.alikeRows(o, t) {
+				continue
+			}
+			pairs = append(pairs, [2]*tableThing{o, t})
+			fmt.Fprintf(&b, "%d. %s\n   %s\n", len(pairs), r.factRow(o), r.factRow(t))
+		}
+	}
+	if len(pairs) == 0 {
+		return
+	}
+	job := hydraJob[map[int]bool]{Key: "twins", Do: func(ctx context.Context, on hydraLane) (map[int]bool, error) {
+		said, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: "What stands in it twice", Doing: "reading", Most: answerTime(on, 300), Tokens: 300, Words: fmt.Sprintf(tableTwinsWords, r.p.frameFor(tableAsked), strings.TrimSpace(b.String()))})
+		if err != nil {
+			return nil, err
+		}
+		one := map[int]bool{}
+		for _, m := range twinRe.FindAllStringSubmatch(strings.ReplaceAll(said.Text, "**", ""), -1) {
+			n, _ := strconv.Atoi(m[1])
+			one[n] = strings.EqualFold(m[2], "SAME")
+		}
+		n := 0
+		for _, is := range one {
+			if is {
+				n++
+			}
+		}
+		r.l.says(said.Chat, fmt.Sprintf("%d of %s", n, countOf(len(pairs), "pair", "pairs")))
+		return one, nil
+	}}
+	one := tableShare(r.l, hydraPool{Until: time.Now().Add(tableSaysTime), Tries: 2}, []hydraJob[map[int]bool]{job})["twins"]
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, p := range pairs {
+		if !one[i+1] {
+			continue
+		}
+		var a, b *tableThing // as they are, not their copies
+		for _, t := range r.things {
+			if t.name == p[0].name && t.sameAs == "" {
+				a = t
+			} else if t.name == p[1].name && t.sameAs == "" {
+				b = t
+			}
+		}
+		if a == nil || b == nil {
+			continue
+		}
+		weigh := func(t *tableThing) (n int) { // the fuller row stays, else the one with the word the message has for it
+			for _, c := range t.cells {
+				if !c.empty() {
+					n += 3
+				}
+			}
+			if slices.ContainsFunc(nameTokens(strings.ReplaceAll(t.name, "-", " ")), func(w string) bool { return r.p.kind[w] }) {
+				n += 2
+			}
+			return n + min(len(t.by), 1)
+		}
+		if weigh(b) > weigh(a) {
+			a, b = b, a
+		}
+		for k := range a.cells {
+			if a.cells[k].empty() {
+				a.cells[k] = b.cells[k]
+			}
+		}
+		b.sameAs = a.name
+	}
 }
