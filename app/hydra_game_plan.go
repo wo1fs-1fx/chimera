@@ -34,6 +34,8 @@ type gamePlan struct {
 	Money    *gameMoney     `json:"money,omitempty"`
 	Shop     *gameShop      `json:"shop,omitempty"`
 	Wares    []*gameWare    `json:"wares,omitempty"`
+
+	own map[string]any // what somebody wrote into plan.js besides (hydra_game_hands.go)
 }
 
 // gameNamed is what every thing in a plan has. Its id is its file's name, after its kind.
@@ -42,7 +44,8 @@ type gameNamed struct {
 	ID   string `json:"id,omitempty"`
 	What string `json:"what"`
 
-	isNew bool // it's to be made: it isn't in the game that's there
+	isNew bool           // it's to be made: it isn't in the game that's there
+	own   map[string]any // what somebody wrote beside these
 }
 
 type gameHero struct{ gameNamed }
@@ -139,37 +142,38 @@ func (p *gamePlan) clone() *gamePlan {
 	var q gamePlan
 	b, _ := json.Marshal(p)
 	_ = json.Unmarshal(b, &q)
+	q.own = p.own
 	for i, x := range p.Worlds {
-		q.Worlds[i].isNew = x.isNew
+		q.Worlds[i].isNew, q.Worlds[i].own = x.isNew, x.own
 	}
 	for i, x := range p.Monsters {
-		q.Monsters[i].isNew = x.isNew
+		q.Monsters[i].isNew, q.Monsters[i].own = x.isNew, x.own
 	}
 	for i, x := range p.Weapons {
-		q.Weapons[i].isNew = x.isNew
+		q.Weapons[i].isNew, q.Weapons[i].own = x.isNew, x.own
 	}
 	for i, x := range p.Pickups {
-		q.Pickups[i].isNew = x.isNew
+		q.Pickups[i].isNew, q.Pickups[i].own = x.isNew, x.own
 	}
 	for i, x := range p.Bosses {
-		q.Bosses[i].isNew = x.isNew
+		q.Bosses[i].isNew, q.Bosses[i].own = x.isNew, x.own
 	}
 	for i, x := range p.Wares {
-		q.Wares[i].isNew = x.isNew
+		q.Wares[i].isNew, q.Wares[i].own = x.isNew, x.own
 	}
 	if p.Shop != nil {
-		q.Shop.isNew = p.Shop.isNew
+		q.Shop.isNew, q.Shop.own = p.Shop.isNew, p.Shop.own
 	}
 	if p.Money != nil {
-		q.Money.isNew = p.Money.isNew
+		q.Money.isNew, q.Money.own = p.Money.isNew, p.Money.own
 	}
 	if p.Hero != nil {
-		q.Hero.isNew = p.Hero.isNew
+		q.Hero.isNew, q.Hero.own = p.Hero.isNew, p.Hero.own
 	}
 	if n := len(q.Bosses); q.deep() && n > 0 {
 		q.Boss = q.Bosses[n-1]
 	} else if p.Boss != nil {
-		q.Boss.isNew = p.Boss.isNew
+		q.Boss.isNew, q.Boss.own = p.Boss.isNew, p.Boss.own
 	}
 	return &q
 }
@@ -221,7 +225,9 @@ func (p *gamePlan) keys() (out []string) {
 // picture in the frame until theirs come.
 func (p *gamePlan) without(there func(key string) bool) *gamePlan {
 	q := p.clone()
-	has := func(kind string, id string) bool { return there(kind + "-" + id) }
+	has := func(kind string, id string) bool { // what was there before stays, also when somebody has taken its file away
+		return there(kind+"-"+id) || !p.isNew(kind+"-"+id)
+	}
 	worlds := slices.DeleteFunc(slices.Clone(q.Worlds), func(w *gameWorld) bool { return !has("world", w.ID) })
 	if len(worlds) > 0 {
 		q.Worlds = worlds
@@ -241,8 +247,8 @@ func (p *gamePlan) without(there func(key string) bool) *gamePlan {
 	} else if q.Boss != nil && gone(q.Boss) {
 		q.Boss = nil
 	}
-	for _, w := range q.Worlds { // a world whose monsters didn't come gets the others
-		if q.livingIn(w.ID) < min(2, len(q.Monsters)) {
+	for _, w := range q.Worlds { // a new world whose monsters didn't come gets the others
+		if w.isNew && q.livingIn(w.ID) < min(2, len(q.Monsters)) {
 			for _, m := range q.Monsters {
 				if !slices.Contains(m.Worlds, w.ID) {
 					m.Worlds = append(m.Worlds, w.ID)

@@ -48,6 +48,7 @@ type gameLaid struct {
 	kit    map[string][]byte // what somebody changed in the kit, by its file
 	index  []byte            // the page as it was found (nil: there's none yet)
 	from   string            // the folder it was found in: what else lies there goes along to a try
+	hand   map[string]any    // the numbers a robot leaves alone: what the game had, and what somebody has set (numbersOf)
 }
 
 const gameIn = "pieces"
@@ -129,7 +130,7 @@ func (g *gameLaid) goAlong(ctx context.Context, dir string, but map[string][]byt
 		if err != nil {
 			return err
 		}
-		if p != g.from && strings.HasPrefix(d.Name(), ".") {
+		if p != g.from && (strings.HasPrefix(d.Name(), ".") || d.IsDir() && p == filepath.Join(g.from, gameBefore)) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -163,40 +164,21 @@ func (g *gameLaid) goAlong(ctx context.Context, dir string, but map[string][]byt
 	}
 }
 
-// changed is only what isn't in the folder it was found in as it should be: what somebody has there is never written over
-// with the same again, not even while they're at it.
-func (g *gameLaid) changed() (map[string][]byte, error) {
-	files, err := g.files(false)
-	if err != nil {
-		return nil, err
-	}
-	for name, b := range files {
-		if key := strings.TrimSuffix(path.Base(name), ".js"); g.pieces[key].file != nil {
-			delete(files, name) // theirs
-		} else if was, err := readReal(filepath.Join(g.from, filepath.FromSlash(name))); err == nil && bytes.Equal(was, b) {
-			delete(files, name)
-		}
-	}
-	return files, nil
-}
-
 func gameTag(src string) string { return `<script src="` + src + `"></script>` }
 
 // gamePixel is the drawing kit, the one /pixel-art has.
 func gamePixel() ([]byte, error) { return builtinSkills.ReadFile("skills/pixel-art/assets/pixel.js") }
 
-var gameStartRe = regexp.MustCompile(`(?s)[ \t]*<script>\s*FRAME\.start\(`)
-
 // gameIndex is the page. One that's there keeps what somebody changed in it, and gets the new pieces before the game begins.
 func gameIndex(was []byte, title string, srcs []string) []byte {
-	if at := gameStartRe.FindIndex(was); at != nil {
+	if at := gameBegins(was); at >= 0 {
 		var tags strings.Builder
 		for _, src := range srcs {
 			if !bytes.Contains(was, []byte(`"`+src+`"`)) {
 				tags.WriteString(gameTag(src) + "\n")
 			}
 		}
-		return slices.Concat(was[:at[0]], []byte(tags.String()), was[at[0]:])
+		return slices.Concat(was[:at], []byte(tags.String()), was[at:])
 	}
 	var tags strings.Builder
 	for _, src := range srcs {
@@ -235,7 +217,9 @@ func htmlText(s string) string {
 }
 
 func gamePlanFile(p *gamePlan) []byte {
-	return []byte("// What there is in the game: names, colors, which monster lives in which world, what a thing does. How each looks and\n// moves is in a file of its own. A name or a price may be changed here; an id is a file's name.\nwindow.PLAN = " + gameJSONText(p, "") + ";\n")
+	var b bytes.Buffer
+	_ = json.Indent(&b, p.inOrder(), "", " ")
+	return []byte("// What there is in the game: names, colors, which monster lives in which world, what a thing does. How each looks and\n// moves is in a file of its own. A name or a price may be changed here; an id is a file's name.\nwindow.PLAN = " + b.String() + ";\n")
 }
 
 // ---------- a game that's there ----------
@@ -275,21 +259,26 @@ func readGame(dir string) (*gameLaid, error) {
 	if raw == nil {
 		return nil, errors.New("its plan.js can't be read: a comma, a quote or a bracket in it is wrong")
 	}
-	g.plan = &gamePlan{}
-	again, _ := json.Marshal(raw)
-	var type_ *json.UnmarshalTypeError // one part that isn't as it should be doesn't cost the others
-	if err := json.Unmarshal(again, g.plan); err != nil && !errors.As(err, &type_) {
+	if g.plan, err = planOf(raw); err != nil {
 		return nil, err
 	}
-	g.plan.tidied()
 	if len(g.plan.Worlds) == 0 || g.plan.Hero == nil {
 		return nil, errors.New("its plan.js names no world, or no hero")
 	}
-	b, _ = read("tune.js")
-	_, says, _ = strings.Cut(string(b), "window.TUNE")
-	g.tune = readGameTune(gameJSON(says), g.plan)
+	numbers := map[string]any{} // a game without its tune.js plays with the frame's
+	if b, err = read("tune.js"); err == nil {
+		if numbers = gameWindowed(b, "window.TUNE"); numbers == nil {
+			return nil, errors.New("its tune.js can't be read: a comma, a quote or a bracket in it is wrong")
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("its tune.js can't be opened: %s", osWords(err))
+	}
+	g.tune = readGameTune(numbers, g.plan)
 	if g.index, err = read("index.html"); err != nil {
 		return nil, fmt.Errorf("its page can't be opened: %s", osWords(err))
+	}
+	if gameBegins(g.index) < 0 {
+		return nil, errors.New("its index.html has no script any more that begins the game (FRAME.start) or loads one of its pieces")
 	}
 	for name, known := range gameKits {
 		b, err := read(name)
@@ -322,7 +311,6 @@ func readGame(dir string) (*gameLaid, error) {
 	if len(g.pieces) == 0 {
 		return nil, errors.New("there are no pieces in its folder")
 	}
-	g.plan = g.plan.without(func(key string) bool { _, ok := g.pieces[key]; return ok })
 	return g, nil
 }
 
@@ -378,7 +366,8 @@ type gameTune struct {
 	price float64
 	secs  float64
 
-	more map[string]any // the rest of a file that's there: what a person may have changed
+	more map[string]any  // the rest of a file that's there: what a person may have changed
+	hand map[string]bool // the numbers no robot changes, by their names (numbersOf)
 }
 
 type gameBossTune struct {
@@ -500,38 +489,4 @@ func gameLineIn(key, stack string) int {
 	}
 	n, _ := strconv.Atoi(m[1])
 	return n
-}
-
-// takesOver takes what somebody has changed in the plan of the game that's there since this one was made: names, words,
-// prices.
-func (p *gamePlan) takesOver(now *gamePlan) {
-	p.Title, p.Story, p.Look = firstOf(now.Title, p.Title), firstOf(now.Story, p.Story), firstOf(now.Look, p.Look)
-	for i, x := range p.Worlds {
-		if o := now.world(x.ID); o != nil && !x.isNew {
-			p.Worlds[i] = o
-		}
-	}
-	for i, x := range p.Monsters {
-		if o := now.monster(x.ID); o != nil && !x.isNew {
-			lives := x.Worlds // one that visits a new world still does
-			if p.Monsters[i] = o; len(lives) > len(o.Worlds) {
-				o.Worlds = lives
-			}
-		}
-	}
-	for i, x := range p.Weapons {
-		if o := now.weapon(x.ID); o != nil && !x.isNew {
-			p.Weapons[i] = o
-		}
-	}
-	for i, x := range p.Pickups {
-		if o := now.pickup(x.ID); o != nil && !x.isNew {
-			p.Pickups[i] = o
-		}
-	}
-	for i, x := range p.Wares {
-		if o := now.ware(x.ID); o != nil && !x.isNew {
-			p.Wares[i] = o
-		}
-	}
 }

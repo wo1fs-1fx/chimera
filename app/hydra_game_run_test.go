@@ -708,6 +708,9 @@ func TestMoreForAGameThatLiesFlat(t *testing.T) {
 	}
 	fresh := 0
 	for name, b := range after {
+		if strings.HasPrefix(name, gameBefore+"/") { // the copies of what was there
+			continue
+		}
 		if strings.Contains(name, "/") {
 			t.Errorf("%s isn't beside the others", name)
 		}
@@ -783,8 +786,8 @@ func TestAVersionThatIsWorseStaysOut(t *testing.T) {
 		{what: "the first of a new game, hard as it is", now: &gameVersion{played: hard, pieces: two}},
 		{what: "a page with a fault", now: &gameVersion{played: good, pieces: two}, faults: []string{"it shows nothing"}, stays: true},
 		{what: "nobody could play the first", now: &gameVersion{pieces: two}},
-		{what: "nobody could play the second", shown: &gameVersion{played: good, pieces: two}, now: &gameVersion{pieces: three}, stays: true},
-		{what: "nobody could play what was added to a game", old: true, now: &gameVersion{pieces: three}, stays: true},
+		{what: "no Chrome starts any more for the second", shown: &gameVersion{played: good, pieces: two}, now: &gameVersion{pieces: three}},
+		{what: "no Chrome starts for what was added to a game", old: true, now: &gameVersion{pieces: three}},
 		{what: "a game that's there gets a world nobody gets through", old: true, now: &gameVersion{played: hard, pieces: three}, stays: true},
 		{what: "a game that's there gets a good world", old: true, now: &gameVersion{played: good, pieces: three}},
 		{what: "a second one nobody gets through", shown: &gameVersion{played: good, pieces: two}, now: &gameVersion{played: hopeless, pieces: three}, stays: true},

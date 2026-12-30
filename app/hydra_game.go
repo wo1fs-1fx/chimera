@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math/rand"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -45,7 +46,7 @@ action (somebody runs, jumps, flies, swims or drives about and fights or dodges)
 
 // hydraMoreGameWay is the way to add to the game a chat has, nil when it has none that Hydra made.
 func hydraMoreGameWay(a *App, s *Session) *hydraWay {
-	if gameOfChat(s) == "" {
+	if len(gamesOfChat(s)) == 0 {
 		return nil
 	}
 	return &hydraWay{id: "more", name: "More for the game",
@@ -64,10 +65,10 @@ func gamePhases(l *hydraLead, plan, pieces string) []RunPhase {
 	return p
 }
 
-// gameOfChat is the folder of the newest game a chat has from Hydra, "" for none.
-func gameOfChat(s *Session) string {
+// gamesOfChat is the folders of the games a chat has from Hydra, the newest first.
+func gamesOfChat(s *Session) (out []string) {
 	if s == nil {
-		return ""
+		return nil
 	}
 	runs := longRunsOf(s)
 	for i := len(runs) - 1; i >= 0; i-- {
@@ -81,11 +82,46 @@ func gameOfChat(s *Session) string {
 		}
 		for _, dir := range tries {
 			if isGame(dir) {
-				return dir
+				if !slices.Contains(out, dir) {
+					out = append(out, dir)
+				}
+				break
 			}
 		}
 	}
-	return ""
+	return out
+}
+
+var gameWhichRe = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:(first|erstes?|erste[nr]?|premier|primer|primo)|(second|zweites?|zweite[nr]?|deuxième|segundo|secondo)|(third|drittes?|dritte[nr]?|troisième|tercero?|terzo)) (?:pixel )?(?:games?|spiel|jeu|juego|gioco)(?:$|[^\pL])`)
+
+// gameOfChat is the game a message is about: the one it names, by its title or as the first or second one, else the newest.
+// "" when there's none.
+func gameOfChat(s *Session, message string) string {
+	games := gamesOfChat(s)
+	if len(games) < 2 {
+		return strings.Join(games, "")
+	}
+	plain := func(s string) string {
+		return " " + strings.Trim(pictureSlugRe.ReplaceAllString(plainLetters.Replace(strings.ToLower(s)), " "), " ") + " "
+	}
+	said, best, most := plain(message), "", 0
+	for _, dir := range games {
+		title := plain(gameText(seeFolder(dir).plan["title"], 80))
+		if n := len(title); n > 4 && n > most && strings.Contains(said, title) {
+			best, most = dir, n
+		}
+	}
+	if best != "" {
+		return best
+	}
+	if m := gameWhichRe.FindStringSubmatch(message); m != nil {
+		for i := range min(3, len(games)) {
+			if m[i+1] != "" {
+				return games[len(games)-1-i]
+			}
+		}
+	}
+	return games[0]
 }
 
 func (l *hydraLead) aGame() hydraEnd {
@@ -101,7 +137,7 @@ func (l *hydraLead) moreGame() hydraEnd {
 	if err != nil {
 		return hydraEnd{Why: "The chat is gone."}
 	}
-	dir := gameOfChat(s)
+	dir := gameOfChat(s, l.goal)
 	if dir == "" {
 		return hydraEnd{Why: "There's no game in this chat's folder any more."}
 	}
@@ -110,6 +146,17 @@ func (l *hydraLead) moreGame() hydraEnd {
 	}
 	if g.old, err = readGame(dir); err != nil {
 		return hydraEnd{Why: "The game as it is now can't be read: " + err.Error() + ". Nothing was added, and nothing of it was changed."}
+	}
+	g.was, g.page = seeFolder(dir), g.old.index
+	for name, v := range numbersOf(gameJSON(g.old.tune.js()), g.was.worlds) {
+		g.hand[name] = v
+	}
+	g.old.hand = g.hand
+	for _, k := range g.old.plan.keys() { // the game goes on without them, so more can be added
+		kind, _ := gamePieceOf(k)
+		if _, ok := g.old.pieces[k]; !ok && slices.Contains([]string{"hero", "world", "monster", "boss"}, kind) {
+			g.nofile = append(g.nofile, path.Join(g.old.in, k+".js"))
+		}
 	}
 	g.first = messageBefore(s, dir)
 	home, err := filepath.EvalSymlinks(s.Folder)
@@ -129,19 +176,20 @@ func messageBefore(s *Session, dir string) string {
 
 // gameWork makes a game, or more of one.
 type gameWork struct {
-	l     *hydraLead
-	goal  string    // the message, without the /names in it
-	first string    // the one the game was made for, when there's more to add
-	old   *gameLaid // the game that's there; nil: it's a new one
-	moves bool      // the chat has got another folder since: all of the game goes there, and the old one stays as it is
-	asks  gameAsks  // what the message asks for
-	want  gameWant  // and what the plan is to have
-	plan  *gamePlan
-	lacks []string    // what was asked for and isn't in the plan either
-	none  []string    // names that exist in other games
-	blind atomic.Bool // there's no Chrome to try anything in, or none that starts
-	dir   string      // pictures and versions, until it's over
-	began time.Time
+	l      *hydraLead
+	goal   string    // the message, without the /names in it
+	first  string    // the one the game was made for, when there's more to add
+	old    *gameLaid // the game that's there; nil: it's a new one
+	moves  bool      // the chat has got another folder since: all of the game goes there, and the old one stays as it is
+	asks   gameAsks  // what the message asks for
+	want   gameWant  // and what the plan is to have
+	plan   *gamePlan // read it with thePlan: somebody may change a name in it while the pieces are made
+	planMu sync.RWMutex
+	lacks  []string    // what was asked for and isn't in the plan either
+	none   []string    // names that exist in other games
+	blind  atomic.Bool // there's no Chrome to try anything in, or none that starts
+	dir    string      // pictures and versions, until it's over
+	began  time.Time
 
 	mu    sync.Mutex
 	made  map[string][]*gameMade // the versions of each piece that can be used
@@ -158,8 +206,15 @@ type gameWork struct {
 	last    string         // why the newest one isn't
 
 	brought map[string]string // the sums of the files that were put into the chat, by their names
-	had     []string          // what's wrong with the game that's there, as it is now
-	theirs  []gameBroke       // what breaks in it that isn't ours
+	was     *gameSeen         // what the folder had when it was last looked at (hydra_game_hands.go)
+	page    []byte            // the page there, as somebody may have changed it
+	hand    map[string]any    // the numbers somebody set, and those the game had
+	kept    []string          // the copies of what was there before, and of which files one can't tell from the new ones what was in them
+	redone  []string
+	unread  []string    // and which couldn't be read at all while versions were made
+	nofile  []string    // the pieces of the game that's there whose files are gone
+	had     []string    // what's wrong with the game that's there, as it is now
+	theirs  []gameBroke // what breaks in it that isn't ours
 }
 
 // gameMade is a version of a piece.
@@ -179,7 +234,7 @@ type gameVersion struct {
 }
 
 func newGameWork(l *hydraLead) *gameWork {
-	g := &gameWork{l: l, goal: l.goal, made: map[string][]*gameMade{}, brought: map[string]string{}, began: time.Now()}
+	g := &gameWork{l: l, goal: l.goal, made: map[string][]*gameMade{}, brought: map[string]string{}, hand: map[string]any{}, began: time.Now()}
 	g.blind.Store(chromePath() == "")
 	if l.app != nil && l.app.skills != nil {
 		g.goal = withoutCallsOf(l.goal, l.app.skills.List())
@@ -223,6 +278,9 @@ func (g *gameWork) run() hydraEnd {
 		g.asks = readAsks(g.goal, false)
 		g.want = firstWant(g.asks, g.rate(), l.req.Better)
 	}
+	if why := g.cannotWrite(); why != "" {
+		return hydraEnd{Why: why}
+	}
 	if why := g.opensNow(); why != "" {
 		return hydraEnd{Why: why}
 	}
@@ -230,9 +288,9 @@ func (g *gameWork) run() hydraEnd {
 		return g.end(err)
 	}
 	if g.old == nil {
-		l.named(g.plan.Title)
+		l.named(g.thePlan().Title)
 	} else {
-		l.named(g.plan.Title + ", more of it")
+		l.named(g.thePlan().Title + ", more of it")
 	}
 	g.makePieces()
 	g.beside.Wait()
@@ -481,8 +539,8 @@ func (g *gameWork) makePlan() error {
 		l.phase("plan", 0, says)
 	}
 	g.plan = g.vote(drafts)
-	g.lacks = g.plan.lacks(g.want, g.oldPlan())
-	l.phase("plan", 0, g.plan.newest())
+	g.lacks = g.thePlan().lacks(g.want, g.oldPlan())
+	l.phase("plan", 0, g.thePlan().newest())
 	return nil
 }
 
@@ -791,7 +849,7 @@ func (g *gameWork) prefer(phase string, pairs []gamePair, fit func(hydraLane) bo
 
 // newKeys is the pieces to make, the ones a first version needs before the others.
 func (g *gameWork) newKeys() []string {
-	p := g.plan
+	p := g.thePlan()
 	var early, late []string
 	add := func(first bool, key string) {
 		if first {
@@ -888,7 +946,7 @@ func (g *gameWork) makePieces() {
 		kind, _ := gamePieceOf(j.key)
 		cost += gameTokens[kind]
 	}
-	g.l.phase("pieces", len(list), g.plan.newest())
+	g.l.phase("pieces", len(list), g.thePlan().newest())
 	defer g.l.phaseOver("pieces")
 	takes := time.Duration(cost/g.rate()) * time.Second
 	// The limit is for the case that nothing goes on any more. What's made again is over when the time is that was reckoned.
@@ -969,11 +1027,11 @@ func (g *gameWork) worlds() gamePieces {
 // at most.
 func (g *gameWork) piece(ctx context.Context, on hydraLane, phase string, j gameJob, until time.Time) (best *gameMade, err error) {
 	kind, _ := gamePieceOf(j.key)
-	title := g.plan.titleOf(j.key)
+	title := g.thePlan().titleOf(j.key)
 	if j.try > 1 && phase != "mend" {
 		title += fmt.Sprintf(" (%d)", j.try)
 	}
-	q := hydraPrompt{Phase: phase, Title: title, Doing: "writing", Words: g.plan.brief(j.key, j.try), Most: g.most(on, 4000)}
+	q := hydraPrompt{Phase: phase, Title: title, Doing: "writing", Words: g.thePlan().brief(j.key, j.try), Most: g.most(on, 4000)}
 	look := 2
 	if kind == "music" || kind == "effects" {
 		look = 0
@@ -986,7 +1044,7 @@ func (g *gameWork) piece(ctx context.Context, on hydraLane, phase string, j game
 	}
 	defer func() {
 		if best != nil && best.at != "" {
-			g.shows(said.Chat, g.plan.titleOf(j.key), best.at)
+			g.shows(said.Chat, g.thePlan().titleOf(j.key), best.at)
 		}
 	}()
 	drowned := false
@@ -1060,7 +1118,7 @@ func (g *gameWork) shows(chat, title, file string) {
 func (g *gameWork) tried(ctx context.Context, j gameJob, js string, look int) *gameMade {
 	m := &gameMade{key: j.key, js: js, try: j.try}
 	if g.blind.Load() {
-		m.gameTried = readPiece(g.plan, j.key, js)
+		m.gameTried = readPiece(g.thePlan(), j.key, js)
 		return m
 	}
 	g.mu.Lock()
@@ -1072,10 +1130,10 @@ func (g *gameWork) tried(ctx context.Context, j gameJob, js string, look int) *g
 	g.tries.Add(1)
 	g.mu.Unlock()
 	defer g.tries.Done()
-	m.gameTried = tryPiece(ctx, g.plan, j.key, js, g.worlds(), look)
+	m.gameTried = tryPiece(ctx, g.thePlan(), j.key, js, g.worlds(), look)
 	if m.err != nil && ctx.Err() == nil { // no Chrome came up. (A piece that doesn't answer is none that can be used: tryPiece)
 		log.Printf("hydra: %s couldn't be tried: %v", j.key, m.err)
-		m.gameTried = readPiece(g.plan, j.key, js)
+		m.gameTried = readPiece(g.thePlan(), j.key, js)
 	}
 	if len(m.picture) > 0 {
 		if at := filepath.Join(g.dir, fmt.Sprintf("%s-%d-%s.jpg", j.key, j.try, randomID(4))); os.WriteFile(at, m.picture, 0o600) == nil {
@@ -1190,8 +1248,8 @@ func (g *gameWork) pick() {
 	points := g.prefer("pick", pairs, func(on hydraLane) bool { return on.sees }, time.Minute, func(p gamePair, a, b int) hydraPrompt {
 		kind, _ := gamePieceOf(p.what)
 		all := several[p.what]
-		return hydraPrompt{Title: g.plan.titleOf(p.what) + ": which is better", Pics: g.numbered(all[a].at, all[b].at),
-			Words: fmt.Sprintf(gameLookWords, g.plan.titleOf(p.what)+": "+g.plan.whatOf(p.what), gameSees[kind])}
+		return hydraPrompt{Title: g.thePlan().titleOf(p.what) + ": which is better", Pics: g.numbered(all[a].at, all[b].at),
+			Words: fmt.Sprintf(gameLookWords, g.thePlan().titleOf(p.what)+": "+g.thePlan().whatOf(p.what), gameSees[kind])}
 	})
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -1219,7 +1277,7 @@ func (g *gameWork) oneGround(several map[string][]*gameMade) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				b, err := pictureOf(g.l.ctx, g.plan, m.key, m.js, worlds, 3)
+				b, err := pictureOf(g.l.ctx, g.thePlan(), m.key, m.js, worlds, 3)
 				if err != nil {
 					return // it has the one from before
 				}

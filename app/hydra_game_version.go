@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,19 +34,19 @@ func (g *gameWork) ripe() {
 		}
 		return n
 	}
-	worlds, monsters, _, _, _ := g.plan.counts(true)
+	worlds, monsters, _, _, _ := g.thePlan().counts(true)
 	enough := false
 	if g.old == nil {
 		enough = best["hero"] != nil && n("world") >= min(2, worlds) && n("monster") >= min(4, monsters) && n("weapon") >= 1
 	} else if worlds > 0 { // one of the new worlds, with somebody in it and its boss
-		for _, w := range g.plan.Worlds {
+		for _, w := range g.thePlan().Worlds {
 			lives, boss := 0, true
-			for _, m := range g.plan.Monsters {
+			for _, m := range g.thePlan().Monsters {
 				if m.isNew && slices.Contains(m.Worlds, w.ID) && best["monster-"+m.ID] != nil {
 					lives++
 				}
 			}
-			for _, b := range g.plan.allBosses() {
+			for _, b := range g.thePlan().allBosses() {
 				if b.isNew && b.World == w.ID {
 					boss = best["boss-"+b.ID] != nil
 				}
@@ -170,41 +174,68 @@ func playedWords(p *gamePlayed) string {
 
 // laid is the game with these pieces, and those that were there. nil: there isn't enough for one.
 func (g *gameWork) laid(best map[string]*gameMade) *gameLaid {
-	q := &gameLaid{pieces: gamePieces{}, in: gameIn}
+	g.hands()
+	q := &gameLaid{pieces: gamePieces{}, in: gameIn, index: g.page, hand: maps.Clone(g.hand)}
+	dir, made := g.place()
 	if g.old != nil {
-		now, err := readGame(g.old.from) // as it is at this moment: somebody may be at it
-		if err != nil {
-			g.last = err.Error()
-			return nil
+		q.kit, q.index, q.from, q.in = g.old.kit, g.old.index, g.old.from, g.old.in
+		if g.page != nil {
+			q.index = g.page
 		}
-		q.kit, q.index, q.from, q.in, q.tune = now.kit, now.index, now.from, now.in, now.tune
-		for k, c := range now.pieces {
-			if _, theirs := g.old.pieces[k]; theirs { // the others came with a version before this one
+		if made == 0 || dir == "" {
+			dir = g.old.from
+		}
+	}
+	if g.old != nil || made > 0 { // as it is at this moment: somebody may be at it
+		if now, err := readGame(dir); err == nil {
+			for k, c := range now.pieces {
+				_, theirs := g.brought[path.Join(now.in, k+".js")]
+				if g.old != nil {
+					_, there := g.old.pieces[k]
+					theirs = theirs && !there
+				}
+				if !theirs { // the others came with a version before this one
+					q.pieces[k] = c
+				}
+			}
+			if q.kit = now.kit; g.old == nil && len(q.pieces) > 0 {
+				q.from = dir // a piece of theirs may load a file that lies there
+			}
+		} else if g.old != nil {
+			for k, c := range g.old.pieces { // what can't be read is told at the end (keptWords)
 				q.pieces[k] = c
 			}
 		}
-		g.plan.takesOver(now.plan)
 	}
 	for k, m := range best {
 		if _, theirs := q.pieces[k]; !theirs {
 			q.pieces[k] = gameCode{js: m.js}
 		}
 	}
-	q.plan = g.plan.without(func(key string) bool { _, ok := q.pieces[key]; return ok })
+	q.plan = g.planWith(q.pieces)
 	worlds, monsters, weapons, _, _ := q.plan.counts(false)
-	if _, hero := q.pieces["hero"]; !hero || worlds == 0 || monsters == 0 || weapons == 0 {
+	if worlds == 0 || monsters == 0 || weapons == 0 {
 		return nil
 	}
-	if _, ok := q.pieces["world-"+q.plan.Worlds[0].ID]; !ok {
-		return nil
-	}
-	if g.old != nil { // is there anything new in it?
-		worlds, monsters, weapons, bosses, wares := q.plan.counts(true)
-		if worlds+monsters+weapons+bosses+wares+len(onlyNew(q.plan.Pickups)) == 0 {
+	if g.old == nil {
+		if _, ok := q.pieces["hero"]; !ok {
 			return nil
 		}
+		if _, ok := q.pieces["world-"+q.plan.Worlds[0].ID]; !ok {
+			return nil
+		}
+		return q
+	}
+	worlds, monsters, weapons, bosses, wares := q.plan.counts(true) // is there anything new in it?
+	if worlds+monsters+weapons+bosses+wares+len(onlyNew(q.plan.Pickups)) == 0 {
+		return nil
 	}
 	return q
+}
+
+// planWith is the plan with only what there are pieces for.
+func (g *gameWork) planWith(pieces gamePieces) *gamePlan {
+	return g.thePlan().without(func(key string) bool { _, ok := pieces[key]; return ok })
 }
 
 // broken takes the pieces that broke while it was played out of the next version. What was there before is theirs: it's only
@@ -307,22 +338,15 @@ func (g *gameWork) opens(ctx context.Context, laid *gameLaid) ([]string, error) 
 }
 
 // even is the numbers of a game nobody could play: easier than even, so that somebody gets through.
-func (g *gameWork) even(p *gamePlan) *gameTune {
-	t := newGameTune(len(p.Worlds))
-	if g.old != nil {
-		hard := g.old.tune.hard
-		t = g.old.tune.clone()
-		t.hard = slices.Clone(hard[:min(len(hard), len(p.Worlds))])
-		for len(t.hard) < len(p.Worlds) {
-			t.hard = append(t.hard, .85)
-		}
-	} else {
-		for i := range t.hard {
+func (g *gameWork) even(laid *gameLaid) *gameTune {
+	t := laid.begins()
+	for i, w := range laid.plan.Worlds {
+		if !t.hand["hard:"+w.ID] {
 			t.hard[i] = .85
 		}
 	}
-	for _, b := range p.allBosses() {
-		if _, there := t.boss[b.ID]; !there {
+	for _, b := range laid.plan.allBosses() {
+		if _, ok := t.boss[b.ID]; !ok {
 			t.boss[b.ID] = gameBossTune{HP: 35, Ease: .8}
 		}
 	}
@@ -347,7 +371,8 @@ func (g *gameWork) worse(v *gameVersion, faults []string) string {
 	return ""
 }
 
-// show puts a version into the chat.
+// show puts a version into the chat. What somebody has in the folder isn't written over: their pieces stay, what they
+// changed in the three files every version writes goes along (hands), and as it was it's kept beside (keepsBefore).
 func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 	dir, err := os.MkdirTemp(g.dir, "shown-*")
 	if err != nil {
@@ -355,39 +380,65 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 	}
 	defer os.RemoveAll(dir)
 	if laid.tune == nil || g.blind.Load() {
-		laid = laid.with(laid.plan, g.even(laid.plan))
+		laid = laid.with(laid.plan, g.even(laid))
+	}
+	if g.hands() { // they changed something while it was played
+		laid = laid.with(g.planWith(laid.pieces), laid.tune.clone())
+		laid.index = g.page
+		for name, x := range g.hand {
+			laid.tune.put(laid.plan, name, x)
+		}
 	}
 	files, err := laid.files(false)
-	if g.old != nil && g.moves {
-		laid.goAlong(g.l.ctx, dir, files)
-	} else if g.old != nil {
-		files, err = laid.changed()
-		if err == nil {
-			files["index.html"] = gameIndex(laid.index, laid.plan.Title, laid.srcs()) // what's shown has to be among them
-		}
-	}
-	folder, made := g.place()
-	if err == nil {
-		for name, b := range files { // what somebody has changed since the last version stays as they have it
-			if was, ok := g.brought[name]; ok && strings.HasPrefix(name, gameIn+"/") {
-				if now, err := readReal(filepath.Join(folder, filepath.FromSlash(name))); err == nil && gameSum(now) != was {
-					delete(files, name)
-					continue
-				}
-			}
-			g.brought[name] = gameSum(b)
-		}
-		err = writeGameFiles(dir, files)
-	}
 	if err != nil {
 		log.Printf("hydra: a version of the game couldn't be written: %v", err)
 		return
 	}
-	g.l.brings(dir, "index.html")
-	if _, now := g.place(); now == made {
-		g.last = "it couldn't be put into the chat's folder"
+	folder, made := g.place()
+	there := "" // where it goes, when a game is there already
+	switch {
+	case made > 0:
+		there = folder
+	case g.old != nil && g.moves:
+		laid.goAlong(g.l.ctx, dir, files)
+	case g.old != nil:
+		there = g.old.from
+	}
+	if there != "" {
+		whole := isGame(there)
+		for name, b := range files {
+			now, err := readReal(filepath.Join(there, filepath.FromSlash(name)))
+			was, ours := g.brought[name]
+			switch written := slices.Contains(gameWritten, name); {
+			case name == "index.html": // what's shown has to be among them
+			case err == nil && bytes.Equal(now, b), laid.pieces[strings.TrimSuffix(path.Base(name), ".js")].file != nil,
+				!written && ours && err == nil && gameSum(now) != was,       // theirs from now on
+				!written && ours && whole && errors.Is(err, fs.ErrNotExist): // they took it away
+				delete(files, name)
+			}
+		}
+		g.keepsBefore(there, files)
+	}
+	if err = writeGameFiles(dir, files); err == nil {
+		err = g.l.app.runBrings(context.Background(), g.l.run, runBrought{Folder: dir, Show: []string{"index.html"}})
+	}
+	if err != nil {
+		g.l.app.logRun(g.l.run, err)
+		g.last = "it couldn't be put into the chat's folder: " + strings.TrimSuffix(err.Error(), ".")
 		return
 	}
+	for name, b := range files {
+		g.brought[name] = gameSum(b)
+	}
+	folder, _ = g.place()
+	g.was = seeGame(func(name string) []byte {
+		if b, ok := files[name]; ok {
+			return b
+		}
+		b, _ := readReal(filepath.Join(folder, name))
+		return b
+	})
+	g.page = g.was.file["index.html"]
 	g.mu.Lock()
 	g.shown = v
 	g.mu.Unlock()
@@ -461,14 +512,14 @@ func (g *gameWork) mend() {
 // mended shows somebody a piece with what's wrong in it. nil: it came back no better.
 func (g *gameWork) mended(ctx context.Context, on hydraLane, m *gameMade) (*gameMade, error) {
 	kind, id := gamePieceOf(m.key)
-	how := g.plan.contract(m.key)
+	how := g.thePlan().contract(m.key)
 	if kind != "music" && kind != "effects" {
 		how = gameShapes + "\n\n" + how
 	}
 	if id != "" {
 		how += fmt.Sprintf("\nThe id in the first line stays %q.", id)
 	}
-	said, err := g.l.send(ctx, on, hydraPrompt{Phase: "mend", Title: "Mending: " + g.plan.titleOf(m.key), Doing: "writing", Words: fmt.Sprintf(gameMendWords, how, m.js, faultLines(m.faults, 5)), Most: g.most(on, 4000)})
+	said, err := g.l.send(ctx, on, hydraPrompt{Phase: "mend", Title: "Mending: " + g.thePlan().titleOf(m.key), Doing: "writing", Words: fmt.Sprintf(gameMendWords, how, m.js, faultLines(m.faults, 5)), Most: g.most(on, 4000)})
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +537,7 @@ func (g *gameWork) mended(ctx context.Context, on hydraLane, m *gameMade) (*game
 	}
 	g.l.says(said.Chat, now.says(0))
 	if now.at != "" {
-		g.shows(said.Chat, g.plan.titleOf(m.key), now.at)
+		g.shows(said.Chat, g.thePlan().titleOf(m.key), now.at)
 	}
 	return now, nil
 }
@@ -591,6 +642,15 @@ func (g *gameWork) reply(v *gameVersion, stopped bool) string {
 	for _, x := range g.want.notes {
 		say(" %s", x)
 	}
+	if v.played != nil && len(v.played.eased) > 0 {
+		say(" %s a little easier than before, now that somebody new lives there.", andList(v.played.eased)+map[bool]string{true: " is", false: " are"}[len(v.played.eased) == 1])
+	}
+	if n := len(g.nofile); n > 0 {
+		say(" `%s` isn't there%s, so a plain box stands in for it.", g.nofile[0], map[bool]string{true: ", and " + countOf(n-1, "other file isn't", "others aren't")}[n > 1])
+	}
+	if s := g.keptWords(); s != "" {
+		say("%s", s)
+	}
 	if len(g.lacks) > 0 {
 		say(" No plan had all you asked for: %s less than that. Write that you want more of them, and they're added.", andList(g.lacks))
 	}
@@ -643,9 +703,9 @@ func (g *gameWork) missing(p *gamePlan) string {
 		there[k] = true
 	}
 	var out []string
-	for _, k := range g.plan.keys() {
+	for _, k := range g.thePlan().keys() {
 		if kind, _ := gamePieceOf(k); !there[k] && kind != "music" && kind != "effects" {
-			out = append(out, strings.TrimPrefix(strings.TrimPrefix(g.plan.titleOf(k), "To pick up: "), "To buy: "))
+			out = append(out, strings.TrimPrefix(strings.TrimPrefix(g.thePlan().titleOf(k), "To pick up: "), "To buy: "))
 		}
 	}
 	if len(out) == 0 {
