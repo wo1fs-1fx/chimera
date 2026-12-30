@@ -166,9 +166,20 @@ func (l *hydraLead) moreGame() hydraEnd {
 
 // messageBefore is the message a game was made for.
 func messageBefore(s *Session, dir string) string {
-	for i := range s.Messages {
-		if r := s.Messages[i].LongRun; r != nil && r.Folder != "" && filepath.Base(r.Folder) == filepath.Base(dir) && i > 0 {
-			return s.Messages[i-1].Content
+	real := func(p string) string {
+		if at, err := filepath.EvalSymlinks(p); err == nil {
+			return at
+		}
+		return p
+	}
+	for _, is := range []func(folder string) bool{
+		func(folder string) bool { return real(folder) == real(dir) },
+		func(folder string) bool { return filepath.Base(folder) == filepath.Base(dir) }, // the chat's folder was moved since
+	} {
+		for i := range s.Messages {
+			if r := s.Messages[i].LongRun; r != nil && r.Folder != "" && i > 0 && is(r.Folder) {
+				return s.Messages[i-1].Content
+			}
 		}
 	}
 	return ""
@@ -280,6 +291,13 @@ func (g *gameWork) run() hydraEnd {
 	}
 	if why := g.cannotWrite(); why != "" {
 		return hydraEnd{Why: why}
+	}
+	if g.old == nil && !g.blind.Load() { // one that's there and doesn't start is known before anybody waits for it with a piece
+		t, err := gameTabIn(l.ctx, g.dir, true)
+		if err == nil {
+			t.close()
+		}
+		g.cannotTry(err)
 	}
 	if why := g.opensNow(); why != "" {
 		return hydraEnd{Why: why}
@@ -1131,7 +1149,7 @@ func (g *gameWork) tried(ctx context.Context, j gameJob, js string, look int) *g
 	g.mu.Unlock()
 	defer g.tries.Done()
 	m.gameTried = tryPiece(ctx, g.thePlan(), j.key, js, g.worlds(), look)
-	if m.err != nil && ctx.Err() == nil { // no Chrome came up. (A piece that doesn't answer is none that can be used: tryPiece)
+	if m.err != nil && ctx.Err() == nil { // no Chrome came up any more. (A piece that doesn't answer is none that can be used: tryPiece)
 		log.Printf("hydra: %s couldn't be tried: %v", j.key, m.err)
 		m.gameTried = readPiece(g.thePlan(), j.key, js)
 	}

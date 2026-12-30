@@ -545,13 +545,18 @@ var plainLetters = strings.NewReplacer("à", "a", "á", "a", "â", "a", "ã", "a
 	"ì", "i", "í", "i", "î", "i", "ï", "i", "ī", "i", "ł", "l", "ñ", "n", "ń", "n", "ň", "n", "ò", "o", "ó", "o", "ô", "o", "õ", "o", "ö", "o", "ø", "o", "ō", "o", "ő", "o", "œ", "oe", "ř", "r", "ś", "s", "š", "s", "ş", "s", "ß", "ss",
 	"ť", "t", "ù", "u", "ú", "u", "û", "u", "ü", "u", "ū", "u", "ů", "u", "ű", "u", "ý", "y", "ÿ", "y", "ź", "z", "ż", "z", "ž", "z", "'", "", "’", "")
 
-// gameID is a name as its file has it.
+// gameID is a name as its file has it. One with letters no file's name can have gets a short sum of itself, so that two such
+// names stay two.
 func gameID(name string) string {
-	s := strings.Trim(pictureSlugRe.ReplaceAllString(plainLetters.Replace(strings.ToLower(name)), "-"), "-")
-	if len(s) > 28 {
-		s = strings.Trim(s[:28], "-")
+	plain := plainLetters.Replace(strings.ToLower(gameSounds.Replace(name)))
+	s, most, sum := strings.Trim(pictureSlugRe.ReplaceAllString(plain, "-"), "-"), 28, ""
+	if strings.ContainsFunc(plain, func(r rune) bool { return r > unicode.MaxASCII && unicode.IsLetter(r) }) {
+		most, sum = 21, "-"+gameSum([]byte(plain))[:6]
 	}
-	return firstOf(s, "x")
+	if len(s) > most {
+		s = strings.Trim(s[:most], "-")
+	}
+	return firstOf(strings.Trim(s+sum, "-"), "x")
 }
 
 // gameWordOf is one of the agreed words, also when it came in another form ("fly", "shooting").

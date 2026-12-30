@@ -233,8 +233,12 @@ func tryPiece(ctx context.Context, plan *gamePlan, key, js string, worlds gamePi
 			if _, s, ok := strings.Cut(stuck.where, "; "); ok {
 				round = " " + sentence(upperFirst(s))
 			}
-			if stuck.held > 0 {
-				t.bad("hangs", line, "It fills the memory: it had %s, more than the whole game ever needs, and went on. Something grows in a loop that never ends: count up in it, or give it an end.%s", humanBytes(stuck.held), round)
+			if stuck.full {
+				had := ""
+				if stuck.held > 0 {
+					had = " it had " + humanBytes(stuck.held) + ", more than the whole game ever needs, and went on."
+				}
+				t.bad("hangs", line, "It fills the memory:%s Something grows in a loop that never ends: count up in it, or give it an end.%s", had, round)
 			} else {
 				t.bad("hangs", line, "It never comes to an end: an endless loop, or far too much work in one step.%s", round)
 			}

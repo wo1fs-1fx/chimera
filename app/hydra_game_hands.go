@@ -499,8 +499,8 @@ func (t *gameTune) put(p *gamePlan, name string, v any) {
 // it. A page whose own file starts it has them behind the last one. -1: nothing there begins a game.
 func gameBegins(page []byte) int {
 	s := gameComments.ReplaceAllStringFunc(string(page), func(c string) string { return strings.Repeat(" ", len(c)) })
-	if at := strings.Index(s, "FRAME.start("); at >= 0 {
-		if tags := gameScriptTag.FindAllStringIndex(s[:at], -1); len(tags) > 0 {
+	if at := gameStartRe.FindStringIndex(s); at != nil {
+		if tags := gameScriptTag.FindAllStringIndex(s[:at[0]], -1); len(tags) > 0 {
 			return len(strings.TrimRight(s[:tags[len(tags)-1][0]], " \t"))
 		}
 	}
@@ -516,6 +516,7 @@ func gameBegins(page []byte) int {
 
 var (
 	gameComments  = regexp.MustCompile(`(?s)<!--.*?-->`)
+	gameStartRe   = regexp.MustCompile(`\bFRAME\s*\.\s*start\s*\(`)
 	gameScriptTag = regexp.MustCompile(`(?i)<script\b`)
 	gamePieceTag  = regexp.MustCompile(`(?is)<script[^>]*\bsrc=["']?[^"'>]*\b(?:hero|effects|shop|coin|(?:world|monster|weapon|boss|pickup|music|ware)-[a-z0-9-]+)\.js["']?[^>]*>\s*</script>`)
 )
@@ -632,15 +633,21 @@ func (g *gameWork) cannotWrite() string {
 	if !st.IsDir() {
 		return cannotWords(dir, errors.New("it isn't a folder"))
 	}
-	f, err := os.CreateTemp(dir, ".chimera-try-*")
-	if err != nil {
-		return cannotWords(dir, err)
+	at := []string{dir}
+	if g.old != nil && !g.moves && g.old.in != "" {
+		at = append(at, filepath.Join(dir, g.old.in))
 	}
-	_, err = f.Write(make([]byte, 4096))
-	err = errors.Join(err, f.Close())
-	_ = os.Remove(f.Name())
-	if err != nil {
-		return cannotWords(dir, err)
+	for _, dir := range at {
+		f, err := os.CreateTemp(dir, ".chimera-try-*")
+		if err != nil {
+			return cannotWords(dir, err)
+		}
+		_, err = f.Write(make([]byte, 4096))
+		err = errors.Join(err, f.Close())
+		_ = os.Remove(f.Name())
+		if err != nil {
+			return cannotWords(dir, err)
+		}
 	}
 	return ""
 }

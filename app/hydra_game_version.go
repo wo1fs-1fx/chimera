@@ -212,6 +212,15 @@ func (g *gameWork) laid(best map[string]*gameMade) *gameLaid {
 			q.pieces[k] = gameCode{js: m.js}
 		}
 	}
+	q.had = map[string]bool{}
+	if g.old != nil {
+		for k := range g.old.pieces {
+			q.had[path.Join(g.old.in, k+".js")] = true
+		}
+	}
+	for src := range g.brought {
+		q.had[src] = true
+	}
 	q.plan = g.planWith(q.pieces)
 	worlds, monsters, weapons, _, _ := q.plan.counts(false)
 	if worlds == 0 || monsters == 0 || weapons == 0 {
@@ -661,6 +670,9 @@ func (g *gameWork) reply(v *gameVersion, stopped bool) string {
 	b.WriteString("\n\n" + g.triedOut(v))
 	for _, x := range g.theirs {
 		say(" Something that was there before breaks, and was left as it is: `%s`, %s.", strings.TrimPrefix(g.old.in+"/"+x.Key+".js", "/"), firstOf(map[bool]string{true: fmt.Sprintf("line %d (%s)", gameLineIn(x.Key, x.Stack), x.Message)}[gameLineIn(x.Key, x.Stack) > 0], x.Message))
+	}
+	if len(g.had) > 0 && len(g.theirs) == 0 {
+		say(" Something was wrong with it before, and was left as it is: %s.", strings.TrimSuffix(g.had[0], "."))
 	}
 	say("\n\n**Its files** are in this chat's folder. `index.html` is the game. Each thing has a file of its own%s, and `plan.js` and `tune.js` hold the names and how hard it is, so one thing can be changed by hand. Write here what else you want in it, like two more worlds, and it's built onto this one.", g.example(p))
 	return b.String()

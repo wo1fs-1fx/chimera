@@ -48,6 +48,7 @@ type gameLaid struct {
 	kit    map[string][]byte // what somebody changed in the kit, by its file
 	index  []byte            // the page as it was found (nil: there's none yet)
 	from   string            // the folder it was found in: what else lies there goes along to a try
+	had    map[string]bool   // the pieces the page has had already: one whose line somebody took out of it stays out
 	hand   map[string]any    // the numbers a robot leaves alone: what the game had, and what somebody has set (numbersOf)
 }
 
@@ -81,7 +82,7 @@ func (g *gameLaid) files(try bool) (map[string][]byte, error) {
 		k := strings.TrimSuffix(path.Base(src), ".js")
 		out[src] = gamePieceFile(g.plan, k, g.pieces[k])
 	}
-	out["index.html"] = gameIndex(g.index, g.plan.Title, srcs)
+	out["index.html"] = gameIndex(g.index, g.plan.Title, slices.DeleteFunc(slices.Clone(srcs), func(src string) bool { return g.index != nil && g.had[src] }))
 	if try {
 		out["robot.js"], out["try.html"] = []byte(gameFile("robot.js")), gameTryPage(srcs)
 	}

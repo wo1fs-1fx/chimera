@@ -292,6 +292,14 @@ func TestNamesInOtherScripts(t *testing.T) {
 	if s := gamePlanAsk("Игра в стиле пиксель-арт", "", nil, want, ""); !strings.Contains(s, `the title and every "name" are written in Latin letters`) || strings.Contains(gamePlanAsk("Ein Spiel für Zoë", "", nil, want, ""), "Latin letters") {
 		t.Error("the order says nothing of the letters, or says it to everybody")
 	}
+	for from, to := range map[string]string{"Café Müller": "cafe-muller", "Лес 2": "les-2", "": "x", "!!": "x", "The very long name of a place far away": "the-very-long-name-of-a-plac"} {
+		if s := gameID(from); s != to {
+			t.Errorf("%s: %s", from, s)
+		}
+	}
+	if a, b := gameID("火の世界 2"), gameID("氷の城 2"); a == b || !gamePieceRe.MatchString("world-"+a+".js") || a != gameID("火の世界 2") {
+		t.Errorf("%s, %s", a, b)
+	}
 	for from, to := range map[string]string{"Φωτιά": "Fotia", "Île Æther": "Île Aether", "Одеса": "Odesa", "Łódź": "Lódź", "Щука и Ёж": "Shchuka i Yozh"} {
 		if s, ok := gameDrawn(from); s != to || !ok {
 			t.Errorf("%s: %s", from, s)

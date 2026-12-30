@@ -407,6 +407,14 @@ func TestAPieceThatFillsTheMemory(t *testing.T) {
 	} else {
 		t.Logf("up to %s", humanBytes(n))
 	}
+	// where nobody can measure it Chrome gives the page up, which is heard at once
+	gameHeld = func(int) int64 { return 0 }
+	at, x := time.Now(), gameJob{"world-alba-place-a", 2}
+	m := g.tried(t.Context(), x, standCode("world", "alba-place-a", p.brief(x.key, 1), "fills"), 0)
+	gameHeld = gameHolds
+	if t.Logf("unmeasured: %v in %.1f s: %s", faultKeys(m.faults), time.Since(at).Seconds(), faultLines(m.faults, 3)); usable(m.gameTried) || !strings.Contains(faultLines(m.faults, 3), "It fills the memory: Something grows") || time.Since(at) > gameTryTime {
+		t.Errorf("unmeasured: %v after %v", faultKeys(m.faults), time.Since(at))
+	}
 	// and a good one after it is still a good one
 	if m := (&gameWork{plan: p, made: map[string][]*gameMade{}, dir: t.TempDir()}).tried(t.Context(), gameJob{"hero", 1}, standCode("hero", "", p.brief("hero", 1), ""), 0); !usable(m.gameTried) || len(m.faults) > 0 {
 		t.Errorf("a good one after it: %v", faultKeys(m.faults))

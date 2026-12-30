@@ -18,13 +18,15 @@ var (
 	gameTooMuch  = int64(1500 << 20) // then it's ended
 	gameAllHold  = int64(3000 << 20) // all of them together: then the one that holds the most is ended
 	gameHoldLook = 50 * time.Millisecond
+	gameHeld     = gameHolds // (hydra_game_memory_darwin.go and the others)
 )
 
 // gamePieceHolds is more than a piece adds: a game with 33 of them had 334 MB, one with 78 had 420.
 const gamePieceHolds = 4 << 20
 
-// gameHeap is what a page's own lists and texts may take: Chrome holds it back there, which leaves time to stop it.
-const gameHeap = "--js-flags=--max-old-space-size=700"
+// gameHeap is what a page's own lists and texts may take. Chrome gives a page up that has several times as much, where nobody
+// measures it too (with 700 it grew to 3 GB, with 250 to 1.2).
+const gameHeap = "--js-flags=--max-old-space-size=250"
 
 // gameHolder watches one Chrome.
 type gameHolder struct {
@@ -73,7 +75,7 @@ func lookAtHolders() {
 		}
 		all, most := int64(0), (*gameHolder)(nil)
 		for h := range gameHolders.list {
-			n := gameHolds(h.pid)
+			n := gameHeld(h.pid)
 			h.now.Store(n)
 			h.most.Store(max(h.most.Load(), n))
 			if all += n; most == nil || n > most.now.Load() {

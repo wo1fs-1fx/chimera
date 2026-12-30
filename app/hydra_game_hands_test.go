@@ -49,6 +49,7 @@ func TestWhatSomebodyChangedStays(t *testing.T) {
 	chat, dir := smallGame(t, a)
 	byHand(t, dir, "index.html", "<script>FRAME.start(", "<h1 id=\"mine\">For Alex</h1>\n<script type=\"text/javascript\">\n// my own start\nwindow.mine = 1;\nFRAME.start(")
 	byHand(t, dir, "index.html", "background: #07080d", "background: #102030")
+	byHand(t, dir, "index.html", "<script src=\"pieces/pickup-alba-gift-b.js\"></script>\n", "") // they want it no more
 	byHand(t, dir, "plan.js", "window.PLAN = {", "// my own note\nwindow.PLAN = {\n \"credits\": \"Alex\",")
 	byHand(t, dir, "plan.js", "\"name\": \"Alba Beast B\",", "\"name\": \"Alba Beast B\", \"speed\": 7,")
 	b, _ := os.ReadFile(filepath.Join(dir, "plan.js"))
@@ -79,6 +80,9 @@ func TestWhatSomebodyChangedStays(t *testing.T) {
 				t.Errorf("%s doesn't have %q:\n%s", name, want, after[name])
 			}
 		}
+	}
+	if strings.Contains(after["index.html"], "pickup-alba-gift-b.js") {
+		t.Error("what somebody took out of the page is back in it")
 	}
 	if i, k := strings.Index(after["index.html"], "weapon-brix"), strings.Index(after["index.html"], "// my own start"); i > k {
 		t.Error("the new piece comes after the game has begun")
@@ -131,6 +135,16 @@ func TestTheRobotLeavesTheirNumbers(t *testing.T) {
 	if r.State != "done" || !strings.Contains(gameReply(s), "has more in it now") {
 		t.Errorf("%s: %s", r.State, gameReply(s))
 	}
+	// one they made too hard for the robot keeps nothing new out
+	byHand(t, dir, "tune.js", `"hard": [0.5,1.8]`, `"hard": [0.5,3]`)
+	s, r = gameAsksFor(t, a, &gameStand{}, chat, chatReq{Message: "One more world."}, nil)
+	g, err := readGame(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := g.tune.hard; r.Made != 1 || len(h) != 3 || h[1] != 3 || g.tune.boss["brix-giant-a"].HP == 0 || g.tune.boss["alba-giant-a"].HP != 150 {
+		t.Errorf("brought %d times, the worlds are %v hard, %+v: %s", r.Made, h, g.tune.boss, gameReply(s))
+	}
 }
 
 // Somebody plays the first version and changes a name, a number and the page while the rest is still being made.
@@ -169,6 +183,9 @@ func TestHandsWhileAGameIsMade(t *testing.T) {
 				t.Errorf("%s: %q is gone", name, want)
 			}
 		}
+	}
+	if !strings.Contains(gameReply(s), "`pieces/monster-alba-beast-a.js` is Bert") {
+		t.Errorf("the reply doesn't know the new name: %s", gameReply(s))
 	}
 	if _, kept := keptIn(t, r.Folder); r.Made != 2 || !strings.Contains(kept["tune.js"], "nine lives") || !strings.Contains(gameReply(s), "`tune.js` had to be written anew") {
 		t.Errorf("brought %d times, kept %d files: %s", r.Made, len(kept), gameReply(s))
@@ -262,6 +279,9 @@ func TestTwoGamesInOneChat(t *testing.T) {
 			t.Errorf("%q: %s", message, got)
 		}
 	}
+	if m := messageBefore(s, second); m != "Another one" {
+		t.Errorf("the second game was made for %q", m)
+	}
 	other := readAll(t, second)
 	_, r := gameAsksFor(t, a, &gameStand{}, chat, chatReq{Message: "One more world for Alba Run, please."}, nil)
 	if r.State != "done" || r.Folder != first || !strings.Contains(readAll(t, first)["plan.js"], "Brix Place A") || !reflect.DeepEqual(readAll(t, second), other) {
@@ -305,15 +325,38 @@ func TestAFolderNothingCanBeWrittenIn(t *testing.T) {
 		return nil
 	}
 	run("A pixel game with two worlds, three monsters and one weapon.", 0)
-	// the same for a game that's there
-	chat, dir := smallGame(t, a)
-	if err := os.Chmod(dir, 0o555); err != nil {
-		t.Fatal(err)
+	// the same for a game that's there, also when it's only the folder of its pieces
+	for _, in := range []string{"", "pieces"} {
+		chat, dir := smallGame(t, a)
+		if err := os.Chmod(filepath.Join(dir, in), 0o555); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(filepath.Join(dir, in), 0o755)
+		stand := &gameStand{}
+		if _, r := gameAsksFor(t, a, stand, chat, chatReq{Message: "One more world"}, nil); len(stand.asked) > 0 || !strings.Contains(r.Says, "Nothing can be written in this chat's folder") {
+			t.Errorf("%s: %d answers: %q", in, len(stand.asked), r.Says)
+		}
 	}
-	defer os.Chmod(dir, 0o755)
-	stand := &gameStand{}
-	if _, r := gameAsksFor(t, a, stand, chat, chatReq{Message: "One more world"}, nil); len(stand.asked) > 0 || !strings.Contains(r.Says, "Nothing can be written in this chat's folder") {
-		t.Errorf("%d answers: %q", len(stand.asked), r.Says)
+}
+
+// Where in a page the pieces have to be by, however somebody begins the game.
+func TestWhereAGameBegins(t *testing.T) {
+	for page, want := range map[string]string{
+		"<p>\n  <script>FRAME.start(x)</script>":                                                                        "<p>\n",
+		"<p>\n<script type=\"module\">\n// mine\nif (y) FRAME . start (x)</script>":                                     "<p>\n",
+		"<script src=\"a.js\"></script>\n<SCRIPT>\nlet a = 1;\nFRAME.start(x)</SCRIPT>":                                 "<script src=\"a.js\"></script>\n",
+		"<!-- <script>FRAME.start(x)</script> -->\n<script>FRAME.start(y)</script>":                                     "<!-- <script>FRAME.start(x)</script> -->\n",
+		"<script src=\"pieces/hero.js\"></script>\n<script src='pieces/effects.js'></script>\n<script src=\"mine.js\">": "<script src=\"pieces/hero.js\"></script>\n<script src='pieces/effects.js'></script>\n",
+		"<p>FRAME.start(</p>": "none",
+		"<h1>Soon</h1>":       "none",
+	} {
+		got := "none"
+		if at := gameBegins([]byte(page)); at >= 0 {
+			got = page[:at]
+		}
+		if got != want {
+			t.Errorf("%q: after %q, not %q", page, got, want)
+		}
 	}
 }
 

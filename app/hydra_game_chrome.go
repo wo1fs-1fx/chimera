@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,19 +33,24 @@ type gameTab struct {
 	log   *pageLog
 	dir   string
 	holds *gameHolder
+	dead  atomic.Bool // Chrome gave the page up
 }
 
-// gameHangs is what a page ends with that never answers: a loop without an end, and where it was ("": nobody knows). held is
-// what it took of the memory, when that's why it was stopped.
+// gameHangs is what a page ends with that never answers: a loop without an end, and where it was ("": nobody knows). full: it
+// fills the memory, and held is how much it had when it was stopped, 0 when nobody could say.
 type gameHangs struct {
 	where string
+	full  bool
 	held  int64
 }
 
 func (h *gameHangs) Error() string {
 	s := "it never comes to an end"
-	if h.held > 0 {
-		s = "it takes more and more memory, " + humanBytes(h.held) + " so far"
+	if h.full {
+		s = "it takes more and more memory"
+		if h.held > 0 {
+			s += ", " + humanBytes(h.held) + " so far"
+		}
 	}
 	if h.where != "" {
 		s += ": " + h.where
@@ -134,7 +140,8 @@ const gameLoads = 12 * time.Second // a page has its few files from this compute
 // open loads a page of the folder.
 func (t *gameTab) open(page string, scr gameScreen) error {
 	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", t.rig.port, t.rig.pa.previews.addFile(page, t.dir))
-	t.log = &pageLog{base: base, folder: t.dir, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: true}
+	t.log = &pageLog{base: base, folder: t.dir, loaded: make(chan struct{}), requests: map[string]string{}, seenFail: map[string]bool{}, held: true,
+		crash: func() { t.dead.Store(true); t.upset() }}
 	t.rig.cur.Store(t.log)
 	if _, err := t.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": scr.w, "height": scr.h, "deviceScaleFactor": scr.scale, "mobile": scr.phone}); err != nil {
 		return err
@@ -177,15 +184,15 @@ func (t *gameTab) hangs() error {
 	if t.ctx.Err() != nil {
 		return t.ctx.Err()
 	}
-	where, stuck := "", false
-	if t.log != nil && t.alive() {
+	where, stuck, dead := "", false, t.dead.Load() || !t.alive()
+	if t.log != nil && !dead {
 		where, stuck = t.log.halt(t.ctx, t.rig.cc)
 	}
 	switch held := t.holds.was.Load(); {
 	case t.ctx.Err() != nil:
 		return t.ctx.Err()
-	case held > 0:
-		return &gameHangs{where, held}
+	case held > 0 || t.dead.Load():
+		return &gameHangs{where, true, max(held, t.holds.most.Load())}
 	case !stuck || t.log.silent.Load():
 		return errGameSilent
 	}

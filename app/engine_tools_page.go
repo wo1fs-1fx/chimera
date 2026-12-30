@@ -107,6 +107,7 @@ type pageLog struct {
 	waits      map[string]string // of those, the scripts that aren't here yet (waitsFor)
 	loaded     chan struct{}
 	loadOnce   sync.Once
+	crash      func() // told when Chrome has given the page up: it filled its memory (nil: nobody asks)
 	// held: the page may reach only its own server and code libraries (heldChrome,
 	// web_guard.go); kept is what it tried to reach besides, which isn't a fault of its own.
 	held bool
@@ -281,6 +282,10 @@ func (l *pageLog) take(m cdpMsg) {
 	switch m.Method {
 	case "Page.loadEventFired":
 		l.loadOnce.Do(func() { close(l.loaded) })
+	case "Inspector.targetCrashed":
+		if l.crash != nil {
+			l.crash()
+		}
 	case "Runtime.exceptionThrown":
 		var p struct {
 			ExceptionDetails struct {
