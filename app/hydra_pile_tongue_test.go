@@ -425,6 +425,16 @@ func TestWhatTheOthersAreIn(t *testing.T) {
 			t.Errorf("%s ones: %q", of, said)
 		}
 	}
+	// What others were answered in and nobody uses isn't it, though it's more of them.
+	spanish := "La tetera es bonita, pero estaba mal embalada, y la tapa tiene un golpe."
+	odd, watch := map[int]pileAnswer{}, &ruleWatch{}
+	for i, said := range []string{spanish, spanish, spanish, english, english, french} {
+		odd[i] = pileAnswer{text: said, tongue: "German"}
+	}
+	watch.saw(p, odd)
+	if bad, said := p.faults([]int{0, 1, 2, 3, 4, 5}, odd, watch); fmt.Sprint(bad) != "[5]" || !strings.HasSuffix(said[0], "Write it in English.") {
+		t.Errorf("%v go back: %q", bad, said)
+	}
 	// French for German and for Italian ones: it's what all are answered in, whatever says so.
 	got, w := map[int]pileAnswer{}, &ruleWatch{}
 	for i := range p.things {

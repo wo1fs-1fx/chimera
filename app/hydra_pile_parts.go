@@ -103,7 +103,7 @@ type pileRun struct {
 	pace  map[string]float64 // seconds a thing took, by computer
 	long  int                // tokens a thing took, the most so far
 	watch ruleWatch
-	anew  bool // those that never did, and have strayed into another language, have been asked for once more (again)
+	anew  bool // what came in a wrong language has been asked for once more (again)
 	shut  bool // the task goes on without whoever is still at something
 
 	saving sync.Mutex // held while the chat is written: by one at a time, and by nobody once it's shut (keep)
