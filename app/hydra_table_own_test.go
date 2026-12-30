@@ -352,10 +352,10 @@ func TestWhatStandsBesideANameStaysHere(t *testing.T) {
 		{"The size and the year of these cities:\n- Berlin, been there\n- Paris, Texas\n- Portland, US\n- Rome", "city", "Berlin", "Rome", `been`, "Berlin, Paris, Texas, Portland, US, Rome"},
 		{"The size and the year of these cities:\n- Portland, Oregon, been there\n- Paris, Texas\n- Springfield, Illinois\n- Rome", "city", "Portland, Oregon", "Rome", `been`, "Portland, Oregon, Paris, Texas, Springfield, Illinois, Rome"},
 		{"Los libros, con páginas y año:\n- Rayuela me encantó\n- Cien años de soledad\n- La casa de los espíritus\n- La ciudad y los perros\n- Ficciones", "libro", "Rayuela", "Ficciones", `encantó`, "Rayuela, Cien años de soledad, La casa de los espíritus, La ciudad y los perros, Ficciones"},
-		{"The size and the year of these:\n- bosch never pays\n- borel bakery\n- cedar freight they owe me money\n- dune optics", "company", "bosch", "dune optics", `pays|owe`, "bosch, borel bakery, cedar freight, dune optics"},
-		{"Mes clients, avec leur taille et l'année :\n- Renault, ne paie jamais : appeler Julie\n- Peugeot\n- Citroën", "client", "Renault", "Citroën", `paie|Julie`, "Renault, Peugeot, Citroën"},
+		{"The size and the year of these:\n- norwick never pays\n- borel bakery\n- cedar freight they owe me money\n- dune optics", "company", "norwick", "dune optics", `pays|owe`, "norwick, borel bakery, cedar freight, dune optics"},
+		{"Mes clients, avec leur taille et l'année :\n- Lorival, ne paie jamais : appeler Julie\n- Merlanne\n- Noëlis", "client", "Lorival", "Noëlis", `paie|Julie`, "Lorival, Merlanne, Noëlis"},
 		{"My customers. The size and the year of each:\n- Acme Tools, owes me $4,200\n- Borel Bakery\n- Acme Tools, their boss is Jo Park\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `owes|boss|Park`, "Acme Tools, Borel Bakery, Dune Optics"},
-		{"My customers. The size and the year of each:\n- ボッシュ、返事が来ない\n- トヨタ（支払いが遅い）\n- ソニー", "company", "ボッシュ", "ソニー", `返事|支払`, "ボッシュ, トヨタ, ソニー"},
+		{"My customers. The size and the year of each:\n- アクメ、返事が来ない\n- ボレル（支払いが遅い）\n- デューン", "company", "アクメ", "デューン", `返事|支払`, "アクメ, ボレル, デューン"},
 		{"Who talks about which poet. The size and the year of each poet:\nMia Berg – Ida Moor\nNoah Lund – Finn Vale\nLeo Cruz – Sappho", "poet", "Ida Moor", "Sappho", `Berg|Lund|Cruz`, "Ida Moor, Finn Vale, Sappho"},
 	} {
 		sent := sentOut(t)
@@ -514,15 +514,15 @@ func TestThePiecesBehindAName(t *testing.T) {
 		"The Moor: The Uncut Edition":             "The Moor|The Uncut Edition",
 		"Harbor Bank (Alex, his boss)":            "Harbor Bank|Alex, his boss",
 		"Dune (seen twice) Part Two":              "Dune|seen twice",
-		"Renault, ne paie jamais : appeler Julie": "Renault|ne paie jamais; Renault, ne paie jamais|appeler Julie",
+		"Lorival, ne paie jamais : appeler Julie": "Lorival|ne paie jamais; Lorival, ne paie jamais|appeler Julie",
 		"„Der Schwarm“, Geschenk von Mia":         "„Der Schwarm“|Geschenk von Mia",
 		"Borel Bakery,never answers":              "Borel Bakery|never answers",
 		"Cedar Freight -call Alex":                "Cedar Freight|call Alex",
 		"Kettle at 2,499":                         "",
 		"cedar freight they owe me money":         "cedar freight|they owe me money",
 		"bread and butter pudding":                "",
-		"ボッシュ、返事が来ない":                             "ボッシュ|返事が来ない",
-		"トヨタ（支払いが遅い）":                             "トヨタ|支払いが遅い",
+		"アクメ、返事が来ない":                              "アクメ|返事が来ない",
+		"ボレル（支払いが遅い）":                             "ボレル|支払いが遅い",
 	} {
 		var got []string
 		for _, x := range ownPieces(0, s) {
