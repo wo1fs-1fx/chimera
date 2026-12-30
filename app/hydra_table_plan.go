@@ -441,7 +441,7 @@ func measuredKind(kind string) bool {
 
 var (
 	aYearRe = regexp.MustCompile(`(?i)^\W*(?:calendar )?(?:year|jahr|jahreszahl|année|an|año|ano|anno|jaar)\W*$`)
-	anAgeRe = regexp.MustCompile(`(?i)\b(?:ages?|aged|old|alter|âge|edad|età|idade|leeftijd|life ?(?:span|time|expectancy)|lebens\w*|duration|dauer|durée|duración|durata|how long|lasts?|lasted)\b`)
+	anAgeRe = regexp.MustCompile(`(?i)\b(?:ages?|aged|old|alter|âge|edad|età|idade|leeftijd|life ?(?:span|time|expectancy)|lebens\w*|duration|dauer|durée|duración|durata|how long|lasts?|lasted|how many|wie viele|combien|cu[aá]ntos|quanti|hoeveel|warranty|guarantee|half-life|\w+(?:zeit|duur|tijd))\b`)
 )
 
 // tableKind is a column's kind, also where a model has a word of its own for it; "" for none. A number that's measured in "Jahr" is a year: the
@@ -579,7 +579,7 @@ func (p *tablePlan) tidy() {
 	p.Belongs, p.Out = lines(p.Belongs, 8, 240), lines(p.Out, 8, 240)
 	p.Belongs = slices.DeleteFunc(p.Belongs, p.keptOut)
 	if p.many > 0 { // that it's among the twelve nobody can say who reads about one
-		among := func(s string) bool { return slices.Contains(countsIn(s), p.many) }
+		among := func(s string) bool { return slices.Contains(countsIn(abroadToo.ReplaceAllString(s, " ")), p.many) }
 		p.Belongs, p.Out = slices.DeleteFunc(p.Belongs, among), slices.DeleteFunc(p.Out, among)
 	}
 	for i, s := range p.Lists {
@@ -802,6 +802,9 @@ var countsAbroad = map[string]int{
 	"dois": 2, "duas": 2, "três": 3, "quatro": 4, "sete": 7, "oito": 8, "dez": 10, "doze": 12, "dúzia": 12, "vinte": 20, "trinta": 30, "quarenta": 40, "cinquenta": 50, "cem": 100,
 	"twee": 2, "drie": 3, "vijf": 5, "zes": 6, "zeven": 7, "negen": 9, "tien": 10, "twaalf": 12, "vijftien": 15, "twintig": 20, "vijfentwintig": 25, "dertig": 30, "veertig": 40, "vijftig": 50, "honderd": 100, "dozijn": 12,
 }
+
+// abroadToo is English words that are a number in another language: 100, 11, 2 and 7.
+var abroadToo = regexp.MustCompile(`(?i)\b(?:(?:per|pour) cent|once|due|sept)\b`)
 
 // countSaid is the number a word says, 0 for none.
 func countSaid(word string) int {

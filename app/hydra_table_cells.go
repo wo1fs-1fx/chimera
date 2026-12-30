@@ -180,6 +180,9 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 	return cell, firstOf(was, why) + fmt.Sprintf(". Line %d says: %s", at[0], cutAtWord(lines[at[0]-1].text, 260)), ""
 }
 
+// aTitleRe is a column whose words begin with the thing's own name: "Sapling: A Brief History of the Woods".
+var aTitleRe = regexp.MustCompile(`(?i)\b(?:title|name|titel|titre|título|titolo|nom|nombre|nome|naam)\b`)
+
 // ownPart is what of a few words answers the column, where whoever copied them took more along: a whole row, "Year: 2023 | Laureate: Anne
 // Moor | Citation: for ...", or the thing's own name in front, "2023 Anne Moor: for ...".
 func (c *tableColumn) ownPart(value string, t *tableThing) string {
@@ -199,7 +202,7 @@ func (c *tableColumn) ownPart(value string, t *tableThing) string {
 		}
 		value = firstOf(best, value)
 	}
-	if label, says, ok := strings.Cut(value, ": "); ok && (c.ownHeading(label) || len(strings.Fields(label)) < 8 && len(strings.Fields(says)) > 3 && t.named(label)) {
+	if label, says, ok := strings.Cut(value, ": "); ok && (c.ownHeading(label) || !aTitleRe.MatchString(c.Name) && len(strings.Fields(label)) < 8 && len(strings.Fields(says)) > 3 && t.named(label)) {
 		value = says
 	}
 	return strings.Trim(value, "\"“”`' ")

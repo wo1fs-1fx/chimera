@@ -538,7 +538,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 		}
 		q.Chat, q.Words = said.Chat, fmt.Sprintf(tableRowBroken, firstOf(why, "no reason"), strings.Join(r.p.Belongs, "; "), rank)
 		if again, err := r.ask(ctx, on, q); err == nil {
-			if b, w, a := readAnswers(again.Text, len(cols)); (b != nil && *b || b == nil && len(a) > 0) && !r.unsupported(t) {
+			if b, w, a := readAnswers(again.Text, len(cols)); (b != nil && *b || b == nil && len(a) > 0) && (!r.unsupported(t) || itsPlaceRe.MatchString(why)) {
 				said, belongs, answers = again, b, a
 			} else {
 				why = firstOf(why, w)
@@ -723,7 +723,11 @@ func (r *tableRun) suited(things []*tableThing) []*tableThing {
 			from = append(from, t)
 		}
 	}
-	tableShare(r.l, hydraPool{Until: r.until(.5), Tries: 2}, r.fitJobsIn("find", from))
+	until := time.Now().Add(150 * time.Second) // whoever hasn't said by then is done without
+	if last := r.until(.5); last.Before(until) {
+		until = last
+	}
+	tableShare(r.l, hydraPool{Until: until, Tries: 2}, r.fitJobsIn("find", from))
 	out := r.unsuited(from, false)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -792,7 +796,7 @@ func (r *tableRun) fitJobsIn(phase string, things []*tableThing) (jobs []hydraJo
 					text = strings.ReplaceAll(text, "**", "")
 					for _, m := range append(fitRe.FindAllStringSubmatch(text, -1), fitWhyRe.FindAllStringSubmatch(text, -1)...) {
 						n, _ := strconv.Atoi(m[1])
-						if by := nameInFront(m[2], part); by > 0 { // its numbers may be off by one, and then the name in front says whose it is
+						if by := nameInFront(m[2], part); by > 0 && (n < 1 || n > len(part) || !strings.Contains(" "+strings.Join(nameTokens(part[n-1].name), " ")+" ", " "+strings.Join(nameTokens(part[by-1].name), " ")+" ")) { // its numbers may be off by one, and then the name in front says whose it is
 							n = by
 						}
 						if n >= 1 && n <= len(part) && seen[n] == nil {
@@ -859,6 +863,9 @@ var (
 	firstsRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:(?:larg|bigg|long|high|tall|deep|great|old|new|earli|lat|small|short|low|heavi|fast|rich|busi|young)est|top|rank(?:s|ed|ing)?|than any other|(?:größ|höch|läng|tief|ält|jüng|klein|schwer|schnell|reich)e?s?te[nrms]?|(?:plus|más|più) (?:grand|haut|long|profond|ancien|alt|larg|viej|antigu|lung|antic)\pL*)(?:\PL|$)`)
 )
 
+// itsPlaceRe is a reason that only says where a thing comes among them.
+var itsPlaceRe = regexp.MustCompile(`(?i)\brank(?:s|ed|ing)?\b|\bnot (?:among|in|one of) the (?:\S+ )?(?:\S+est|top|first)\b`)
+
 // unsupported is whether those who held a thing against the message all don't know it, or say that it breaks it. Then nobody who turns it
 // away is talked out of it: a tower that was never built had come back that way.
 func (r *tableRun) unsupported(t *tableThing) bool {
@@ -868,6 +875,10 @@ func (r *tableRun) unsupported(t *tableThing) bool {
 	return f != nil && f.all > 1 && f.meets == 0
 }
 
+// headsRe is what stands behind a name that says whom a line is about: "Fern Mast — a mast", "Elk Tower is finished". "Elk City borough" and
+// "Elk City's port" are said of another one.
+var headsRe = regexp.MustCompile(`^\s*(?:$|[|:;,.(–—→=>"”]|-\s|(?i:is|was|are|were|has|had)\b)`)
+
 // nameInFront is which of the things some words begin with the name of, from 1; 0 when they begin with none or with more than one.
 func nameInFront(says string, part []*tableThing) (n int) {
 	says = strings.TrimLeft(says, " .|:;,–—-\"“”")
@@ -875,7 +886,7 @@ func nameInFront(says string, part []*tableThing) (n int) {
 		if len(says) < len(t.name) || len(t.name) < 3 || !strings.EqualFold(says[:len(t.name)], t.name) {
 			continue
 		}
-		if next, _ := utf8.DecodeRuneInString(says[len(t.name):]); unicode.IsLetter(next) || unicode.IsDigit(next) {
+		if next, _ := utf8.DecodeRuneInString(says[len(t.name):]); unicode.IsLetter(next) || unicode.IsDigit(next) || !headsRe.MatchString(says[len(t.name):]) {
 			continue
 		}
 		if n > 0 && len(part[n-1].name) == len(t.name) {
@@ -974,7 +985,7 @@ func (r *tableRun) someoneBut(these ...string) bool {
 func (r *tableRun) readAll(things []*tableThing) {
 	l := r.l
 	r.mu.Lock()
-	r.things, r.steps = append(slices.Clone(r.things), things...), r.steps+len(things)
+	r.things, r.steps, r.through = append(slices.Clone(r.things), things...), r.steps+len(things), false
 	for _, t := range things {
 		t.cells, t.doubts = make([]tableCell, len(r.p.Columns)), map[int]string{}
 	}
@@ -1040,7 +1051,7 @@ func (r *tableRun) readAll(things []*tableThing) {
 	looking.Wait()
 	beside.Wait()
 	r.mu.Lock()
-	for _, t := range things {
+	for _, t := range r.things { // also those of a round before
 		if len(t.differ) > 0 { // nobody was left to decide
 			for _, k := range t.differ {
 				if k >= 0 {

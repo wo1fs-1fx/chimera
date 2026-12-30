@@ -36,23 +36,35 @@ var (
 	makerHeadRe = regexp.MustCompile(`(?i)^(?:artist|painter|author|writer|director|creator|composer|designer|architect|developer|publisher|manufacturer|maker|brand|company|owner|seller|buyer|künstler|autor|artiste|auteur)\b`)
 )
 
+var (
+	headCutRe   = regexp.MustCompile(`[/(,]| or `)
+	thingHeadRe = regexp.MustCompile(`(?i)^(?:names?|titles?|structure|event|work|model|project|site|object|team|bauwerk|titel|nom|titre|nombre|título|nome|titolo)(?: *[(/,].*)?$`)
+)
+
 // rowsOf is a list's rows by the column that has what a row of the table is. "Continent: Asia | Structure: Elk Tower | Height: 829 m" had made
-// Asia the tallest building: without a plan the first column with names counts, and most lists begin with theirs.
+// Asia the tallest building: without a plan the first column with names counts, and most lists begin with theirs. Another one takes its place
+// only when its heading says what a row is and nothing else, or, behind a place or a maker, when it's called Name, Title, Structure or the
+// like: a list of presidents has their vice presidents too, and one of banks the towns they're in.
 func (l tableList) rowsOf(p *tablePlan) []tableItem {
-	kind := func(head string) bool {
-		return slices.ContainsFunc(nameTokens(head), func(w string) bool { return p.kind[w] })
-	}
-	if len(l.also) == 0 || l.head == "" || kind(l.head) {
+	if len(l.also) == 0 || l.head == "" || slices.ContainsFunc(nameTokens(l.head), func(w string) bool { return p.kind[w] }) {
 		return l.rows
 	}
-	for _, o := range l.also {
-		if kind(o.head) {
-			return o.rows
+	least := 1 // words of what a row is; of a list whose first column is "Name" all of them: "President" has no vice presidents
+	if thingHeadRe.MatchString(l.head) {
+		least = len(slices.DeleteFunc(nameTokens(p.One), func(w string) bool { return docStop[w] }))
+	}
+	for _, o := range l.also { // "Building", "Name of the building", "Country/Territory", but not "Building type", "Airport code" or "Vice President"
+		for _, part := range headCutRe.Split(o.head, -1) {
+			ws := slices.DeleteFunc(nameTokens(part), func(w string) bool { return docStop[w] || w == "name" || w == "names" })
+			if len(ws) >= max(least, 1) && !slices.ContainsFunc(ws, func(w string) bool { return !p.kind[w] }) {
+				return o.rows
+			}
 		}
 	}
-	if placeHeadRe.MatchString(l.head) && !placeHeadRe.MatchString(p.One) || makerHeadRe.MatchString(l.head) && !makerHeadRe.MatchString(p.One) {
-		for _, o := range l.also {
-			if !placeHeadRe.MatchString(o.head) && !makerHeadRe.MatchString(o.head) {
+	is := func(re *regexp.Regexp) bool { return slices.ContainsFunc(strings.Fields(p.One), re.MatchString) }
+	if placeHeadRe.MatchString(l.head) && !is(placeHeadRe) || makerHeadRe.MatchString(l.head) && !is(makerHeadRe) && !p.firms {
+		for _, o := range l.also { // what else a list has of countries or companies, a capital or who leads it, is no name of the row's
+			if thingHeadRe.MatchString(o.head) {
 				return o.rows
 			}
 		}
@@ -689,7 +701,8 @@ func figuresUnder(rows [][]*linesCell) bool {
 		if s == "" || row[0].copied {
 			continue
 		}
-		if all++; hasDigit(s) && !threeLettersRe.MatchString(s) {
+		all++
+		if a := amountsOf(s, tableUnit{}); len(a) > 0 && !threeLettersRe.MatchString(s) && (a[0].unit.known() || a[0].mark != 0 || a[0].text == s && a[0].n > 100 && !a[0].yearLike()) { // no year, quarter, age or place in a ranking
 			n++
 		}
 	}

@@ -286,17 +286,17 @@ var pageCountRe = regexp.MustCompile(`^(?:#|(?i:no|nr)\.?\s?)?(\d{1,3})(?:[.):]|
 // uncounted takes off the numbers a page counts its things with: "3. University of Moor, Norland" stood beside the University of Moor. Only
 // where it does count, three of them or more: 1. FC Elk and the 2. Bundesliga have theirs in the name.
 func uncounted(found []tableFound) []tableFound {
-	counts := map[string]map[string]bool{}
+	counts, rests := map[string]map[string]bool{}, map[string]map[string]bool{}
 	for _, f := range found {
 		if m := pageCountRe.FindStringSubmatch(f.name); m != nil && f.place == 0 {
 			if counts[f.by] == nil {
-				counts[f.by] = map[string]bool{}
+				counts[f.by], rests[f.by] = map[string]bool{}, map[string]bool{}
 			}
-			counts[f.by][m[1]] = true
+			counts[f.by][m[1]], rests[f.by][squashed(m[2])] = true, true
 		}
 	}
 	for i, f := range found {
-		if m := pageCountRe.FindStringSubmatch(f.name); m != nil && f.place == 0 && len(counts[f.by]) > 2 {
+		if m := pageCountRe.FindStringSubmatch(f.name); m != nil && f.place == 0 && len(counts[f.by]) > 2 && len(rests[f.by]) >= len(counts[f.by]) { // the 1. and the 2. Sinfonie differ by it alone
 			found[i].name = m[2]
 		}
 	}
@@ -920,14 +920,18 @@ func (c *tableColumn) partsAbout(row string) (out []string) {
 	}
 	if tableMoney[c.unit.of] { // a price is money, so "Sold: March 26, 2013" isn't one. And where no heading says that it is, "Original (million USD): $450.3", the money does, but not what it would be today
 		money := func(part string) bool {
-			return slices.ContainsFunc(figuresOf(part, c.unit, wordsForm(part)), func(a tableAmount) bool { return a.unit.of == c.unit.of })
+			return slices.ContainsFunc(figuresOf(part, c.unit, wordsForm(part)), func(a tableAmount) bool {
+				of, _, _ := strings.Cut(a.unit.of, " per ") // $1,940 per ounce
+				return of == c.unit.of
+			})
 		}
 		if out = slices.DeleteFunc(out, func(part string) bool { return !money(part) }); len(out) > 0 {
 			return out
 		}
 		var today []string
 		for _, part := range parts {
-			if !money(part) {
+			label, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(part, caption), " | "), ": ")
+			if !sumHeadRe.MatchString(label) || !strings.ContainsFunc(label, unicode.IsLetter) || caption != "" && !onlyMillions(caption) || !money(part) { // "Revenue" is no profit
 				continue
 			}
 			if inTodaysRe.MatchString(part) {
@@ -942,6 +946,9 @@ func (c *tableColumn) partsAbout(row string) (out []string) {
 	}
 	return out
 }
+
+// sumHeadRe is a heading that says that there's money under it, and not what for: "Original (million USD)", "Adj. USD".
+var sumHeadRe = regexp.MustCompile(`(?i)^(?:[^\pL]|\b(?:original|adjusted|adj|inflation|nominal|real|actual|amount|sum|today|then|now|in|of|at|us|usd|eur|gbp|dollars?|euros?|pounds?|m|mn|mio|mrd|bn|millions?|billions?|thousands?)\b)+$`)
 
 var inTodaysRe = regexp.MustCompile(`(?i)\b(?:adjusted|adj|inflation|today(?:'s)?|current dollars|in \d{4} dollars|inflationsbereinigt|heute)\b`)
 
@@ -1306,7 +1313,16 @@ func (pg *tablePage) finds() func(name string) (line int, there bool) {
 		if utf8.RuneCountInString(run) < 8 && !strings.ContainsFunc(run, func(r rune) bool {
 			return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Thai)
 		}) {
-			return -1, in(allWords)
+			if in(allWords) {
+				return -1, true
+			}
+			var b strings.Builder // GPT-5 may stand there as GPT 5, and the RTX 5090 as RTX5090
+			for _, r := range strings.Join(nameTokens(name), "") {
+				b.WriteString(" ?" + regexp.QuoteMeta(string(r)))
+			}
+			apart := regexp.MustCompile("^(?:.* )??" + strings.TrimPrefix(b.String(), " ?") + "s?(?: |$)")
+			i := slices.IndexFunc(words, apart.MatchString)
+			return i, i >= 0
 		}
 		return slices.IndexFunc(all, func(l string) bool { return strings.Contains(l, run) }), strings.Contains(together, run)
 	}

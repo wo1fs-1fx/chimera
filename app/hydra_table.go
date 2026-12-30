@@ -159,8 +159,12 @@ func tableTooFew(p *tablePlan, things []*tableThing) string {
 // the tenth tallest.
 func (r *tableRun) next(more []*tableThing) {
 	for range 2 { // what's read then may turn out not to belong either
+		if r.p.many == 0 || r.own || r.l.stopped() || len(more) == 0 || time.Now().After(r.until(.6)) {
+			return
+		}
+		r.twins() // two names of one aren't two rows
 		in, _ := r.rows()
-		if r.p.many == 0 || r.own || r.l.stopped() || len(in) == 0 || len(more) == 0 || time.Now().After(r.until(.6)) {
+		if len(in) == 0 {
 			return
 		}
 		var take []*tableThing
@@ -178,6 +182,11 @@ func (r *tableRun) next(more []*tableThing) {
 			return
 		}
 		more = slices.DeleteFunc(slices.Clone(more), func(t *tableThing) bool { return slices.Contains(take, t) })
+		r.mu.Lock()
+		r.left = slices.DeleteFunc(r.left, func(x tableLeft) bool { // there's time for these after all
+			return x.why == tableNoTime && slices.ContainsFunc(take, func(t *tableThing) bool { return t.name == x.name })
+		})
+		r.mu.Unlock()
 		r.readAll(take)
 	}
 }

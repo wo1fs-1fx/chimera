@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -16,6 +17,7 @@ import (
 func namesLeft(t *testing.T, message, one, first, last string, says func(before, text string) string) (names, pieces []string) {
 	t.Helper()
 	l, m := tableLead(t)
+	var mu sync.Mutex
 	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
 		if !strings.HasPrefix(q.Title, "The names in the list") {
 			return "", nil, false
@@ -26,7 +28,9 @@ func namesLeft(t *testing.T, message, one, first, last string, says func(before,
 			if a == "-" {
 				return "", errors.New("out of memory"), true
 			}
+			mu.Lock()
 			pieces = append(pieces, x[2]+" | "+x[3]+" = "+a)
+			mu.Unlock()
 			if a != "" {
 				out = append(out, x[1]+": "+a)
 			}

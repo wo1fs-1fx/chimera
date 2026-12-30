@@ -39,7 +39,7 @@ var tableMisread = []float64{2.58999, 2.47105, 1.60934, 3.28084, 2.20462, 1000, 
 // misreads is those of one column: feet are meters or yards that were misread, never miles that should be kilometers. Four depths in feet
 // that were all right had been called misread, since a model had each of them about 1.7 times smaller in mind.
 func (c *tableColumn) misreads() []float64 {
-	out := []float64{1000, 1e6, 1e9}
+	out := []float64{100, 1000, 1e4, 1e5, 1e6, 1e7, 1e9} // also a hundred, 万, a lakh and a crore
 	if !c.unit.known() || c.unit.times <= 0 {
 		return out
 	}
