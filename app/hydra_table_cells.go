@@ -579,6 +579,15 @@ func (c *tableColumn) sayMore(words string, at, end int, f tableForm) string {
 			return s
 		}
 	}
+	if c.wantsNewest() { // of which year it is stands in its heading, or in the row
+		years := yearsIn(labelOf(words, at))
+		if len(years) == 1 {
+			return "in " + years[0].String()
+		}
+		if y := rowYear(words); y > 0 && len(years) == 0 {
+			return fmt.Sprint("in ", y)
+		}
+	}
 	return ""
 }
 
@@ -784,47 +793,90 @@ func (c *tableColumn) wantsNewest() bool {
 	return c.Kind == tableNumber && !yearRe.MatchString(says) && (newestRe.MatchString(c.Counts) || yearlyRe.MatchString(says))
 }
 
+// yearFigure is a column's figure and the year it's of.
+type yearFigure struct {
+	year   int
+	figure tableAmount
+}
+
+// yearCellRe is a cell of a row that says which year the row is of: "Year: 2025", or 2025 alone.
+var yearCellRe = regexp.MustCompile(`(?i)^(?:#+ )?(?:(?:(?:fiscal|financial|reporting|business)? ?year(?: ended)?|fy|jahr|geschäftsjahr|année|exercice|año|anno|ano|jaar|år): )?\D{0,3}((?:19|20)\d\d)\D{0,3}$`)
+
+func rowYear(row string) int {
+	for _, part := range strings.Split(row, " | ") {
+		if m := yearCellRe.FindStringSubmatch(part); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			return n
+		}
+	}
+	return 0
+}
+
+// byYear is the column's figures in a row, each with the year it's of: the one in its own cell or its heading, else the
+// row's. A row may be about it as a whole: "Net profit | 2025: $24.58 B | 2024: $25.17 B".
+func (c *tableColumn) byYear(row string, f tableForm) (all []yearFigure) {
+	of := rowYear(row)
+	first, _, _ := strings.Cut(row, " | ")
+	for _, a := range figuresOf(row, c.unit, f) {
+		if a.unit.of != c.unit.of || a.yearLike() {
+			continue
+		}
+		part, from := row, strings.LastIndex(row[:a.at], " | ")
+		if to := strings.Index(row[a.at:], " | "); to >= 0 {
+			part = part[:a.at+to]
+		}
+		if from >= 0 {
+			part = part[from+3:]
+		}
+		label, _, _ := strings.Cut(part, ": ")
+		headed := from >= 0 && onlyYearRe.MatchString(strings.Trim(label, "# ")) && c.about(first)
+		if !headed && !c.about(part) {
+			continue
+		}
+		y := 0
+		for _, m := range yearRe.FindAllString(map[bool]string{true: label, false: part}[headed], -1) {
+			if n, _ := strconv.Atoi(m); n > y && n >= 1990 && n <= time.Now().Year() {
+				y = n
+			}
+		}
+		if y = max(y, map[bool]int{true: of}[y == 0]); y > 0 {
+			all = append(all, yearFigure{y, a})
+		}
+	}
+	return all
+}
+
 // newer is a line with a figure of the same from a later year than the cell's, 0 when there's none or the column doesn't
 // want the newest. One page says how many came in 2024, a list beside it how many in 2025.
 func (c *tableColumn) newer(cell tableCell, lines []tableLine, forms ...map[string]tableForm) (line int, says string) {
 	if !c.wantsNewest() {
 		return 0, ""
 	}
-	of := func(text, url string) (year int, figure string) { // the latest year that stands with one of its figures
+	of := func(text, url string) []yearFigure {
 		f := wordsForm(text)
 		for _, m := range forms {
 			if x, ok := m[url]; ok {
 				f = x
 			}
 		}
-		for _, part := range strings.Split(text, " | ") {
-			if !c.about(part) {
-				continue
-			}
-			y, has := 0, ""
-			for _, m := range yearRe.FindAllString(part, -1) {
-				if n, _ := strconv.Atoi(m); n > y && n >= 1990 && n <= time.Now().Year() {
-					y = n
-				}
-			}
-			for _, a := range figuresOf(part, c.unit, f) {
-				if a.unit.of == c.unit.of && !a.yearLike() {
-					has = a.text
-				}
-			}
-			if y > year && has != "" {
-				year, figure = y, has
-			}
-		}
-		return year, figure
+		return c.byYear(text, f)
 	}
-	have, _ := of(cell.Words, cell.URL)
+	have := 0
+	for _, x := range of(cell.Words, cell.URL) { // the year of the cell's own figure, else the latest that stands there
+		if c.amount(x.figure) == cell.Num {
+			have = x.year
+			break
+		}
+		have = max(have, x.year)
+	}
 	if have == 0 {
 		return 0, ""
 	}
 	for i, l := range lines {
-		if y, figure := of(l.text, l.url); y > have {
-			have, line, says = y, i+1, figure
+		for _, x := range of(l.text, l.url) {
+			if x.year > have {
+				have, line, says = x.year, i+1, x.figure.text
+			}
 		}
 	}
 	if line > 0 {

@@ -144,3 +144,39 @@ func TestATableWithoutAConnection(t *testing.T) {
 		}
 	}
 }
+
+// What comes first by a list's figure is looked up, though another list has an old one for it, no model picks it, and whoever
+// looked the names over turned it away: its own pages say whether it belongs.
+func TestTheLargestIsntForgotten(t *testing.T) {
+	newTableWorld(t)
+	l, m := tableLead(t)
+	p := &tablePlan{message: "the 2 largest makers with their revenue", Row: "Each row is one maker.", One: "maker", Many: "2", First: tableFirstBy{"Revenue", "most"},
+		Columns: []*tableColumn{{Name: "Revenue", Asked: "revenue", Kind: tableNumber, Unit: "billion US dollars"}}}
+	p.tidy()
+	r := l.newTable(p)
+	var things []*tableThing
+	for _, x := range [][]string{{"Dorn", "Name: Dorn | Revenue USD (in billions): 447"}, {"Cedar", "Name: Cedar | Revenue USD (in billions): 555"}, {"Acme", "Rank: 1 | Company: Acme | Revenue ($B) USD: $177.9", "Ranks: 1 | Name: Acme | Revenue USD (in billions): 717"}, {"Borel", "Name: Borel | Revenue USD (in billions): 713"}, {"Elk", "Name: Elk | Revenue USD (in billions): 12"}} {
+		one := &tableThing{names: []string{x[0]}, by: map[string]bool{"model 0": true}}
+		for i, line := range x[1:] {
+			one.facts = append(one.facts, tableLine{line, fmt.Sprint("https://makers.example/", len(x)-i)})
+		}
+		p.settle(one)
+		things = append(things, one)
+	}
+	if s := r.brief(things[2], 200); !strings.Contains(s, "717") {
+		t.Errorf("whoever picks sees %q", s)
+	}
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		if strings.HasPrefix(q.Title, "Which belong") {
+			return "1: OUT\n2: OUT\n3: IN\n4: IN\n5: OUT", nil, true // Acme and Borel, as they stand by their names, and Elk
+		}
+		return "", errors.New("nobody picks any"), true
+	}
+	in := r.lookAll(things)
+	if len(in) != 4 || len(r.left) != 1 || r.left[0].name != "Elk" {
+		t.Errorf("%d stay, left out %+v", len(in), r.left)
+	}
+	if got := r.choose(in); got[0].name != "Acme" || got[1].name != "Borel" {
+		t.Errorf("%s and %s come first", got[0].name, got[1].name)
+	}
+}

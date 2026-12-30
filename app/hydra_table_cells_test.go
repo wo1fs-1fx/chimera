@@ -335,6 +335,21 @@ func TestANewerFigureOnAnotherLine(t *testing.T) {
 	if n, says := c.newer(cell, lines); n != 0 {
 		t.Errorf("%d: %s", n, says)
 	}
+	// The year may stand in the row's own cell for it, or be the heading of each figure.
+	c = aColumn(tableNumber, "Revenue", "US dollars", "revenue")
+	c.Counts = "of its most recent full year"
+	pages := []tableLine{{"Year: 2024 | Period end: 31 Dec 2024 | Revenue: $402.56 B | Change: -5.49%", "a"}, {"Year: 2025 | Period end: 31 Dec 2025 | Revenue: $398.10 B | Change: -1.11%", "a"}, {"Revenue (US$ billion) | 2025: 398.1 | 2024: 402.56 | 2023: 425.9", "b"}, {"2023 | Revenue (USD million): 425,900", "c"}}
+	for _, x := range []struct {
+		value     string
+		at, newer int
+		more      string
+	}{{"$402.56 B", 1, 2, "in 2024"}, {"$398.10 B", 2, 0, "in 2025"}, {"402.56", 3, 2, "in 2024"}, {"398.1", 3, 0, "in 2025"}, {"425,900", 4, 2, "in 2023"}} {
+		h, why := c.check(x.value, pages[x.at-1].text)
+		h.cell.Words, h.cell.URL = pages[x.at-1].text, pages[x.at-1].url
+		if n, says := c.newer(h.cell, pages); n != x.newer || h.cell.More != x.more {
+			t.Errorf("%s in line %d: %q (%q) %s, newer in line %d, not %d: %s", x.value, x.at, h.cell.Value, h.cell.More, why, n, x.newer, says)
+		}
+	}
 }
 
 func TestFormsOfOneNameArePutTogether(t *testing.T) {

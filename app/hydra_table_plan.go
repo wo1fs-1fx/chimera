@@ -39,6 +39,7 @@ type tablePlan struct {
 	Searches []string       `json:"searches"`
 
 	message string
+	firms   bool            // the rows are companies
 	apart   map[string]bool // names several things have, told apart by what stands behind them in brackets (tellApart)
 	many    int             // how many rows were asked for, 0 for all there are
 	kind    map[string]bool // the words that say what kind of thing it is, as nameTokens gives them
@@ -99,7 +100,7 @@ Answer with this JSON and nothing else:
 - belongs and out: only what the message says, and what its words mean to anybody. One to four each. Make up no condition of your own: whatever it turns away would be missing. Where there are doubtful ones, one of these says in a few words how it is with them, so that nobody has to decide it alone, like "also those that lie only partly in the country", "also closed ones" or "a new version of an old one counts by its own day".
 - columns: one for each thing the message wants to know, in its order, and none it doesn't ask for. A thing's name and a link to its page are there without a column. If the message doesn't say what it wants to know, take the three to five facts people ask first about such things, and leave "asked" empty.
 - kind is one of these: "words" (a few), "number", "year", "date", "yes/no", "one of" (then "of" has the answers there are), "quote" (a sentence of the page's own, copied).
-- unit: only for a number, what it's measured in or what it counts, one for all rows, like "km²", "US dollars" or "visitors a year". What's measured in gets its sign or its English name in any language.
+- unit: only for a number, what it's measured in or what it counts, one for all rows, like "km²", "US dollars" or "visitors a year". What's measured in gets its sign or its English name in any language. Sums that run into the millions say so in it: "billion US dollars".
 - counts: so exact that two readers write the same. Where there are several, say which one: the whole or a part of it, the newest, the first. Where it can be written in several ways, say which one: a state's name in full, not its letters. It has to stand on a page: nobody works anything out or converts it.
 - look: two to six words a page may use where it says it.
 - many: how many rows the message asks for. 0 when it wants all there are, or doesn't say.
@@ -605,6 +606,7 @@ func (p *tablePlan) tidy() {
 	default:
 		p.Subject = "other"
 	}
+	p.firms = firmRe.MatchString(p.One)
 	p.kind = map[string]bool{}
 	for _, w := range nameTokens(p.One) {
 		if !docStop[w] {

@@ -71,10 +71,32 @@ func (p *tablePlan) thingTokens(name string) []string {
 	if len(ws) > 1 && ws[0] == "the" {
 		ws = ws[1:]
 	}
-	if own := slices.DeleteFunc(slices.Clone(ws), func(w string) bool { return p.kind[w] }); len(own) > 0 {
+	if own := slices.DeleteFunc(slices.Clone(ws), func(w string) bool { return p.kind[w] || p.firms && firmWords[w] }); len(own) > 0 {
 		return own
 	}
 	return ws
+}
+
+// What a company is by law and "Group" behind its name make no other one of it, where the rows are companies.
+var (
+	firmRe    = regexp.MustCompile(`(?i)\b(?:compan(?:y|ies)|firms?|corporations?|banks?|(?:\w*maker|manufacturer|retailer|insurer|airline|brand|developer|publisher|supplier)s?|business(?:es)?|Unternehmen|Firm(?:a|en)|Konzerne?|Banken|entreprises?|empresas?)\b`)
+	firmWords = func() map[string]bool {
+		all := map[string]bool{}
+		for _, w := range strings.Fields("inc incorporated corp corporation co company companies holding holdings group plc ltd limited llc lp ag se sa nv gmbh kgaa spa ab asa oyj bhd berhad tbk") {
+			all[w] = true
+		}
+		return all
+	}()
+)
+
+// withoutPictures is a name without the flag or sign a list has in front of it.
+func withoutPictures(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r != '°' && unicode.Is(unicode.So, r) || r == '\uFE0F' || r == '\u200D' || r >= 0x1F3FB && r <= 0x1F3FF {
+			return -1
+		}
+		return r
+	}, s))
 }
 
 // behindNameRe is a figure that stands behind a name in a page's headings and lists: "Cedar Lake - 1,943 Feet", "Elk (2,019
@@ -83,7 +105,7 @@ var behindNameRe = regexp.MustCompile(`^(.*\pL.*?)(?:\s+[–—-]\s+|\s*[:;,|]\s
 
 // nameAlone is a name without the figure behind it.
 func nameAlone(s string) string {
-	s = strings.TrimSpace(s)
+	s = withoutPictures(s)
 	if m := behindNameRe.FindStringSubmatch(s); m != nil {
 		return strings.TrimSpace(m[1])
 	}
@@ -702,32 +724,44 @@ func (r *tableRun) find() ([]*tableThing, error) {
 	return r.choose(things), nil
 }
 
-// ahead is the figure that says which come first, as a list has it already.
+// ahead is the figure that says which come first, as a list has it already: of several lists the one that puts it furthest
+// ahead, since an old one has a smaller figure for what has grown since.
 func (r *tableRun) ahead(t *tableThing) (x float64, ok bool) {
+	x, _, ok = r.aheadBy(t)
+	return x, ok
+}
+
+func (r *tableRun) aheadBy(t *tableThing) (x float64, part string, ok bool) {
 	if r.p.rank < 0 {
-		return 0, false
+		return 0, "", false
 	}
-	c := r.p.Columns[r.p.rank]
 	for _, f := range t.facts {
-		for _, part := range c.partsAbout(f.text) {
-			if c.Kind != tableNumber {
-				if y := yearsIn(part); len(y) > 0 {
-					return float64(y[0].n), true
-				}
+		if n, by, is := r.aheadIn(f); is && (!ok || r.p.up && n < x || !r.p.up && n > x) {
+			x, part, ok = n, by, true
+		}
+	}
+	return x, part, ok
+}
+
+func (r *tableRun) aheadIn(f tableLine) (x float64, by string, ok bool) {
+	c, form := r.p.Columns[r.p.rank], r.formOf(f.url, f.text)
+	for _, part := range c.partsAbout(f.text) {
+		if c.Kind != tableNumber {
+			if y := yearsIn(part); len(y) > 0 {
+				return float64(y[0].n), part, true
+			}
+			continue
+		}
+		for _, a := range figuresOf(part, c.unit, form) {
+			if a.yearLike() {
 				continue
 			}
-			form := r.formOf(f.url, f.text)
-			for _, a := range figuresOf(part, c.unit, form) {
-				if a.yearLike() {
-					continue
-				}
-				if h, bad := c.checkNumber(a.text, part, form); bad == "" {
-					return h.cell.Num, true
-				}
+			if h, bad := c.checkNumber(a.text, part, form); bad == "" {
+				return h.cell.Num, part, true
 			}
 		}
 	}
-	return 0, false
+	return 0, "", false
 }
 
 // partsAbout is the cells of a row that say what the column holds, each with the caption of its table: those whose heading
@@ -829,8 +863,8 @@ func (r *tableRun) choose(things []*tableThing) []*tableThing {
 		}
 	}
 	first := r.firstOnes(from)
-	for _, t := range first[:min(len(first), p.many)] { // and a list that has the figure counts as one of them
-		score[t]++
+	for _, t := range first[:min(len(first), p.many)] { // what a list has among the first is looked up, whoever forgot it
+		score[t] += 100
 	}
 	things = slices.Clone(things)
 	slices.SortStableFunc(things, func(a, b *tableThing) int { return cmp.Compare(score[b], score[a]) })
@@ -850,6 +884,9 @@ func (r *tableRun) brief(t *tableThing, most int) string {
 		return s
 	}
 	if k := r.p.rank; k >= 0 { // the figure that decides it stands anywhere in what the lists say
+		if _, part, ok := r.aheadBy(t); ok {
+			return s + " | " + cutAtWord(part, most)
+		}
 		for _, f := range t.facts {
 			for _, part := range strings.Split(f.text, " | ") {
 				if hasDigit(part) && r.p.Columns[k].about(part) {
@@ -1289,6 +1326,8 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 		}
 	}
 	got := tableShare(l, hydraPool{Until: r.until(.46)}, jobs)
+	first := r.firstOnes(things) // where a figure decides, what a list has among the first stays: its own pages say whether it belongs
+	first = first[:min(len(first), r.p.many)]
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []*tableThing
@@ -1310,7 +1349,7 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 					}
 				}
 			}
-			if outs > 0 && (outs == all || !part[k].backed()) && !gone[n] { // one alone turns away only what nothing speaks for
+			if outs > 0 && (outs == all || !part[k].backed()) && !gone[n] && !slices.Contains(first, part[k]) { // one alone turns away only what nothing speaks for
 				gone[n] = true
 				out = append(out, part[k])
 				r.left = append(r.left, tableLeft{name: part[k].name, why: "it can't belong, by what is known of it", url: part[k].page()})

@@ -149,7 +149,14 @@ func TestWhatTellsNamesApart(t *testing.T) {
 		{[]string{"Elk (2,019 m)", "Elk (2,021 m)"}, "Elk"},
 		{[]string{"Lantern: The Way of Water", "Lantern", "Cedar Ridge: a film from Norland", "Cedar Ridge"}, "Lantern: The Way of Water, Lantern, Cedar Ridge"},
 		{[]string{"Go", "C", "C++"}, "Go, C, C++"},
+		{[]string{"🇳🇴 Acme Holdings", "Acme", "ACME Inc.", "Borel Group", "Borel Bank"}, "Acme Holdings, Borel Group, Borel Bank"}, // where the rows are companies
+		{[]string{"Bad Company", "Bad"}, "Bad Company, Bad"},                                                                       // and here they're films
 	} {
+		p.One = "film"
+		if strings.Contains(x.names[1], "Acme") {
+			p.One = "company"
+		}
+		p.tidy()
 		q := *p
 		var found []tableFound
 		for i, n := range x.names {
