@@ -573,7 +573,7 @@ func TestATableThatWasPlannedWrong(t *testing.T) {
 	l, m := tableLead(t)
 	plans := 0
 	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
-		if q.Phase == "columns" {
+		if q.Title == "What goes into the table" {
 			if plans++; plans == 1 {
 				return strings.Replace(parkPlan, "in Norland or Westland.", "in the west of Westland.", 1), nil, true
 			}

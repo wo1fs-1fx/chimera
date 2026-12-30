@@ -219,3 +219,40 @@ func TestAnArticleWithABoxAtItsTop(t *testing.T) {
 		t.Errorf("what ends it is still there: %q", text[max(len(text)-300, 0):])
 	}
 }
+
+// The list of the most expensive paintings begins with a column of figures, "Adjusted (million USD)". That was taken for words over the whole
+// table, and "Original (million USD)" for no price, so nobody knew which paintings come first (Dec 30 2026).
+func TestAListThatBeginsWithItsFigures(t *testing.T) {
+	page := `<html><head><title>Paintings</title></head><body><p>` + strings.Repeat("There are many paintings. ", 14) + `</p><table><tr><th>Adjusted<br/>(million<br/>USD)</th><th>Original<br/>(million<br/> USD)</th><th>Name</th><th>Artist</th><th>Date of sale</th></tr>`
+	for i, n := range []string{"Elk by the Sea", "Fern at Noon", "Moor", "Red Reed", "Tide"} {
+		page += fmt.Sprintf(`<tr><th>~$%d.5</th><td>$%d.3</td><td><a href="/wiki/%s">%s</a></td><td>Alex Moor</td><td>September 2015</td></tr>`, 591-100*i, 450-70*i, n, n)
+	}
+	pg, err := readTablePage(tableAnswer{url: "https://atlas.example/all", kind: "text/html", body: []byte(page + "</table></body></html>")})
+	if err != nil || len(pg.lists) != 1 || len(pg.lists[0].rows) != 5 {
+		t.Fatalf("%v: %+v", err, pg)
+	}
+	if got := pg.lists[0].rows[0]; got.name != "Elk by the Sea" || got.line != "Adjusted (million USD): ~$591.5 | Original (million USD): $450.3 | Name: Elk by the Sea | Artist: Alex Moor | Date of sale: September 2015" {
+		t.Errorf("%q: %s", got.name, got.line)
+	}
+	p := &tablePlan{message: "the most expensive paintings with their price", Row: "Each row is one painting.", One: "painting", Many: "", First: tableFirstBy{"Price", "most"}, Columns: []*tableColumn{{Name: "Price", Asked: "price", Kind: tableNumber, Unit: "US dollars", Look: []string{"price", "sold for"}}}}
+	p.tidy()
+	p.rank = 0
+	r := &tableRun{p: p}
+	for i, want := range []float64{450.3e6, 380.3e6} {
+		one := &tableThing{names: []string{"x"}, facts: []tableLine{{pg.lists[0].rows[i].line, pg.url}}}
+		if x, part, ok := r.aheadBy(one); !ok || x != want || !strings.HasPrefix(part, "Original") {
+			t.Errorf("%v by %q, %v", x, part, ok)
+		}
+	}
+	for row, want := range map[string]float64{"#: 18 | Painting: Le Reve | Sold: March 26, 2013 | Adj. USD: $214.2m": 214.2e6, "Price: $5.5 million (£2.3 million) | Painting: Moor | Adjusted (million USD): $44": 5.5e6, "Painting: Moor | Sold: March 26, 2013": 0} {
+		if x, _, _ := r.aheadBy(&tableThing{names: []string{"x"}, facts: []tableLine{{row, "https://b.example/"}}}); x != want {
+			t.Errorf("%s: %v", row, x)
+		}
+	}
+	// Words in the corner over names are said of all.
+	rows := `<tr><th>(in millions of USD)</th><th>2025</th><th>2024</th></tr>` + strings.Repeat(`<tr><th>Revenue of Elk</th><td>12</td><td>11</td></tr><tr><th>Income of Elk</th><td>3</td><td>2</td></tr>`, 3)
+	pg, err = readTablePage(tableAnswer{url: "https://atlas.example/elk", kind: "text/html", body: []byte(`<html><body><p>` + strings.Repeat("Elk makes many things. ", 14) + `</p><table>` + rows + `</table></body></html>`)})
+	if err != nil || !slices.ContainsFunc(pg.lines, func(l string) bool { return strings.HasPrefix(l, "(in millions of USD) | Revenue of Elk") }) {
+		t.Errorf("%v: %q", err, pg.lines)
+	}
+}

@@ -105,12 +105,14 @@ func (l *hydraLead) table() hydraEnd {
 		return hydraEnd{Why: "It couldn't be said what goes into the table: " + err.Error()}
 	}
 	l.named(p.Title)
+	l.asMeant(p)
 	r := l.newTable(p)
 	things, err := r.find()
 	if want := max(3, p.many/3); len(things) < want && !r.own && !errors.Is(err, errTableOffline) && !l.stopped() && time.Now().Before(r.until(.3)) {
 		// Hardly anything belongs in it: more likely than not the message was taken wrong.
 		log.Printf("hydra: only %d things for %q, so the plan is made once more", len(things), p.Row)
 		if again, bad := l.tablePlanned(tableTooFew(p, things)); bad == nil {
+			l.asMeant(again)
 			o := l.newTable(again)
 			o.began = r.began
 			if more, _ := o.find(); len(more) > len(things) {

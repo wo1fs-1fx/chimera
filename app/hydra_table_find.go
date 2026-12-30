@@ -916,8 +916,32 @@ func (c *tableColumn) partsAbout(row string) (out []string) {
 	if len(out) == 0 && last > 0 && c.about(caption) {
 		return []string{latest}
 	}
+	if tableMoney[c.unit.of] { // a price is money, so "Sold: March 26, 2013" isn't one. And where no heading says that it is, "Original (million USD): $450.3", the money does, but not what it would be today
+		money := func(part string) bool {
+			return slices.ContainsFunc(figuresOf(part, c.unit, wordsForm(part)), func(a tableAmount) bool { return a.unit.of == c.unit.of })
+		}
+		if out = slices.DeleteFunc(out, func(part string) bool { return !money(part) }); len(out) > 0 {
+			return out
+		}
+		var today []string
+		for _, part := range parts {
+			if !money(part) {
+				continue
+			}
+			if inTodaysRe.MatchString(part) {
+				today = append(today, part)
+			} else {
+				out = append(out, part)
+			}
+		}
+		if len(out) == 0 {
+			return today
+		}
+	}
 	return out
 }
+
+var inTodaysRe = regexp.MustCompile(`(?i)\b(?:adjusted|adj|inflation|today(?:'s)?|current dollars|in \d{4} dollars|inflationsbereinigt|heute)\b`)
 
 // firstOnes is those whose figure a list has, the first of them first.
 func (r *tableRun) firstOnes(things []*tableThing) (out []*tableThing) {

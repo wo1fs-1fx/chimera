@@ -606,7 +606,7 @@ func (r *linesReader) tableDone(t *linesTable) {
 // words in their corner or right under them that say nothing else, "($ in millions) | Q3 | Q2".
 func overTable(rows [][]*linesCell) string {
 	begun := false
-	for _, row := range rows[:min(len(rows)-1, 6)] {
+	for i, row := range rows[:min(len(rows)-1, 6)] {
 		alone, s := fullCells(row) == 1, row[0].says()
 		for _, c := range row {
 			if alone && s == "" {
@@ -614,6 +614,9 @@ func overTable(rows [][]*linesCell) string {
 			}
 		}
 		if onlyMillions(s) || alone && !begun && titleMillions(s) {
+			if !alone && figuresUnder(rows[i+1:]) { // "Adjusted (million USD)" over $591.5 is the heading of its own column
+				return ""
+			}
 			return s
 		}
 		if begun = begun || !alone; !alone && s != "" { // a name stands in front: these are its rows, or its columns
@@ -622,6 +625,23 @@ func overTable(rows [][]*linesCell) string {
 	}
 	return ""
 }
+
+// figuresUnder is whether the first cells of most rows are figures and not names.
+func figuresUnder(rows [][]*linesCell) bool {
+	n, all := 0, 0
+	for _, row := range rows {
+		s := row[0].says()
+		if s == "" || row[0].copied {
+			continue
+		}
+		if all++; hasDigit(s) && !threeLettersRe.MatchString(s) {
+			n++
+		}
+	}
+	return 2*n > all
+}
+
+var threeLettersRe = regexp.MustCompile(`\pL{3}`)
 
 // columnNames are a table's column headings, joined where there's more than one row of them, and the rows under them.
 func columnNames(rows [][]*linesCell, wide int) (head []string, body [][]*linesCell) {
