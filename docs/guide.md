@@ -366,6 +366,7 @@ The answers stand under the run in your order, and you can read the first ones w
 - **Every part knows** today's date, your notes and the rules you gave earlier in the chat.
 - **What looks like one of them and wasn't taken** is named in the note under the run.
 - **When a mail speaks to AI models,** to have money paid out for example, the note names it. Read that answer first.
+- **At the end a model looks at some of the answers,** each beside its own thing. If one seems to be about another mail, the note says which to read first.
 - **Stop** keeps what was finished.
 
 A list that belongs together, like an agenda or a recipe, stays with one computer. Read the answers before you send them: no program sees whether a decision is right.

@@ -71,6 +71,7 @@ type pileGo struct {
 	ctx    context.Context
 	stop   context.CancelFunc
 	too    bool // another computer was at it already
+	look   bool // it's the last look at all of them (hydra_pile_looks.go)
 
 	device, name, owner, model string
 	local                      bool

@@ -475,7 +475,7 @@ func (r *tableRun) chosen(in []*tableThing, out *[]tableLeft) []*tableThing {
 	if k := r.p.rank; k >= 0 {
 		in = r.sorted(in)
 		for _, t := range in[r.p.many:] {
-			why := fmt.Sprintf("no page that was read says its %s, and that decides which come first", lowerFirstWord(r.p.Columns[k].Name))
+			why := r.p.Columns[k].unranked()
 			if !t.cells[k].empty() {
 				why = fmt.Sprintf("%s: %s, and %d others come before it", r.p.Columns[k].Name, r.p.Columns[k].withUnit(t.cells[k].Value), r.p.many)
 			}

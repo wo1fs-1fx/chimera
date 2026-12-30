@@ -131,6 +131,8 @@ func (o *pileOllama) answer(w http.ResponseWriter, r *http.Request) {
 			a.things = thingsNamed(m[1])
 		}
 		reply = mailsOf(a.things)
+	case strings.HasPrefix(system, "Somebody had the same job done"): // the last look (hydra_pile_looks.go)
+		a.kind, reply = "look", "1: YES\n2: YES"
 	case strings.HasPrefix(system, "Several computers have answered"):
 		a.kind, reply = "more", "All in all: fine."
 	case strings.HasPrefix(system, hydraPlannerPrompt):

@@ -21,7 +21,7 @@ import (
 // the reply and the page say which figures to check first.
 
 const (
-	tableLooksTitle = "What it knows by heart"
+	tableLooksTitle = "The figures, from memory"
 	tableLooksEach  = 40 // rows in one part
 	tableLooksShown = 5  // figures that are named; of more the others are counted
 
@@ -55,6 +55,7 @@ type tableFar struct {
 	col   int
 	knows string  // what it has in mind
 	times float64 // how many times as large the table's is; of a year the years between them
+	gap   bool    // the table has none
 }
 
 // looksOver has a model say what it knows of the rows, and reads again what was misread. The rest is kept, for what's said of it
@@ -98,6 +99,8 @@ func (r *tableRun) looksOver() {
 							if times, ok := r.p.Columns[x.col].timesOf(x.t.cells[x.col], x.knows); ok {
 								x.times = times
 								known = append(known, x)
+							} else if x.gap = x.col == r.p.rank && x.knows != "" && x.t.cells[x.col].empty(); x.gap {
+								known = append(known, x)
 							}
 						}
 					}
@@ -115,7 +118,7 @@ func (r *tableRun) looksOver() {
 				continue
 			}
 			c, cell := r.p.Columns[x.col], &x.t.cells[x.col]
-			if n, ok := c.readAgain(*cell, x.knows); ok {
+			if n, ok := c.readAgain(*cell, x.knows); ok && !x.gap {
 				cell.Was, cell.Value, cell.Num = "", plainFigure(n), n
 				r.n["cells read again"]++
 				x.times, _ = c.timesOf(*cell, x.knows)
@@ -212,7 +215,7 @@ func (r *tableRun) checkFirst(in []*tableThing) (says []string) {
 	for k, c := range r.p.Columns {
 		var of []tableFar
 		for _, x := range r.heart {
-			if x.col == k && slices.ContainsFunc(in, func(t *tableThing) bool { return t.orig == x.t }) {
+			if x.col == k && !x.gap && slices.ContainsFunc(in, func(t *tableThing) bool { return t.orig == x.t }) {
 				of = append(of, x)
 			}
 		}
@@ -262,6 +265,50 @@ func (r *tableRun) checkFirst(in []*tableThing) (says []string) {
 		says = append(says, "Check these first, since they're far from what a model knows by heart: "+strings.Join(some, "; ")+more+".")
 	}
 	return says
+}
+
+// unranked is what's said of things that aren't among the largest or the oldest only because no page gave the figure that decides
+// it: the ten largest countries had come without the United States, and it stood only at the foot of the page. One that a model
+// knows to be too small for it isn't named.
+func (r *tableRun) unranked(in []*tableThing, out []tableLeft) (says []string) {
+	k := r.p.rank
+	if k < 0 || r.p.many == 0 {
+		return nil
+	}
+	c := r.p.Columns[k]
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var names []string
+	for _, x := range out {
+		if x.why != c.unranked() {
+			continue
+		}
+		s := x.name
+		if i := slices.IndexFunc(r.heart, func(h tableFar) bool { return h.gap && h.col == k && h.t.name == x.name }); i >= 0 {
+			place, known := 1, r.heart[i].knows
+			for _, a := range figuresOf(known, c.unit, pointForm)[:1] {
+				for _, t := range in {
+					if n := t.cells[k].Num; !r.p.up && n > c.amount(a) || r.p.up && n < c.amount(a) {
+						place++
+					}
+				}
+			}
+			if place > len(in) {
+				continue
+			}
+			s += fmt.Sprintf(" (a model puts it at %s, so it would be number %d)", strings.TrimSpace(known+" "+c.Unit), place)
+		}
+		names = append(names, s)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return []string{"Missing: " + andList(names) + ". No page that was read says " + map[bool]string{true: "its", false: "their"}[len(names) == 1] + " " + lowerFirstWord(c.Name) + ", and that decides which come first."}
+}
+
+// unranked is why something without that figure isn't in the table.
+func (c *tableColumn) unranked() string {
+	return fmt.Sprintf("no page that was read says its %s, and that decides which come first", lowerFirstWord(c.Name))
 }
 
 // asTimes says a proportion: "2.6 times", "one 1,000th of".

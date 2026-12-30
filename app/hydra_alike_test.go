@@ -80,11 +80,11 @@ func TestHydraDoesAPileAsARun(t *testing.T) {
 	if !slices.Equal(names, []string{"The 24 mails 8 true", "Put together 0 true"}) {
 		t.Errorf("its phases: %q", names)
 	}
-	if len(r.Steps) != 8 {
-		t.Fatalf("%d steps: %q", len(r.Steps), alikeSteps(r, "parts"))
+	if n := len(r.Steps); n != 9 || r.Steps[8].Phase != "join" || r.Steps[8].Title != pileLooksTitle || r.Steps[8].Says != "yes" { // the last look (hydra_pile_looks.go)
+		t.Fatalf("%d steps: %q %q", n, alikeSteps(r, "parts"), alikeSteps(r, "join"))
 	}
 	did := map[string]int{}
-	for _, st := range r.Steps {
+	for _, st := range r.Steps[:8] {
 		did[st.Device]++
 		c, err := a.sessions.Get(st.Chat)
 		if err != nil {
@@ -111,6 +111,7 @@ func TestHydraDoesAPileAsARun(t *testing.T) {
 			switch {
 			case q.kind == "question" && q.think == "false": // in the window the reply would have had
 			case q.kind == "part" && q.think == "low" && q.window == 32768: // these have to be worked out, the model says
+			case q.kind == "look" && q.think == "false" && q.window == 32768: // in the parts' window, or its computer would load the model anew
 			default:
 				t.Errorf("a %s with thinking %q in a window of %d", q.kind, q.think, q.window)
 			}

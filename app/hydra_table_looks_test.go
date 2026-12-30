@@ -95,6 +95,20 @@ func TestFiguresThatLookWrongAreTold(t *testing.T) {
 	if s := strings.Join(r.made(in), " "); !strings.Contains(s, "2 figures were read again in another unit, since a model had them in mind that way.") {
 		t.Errorf("how it was made: %s", s)
 	}
+	// One of the largest that no page gives a figure for isn't in the table, and the reply says so. One that's too small anyway isn't named.
+	r.p.many, r.p.rank, r.p.order, r.p.up = 3, 0, 0, false
+	r.things = append(r.things, aRow("Outland", tableCell{}, year(1950), word))
+	look("5 | A: 30000000\n6 | A: 100 | B: 1950")
+	in, out := r.rows()
+	in = r.chosen(in, &out)
+	if s := strings.Join(r.unranked(in, out), "|"); s != "Missing: Midland (a model puts it at 30000000 km², so it would be number 1). No page that was read says its area, and that decides which come first." {
+		t.Errorf("of what's missing it says %q", s)
+	}
+	r.heart = nil
+	if s := strings.Join(r.unranked(in, out), "|"); s != "Missing: Midland and Outland. No page that was read says their area, and that decides which come first." {
+		t.Errorf("and when nobody knows them %q", s)
+	}
+	r.p.many, r.p.rank = 0, -1
 	// nobody is asked about a table without figures
 	asked = ""
 	r.p.Columns = r.p.Columns[2:]

@@ -416,6 +416,11 @@ func (h *alikeRun) phases(*hydraLead) []RunPhase {
 func (h *alikeRun) work(l *hydraLead) hydraEnd {
 	l.phase("parts", 0, "")
 	end := h.r.does(l.ctx)
+	var strays []int
+	if !end.stopped && end.text != "" {
+		l.phase("join", 0, "")
+		strays = h.strays() // hydra_pile_looks.go
+	}
 	h.mu.Lock()
 	h.over = true
 	h.mu.Unlock()
@@ -427,7 +432,7 @@ func (h *alikeRun) work(l *hydraLead) hydraEnd {
 	case end.text == "":
 		return hydraEnd{Why: strings.TrimSpace(end.note + " " + h.why)}
 	}
-	l.phase("join", 0, "")
+	read = strings.TrimSpace(h.r.p.straysWords(strays) + " " + read)
 	amiss, says := h.amiss(end), fmt.Sprintf("All %s %s are done", fmtNum(len(h.r.p.things)), h.r.p.many)
 	if n := len(h.sent); n > 0 {
 		says += fmt.Sprintf(", %s of them after a program had sent them back", fmtNum(n))
@@ -499,6 +504,9 @@ func (h *alikeRun) asks(g *pileGo, msgs []ChatMessage) {
 		st = &alikeGo{h: h, stop: func() { h.told(g) }, phase: "about", title: upperFirst(shortLine(p.also, 100)), sent: map[int]bool{}}
 		if g.part != nil {
 			st.phase, st.title = "parts", p.partTitle(g.things)
+		}
+		if g.look {
+			st.phase, st.title = "join", pileLooksTitle
 		}
 		h.at[g] = st
 		context.AfterFunc(g.ctx, st.calledOff)

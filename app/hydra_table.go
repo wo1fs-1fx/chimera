@@ -194,7 +194,7 @@ func (r *tableRun) finish() hydraEnd {
 		if _, reply := r.bring(nil, false); reply != "" { // all rows are there while the sentences are being written
 			r.replies(reply)
 		}
-		r.first = r.checkFirst(in)
+		r.first = append(r.unranked(in, out), r.checkFirst(in)...)
 		says = r.says(in)
 	}
 	_, reply := r.bring(says, true)
