@@ -311,7 +311,7 @@ When all of them do it, [a run](#a-long-run-in-one-chat) stands where the reply 
 - **Keep improving** has them try more often and repair more, for a game, a table or a page. It takes longer.
 - **Who works on it** lists the computers that take part. Each uses the model you've picked if it has it, else its biggest. *3 at once* means that it gives three answers at a time.
 
-Files, styles and skills, an open program and **Thinking** go with a message as they always do. With an [engine](#your-own-big-model-and-files) picked, the engine answers what's for one computer, and the other computers share the big jobs. With **Offline** on, Hydra is away, since nothing leaves this computer then.
+Files, styles and skills and an open program go with a message as they always do. **Thinking** counts for what one computer answers; for a big job it stays off, or low where something has to be worked out. With an [engine](#your-own-big-model-and-files) picked, the engine answers what's for one computer, and the other computers share the big jobs. With **Offline** on, Hydra is away, since nothing leaves this computer then.
 
 ### A web page is tried out
 
@@ -1236,7 +1236,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 ## Updating
 
-Put the same version on all your computers (1.5.6 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
+Put the same version on all your computers (1.6.0 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
 ### From one computer to all the others
 
