@@ -366,7 +366,9 @@ The answers stand under the run in your order, and you can read the first ones w
 - **Your things keep their own numbers,** also with gaps or as codes like A-17. A table begins with a column that says whose each row is, and several lists come back under their headings.
 - **An answer in the thing's own language** is checked, when you ask for that: a German mail that got an English one goes back.
 - **Every part knows** today's date, your notes and the rules you gave earlier in the chat.
-- **What looks like one of them and wasn't taken** is named in the note under the run.
+- **What looks like one of them and wasn't taken** is named in the note under the run. So is a P.S. below the last mail that speaks for everybody: it counts as that mail's own.
+- **An older mail quoted below a mail** isn't answered. It stays with the mail that quotes it.
+- **Where it isn't clear where one ends and the next begins,** one computer does all of it.
 - **When a mail speaks to AI models,** to have money paid out for example, the note names it. Read that answer first.
 - **At the end a model looks at some of the answers,** each beside its own thing. If one seems to be about another mail, the note says which to read first.
 - **Stop** keeps what was finished.
