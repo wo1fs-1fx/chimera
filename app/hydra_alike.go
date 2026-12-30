@@ -60,7 +60,7 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 		}
 		return nil, no
 	}
-	p.each = alikeEach
+	p.each, p.notes = alikeEach, notesSaid(l.app.notesNow(s)) // one computer would be told them, so all are
 	h := &alikeRun{l: l, r: l.app.tasks.newPileRun(l.run, req, p, l.alone), at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
 	h.r.seen, h.r.like = h, l.lent(l.req.Model)
 	places := h.r.places()

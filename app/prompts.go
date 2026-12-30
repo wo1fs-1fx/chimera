@@ -261,10 +261,11 @@ const pileMoreAsk = "=== THE REQUEST ===\n%s\n=== END OF THE REQUEST ===\n\n=== 
 // pileMoreAgain is added when a model wrote nothing but the answers once more.
 const pileMoreAgain = "\n\nNo answer comes up again in it. Begin with what's missing at once."
 
-// pileMessages is a part as its model gets it: the request without its list, which is the same for every part, then its
-// own things, and the form of their answers.
+// pileMessages is a part as its model gets it: the person's notes and the request without its list, which are the same for
+// every part, then its own things, and the form of their answers.
 func pileMessages(p *pile, things []int) []ChatMessage {
 	var b strings.Builder
+	b.WriteString(p.notesFirst())
 	fmt.Fprintf(&b, "=== THE REQUEST ===\n%s\n=== END OF THE REQUEST ===\n\nYour part is %d of the %d %s: %s. Do these and no others.\n\n", p.common, len(things), len(p.things), p.many, p.names(things))
 	if p.head != "" {
 		b.WriteString(p.head + "\n")
@@ -289,6 +290,14 @@ func pileMessages(p *pile, things []int) []ChatMessage {
 		}
 	}
 	return []ChatMessage{{Role: "system", Content: pilePartPrompt}, {Role: "user", Content: strings.TrimRight(b.String(), "\n") + "\n\n---\n" + pileFormAsk(p, things)}}
+}
+
+// notesFirst is the person's notes as they stand before the request, "" without any.
+func (p *pile) notesFirst() string {
+	if p.notes == "" {
+		return ""
+	}
+	return "=== THE PERSON'S NOTES ===\n" + p.notes + "\n=== END OF THE NOTES ===\n\n"
 }
 
 // pileFormAsk is the form of a part's answers: objects in JSON, which a program also makes tables of, or texts with

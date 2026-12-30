@@ -86,6 +86,7 @@ type pile struct {
 	title, one, many string
 	things           []pileThing
 	made             bool   // a model wrote the list
+	notes            string // what the person keeps for their chats, as a chat's model is told it: every part gets that, too
 	common           string // the request without its things: what every part gets
 	rest             string // what follows the last of them and may still be a piece of it
 	head             string // what it takes to read a thing: a table's first lines

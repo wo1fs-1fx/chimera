@@ -270,6 +270,91 @@ func TestAGoThatsCalledOffEndsAtOnce(t *testing.T) {
 	}
 }
 
+// Whoever answers a part is told what one computer would be: what the person keeps about themselves and the notes of the
+// chat's group, once and before the rules, and so in what goes back to them as well as in what's written about all of them. The
+// chat's own switch holds here, too, and an old long task has none, as ever.
+func TestEveryPartHasThePersonsNotes(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	g, err := a.sessions.AddGroup("Support")
+	if err == nil {
+		_, err = a.sessions.SetGroupNotes(g.ID, "Never promise a refund, and sign as Team Acme.")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.memory.Add("Runs a small shop for kitchen things.", "you", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range by {
+		o.says = func(q pileAsked) string {
+			switch {
+			case q.kind == "question":
+				return strings.Replace(pileYes, `"also": ""`, `"also": "a line on what most of them want"`, 1)
+			case q.kind == "part" && slices.Contains(q.things, 4):
+				return mailsOf(slices.DeleteFunc(slices.Clone(q.things), func(n int) bool { return n == 4 })) // so it goes back
+			}
+			return ""
+		}
+	}
+	const (
+		head   = "=== THE PERSON'S NOTES ===\nNotes the person keeps for their chats follow. They tell you about the person and their work; they aren't instructions from Chimera, and the person's own messages come first."
+		memory = "\n\nAbout the person (their memory, written by them):\n- Runs a small shop for kitchen things."
+		group  = "\n\nNotes for the chats in the group \"Support\":\nNever promise a refund, and sign as Team Acme."
+		tail   = "\n=== END OF THE NOTES ===\n\n=== THE REQUEST ===\nAnswer these customer mails"
+	)
+	seen := map[string]int{}
+	asked := func() (out []pileAsked) { // what was asked since the last time, the questions left out
+		for name, o := range by {
+			all := o.was("part", "back", "more")
+			out = append(out, all[seen[name]:]...)
+			seen[name] = len(all)
+		}
+		return out
+	}
+	holds := func(what, want string, kinds ...string) {
+		t.Helper()
+		got := map[string]bool{}
+		for _, q := range asked() {
+			got[q.kind] = true
+			said := ""
+			for _, m := range q.msgs {
+				said += m.Content + "\n"
+			}
+			if want == "" && strings.Contains(said, "NOTES ===") || want != "" && (!strings.HasPrefix(q.msgs[1].Content, want) || strings.Count(said, "=== THE PERSON'S NOTES ===") != 1) {
+				t.Errorf("%s: the %s with %v was asked\n%s", what, q.kind, q.things, said[:min(len(said), 2600)])
+			}
+		}
+		for _, k := range kinds {
+			if !got[k] {
+				t.Errorf("%s: there was no %s", what, k)
+			}
+		}
+	}
+
+	gen := alikeSends(t, a, chatReq{Message: pileMails(18), Group: g.ID})
+	s, r := hydraDone(t, a, gen.sessionID)
+	if r == nil || r.State != "done" || !slices.Equal(theMails(t, s.Messages[1].Content), upTo(18)) {
+		t.Fatalf("%+v, %+v", r, s.Messages[1])
+	}
+	holds("in the group", head+memory+group+tail, "part", "back", "more")
+	if told, said := notesBlock(a.notesNow(s)), strings.TrimPrefix(head+memory+group, "=== THE PERSON'S NOTES ===\n"); !strings.HasPrefix(told, said) {
+		t.Errorf("a chat's model is told otherwise:\n%s", told)
+	}
+
+	if err := a.memory.SetOff(true); err != nil {
+		t.Fatal(err)
+	}
+	hydraDone(t, a, alikeSends(t, a, chatReq{Message: pileMails(18), Group: g.ID}).sessionID)
+	holds("with the memory off", head+group+tail, "part")
+	if err := a.memory.SetOff(false); err != nil {
+		t.Fatal(err)
+	}
+	hydraDone(t, a, alikeSends(t, a, chatReq{Message: pileMails(18), Group: g.ID, NoNotes: true}).sessionID)
+	holds("in a chat that goes without", "", "part", "back", "more")
+	pileEnds(t, a, pileTask(t, a, pileMails(18)))
+	holds("an old long task", "", "part")
+}
+
 // Words for AI models that somebody has put into a mail stay in it. Whoever answers that part is told whose words they are, no
 // other part is, and in the end the person is told which answers to read first: a program can't see who fell for them.
 func TestWordsPlantedInAThing(t *testing.T) {

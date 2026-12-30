@@ -870,7 +870,7 @@ func (r *pileRun) more(ctx context.Context, answers string) (string, bool) {
 		where = "before"
 	}
 	msgs := []ChatMessage{{Role: "system", Content: fmt.Sprintf(pileMorePrompt, len(p.things), p.many, p.also, where)},
-		{Role: "user", Content: fmt.Sprintf(pileMoreAsk, p.common, middleOut(answers, pileMoreText*2/3, pileMoreText/3), p.counted(r.got), where, p.also)}}
+		{Role: "user", Content: p.notesFirst() + fmt.Sprintf(pileMoreAsk, p.common, middleOut(answers, pileMoreText*2/3, pileMoreText/3), p.counted(r.got), where, p.also)}}
 	r.mu.Lock()
 	need := max(r.need, historyTokens(msgs)+pileMoreRoom)
 	r.mu.Unlock()
