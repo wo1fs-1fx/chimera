@@ -312,36 +312,49 @@ func TestTheNextInLine(t *testing.T) {
 	}
 }
 
-// Whoever reads about one thing was told that its rank is no reason, and turned the Oka away for it, "rank 97, not among eight longest".
-func TestARankIsNoReason(t *testing.T) {
+// Whoever turns a thing away says once more which condition it breaks. The Oka went for its rank, and for being a tributary, which nobody
+// had ruled out.
+func TestWhichConditionItBreaks(t *testing.T) {
 	for _, x := range []struct {
 		why, then string
 		belongs   bool
-		asked     int
+		says      string
+		many, own bool
 	}{
-		{"rank 97, not among eight longest", "BELONGS: yes\n1: 1,500 km [1]", true, 2},
-		{"it is ninth in length", "BELONGS: yes\n1: 1,500 km [1]", true, 2},
-		{"not one of the longest", "BELONGS: no, it's a canal", false, 2},
-		{"it's a canal", "", false, 1},
-		{"a part of the 8th district's Elk River", "BELONGS: no, a part of another", false, 2},
+		{"rank 97, not among eight longest", "BELONGS: yes\n1: 1,500 km [1]", true, "", true, false},
+		{"a tributary of the Moor", "BELONGS: yes\n1: 1,500 km [1]", true, "", false, false},
+		{"a tributary of the Moor", "1: 1,500 km [1]", true, "", false, false},
+		{"it's a canal", "BELONGS: no, is a river", false, "it's a canal", true, false},
+		{"", "BELONGS: no, it's a canal", false, "it's a canal", false, false},
+		{"it's a canal", "I can't say.", false, "it's a canal", false, false},
+		{"another Elk River", "", false, "another Elk River", false, true}, // the message lists it itself: that's looked at elsewhere
 	} {
 		l, m := tableLead(t, hydraLane{device: "a", name: "Desk"})
-		p := &tablePlan{message: "the eight longest rivers with their length", Row: "Each row is one river.", One: "river", Many: "8", Columns: []*tableColumn{{Name: "Length", Kind: tableNumber, Unit: "km"}}}
+		p := &tablePlan{message: "the eight longest rivers in Europe with their length", Row: "Each row is one river.", One: "river", Many: "8", Belongs: []string{"is a river", "is in Europe"}, Columns: []*tableColumn{{Name: "Length", Kind: tableNumber, Unit: "km"}}}
+		if !x.many {
+			p.message, p.Many = "all rivers in Europe with their length", ""
+		}
 		p.tidy()
 		r := l.newTable(p)
+		r.own = x.own
 		one := &tableThing{names: []string{"Elk River"}, by: map[string]bool{"model 0": true}, facts: []tableLine{{"River: Elk River | Length: 1,500 km", "https://a.example/"}}}
 		p.settle(one)
 		r.things = []*tableThing{one}
+		back := ""
 		asked := 0
 		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
 			if asked++; asked == 1 {
 				return "BELONGS: no, " + x.why, nil, true
 			}
+			back = q.Words
 			return x.then, nil, true
 		}
 		told, err := r.readRow(context.Background(), l.lanes()[0], one, []int{0}, "Elk River")
-		if err != nil || told.belongs != x.belongs || asked != x.asked || x.belongs && told.cells[0].Value != "1,500" {
-			t.Errorf("%q: %v, belongs %v, asked %d times, %+v", x.why, err, told.belongs, asked, told.cells)
+		if err != nil || told.belongs != x.belongs || told.why != x.says && !x.belongs || x.belongs && told.cells[0].Value != "1,500" {
+			t.Errorf("%q: %v, belongs %v, for %q, %+v", x.why, err, told.belongs, told.why, told.cells)
+		}
+		if (back == "") != x.own || !x.own && (!strings.Contains(back, "It belongs when: is a river; is in Europe") || strings.Contains(back, "only 8 go into the table") != x.many) {
+			t.Errorf("%q: asked back with %q", x.why, back)
 		}
 	}
 }

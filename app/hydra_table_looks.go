@@ -36,6 +36,27 @@ const (
 // miles, feet, pounds, a thousand.
 var tableMisread = []float64{2.58999, 2.47105, 1.60934, 3.28084, 2.20462, 1000, 1e6, 1e9}
 
+// misreads is those of one column: feet are meters or yards that were misread, never miles that should be kilometers. Four depths in feet
+// that were all right had been called misread, since a model had each of them about 1.7 times smaller in mind.
+func (c *tableColumn) misreads() []float64 {
+	out := []float64{1000, 1e6, 1e9}
+	if !c.unit.known() || c.unit.times <= 0 {
+		return out
+	}
+	n := len(out)
+	for _, units := range []map[string]tableUnit{tableSigns, tableUnitWords} {
+		for _, u := range units {
+			if q := farness(u.times / c.unit.times); u.of == c.unit.of && q >= tableAlikeOff && !math.IsInf(q, 0) && !slices.Contains(out, q) {
+				out = append(out, q)
+			}
+		}
+	}
+	if len(out) == n && strings.Contains(c.unit.of, " per ") { // miles an hour
+		return tableMisread
+	}
+	return out
+}
+
 const tableLooksWords = `%s
 
 Before the table goes out, its figures are held against what you know by heart. You don't see them here, so that nothing leads you astray. These are the columns, each with its letter, and the rows:
@@ -223,7 +244,7 @@ func (r *tableRun) checkFirst(in []*tableThing) (says []string) {
 		if c.Kind == tableYear {
 			far = slices.DeleteFunc(slices.Clone(of), func(x tableFar) bool { return math.Abs(x.times) <= tableYearsOff })
 		} else {
-			alike := []tableFar{}
+			alike, misread := []tableFar{}, c.misreads()
 			for _, x := range of { // the largest group that's off by the same
 				if farness(x.times) < tableAlikeOff || x.times <= 0 {
 					continue
@@ -232,7 +253,11 @@ func (r *tableRun) checkFirst(in []*tableThing) (says []string) {
 					alike = g
 				}
 			}
-			if len(alike) >= tableAlikeFew {
+			by := 0.
+			for _, x := range alike {
+				by += math.Log(x.times) / float64(len(alike))
+			}
+			if len(alike) >= tableAlikeFew && slices.ContainsFunc(misread, func(m float64) bool { return farness(farness(math.Exp(by))/m) <= 1.08 }) {
 				which := "its figures are"
 				if len(alike) < len(of) {
 					var names []string
@@ -247,7 +272,7 @@ func (r *tableRun) checkFirst(in []*tableThing) (says []string) {
 			}
 			far = slices.DeleteFunc(slices.Clone(of), func(x tableFar) bool {
 				q := farness(x.times)
-				return q < tableFarOff && !slices.ContainsFunc(tableMisread, func(m float64) bool { return farness(q/m) <= 1.02 })
+				return q < tableFarOff && !slices.ContainsFunc(misread, func(m float64) bool { return farness(q/m) <= 1.02 })
 			})
 		}
 		if len(of) > 2 && 3*len(far) > len(of) {

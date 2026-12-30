@@ -134,9 +134,13 @@ Answer only these again, in the same form, each with the number of its line, so 
 
 const tableRowForm = `Give the answer in its form alone now, beginning with the word BELONGS, without remarks or reasons.`
 
-const tableRowRank = `Where it comes among them is no reason: only %d go into the table, and which ones is decided by their figures when all have been read. If there's another reason why it doesn't belong, write "BELONGS: no, " and that. Else answer in the form now, beginning with "BELONGS: yes", with each column.`
+// tableRowBroken asks whoever turns a thing away which condition of the message it breaks. The Oka went for being "the longest right
+// tributary of the Volga", and for "rank 97, not among eight longest". Of 48 real ones that were asked those that do break one stayed out.
+const tableRowBroken = `You turned it away: "%s". It belongs when: %s%s
+Does that reason break one of these conditions? If it does, write the line again: "BELONGS: no, " and which one it breaks. If it breaks none of them, it belongs: then answer in the form now, beginning with "BELONGS: yes", with each column.`
 
-var rankSaidRe = regexp.MustCompile(`(?i)\brank|\b(?:nin|ten|eleven|twelf|thirteen)th\b|\b\d{1,3}(?:st|nd|rd|th)\b|\btop\s|\bnot (?:among|one of) the \pL+est\b`)
+const tableRowRank = `
+Where it comes among them is no reason: only %d go into the table, and which ones is decided by their figures when all have been read.`
 
 const tableThirdWords = `%s
 
@@ -526,11 +530,17 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 	if belongs == nil && len(answers) == 0 {
 		return told, errors.New("it didn't answer in the form")
 	}
-	if belongs != nil && !*belongs && r.p.many > 0 && !r.own && (slices.Contains(countsIn(why), r.p.many) || rankSaidRe.MatchString(why)) { // the Oka: "rank 97, not among eight longest"
-		q.Chat, q.Words = said.Chat, fmt.Sprintf(tableRowRank, r.p.many)
+	if belongs != nil && !*belongs && !r.own && len(r.p.Belongs) > 0 {
+		rank := ""
+		if r.p.many > 0 {
+			rank = fmt.Sprintf(tableRowRank, r.p.many)
+		}
+		q.Chat, q.Words = said.Chat, fmt.Sprintf(tableRowBroken, firstOf(why, "no reason"), strings.Join(r.p.Belongs, "; "), rank)
 		if again, err := r.ask(ctx, on, q); err == nil {
-			if b, w, a := readAnswers(again.Text, len(cols)); b != nil || len(a) > 0 {
-				said, belongs, why, answers = again, b, w, a
+			if b, w, a := readAnswers(again.Text, len(cols)); b != nil && *b || b == nil && len(a) > 0 {
+				said, belongs, answers = again, b, a
+			} else {
+				why = firstOf(why, w)
 			}
 		} else if ctx.Err() != nil || errors.Is(err, errHydraAway) {
 			return told, err

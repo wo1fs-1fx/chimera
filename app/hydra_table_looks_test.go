@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
@@ -117,5 +118,30 @@ func TestFiguresThatLookWrongAreTold(t *testing.T) {
 	}
 	if r.looksOver(); asked != "" {
 		t.Error("asked about words")
+	}
+}
+
+// Four depths of lakes in feet were right, and a model had each of them some 1.7 times smaller in mind: no unit is off by that from feet.
+func TestAFactorNoUnitHas(t *testing.T) {
+	for _, x := range []struct {
+		unit string
+		by   float64
+		said bool
+	}{{"feet", 1.7, false}, {"feet", 1.609, false}, {"feet", 3.28, true}, {"feet", 1 / 3.28, true}, {"miles", 1.609, true}, {"square miles", 2.59, true}, {"square miles", 1.7, false}, {"USD", 1000, true}, {"USD", 2.59, false}, {"people", 1.6, false}, {"km/h", 1.609, true}} {
+		p := &tablePlan{message: "lakes", Row: "Each row is one lake.", One: "lake", Columns: []*tableColumn{{Name: "Depth", Kind: tableNumber, Unit: x.unit}}}
+		p.tidy()
+		r := &tableRun{p: p}
+		var in []*tableThing
+		for i, n := range []float64{750, 210, 802, 988} {
+			one := aRow([]string{"Huron", "Erie", "Ontario", "Iliamna"}[i], aFigure(n))
+			now := *one
+			now.orig = one
+			in = append(in, &now)
+			by := x.by * []float64{.98, 1, 1.02, 1.01}[i]
+			r.heart = append(r.heart, tableFar{t: one, knows: plainFigure(math.Round(n / by)), times: by})
+		}
+		if got := strings.Join(r.checkFirst(in), " "); strings.Contains(got, "a unit may have been misread") != x.said || !x.said && got != "" {
+			t.Errorf("%s, %v times: %q", x.unit, x.by, got)
+		}
 	}
 }

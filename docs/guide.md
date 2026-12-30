@@ -352,7 +352,7 @@ Ask for a table of many real things, like *all national parks in Utah and Arizon
 - **The block first says what Chimera took a row to be.** If that's wrong, press **Stop** and say it another way.
 - **List the things yourself,** if you like: each gets a row, in your order. Where nothing was found, the row says so. A note you wrote beside a name, like “owes me $40” or “call Alex”, is left out of what's looked up. A model on your computers decides what's a note, so leave out what must never go out.
 - **Pick a value on the page** to see the words it was taken from and their address. Where the page says which year a figure is of, the year stands beside it.
-- **What no page says stays empty,** and so does a figure that can be read in two ways. Money is never converted. What was left out is listed with why.
+- **What no page says stays empty,** and so does a figure that can be read in two ways. Money is never converted. What was left out is listed with why, like a river in Siberia among the longest in Europe: three readings hold each row against what you asked for, and most of them decide.
 - **Keep improving** has a second computer read every value. Without it, a second one only looks at gaps and doubts.
 
 In our last tries, all 27 values for nine parks and all 40 sums for the largest companies were what their pages say, checked by hand. At the end a model goes over the finished figures, and the reply says which look wrong to it, so you check those first. Look up what matters all the same: Chimera can't tell whether a page is right.
