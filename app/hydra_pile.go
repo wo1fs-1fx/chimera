@@ -74,10 +74,15 @@ type TaskPileBack struct {
 
 // pileThing is one of the things a pile is about.
 type pileThing struct {
-	n    int    // its number, as the person knows it
-	name string // what it's called, "" when it's only a number
-	text string
-	key  map[string]json.RawMessage // of an object in JSON: what it goes by, which its answer has to have too
+	n     int        // its number: the person's own, else its place in the list
+	id    string     // what it goes by where that isn't its number alone: "A-17", "20b", "Mains 3" (hydra_pile_names.go)
+	own   string     // its number or code as it stands in the text, which two may have; "" when it's n
+	name  string     // what it's called, "" when it's only a number
+	under string     // the heading it stands under, where the pile is made of several lists
+	over  []pileOver // the headings halfway that it may stand under as well
+	text  string
+	key   map[string]json.RawMessage // of an object in JSON: what it goes by, which its answer has to have too
+	ai    bool                       // a line of it speaks to AI models (speaksToAI)
 }
 
 // pile is a request that is one, sized up.
@@ -85,27 +90,43 @@ type pile struct {
 	title, one, many string
 	things           []pileThing
 	made             bool   // a model wrote the list
+	today            string // the day and the time it was asked at, as the chat's message has it: so does every part
 	common           string // the request without its things: what every part gets
+	short            int    // characters that were left out in the middle of it, since it's too long for a part
 	rest             string // what follows the last of them and may still be a piece of it
 	notes            string // what the person keeps for their chats, "" for a long task's (hydra_alike.go)
 	head             string // what it takes to read a thing: a table's first lines
 	inJSON           bool   // the things are objects in JSON themselves
+	asked            string // the request's own words, without its things and what was said before it
+	commas           bool   // its amounts have a comma before their cents: 12,50
 
-	form   string
-	answer string      // what an answer holds, so that several writers write alike
-	fields []pileField // of an answer, in their order; none for text and code
-	shown  bool        // the request itself has an example of one
-	told   string      // the lines of the request that say what its fields are
-	number string      // the field with a thing's number; "" when the answers' form has none (pileMark takes its place)
-	wrap   string      // the field the list stands in, when the request wants it in one
-	rules  []pileRule  // what can be tested on an answer
-	words  int         // about how long one is
-	hard   bool        // it has to be worked out
-	also   string      // what's wanted about all of them together
-	first  bool        // and it stands before them
-	tagged bool        // the things' texts don't say their numbers, so a part's are written before them
-	called bool        // their numbers come with what they are: "Mail 17", not "17."
-	each   float64     // parts for each computer, when it's more than pilePartsEach
+	// What can be counted otherwise (hydra_pile_beside.go).
+	lists  []textList // where the things stand in the request
+	beside []textList // what stands beside them and looks like them
+	ends   []textItem // the last thing and what follows it by paragraphs, where only whoever reads them can say which are its own
+	took   string     // what's to be said of what was taken: "Not taken: 3 more that look like them"
+	held   string     // and of what a model holds for something else: "The 4 from … on were taken for rules."
+	// with is the same pile with some of what stands beside it, and its last thing cut there.
+	with func(more []textList, end thingEnd) (*pile, string)
+
+	form    string
+	answer  string      // what an answer holds, so that several writers write alike
+	fields  []pileField // of an answer, in their order; none for text and code
+	shown   bool        // the request itself has an example of one
+	told    string      // the lines of the request that say what its fields are
+	number  string      // the field with a thing's number; "" when the answers' form has none (pileMark takes its place)
+	wrap    string      // the field the list stands in, when the request wants it in one
+	rules   []pileRule  // what can be tested on an answer
+	words   int         // about how long one is
+	hard    bool        // it has to be worked out
+	also    string      // what's wanted about all of them together
+	first   bool        // and it stands before them
+	tagged  bool        // the things' texts don't say their numbers, so a part's are written before them
+	called  bool        // their numbers come with what they are: "Mail 17", not "17."
+	byPlace bool        // their numbers are only their places: the person's list has none
+	each    float64     // parts for each computer, when it's more than pilePartsEach
+
+	ids map[string]bool // what those go by that have more than a number (hydra_pile_names.go)
 }
 
 // tells is what whoever does something of it is told first, with the person's notes behind it, as in a chat.
@@ -119,16 +140,18 @@ func (p *pile) tells(words string) string {
 // pileField is a field of an answer.
 type pileField struct {
 	name string
-	kind string // "number", "words", "yes" or "", as the request's own example shows it
+	kind string          // "number", "words", "yes" or "", as the request's own example shows it
+	like json.RawMessage // and what that example holds there
 }
 
 // pileRule is a rule of the request that a program can test on an answer without knowing the right one.
 type pileRule struct {
-	Field string
-	OneOf []string
-	Most  int
-	Has   string
-	Names string
+	Field  string
+	OneOf  []string
+	Most   int
+	nearly bool // the request says "80 words" and not "at most"
+	Has    string
+	Names  string
 }
 
 // pileMark is the field that holds a thing's number where the answers' own form has none: a program takes it out again.
@@ -207,6 +230,14 @@ func earlierWords(history []ChatMessage) string {
 	return "Earlier in this chat (for context only):\n" + strings.Join(said, "") + "\n---\nThe task:\n"
 }
 
+// before is what was said in the chat before the request, as the question and every part have it.
+func (req taskReq) before() string {
+	if req.earlier != "" {
+		return req.earlier
+	}
+	return earlierWords(req.history)
+}
+
 // pileQuestion asks whether a request is a pile. It asks for a window as big as the parts will need, so that a model of
 // Ollama's isn't loaded twice.
 func pileQuestion(req taskReq, lists []textList, asked string) submitReq {
@@ -223,7 +254,7 @@ func pileQuestionOf(req taskReq, lists []textList, asked, outline string) submit
 	if asked != "" {
 		counted = append(counted, "The request asks for "+asked+". If each of them is a thing of its own that has to be made up, a list of what each one will be is written first and everybody gets it, so no two come out alike: that they have to differ is no reason for no.")
 	}
-	earlier := earlierWords(req.history)
+	earlier := req.before()
 	msgs := []ChatMessage{{Role: "system", Content: pilePrompt},
 		{Role: "user", Content: earlier + outline + "\n\n---\n" + strings.Join(counted, " ") + pileAskEnd}}
 	need := max(historyTokens(msgs)+pileAskRoom, (len(earlier)+len(req.Goal)-longest)/3+pilePartRoom+taskThinkRoom)
@@ -349,7 +380,7 @@ func (t *TaskManager) sizeUp(ctx context.Context, run *taskRun, req taskReq, lis
 // to differ: the list that's written first sees to that (Dec 27 2026: "24 shops, no two may sell the same thing" was a no
 // for it, and took a quarter of an hour the usual way, to come out cut off).
 func pileOf(req taskReq, lists []textList, n int, asked string, q submitReq, ask func(q submitReq) (string, error)) (p *pile, why string, err error) {
-	earlier := earlierWords(req.history)
+	earlier := req.before()
 	var text string
 	var says pileSays
 	ok, steady := false, q.Options
@@ -404,42 +435,86 @@ func newPile(earlier, goal string, lists []textList, asked int, says pileSays) (
 	if !says.Pile {
 		return nil, firstOf(says.Why, "the model says so")
 	}
+	one, at, made := pileWord(says.One, "thing"), 0, false
+	if at, made = says.which(len(lists)); made { // but one of the request's lists has just as many, or it names no number: then that's what they are about
+		if k := slices.IndexFunc(lists, func(l textList) bool { return len(l.Items) == asked || asked < pileLeast && len(lists) == 1 }); k >= 0 {
+			at, made = k, false
+		}
+	}
+	if !made && (at < 0 || !lists[at].callsThem(one)) { // "mails", and it named the rules: the things called so are meant
+		if k := slices.IndexFunc(lists, func(l textList) bool { return l.callsThem(one) }); k >= 0 {
+			at = k
+		}
+	}
+	switch {
+	case made && asked < pileLeast:
+		if same := manyAlike(lists); len(same) > 1 { // nothing is to be made up, so its things stand on several of them: the starters and the mains
+			return pileFrom(earlier, goal, same, says, thingEnd{})
+		}
+		return nil, "the request names no number of things to make up"
+	case made:
+		return pileFrom(earlier, goal, nil, says, thingEnd{}) // its things come with the list (takeList)
+	case at < 0:
+		return nil, "it named no list of the request"
+	}
+	taken := []textList{lists[at]}
+	if several := says.several(lists); len(several) > 1 && slices.ContainsFunc(several, func(l textList) bool { return sameList(l, lists[at]) }) {
+		taken = several
+	}
+	return pileFrom(earlier, goal, taken, says, thingEnd{})
+}
+
+// pileFrom is the pile of the lists that were taken, or of things that are to be made up when there's none. end is where the last
+// thing ends, when a model has said so (alikeEnds).
+func pileFrom(earlier, goal string, taken []textList, says pileSays, end thingEnd) (*pile, string) {
 	p := &pile{one: pileWord(says.One, "thing"), many: pileWord(says.Many, "things"), answer: says.Answer, form: says.Form, words: clampInt(says.Words, 1, 4000), hard: says.Hard,
-		also: says.Also, first: says.Where == "before"}
+		also: aboutAll(says.Also), first: says.Where == "before", made: len(taken) == 0, lists: taken}
 	if says.Words <= 0 {
 		p.words = 80 // it didn't say
 	}
 	if p.title = strings.TrimSpace(strings.Trim(says.Title, `."`)); p.title == "" || utf8.RuneCountInString(p.title) > 60 {
 		p.title = upperFirst(p.many)
 	}
-	numbered := false
-	at, made := says.which(len(lists))
-	if made { // but one of the request's lists has just as many, or it names no number: then that's what they are about
-		if k := slices.IndexFunc(lists, func(l textList) bool { return len(l.Items) == asked || asked < pileLeast && len(lists) == 1 }); k >= 0 {
-			at, made = k, false
+	if p.made {
+		p.common, p.asked, p.commas = earlier+goal, goal, withCommas(goal)
+	} else {
+		if slices.ContainsFunc(taken, func(l textList) bool { return !l.alike(taken[0]) }) {
+			return nil, "its things stand in lists of different kinds"
+		}
+		cut := slices.Clone(taken)
+		cut[0] = cut[0].without(earlier, goal, says.First)
+		p.takeThings(earlier, goal, together(goal, cut), says.After, end)
+		for i := range p.things {
+			p.things[i].ai = speaksToAI(p.things[i].text)
+		}
+		p.beside = slices.DeleteFunc(listsBeside(goal, taken[0]), func(l textList) bool { return slices.ContainsFunc(taken, l.touches) })
+		p.took = p.tookWords(goal, p.beside)
+		p.with = func(more []textList, end thingEnd) (*pile, string) {
+			return pileFrom(earlier, goal, append(slices.Clone(taken), more...), says, end)
 		}
 	}
-	if !made && (at < 0 || !lists[at].callsThem(p.one)) { // "mails", and it named the rules: the things called so are meant
-		if k := slices.IndexFunc(lists, func(l textList) bool { return l.callsThem(p.one) }); k >= 0 {
-			at = k
-		}
-	}
-	switch {
-	case made && asked < pileLeast:
-		return nil, "the request names no number of things to make up"
-	case made:
-		p.made, p.common, numbered = true, earlier+goal, true // its things come with the list (takeList)
-	case at < 0:
-		return nil, "it named no list of the request"
-	default:
-		numbered = lists[at].Numbered
-		p.takeThings(earlier, goal, lists[at], says.First, says.After)
-	}
-	if why := p.takeForm(says, numbered); why != "" {
+	if why := p.takeForm(says, p.made || p.byNumbers()); why != "" {
 		return nil, why
 	}
 	p.rules, p.told = pileRules(says.Rules, p.common, p.fields, p.number), fieldLines(p.common, p.fields)
 	return p, ""
+}
+
+// severalRe is the letters of several lists: "A and B", "Lists A, B and C".
+var severalRe = regexp.MustCompile(`^\W*(?:[Ll]ists? )?([A-H](?:(?:\s*[,&+/]\s*|\s+)(?:(?:and|und|et|y|e) )?[A-H])+)\b`)
+
+// several is the lists a model named, when it's more than one.
+func (s pileSays) several(lists []textList) (out []textList) {
+	m := severalRe.FindStringSubmatch(s.List)
+	if m == nil {
+		return nil
+	}
+	for _, r := range m[1] {
+		if k := int(r - 'A'); k >= 0 && k < len(lists) && !slices.ContainsFunc(out, func(l textList) bool { return sameList(l, lists[k]) }) {
+			out = append(out, lists[k])
+		}
+	}
+	return out
 }
 
 // which is the list the model named, by its place (-1: none that's there), or that the things are to be made up.
@@ -475,57 +550,109 @@ func pileWord(s, other string) string {
 	return s
 }
 
-// takeThings cuts a list's things out of the request. first is where they begin, for a list whose first line belongs to
-// the instructions, and after the first words of what's meant for all at the end of its last thing.
-func (p *pile) takeThings(earlier, goal string, l textList, first int, after string) {
+// takeThings cuts a list's things out of the request. after is the first words of what's meant for all at the end of its last
+// thing, and end where that ends, when somebody has said so. What nobody can place for sure is given to all of them as just
+// that, and never as the request's own words: a mail that says "Everybody gets all of the money back" was read as a rule by
+// whoever answered the others.
+func (p *pile) takeThings(earlier, goal string, l textList, after string, end thingEnd) {
 	items := slices.Clone(l.Items)
-	if first < 2 && earlier == "" && strings.TrimSpace(goal[:l.from()]+goal[l.to():]) == "" {
-		first = 2 // the list is all there is, so what's to be done with it stands at its beginning
-	}
-	if (first == 2 || first == 3) && !l.Numbered { // one that has a number is a thing
-		items = items[first-1:]
-	}
 	last := &items[len(items)-1]
-	if to := endBefore(goal, *last, after); to < last.To {
-		last.To = to
-	} else if last.More > to {
-		p.rest = middleOut(strings.TrimSpace(goal[to:last.More]), 1000, 500)
+	whole := endBefore(goal, *last, after)
+	switch signed, sure := signedOff(goal, items); {
+	case end.at > last.From:
+		last.To = end.at
+		if end.unsure {
+			p.rest = middleOut(strings.TrimSpace(restOf(goal, *last)), 1000, 500)
+		}
+	case whole < last.To:
+		last.To = whole
+	case sure: // "Best, Mia", as the others end
+		last.To = signed
+	default:
+		if slices.ContainsFunc(items, func(it textItem) bool { return strings.Contains(goal[it.From:it.To], "\n") }) { // a line of its own ends with it
+			p.ends = lastParagraphs(goal, *last)
+		}
+		if last.More > last.To {
+			p.rest = middleOut(strings.TrimSpace(goal[last.To:last.More]), 1000, 500)
+		}
 	}
 	p.head, p.tagged, p.inJSON = l.Head, !l.Numbered, l.Kind == "objects"
+	ids := make([]string, len(items))
 	for k, it := range items {
-		th := pileThing{n: it.N, name: it.Name, text: strings.TrimSpace(goal[it.From:it.To])}
+		th := pileThing{n: it.N, name: it.Name, under: it.Under, text: strings.TrimSpace(goal[it.From:it.To])}
 		if !l.Numbered {
 			th.n = k + 1
+		}
+		if ids[k] = it.ID; l.Kind == "labels" && !idHeadRe.MatchString(l.Label) && !strings.EqualFold(l.Label, p.one) {
+			ids[k] = "" // "Price: 3" is no number of a thing's
 		}
 		if _, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(strings.ToLower(th.name), strings.ToLower(p.one)))); err == nil {
 			p.called = p.called || strings.ContainsFunc(th.name, unicode.IsLetter)
 			th.name = "" // "Mail 17" is its number again
 		}
-		if p.inJSON {
-			th.key = ownKey(th.text)
-		}
 		p.things = append(p.things, th)
 	}
-	if l.Numbered {
+	var own []string // "Order 4703", where the list only counts them
+	if !p.called {
+		own = p.ownWord()
+	}
+	switch {
+	case !l.Numbered && l.Kind != "numbers" && p.ownNumbers(ids): // a row's own before any that its words speak of
+	case !l.Numbered && l.Kind == "numbers" && items[len(items)-1].In > 0 && (own == nil || !p.ownNumbers(own)): // the numbers begin again under each heading
+		p.numbersUnder(items)
+	case own != nil && p.ownNumbers(own):
+		p.tagged = true
+	case !l.Numbered && p.ownNumbers(ids): // one of them is there twice
+	case !l.Numbered:
+		names := make([]string, len(p.things))
+		for k, th := range p.things {
+			names[k] = th.name
+		}
+		if p.byPlace = !p.ownNumbers(p.leadIDs()); !p.byPlace {
+			for k := range p.things {
+				p.things[k].name = names[k] // "A-17: It broke." says more than its code
+			}
+		}
+	}
+	if l.Kind == "numbers" {
 		p.nameByText()
 	}
-	var b strings.Builder
-	b.WriteString(goal[:items[0].From])
-	fmt.Fprintf(&b, "[Here stand the %d %s. Yours are below.]", len(items), p.many)
-	for k, it := range items {
-		if k+1 == len(items) {
-			b.WriteString(goal[it.To:])
-			break
-		}
-		between := goal[it.To:items[k+1].From]
-		if it.Next > 0 { // a heading halfway, and what stands under it: it's in the thing before it, and may be meant for those after it
-			between = goal[it.Next:items[k+1].From]
-		}
-		if strings.ContainsFunc(between, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
-			fmt.Fprintf(&b, "\n%s\n[… and more of them]", strings.TrimSpace(between))
+	for k, it := range items { // "Mia Berg" says more than the whole of her row
+		if it.Title != "" {
+			p.things[k].name = it.Title
 		}
 	}
+	p.knowsMarks()
+	var b, asked strings.Builder // what every part gets, and the person's own words in it
+	says := func(s string) { b.WriteString(s); asked.WriteString(s) }
+	says(goal[:items[0].From])
+	fmt.Fprintf(&b, "[Here stand the %d %s. Yours are below.]", len(items), p.many)
+	var over []pileOver
+	for k, it := range items {
+		if k+1 == len(items) {
+			if p.rest != "" {
+				fmt.Fprintf(&b, "\n\n[What follows here may still be a piece of the last %s.]", p.one)
+			}
+			says(goal[it.To:])
+			break
+		}
+		if it.Next > 0 { // a heading halfway, and what stands under it: it's in the thing before it, and may be meant for those after it
+			over = overWith(over, pileOver{after: k, text: strings.TrimSpace(goal[it.Next:items[k+1].From])})
+		} else if between := goal[it.To:items[k+1].From]; strings.ContainsFunc(between, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
+			says("\n" + strings.TrimSpace(between) + "\n")
+			b.WriteString("[… and more of them]")
+		}
+		p.things[k+1].over = over
+	}
+	p.asked, p.commas = asked.String(), withCommas(goal)
 	p.common = earlier + middleOut(b.String(), taskTextMost*2/3, taskTextMost/3)
+	p.short = max(0, utf8.RuneCountInString(b.String())-taskTextMost)
+	if p.inJSON {
+		words := alikeText(saidWords(p.asked))
+		for k := range p.things {
+			p.things[k].key = ownKey(p.things[k].text, words)
+		}
+	}
 }
 
 // nameByText calls numbered things what they are when each is a few words, "7. Valencia", or has them for its heading. The
@@ -547,18 +674,43 @@ func (p *pile) nameByText() {
 	}
 }
 
-// ownKey is what an object goes by, as it stands in it: {"id": 107}.
-func ownKey(text string) map[string]json.RawMessage {
+// ownKey is what an object goes by, as it stands in it: {"id": 107}. A field that's empty is there to be filled in, one that's
+// called number or code may be what the job is about, a phone's or a country's, and so is any that the request wants changed
+// ("Write the SKUs like ABC-123"): of those the model's word counts.
+func ownKey(text, asked string) map[string]json.RawMessage {
 	var o map[string]json.RawMessage
 	if json.Unmarshal([]byte(text), &o) != nil {
 		return nil
 	}
-	for k := range o {
-		if !slices.Contains([]string{"id", "key", "sku", "uuid", "code", "number", "no", "nr"}, strings.ToLower(k)) {
+	for k, v := range o {
+		if !slices.Contains([]string{"id", "key", "sku", "uuid"}, strings.ToLower(k)) || strings.TrimSpace(valueWords(v)) == "" || wantsChanged(asked, strings.ToLower(k)) {
 			delete(o, k)
 		}
 	}
 	return o
+}
+
+// changedRe finds what a request wants changed: "bring all of the SKUs into …", "the ids should look like …".
+var changedRe = regexp.MustCompile(`\b(?:chang(?:e|ing)|convert|bring|correct|fix|repair|(?:re)?format|renumber|clean(?: up)?|normali[sz]e|shorten|(?:re)?write|make|turn|put|translate|update|replace|new) (?:(?:all|each|every|of|the|its|their|these|this|a|an|new|wrong|missing) )*(\p{L}+)\b|\b(\p{L}+) (?:should|must|ha(?:s|ve) to|needs? to) (?:be|look|have|start|begin|become|read)\b`)
+
+func wantsChanged(asked, key string) bool {
+	for _, m := range changedRe.FindAllStringSubmatch(asked, -1) {
+		if w := m[1] + m[2]; w == key || w == key+"s" {
+			return true
+		}
+	}
+	return false
+}
+
+// saidWords is what a request says in words: without its examples in JSON and what stands in blocks of data or code.
+func saidWords(s string) string {
+	var b strings.Builder
+	for _, l := range linesOfText(s) {
+		if l.fence == 0 {
+			b.WriteString(l.s + "\n")
+		}
+	}
+	return quotedKeyRe.ReplaceAllString(b.String(), " ")
 }
 
 // endBefore is where a thing ends when the words after begin what's meant for all of them: at the line they stand at the
@@ -678,12 +830,28 @@ func (p *pile) takeForm(says pileSays, numbered bool) (why string) {
 		return "the fields of an answer aren't clear"
 	}
 	for _, f := range p.fields {
-		if name := strings.ToLower(f.name); numbered && (f.kind == "number" || f.kind == "" && p.form == pileObjects) && (name == strings.ToLower(p.one) || slices.Contains(numberFields, name)) {
+		if numbered && p.itsNumber(f) {
 			p.number = f.name
 			break
 		}
 	}
 	return ""
+}
+
+// itsNumber is whether a field of the answers is for the thing's number, so that the program fills it in. The request has to
+// show it, with the number of one of them in its example, {"mail": 1, …}, or the things are called so, "Mail 17". A field that's
+// only called "id" or "number" may hold an order's own, 4711, or a phone's: that's the model's to write (Dec 29 2026: forty
+// orders came back with 1, 2, 3 for their ids, after a program had sent the right ones back).
+func (p *pile) itsNumber(f pileField) bool {
+	one := strings.EqualFold(f.name, p.one)
+	switch {
+	case !one && !slices.Contains(numberFields, strings.ToLower(f.name)):
+	case f.kind == "number":
+		return p.made || p.hasNumber(f.like) || one && p.called
+	case f.kind == "" && p.form == pileObjects:
+		return p.made || one && p.called
+	}
+	return false
 }
 
 // exampleObject finds the request's own example of an answer: an object with the fields the model named, or most of
@@ -752,6 +920,7 @@ func fieldsOf(keys []string, values map[string]json.RawMessage) (out []pileField
 		f := pileField{name: k}
 		var v any
 		if json.Unmarshal(values[k], &v) == nil {
+			f.like = values[k]
 			switch v.(type) {
 			case float64:
 				f.kind = "number"
@@ -875,11 +1044,12 @@ func pileRules(rules []pileRule, common string, fields []pileField, number strin
 			continue
 		}
 		one := pileRule{Field: name}
+		limit, outright := saysWords(plain, r.Most)
 		switch {
 		case len(r.OneOf) > 1 && len(r.OneOf) <= 40 && len(fields) > 0 && !slices.ContainsFunc(r.OneOf, func(v string) bool { return !has(v) }):
 			one.OneOf = r.OneOf
-		case r.Most > 2 && r.Most <= 5000 && aText(name) && saysWords(plain, r.Most):
-			one.Most = r.Most
+		case r.Most > 2 && r.Most <= 5000 && aText(name) && limit:
+			one.Most, one.nearly = r.Most, !outright
 		case utf8.RuneCountInString(r.Has) > 1 && utf8.RuneCountInString(r.Has) <= 80 && aText(name) && has(r.Has):
 			one.Has = r.Has
 		case r.Names != "" && len(fields) > 0 && aText(name):
@@ -894,16 +1064,6 @@ func pileRules(rules []pileRule, common string, fields []pileField, number strin
 		out = append(out, one)
 	}
 	return out
-}
-
-// saysWords says whether a text names that number of words: "at most 80 words", not "80 mails".
-func saysWords(plain string, n int) bool {
-	for _, m := range wordLimitRe.FindAllStringSubmatch(plain, -1) {
-		if m[1] == strconv.Itoa(n) || m[1] != "" && m[1] == numberSaid(n) {
-			return true
-		}
-	}
-	return false
 }
 
 // wordLimitRe is a number, or a word for one, with a word for words behind it, in the languages people are likely to write in.
@@ -953,6 +1113,7 @@ func containsWord(s, word string) bool {
 // pile does the task when its request is one, and says whether it was: else nothing has been done yet, and it goes the
 // way of every long task.
 func (t *TaskManager) pile(ctx context.Context, run *taskRun, req taskReq) bool {
+	req.Goal = rowsOnLines(req.Goal) // for the pile alone: when it's none, the task goes on with the request as it came
 	lists := listsIn(req.Goal)
 	n, asked := countAsked(req.Goal)
 	if len(lists) == 0 && n == 0 {

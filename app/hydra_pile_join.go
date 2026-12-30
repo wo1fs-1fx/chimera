@@ -62,14 +62,15 @@ func (p *pile) join(got map[int]pileAnswer) string {
 			row(func(f pileField) string { return valueWords(got[i].fields[f.name]) })
 		}
 	case pileCSV:
+		mark := p.csvMark()
 		b.WriteString("```csv\n")
 		row := func(cell func(f pileField) string) {
 			for k, f := range p.fields {
 				if k > 0 {
-					b.WriteString(",")
+					b.WriteString(mark)
 				}
 				s := cell(f)
-				if strings.ContainsAny(s, ",\"\n\r") {
+				if strings.ContainsAny(s, mark+"\"\n\r") {
 					s = `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 				}
 				b.WriteString(s)
@@ -90,7 +91,17 @@ func (p *pile) join(got map[int]pileAnswer) string {
 		}
 		b.WriteString("```" + lang + "\n" + strings.Join(all, "\n\n") + "\n```")
 	default:
-		p.joinTexts(&b, there, got)
+		for len(there) > 0 { // what stands under a heading in the request does so in the result
+			under, end := p.things[there[0]].under, 1
+			for end < len(there) && p.things[there[end]].under == under {
+				end++
+			}
+			if under != "" {
+				b.WriteString("\n## " + under + "\n\n")
+			}
+			p.joinTexts(&b, there[:end], got)
+			there = there[end:]
+		}
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -105,18 +116,25 @@ func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer
 		}
 	}
 	// In a list with numbers a gap has a line of its own, which says what's missing; the page counts on from there, where
-	// it would have closed the gap.
+	// it would have closed the gap. Where the person's numbers jump all the time, or are no numbers, each stands before its text.
+	jumps := 0
+	for k, i := range there[1:] {
+		if there[k] == i-1 && !p.follows(there[k], i) {
+			jumps++
+		}
+	}
+	marked := jumps > 2 && 4*jumps > len(there) || slices.ContainsFunc(there, func(i int) bool { _, is := ownInt(p.here(i)); return !is })
+	numbered := func(i int) bool { return !marked && (p.things[i].name == "" || !p.tagged) } // it's written as "17."
 	for k, i := range there {
 		th, text := p.things[i], got[i].text
-		n := strconv.Itoa(th.n)
-		if k > 0 && th.n != p.things[there[k-1]].n+1 {
+		if k > 0 && (there[k-1] != i-1 || numbered(i) && !p.follows(there[k-1], i)) {
 			said := "…"
 			if gap := i - there[k-1] - 1; gap > 0 {
 				var gone []int
 				for j := there[k-1] + 1; j < i; j++ {
 					gone = append(gone, j)
 				}
-				said = "*" + p.names(gone) + map[bool]string{true: " has", false: " have"}[gap == 1] + " no answer.*"
+				said = "*" + p.which(gone) + map[bool]string{true: " has", false: " have"}[gap == 1] + " no answer.*"
 			}
 			b.WriteString("\n" + said + "\n\n")
 		}
@@ -125,16 +143,18 @@ func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer
 			colon = "" // the question it answers
 		}
 		switch counts := th.name == "" || !p.tagged; { // the list has numbers, not only names
-		case counts && titled(text, p.call(i)):
+		case counts && (titled(text, p.call(i)) || titled(text, p.callHere(i))):
 			b.WriteString(text + "\n\n")
 		case counts && p.saysNumber(i, text):
 			b.WriteString(text + "\n")
+		case counts && marked:
+			b.WriteString("- **" + p.callHere(i) + ":** " + text + "\n")
 		case counts:
-			b.WriteString(n + ". " + text + "\n")
-		case titled(text, th.name):
+			b.WriteString(p.here(i) + ". " + text + "\n")
+		case titled(text, th.name) && p.heads(i, true) == th.name:
 			b.WriteString("- " + text + "\n")
 		default:
-			b.WriteString("- **" + th.name + colon + "** " + text + "\n")
+			b.WriteString("- **" + p.heads(i, true) + colon + "** " + text + "\n")
 		}
 	}
 }
@@ -156,16 +176,16 @@ func (p *pile) joinSections(b *strings.Builder, there []int, got map[int]pileAns
 			title = ""
 		case title != "":
 			text = rest
-		case !numbers && !titled(text, p.call(i)) && (th.name == "" || !titled(text, th.name)):
-			title = firstOf(th.name, p.call(i))
+		case !numbers && !titled(text, p.call(i)) && !titled(text, p.callHere(i)) && (th.name == "" || !titled(text, th.name)):
+			title = p.heads(i, false)
 		}
 		if title != "" {
 			switch {
 			case th.name == "" || p.tagged || p.made:
 			case p.called: // "Story 3: A guest wants to cancel"
-				title = p.call(i) + ": " + title
+				title = p.callHere(i) + ": " + title
 			default:
-				title = strconv.Itoa(th.n) + ". " + title
+				title = p.here(i) + ". " + title
 			}
 			b.WriteString("### " + title + "\n\n")
 		}
@@ -179,13 +199,13 @@ func (p *pile) ownTitle(i int, text string) (title, marks, rest string) {
 	line, rest, _ := strings.Cut(text, "\n")
 	line, rest = strings.TrimSpace(line), strings.TrimSpace(rest)
 	bare := func(s string) string { return strings.Trim(alikeText(s), `#_:.[]()"' `) }
-	name, call, n := p.things[i].name, p.call(i), strconv.Itoa(p.things[i].n)
+	name, call, n := p.things[i].name, p.callHere(i), strings.ToLower(p.here(i))
 	switch is := bare(line); {
 	case rest == "" || is == "":
 		return "", "", text
 	case is == bare(name):
 		title = strings.Trim(line, "#*_: ")
-	case is == n || is == bare(call) || name != "" && slices.Contains([]string{n + ". " + bare(name), n + ") " + bare(name), bare(call) + ": " + bare(name), bare(call) + " - " + bare(name)}, is):
+	case is == n || is == bare(call) || is == bare(p.call(i)) || name != "" && slices.Contains([]string{n + ". " + bare(name), n + ") " + bare(name), bare(call) + ": " + bare(name), bare(call) + " - " + bare(name)}, is):
 		title = firstOf(name, call)
 	default:
 		return "", "", text
@@ -195,7 +215,7 @@ func (p *pile) ownTitle(i int, text string) (title, marks, rest string) {
 
 // saysNumber says whether an answer begins with its thing's number, as in a list: "17." or "[17]".
 func (p *pile) saysNumber(i int, text string) bool {
-	line, n := strings.TrimLeft(text, "#>*_-\"' "), strconv.Itoa(p.things[i].n)
+	line, n := strings.TrimLeft(text, "#>*_-\"' "), p.here(i)
 	return slices.ContainsFunc([]string{n + ".", n + ")", n + ":", "[" + n + "]", "(" + n + ")"}, func(s string) bool { return strings.HasPrefix(line, s) })
 }
 
@@ -238,7 +258,7 @@ func (p *pile) counted(got map[int]pileAnswer) string {
 			}
 			words := strings.TrimSpace(valueWords(v))
 			kinds[words]++
-			if num, is := asNumber(v); is && words != "" {
+			if num, is := p.asNumber(v); is && words != "" {
 				var x float64
 				_ = json.Unmarshal(num, &x)
 				numbers++

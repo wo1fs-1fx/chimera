@@ -96,6 +96,20 @@ function setHydra(on) {
   $("#chk-hydra").checked = on;
   try { localStorage.setItem(HYDRA_KEY, on ? "1" : ""); } catch { /* private mode */ }
   syncHydra();
+  if (typeof syncAttachButton === "function") { syncAttachButton(); renderAttachments(); } // what the paper clip takes, and whether what's attached can go
+}
+
+// ---------- a text file ----------
+// With Hydra on any model takes one text file (hydra_file.go): a list in it can go to all your computers, like one in the
+// message, and for anything else its words go with the message to the one that answers.
+const HYDRA_FILE = /\.(txt|text|md|markdown|csv|tsv|jsonl?)$/i, HYDRA_FILE_MAX = 300 * 1024;
+const HYDRA_FILE_IS = "one text file (txt, md, csv, tsv or json, up to 300 KB)"; // hydraFileIs in Go
+const HYDRA_FILE_PICK = ".txt,.text,.md,.markdown,.csv,.tsv,.json,.jsonl,text/plain"; // for the file dialog
+const hydraTakes = (fs) => hydraOn() && fs.length === 1 && !fs[0].path.includes("/") && HYDRA_FILE.test(fs[0].path) && fs[0].file.size <= HYDRA_FILE_MAX;
+// hydraTakesSays is what it takes, for when something else is attached: what's too big about a text file is said, too.
+function hydraTakesSays(fs) {
+  const big = fs.length === 1 && HYDRA_FILE.test(fs[0].path) && fs[0].file.size > HYDRA_FILE_MAX;
+  return `${big ? `${fs[0].path} is too big for that at ${fmtBytes(fs[0].file.size)}: with` : "With"} Hydra on, any model takes ${HYDRA_FILE_IS}.`;
 }
 
 // ---------- the reply of one computer ----------

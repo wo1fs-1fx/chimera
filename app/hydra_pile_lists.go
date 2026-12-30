@@ -13,6 +13,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -24,7 +25,8 @@ import (
 const (
 	pileLeast  = 8    // fewer equal things than this are steps of an ordinary plan
 	pileMost   = 3000 // things in one list
-	pileGap    = 10   // numbers in a row that may be missing in one
+	pileGap    = 10   // numbers in a row that may be missing in one, also where nothing but them speaks for it
+	pileFar    = 500  // lines looked at for whether a list goes on where it was, past a number that's far from it
 	pileShare  = 0.5  // of a list's text that one thing may hold: with more they aren't equal things
 	pileLooks  = 200  // brackets looked at for a list in JSON
 	pileLineIs = 400  // characters of a line that can be a thing by itself
@@ -34,6 +36,8 @@ const (
 type textList struct {
 	Kind  string     // what shows that they are: numbers, headings, rows, objects, points, labels, lines or paragraphs
 	Head  string     // what it takes to read one of them: a table's first lines
+	Label string     // of labels: the word each begins with
+	looks string     // what its things look like: the marks of their numbers or points, a table's columns
 	Items []textItem // in order, none within another
 
 	Numbered bool // the things have their numbers in the text, and N is that
@@ -44,9 +48,13 @@ type textList struct {
 type textItem struct {
 	From, To int
 	Name     string // what its text calls it, "Mail 17"; "" without a name
+	ID       string // its own number or code as it stands there, 17 or A-17; "" without one
+	Title    string // and what names it beside that: "Mia Berg"
 	N        int    // its number there, else its place in the list
 	Next     int    // where a heading in it begins that may be meant for those after it; 0 for none
 	More     int    // of the last one: as far as this, what follows may still be a piece of it; 0 for nothing
+	Under    string // the heading its list stands under, where several are taken together (hydra_pile_beside.go)
+	In       int    // and which of them it's from
 }
 
 func (l textList) from() int { return l.Items[0].From }
@@ -123,7 +131,7 @@ func listsIn(s string) []textList {
 				}
 				continue
 			}
-			if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(s, l) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
+			if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(s, l) || l.torn(s) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
 				continue
 			}
 			found = append(found, l)
@@ -132,15 +140,15 @@ func listsIn(s string) []textList {
 			}
 		}
 	}
-	add(rowLists(s, lines))
-	add(objectLists(s))
-	add(numberLists(lines, pileLeast))
+	add(rowLists(s, lines, pileLeast))
+	add(objectLists(s, pileLeast))
+	add(slices.DeleteFunc(numberLists(lines, pileLeast), func(l textList) bool { return l.ofPoints(lines) }))
 	add(headingLists(lines, held, pileLeast))
 	if l, ok := labelList(lines); ok && equalThings(s, l) && !slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) && f.from() < l.from() }) {
 		found = slices.DeleteFunc(found, func(f textList) bool { return f.crosses(l) }) // one within it has taken the line that begins the next of them
 		add([]textList{l})
 	}
-	add(pointLists(lines, held))
+	add(pointLists(lines, held, pileLeast))
 	add(plainLists(lines, held))
 	found = slices.DeleteFunc(slices.Clone(found), func(f textList) bool {
 		return slices.ContainsFunc(found, func(l textList) bool { return f.isFrameOf(l) })
@@ -191,6 +199,11 @@ func equalThings(s string, l textList) bool {
 type numberRun struct {
 	lines, ns []int
 	next      int
+	key       string
+	apart     int      // how many of its lines stand after an empty one, the first left out
+	word      string   // of numbers with nothing around them: the word after the first, "March"
+	mixed     bool     // and it isn't the same after all of them
+	lost      bool     // some of its lines can't be told from pieces of a text
 	around    bool     // it went on after others like it, which stand within one of its things
 	both      []twoWay // numbers it has that would have been another one's next as well
 }
@@ -216,10 +229,13 @@ func (r *numberRun) unsure() (from int, is bool) {
 
 // numberLists finds the lines that begin with a number which goes up from one to the next. What's like them within a
 // thing (a mail that holds a numbered list itself) begins at 1 again, and ends when the outer number goes on.
+//
+// Numbers may jump: rooms 101 to 116, 201 to 216. Such a line begins a thing unless the list goes on after it where it was, as
+// it does after a mail with "2024. A good year" in it. And where each has its word, "Ticket 1230", they may stand in any order.
+// Until Dec 29 2026 what came after a jump was swallowed by the thing before it, 32 of 48 rooms.
 func numberLists(lines []textLine, least int) []textList {
-	open := map[string][]*numberRun{} // the runs under way with lines of that make, one within the other
-	var runs []*numberRun
-	kind := map[*numberRun]int{} // a heading's level, 0 for none
+	var all []numberLine
+	alike := map[string][]int{} // where the lines of a make stand in it
 	for i, l := range lines {
 		if l.fence < 0 {
 			continue
@@ -231,16 +247,35 @@ func numberLists(lines []textLine, least int) []textList {
 		if m[2] == "" && m[4] != "" && (m[6] == "" && m[7] != "" && !startsWithMark(m[7]) || m[3] == "" && m[6] == "." && m[7] == "") {
 			continue // "I bought 5 apples", "There were 5."
 		}
-		bare := m[2] == "" && m[3] == "" && m[4] == "" && m[6] == "" && m[7] != "" && !startsWithMark(m[7]) && !strings.Contains(l.s, m[5]+"\t") // "5 apples": only one after the other
-		n, _ := strconv.Atoi(m[5])
-		level := len(strings.TrimSpace(m[2]))
-		key := strings.Join([]string{m[1], strconv.Itoa(level), m[3], strings.ToLower(strings.TrimSpace(m[4])), m[6], strconv.Itoa(l.fence)}, "\x00")
+		if m[6] == "" && m[4] == "" && muchRe.MatchString(m[7]) {
+			continue // "- 250 g butter"
+		}
+		x := numberLine{line: i, level: len(strings.TrimSpace(m[2])), worded: m[4] != "" || m[2] != ""}
+		x.n, _ = strconv.Atoi(m[5])
+		x.bare = m[2] == "" && m[3] == "" && m[4] == "" && m[6] == "" && m[7] != "" && !startsWithMark(m[7]) && !strings.Contains(l.s, m[5]+"\t") // "5 apples": only one after the other
+		x.apart = i == 0 || lines[i-1].blank()
+		x.key = strings.Join([]string{m[1], strconv.Itoa(x.level), m[3], strings.ToLower(strings.TrimSpace(m[4])), m[6], strconv.Itoa(l.fence)}, "\x00")
+		if x.bare { // "9 March: …" and "20 March: …" are alike, "5 apples" and "20 eggs" aren't
+			x.next, _, _ = strings.Cut(strings.ToLower(m[7]), " ")
+		}
+		x.nth = len(alike[x.key])
+		alike[x.key] = append(alike[x.key], len(all))
+		all = append(all, x)
+	}
+	open := map[string][]*numberRun{} // the runs under way with lines of that make, one within the other
+	var runs []*numberRun
+	var left []leftLine
+	kind := map[string]int{} // a heading's level, 0 for none
+	for k, x := range all {
+		i, n, bare, level, key := x.line, x.n, x.bare, x.level, x.key
 		st := open[key]
 		at := len(st) - 1
 		for ; at >= 0 && st[at].next != n; at-- {
 		}
 		if top := len(st) - 1; at < 0 && !bare && n > 1 && top >= 0 && (n > st[top].next && n <= st[top].next+pileGap || n == st[top].next-1 && len(st[top].ns) > 2) {
 			at = top // a number is missing, or there twice
+		} else if at < 0 && n > 1 && top == 0 && n > st[0].next && x.jumps(all, alike[key], st[0]) {
+			at = 0
 		}
 		switch {
 		case at >= 0:
@@ -251,12 +286,24 @@ func numberLists(lines []textLine, least int) []textList {
 				}
 			}
 			r.lines, r.ns, r.next, r.around = append(r.lines, i), append(r.ns, n), n+1, r.around || at < len(st)-1
+			if x.apart {
+				r.apart++
+			}
+			r.mixed = r.mixed || x.next != r.word
 			open[key] = st[:at+1]
 		case n <= 1 || len(st) == 0 && !bare:
-			r := &numberRun{lines: []int{i}, ns: []int{n}, next: n + 1}
-			runs, open[key], kind[r] = append(runs, r), append(st, r), level
+			r := &numberRun{lines: []int{i}, ns: []int{n}, next: n + 1, key: key, word: x.next}
+			runs, open[key] = append(runs, r), append(st, r)
+		default:
+			l := leftLine{k: k, in: topRun(st)}
+			if l.in != nil {
+				l.far, l.unlike = n > l.in.next, x.apart != l.in.mostApart()
+			}
+			left = append(left, l)
 		}
+		kind[key] = level
 	}
+	runs = inAnyOrder(lines, runs, all, alike, left)
 	var out []textList
 	for _, r := range runs {
 		if len(r.lines) < least {
@@ -268,20 +315,99 @@ func numberLists(lines []textLine, least int) []textList {
 				end = min(end, o.lines[k])
 			}
 		}
-		l := textList{Kind: "numbers", Items: thingsAt(lines[:end], r.lines, kind[r])}
-		if from, is := r.unsure(); is { // all that counts of it is where it stands
+		l := textList{Kind: "numbers", looks: r.key, Items: thingsAt(lines[:end], r.lines, kind[r.key])}
+		if from, is := r.unsure(); is || r.lost { // all that counts of it is where it stands
 			out = append(out, textList{Items: []textItem{{From: lines[from].from, To: l.to()}}, unsure: true})
 			continue
 		}
 		up := slices.IsSortedFunc(r.ns, func(a, b int) int { return a - b }) && len(slices.Compact(slices.Clone(r.ns))) == len(r.ns)
 		for k := range l.Items {
 			m := pileNumberRe.FindStringSubmatch(lines[r.lines[k]].s)
-			l.Items[k].Name = strings.TrimSpace(strings.TrimSpace(m[4]) + " " + m[5])
+			l.Items[k].Name, l.Items[k].ID = strings.TrimSpace(strings.TrimSpace(m[4])+" "+m[5]), m[5]
 			if up {
 				l.Items[k].N, l.Numbered = r.ns[k], true
 			}
 		}
 		out = append(out, l)
+	}
+	return out
+}
+
+// numberLine is a line that begins with a number.
+type numberLine struct {
+	line, n, level int
+	nth            int    // which it is of the lines of its make
+	key            string // what it's made like: its marks, its word, its indent
+	next           string // of one with nothing but the number: the word after it
+	bare           bool
+	worded         bool // "Room 201", or a heading: it's no line of a text
+	apart          bool // it stands after an empty line
+}
+
+// jumps says whether a list goes on with this line though its number is far from the one that's due: when the number that's due
+// doesn't come any more (alike is the lines of its make), and the line looks like those before it.
+func (x numberLine) jumps(all []numberLine, alike []int, r *numberRun) bool {
+	if len(r.ns) < 3 && !x.worded || x.bare && (r.mixed || x.next != r.word) {
+		return false
+	}
+	for _, at := range alike[x.nth+1 : min(len(alike), x.nth+1+pileFar)] {
+		if o := all[at]; o.n >= r.next && o.n <= r.next+pileGap { // it goes on where it was, so this one stands in a thing
+			return false
+		}
+	}
+	return x.worded || x.apart == r.mostApart()
+}
+
+// mostApart is whether most things of a list stand after an empty line, the first left out: the request stands before that.
+func (r *numberRun) mostApart() bool { return 2*r.apart > len(r.lines)-1 }
+
+// topRun is the innermost of the lists under way.
+func topRun(st []*numberRun) *numberRun {
+	if len(st) == 0 {
+		return nil
+	}
+	return st[len(st)-1]
+}
+
+// leftLine is a line of a list's make that it had no place for: its number is another than the one that's due.
+type leftLine struct {
+	k      int        // in all lines with numbers
+	in     *numberRun // the list under way
+	far    bool       // the number is far above it, like the year in a mail
+	unlike bool       // and it doesn't stand as the others do, after an empty line or right below another
+}
+
+// inAnyOrder sees to the lines that were left out. One whose number is far above the one that's due is a piece of a thing when
+// the list goes on after it, or when it stands otherwise than the things do. For any other, all lines of that make are one list
+// in no order: when they have a word before their numbers, "Ticket 1230", "Ticket 1199", or when nothing else stands between
+// them. Else nobody can say whose they are, and there's no list there (unsure).
+func inAnyOrder(lines []textLine, runs []*numberRun, all []numberLine, alike map[string][]int, left []leftLine) (out []*numberRun) {
+	odd := map[string]bool{}
+	for _, l := range left {
+		x := all[l.k]
+		odd[x.key] = odd[x.key] || !x.bare && !(l.far && !x.worded && (l.unlike || l.in.lines[len(l.in.lines)-1] > x.line))
+	}
+	done := map[string]bool{}
+	for _, r := range runs {
+		if !odd[r.key] {
+			out = append(out, r)
+			continue
+		}
+		if done[r.key] {
+			continue
+		}
+		done[r.key] = true
+		one, seen, only := &numberRun{key: r.key}, map[int]bool{}, true
+		for i, k := range alike[r.key] {
+			one.lines, one.ns = append(one.lines, all[k].line), append(one.ns, all[k].n)
+			seen[all[k].n] = true
+			for j := one.lines[max(0, i-1)] + 1; j < one.lines[i]; j++ {
+				only = only && lines[j].blank()
+			}
+		}
+		one.next = one.ns[len(one.ns)-1] + 1
+		one.lost = 10*len(seen) < 8*len(one.ns) || !only && !all[alike[r.key][0]].worded
+		out = append(out, one)
 	}
 	return out
 }
@@ -328,7 +454,7 @@ func headingLists(lines []textLine, held []bool, least int) []textList {
 			if len(at) <= short {
 				continue
 			}
-			l := textList{Kind: "headings", Items: thingsAt(lines, at, level)}
+			l := textList{Kind: "headings", looks: strconv.Itoa(level), Items: thingsAt(lines, at, level)}
 			for k, i := range at {
 				l.Items[k].Name = strings.TrimSpace(strings.TrimRight(pileHeadingRe.FindStringSubmatch(lines[i].s)[2], "# "))
 			}
@@ -398,14 +524,14 @@ func thingsAt(lines []textLine, at []int, level int) []textItem {
 // ---------- tables ----------
 
 // rowLists finds the rows of tables, in Markdown.
-func rowLists(s string, lines []textLine) []textList {
+func rowLists(s string, lines []textLine, least int) []textList {
 	var out []textList
 	for i := 0; i < len(lines); i++ {
 		j := i
 		for j < len(lines) && lines[j].fence >= 0 && lines[j].fence == lines[i].fence && strings.HasPrefix(strings.TrimSpace(lines[j].s), "|") && strings.Count(lines[j].s, "|") > 1 {
 			j++
 		}
-		if j-i < pileLeast {
+		if j-i < least {
 			i = max(i, j-1)
 			continue
 		}
@@ -419,10 +545,41 @@ func rowLists(s string, lines []textLine) []textList {
 				l.Items = append(l.Items, textItem{From: lines[k].from, To: lines[k].to, N: len(l.Items) + 1, Name: rowCells(lines[k].s)[0]})
 			}
 		}
+		if len(l.Items) == 0 {
+			i = j - 1
+			continue
+		}
+		head, cells := []string(nil), make([][]string, len(l.Items))
+		l.looks = strconv.Itoa(len(rowCells(lines[first].s))) + " " // with no head
+		if l.Head != "" {
+			head = rowCells(lines[i].s)
+			l.looks += alikeText(strings.Join(head, "|"))
+		}
+		for k, it := range l.Items {
+			cells[k] = rowCells(s[it.From:it.To])
+		}
+		if n := len(cells) - 1; n > 0 && addsUp(cells[n]) { // "Total" is no customer
+			l.Items, cells = l.Items[:n], cells[:n]
+		}
+		l.giveIDs(head, cells)
 		out = append(out, l.namedOnce())
 		i = j - 1
 	}
 	return out
+}
+
+// giveIDs notes the number or code each row has of its own, and the name beside it.
+func (l *textList) giveIDs(head []string, cells [][]string) {
+	c := idColumn(head, cells)
+	name := titleColumn(head, cells, c)
+	for k := range l.Items {
+		if c >= 0 && c < len(cells[k]) {
+			l.Items[k].ID = ownID(cells[k][c])
+		}
+		if name >= 0 && name < len(cells[k]) {
+			l.Items[k].Title = cells[k][name]
+		}
+	}
 }
 
 // rowCells is what stands in a row's cells.
@@ -465,7 +622,7 @@ func (l textList) namedOnce() textList {
 // ---------- JSON ----------
 
 // objectLists finds lists written in JSON, and lines that each are an object of it.
-func objectLists(s string) []textList {
+func objectLists(s string, least int) []textList {
 	var out []textList
 	for at, tries := 0, 0; tries < pileLooks; tries++ {
 		i := strings.IndexByte(s[at:], '[')
@@ -474,7 +631,7 @@ func objectLists(s string) []textList {
 		}
 		at += i
 		items, end := jsonItems(s[at:])
-		if len(items) < pileLeast {
+		if len(items) < least {
 			at++ // one within it may be longer
 			continue
 		}
@@ -482,6 +639,7 @@ func objectLists(s string) []textList {
 		for k, it := range items {
 			l.Items = append(l.Items, textItem{From: at + it[0], To: at + it[1], N: k + 1, Name: objectName(s[at+it[0] : at+it[1]])})
 		}
+		l.objectIDs(s)
 		out = append(out, l.namedOnce())
 		at += end
 	}
@@ -491,7 +649,8 @@ func objectLists(s string) []textList {
 		if strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}") && json.Valid([]byte(t)) {
 			l.Items = append(l.Items, textItem{From: line.from, To: line.to, N: len(l.Items) + 1, Name: objectName(t)})
 		} else if len(l.Items) > 0 && (t != "" || line.fence == -2) {
-			if len(l.Items) >= pileLeast {
+			if len(l.Items) >= least {
+				l.objectIDs(s)
 				out = append(out, l.namedOnce())
 			}
 			l = textList{Kind: "objects"}
@@ -518,6 +677,51 @@ func jsonItems(s string) (items [][2]int, end int) {
 		return nil, 0
 	}
 	return items, int(dec.InputOffset())
+}
+
+// objectIDs notes the number or code each object has of its own: of the fields that are called so, the first that tells nearly
+// all of them apart.
+func (l *textList) objectIDs(s string) {
+	var head []string
+	at := make([]map[string]any, len(l.Items))
+	for k, it := range l.Items {
+		_ = json.Unmarshal([]byte(s[it.From:it.To]), &at[k])
+	}
+	if len(at) > 0 {
+		l.looks = strings.Join(slices.Sorted(maps.Keys(at[0])), "\x00")
+		for _, f := range []string{"id", "key", "sku", "number", "no", "nr", "n", "code"} {
+			for k := range at[0] {
+				if strings.EqualFold(k, f) {
+					head = append(head, k)
+				}
+			}
+		}
+	}
+	cells := make([][]string, len(at))
+	for k, o := range at {
+		for _, f := range head {
+			switch v := o[f].(type) {
+			case string:
+				cells[k] = append(cells[k], v)
+			case float64:
+				cells[k] = append(cells[k], strconv.FormatFloat(v, 'f', -1, 64))
+			default:
+				cells[k] = append(cells[k], "")
+			}
+		}
+	}
+	for c := range head {
+		one := make([][]string, len(cells))
+		for k := range cells {
+			one[k] = cells[k][c : c+1]
+		}
+		if idColumn(nil, one) == 0 {
+			for k := range l.Items {
+				l.Items[k].ID = ownID(one[k][0])
+			}
+			return
+		}
+	}
 }
 
 // objectName is what an object calls itself: its number or its name.
@@ -585,7 +789,9 @@ func labelList(lines []textLine) (l textList, ok bool) {
 		l = textList{Kind: "labels", Items: thingsAt(lines, a, 0)}
 		for k, i := range a {
 			l.Items[k].Name = strings.TrimSpace(pileLabelRe.FindStringSubmatch(lines[i].s)[2])
+			l.Items[k].ID = ownID(l.Items[k].Name)
 		}
+		_, l.Label, _ = strings.Cut(label, " ")
 		l = l.namedOnce()
 		l.Numbered = false // "Price: 1" is no number of a thing's
 		for k := range l.Items {
@@ -599,13 +805,13 @@ func labelList(lines []textLine) (l textList, ok bool) {
 // ---------- points, lines and paragraphs ----------
 
 // pointLists finds lists with a mark before each point.
-func pointLists(lines []textLine, held []bool) []textList {
+func pointLists(lines []textLine, held []bool, least int) []textList {
 	var out []textList
 	var at, ends []int
 	mark, indent := "", 0
 	end := func() {
-		if len(at) >= pileLeast {
-			l := textList{Kind: "points"}
+		if len(at) >= least {
+			l := textList{Kind: "points", looks: strconv.Itoa(indent) + mark}
 			for k, i := range at {
 				l.Items = append(l.Items, textItem{From: lines[i].from, To: lines[ends[k]].to, N: k + 1, Name: pointRe.FindStringSubmatch(lines[i].s)[3]})
 			}
@@ -698,11 +904,20 @@ func plainIn(lines []textLine) []textList {
 			continue
 		}
 		l := textList{Kind: "lines"}
-		if head := csvHead(b); head > 0 {
-			l.Head, b = b[0].s, b[1:]
+		var head []string
+		cells, first := cellsOfLines(b)
+		if first >= 0 { // what stands above the columns' names is a title
+			l.Head, head = b[first].s, cells[first]
+			b, cells = b[first+1:], cells[first+1:]
+		}
+		if n := len(cells) - 1; n > 0 && addsUp(cells[n]) {
+			b, cells = b[:n], cells[:n]
 		}
 		for _, x := range b {
 			l.Items = append(l.Items, textItem{From: x.from, To: x.to, N: len(l.Items) + 1, Name: strings.TrimSpace(x.s)})
+		}
+		if cells != nil {
+			l.giveIDs(head, cells)
 		}
 		out = append(out, l.namedOnce())
 	}
@@ -800,25 +1015,22 @@ func wrappedProse(b []textLine) bool {
 	return 10*full >= 6*(len(b)-1) && 10*goesOn >= 3*(len(b)-1)
 }
 
-// csvHead is 1 when the first of the lines names the columns of the others: all have as many of the same mark, and only
-// the first has no number in it, or every line has a name where it stands.
-func csvHead(b []textLine) int {
-	for _, mark := range []string{"\t", ";", ","} {
-		n := strings.Count(b[0].s, mark)
-		if n == 0 || slices.ContainsFunc(b, func(l textLine) bool { return strings.Count(l.s, mark) != n }) {
-			continue
-		}
-		digits := 0
-		for _, l := range b[1:] {
-			if strings.ContainsAny(l.s, "0123456789") {
-				digits++
-			}
-		}
-		if !strings.ContainsAny(b[0].s, "0123456789") && 2*digits >= len(b)-1 {
-			return 1
-		}
+// cellsOfLines is what stands in the cells of some lines when they're rows, nil when they're none, and which of them names the
+// columns: -1 when none does.
+func cellsOfLines(b []textLine) ([][]string, int) {
+	text := make([]string, len(b))
+	for i, l := range b {
+		text[i] = l.s
 	}
-	return 0
+	rows, mark := rowsOfCSV(strings.Join(text, "\n"))
+	if mark == 0 || len(rows) != len(b) {
+		return nil, -1
+	}
+	titles, head := rowsHead(rows)
+	if !head {
+		return rows, -1
+	}
+	return rows, titles
 }
 
 // ---------- a number of things asked for ----------

@@ -1924,16 +1924,19 @@ function fileIcon(p) {
 // that doesn't, a line on what each shows), or, with Best available, maybe to a Head (Dec 2).
 const MODEL_PIC_EXT = /\.(png|jpe?g|webp|gif|heic|heif|avif|tiff?|bmp)$/i, PICTURES_MAX = 6;
 const modelPictures = (fs) => fs.length <= PICTURES_MAX && fs.every((x) => MODEL_PIC_EXT.test(x.path));
+const textsGo = () => typeof hydraOn === "function" && hydraOn(); // with Hydra on, one text file goes to any model as well (hydra.js)
+const textGoes = (fs) => textsGo() && hydraTakes(fs);
 function attachFits(fs = chat.files) { // fs: the files a message goes with
-  return !fs.length || !!attachEngine() || modelPictures(fs);
+  return !fs.length || !!attachEngine() || modelPictures(fs) || textGoes(fs);
 }
 function attachHint() {
   const e = (S && S.engines || [])[0];
   if (chat.files.every((x) => MODEL_PIC_EXT.test(x.path))) return `Send up to ${PICTURES_MAX} pictures with one message.`;
   const own = typeof toolsFilesNeed === "function" ? toolsFilesNeed() : ""; // a model in Ollama that takes them once it may use this computer (tools.js)
-  if (own) return own;
+  const text = textsGo() ? hydraTakesSays(chat.files) + " " : "";
+  if (own) return text ? text + own.replace(/^Files and folders/, "Other files and folders") : own;
   const best = (S && S.ollama_tools || {}).best; // the one here that can read them with its tools
-  return `${e ? `Other files go to ${e.name} (this computer's own): pick it in Model.` : best ? `Other files go to a model here that can read them, like ${shortModel(best)}: pick it in Model.` : "Other files go to a model on this computer that can read them, and there's none here yet."} Any model takes pictures, up to ${PICTURES_MAX}.`;
+  return `${text}${e ? `Other files go to ${e.name} (this computer's own): pick it in Model.` : best ? `Other files go to a model here that can read them, like ${shortModel(best)}: pick it in Model.` : "Other files go to a model on this computer that can read them, and there's none here yet."} Any model takes pictures, up to ${PICTURES_MAX}.`;
 }
 // What happens to pictures sent to the model picked now (not an engine).
 function picturesHint(n) {
@@ -2134,13 +2137,13 @@ function renderAttachments() {
   }
   let hint = "";
   if (fs.length && !attachFits()) hint = `<p class="attach-hint warn">${esc(attachHint())}</p>`;
-  else if (fs.length && !eng) hint = `<p class="attach-hint">${esc(picturesHint(fs.length))}</p>`;
+  else if (fs.length && !eng) hint = `<p class="attach-hint">${esc(textGoes(fs) ? "When you send, it's copied into this chat's folder, and its words go with your message. A list in it, like mails to answer, can go to all your computers." : picturesHint(fs.length))}</p>`;
   else if (fs.length && eng) {
     const shows = chatSees(eng) && !chat.describeOff && showCount(fs, turning()) > 0; // the pictures go to it themselves
     hint = `<p class="attach-hint">When you send, ${fs.length === 1 ? "it's" : "they're"} copied into this chat's folder (pages written here load from it), and ${esc(eng.name)} is told what each one is${shows ? " and shown the pictures" : ""}.</p>` + prepSwitches(fs);
   }
   setHTML(box, chips.join("") + hint);
-  $("#prompt").placeholder = !fs.length || !attachFits() ? idlePlaceholder() : eng ? "Ask about these files, or what to make with them…" : fs.length === 1 ? "Ask about the picture, or what to make with it…" : "Ask about the pictures, or what to make with them…";
+  $("#prompt").placeholder = !fs.length || !attachFits() ? idlePlaceholder() : eng ? "Ask about these files, or what to make with them…" : textGoes(fs) ? "Ask about this file, or say what to do with each thing in it…" : fs.length === 1 ? "Ask about the picture, or what to make with it…" : "Ask about the pictures, or what to make with them…";
   railSoon(); // the window line counts the pictures an engine that sees will be shown
   renderCalls(); // and files the model can't take yet have the chip that lets it (tools.js)
 }
@@ -2218,15 +2221,17 @@ function removeAttachment(key) {
 // model, or a Head with Best available, or among an engine's files).
 const filesNeed = () => (typeof toolsFilesNeed === "function" && toolsFilesNeed()) || `Files and folders go to ${(S && S.engines || []).length ? `this computer's engines, like ${S.engines[0].name}` : "a model on this computer that can read them"}: pick one below. Pictures work with any model.`;
 function syncAttachButton() {
-  const eng = attachEngine(), files = $("#btn-files"), pic = $("#btn-attach");
-  files.classList.toggle("dim", !eng);
-  setProp(files, "title", eng ? `Attach files or a folder (or drop them here): they're copied into this chat's folder, and ${eng.name} is told what each one is` : filesNeed());
+  const eng = attachEngine(), text = !eng && textsGo(), files = $("#btn-files"), pic = $("#btn-attach");
+  files.classList.toggle("dim", !eng && !text);
+  setProp(files, "title", eng ? `Attach files or a folder (or drop them here): they're copied into this chat's folder, and ${eng.name} is told what each one is`
+    : text ? `Attach ${HYDRA_FILE_IS}, or drop it here: its words go with your message` : filesNeed());
   setProp(pic, "title", eng ? (chatSees(eng) ? `Add pictures: ${eng.name} sees them itself (or drop or paste them)` : "Add pictures (or drop or paste them)") : `Add pictures, up to ${PICTURES_MAX}: a model that sees gets them with your message (or drop or paste them)`);
 }
 function pickFiles(pictures) {
   const input = $("#file-attach");
   input.multiple = !!attachEngine() || pictures;
-  if (pictures) input.accept = "image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,image/avif,image/tiff,image/bmp"; else input.removeAttribute("accept");
+  if (pictures) input.accept = "image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,image/avif,image/tiff,image/bmp";
+  else if (!attachEngine()) input.accept = HYDRA_FILE_PICK; else input.removeAttribute("accept");
   input.click();
 }
 
@@ -6029,7 +6034,7 @@ async function send(opts = {}) {
   const eng = attachEngine();
   const up = files.length > 0; // an engine's files, or pictures for any model: copied in first
   if (!attachFits(files)) { toast(attachHint(), true); return; } // the files it goes with: none from the message box for Change it
-  if (!(files.length && !eng) && needsModel()) return; // pictures with Best available may go to a Head
+  if (!(files.length && !eng && !textGoes(files)) && needsModel()) return; // pictures with Best available may go to a Head
   const body = chatBody(opts.edits ? { message: text, edits: true } : { message: text });
   const switches = { turnOff: chat.turnOff, describeOff: chat.describeOff, glbOff: chat.glbOff };
   if (eng && files.length) {
@@ -10523,7 +10528,7 @@ $("#ctx-range").addEventListener("change", async (e) => {
 });
 $("#btn-attach").addEventListener("click", () => pickFiles(true));
 $("#btn-files").addEventListener("click", () => {
-  if (!attachEngine()) { toast(filesNeed()); return; }
+  if (!attachEngine()) { if (textsGo()) pickFiles(false); else toast(filesNeed()); return; }
   // An iPhone or iPad can't pick a folder from a page.
   const folders = !/iP(hone|ad|od)/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
   openMenu($("#btn-files"), [mi("Files…", () => pickFiles(false)), ...(folders ? [mi("A folder…", () => $("#folder-attach").click())] : [])]);
@@ -10542,7 +10547,7 @@ $("#attachments").addEventListener("change", (e) => {
 $("#file-attach").addEventListener("change", (e) => { takeFiles([...e.target.files].map((f) => ({ file: f, path: f.name }))); e.target.value = ""; });
 $("#folder-attach").addEventListener("change", (e) => { addFiles([...e.target.files].map((f) => ({ file: f, path: f.webkitRelativePath || f.name }))); e.target.value = ""; });
 $("#prompt").addEventListener("paste", (e) => {
-  const had = e.clipboardData, fs = [...((had && had.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type));
+  const had = e.clipboardData, fs = [...((had && had.files) || [])].filter((x) => attachEngine() || /^image\//.test(x.type) || textGoes([{ path: x.name || "", file: x }]));
   if (!fs.length) return;
   // A spreadsheet's cells come with a picture of themselves: they're pasted as their words. (A picture copied from a page has no words but its address.)
   const words = [...(had.types || [])].includes("text/html") ? had.getData("text/plain").trim() : "";

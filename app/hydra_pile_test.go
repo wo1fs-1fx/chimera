@@ -174,12 +174,19 @@ func TestWhatIsMeantForAllGoesToEveryPart(t *testing.T) {
 	if p = madePile(t, "Answer them.\n\n"+lots(1, 9, "## Mail @\n\nHello.\n\n")+"In French, please.", fmt.Sprintf(of, "")); strings.Contains(shown(p, 8), "goes on") || !strings.HasSuffix(p.common, "\n\nIn French, please.") {
 		t.Errorf("all alike, and it's asked\n%s", shown(p, 8))
 	}
-	// A heading halfway is in the thing before it, whose end nobody else could know, and every part has it as well: it may
-	// be meant for those after it. When most things have one, it's only theirs.
+	// A heading halfway is in the thing before it, whose end nobody else could know, and whoever does those after it is told
+	// of it, as what it may be: words for them, or a piece of that thing. The ones before it have nothing to do with it, and
+	// it's never the request's own. When most things have one, it's only theirs.
 	halfway := lots(1, 6, "## Mail @\n\nHello.\n\n") + "# From companies\n\nBe formal with these.\n\n" + lots(7, 12, "## Mail @\n\nHello.\n\n")
 	p = madePile(t, "Answer them.\n\n"+halfway, fmt.Sprintf(of, ""))
-	if p.things[5].text != "## Mail 6\n\nHello.\n\n# From companies\n\nBe formal with these." || p.common != "Answer them.\n\n[Here stand the 12 mails. Yours are below.]\n# From companies\n\nBe formal with these.\n[… and more of them]\n\n" {
+	if p.things[5].text != "## Mail 6\n\nHello.\n\n# From companies\n\nBe formal with these." || p.common != "Answer them.\n\n[Here stand the 12 mails. Yours are below.]\n\n" {
 		t.Errorf("the sixth is %q, and every part gets\n%s", p.things[5].text, p.common)
+	}
+	const itSays = "(After number 6 the request has these lines: “# From companies\n\nBe formal with these.” If they're said about the mails that come after them, they count for yours. If they're a piece of that one, they don't.)"
+	for from, times := range map[int]int{0: 0, 3: 0, 5: 1, 6: 1, 9: 1} { // the part with the sixth and the seventh is told as well
+		if got := strings.Count(shown(p, from, from+1, from+2), itSays); got != times {
+			t.Errorf("whoever does mails %d to %d is told of the heading %d times", from+1, from+3, got)
+		}
 	}
 	p = madePile(t, "Shorten them.\n\n"+lots(1, 9, "## Text @\n\n# Its title @\n\nWords.\n\n"), fmt.Sprintf(of, ""))
 	if p.things[4].text != "## Text 5\n\n# Its title 5\n\nWords." || p.things[8].text != "## Text 9\n\n# Its title 9\n\nWords." || strings.Contains(p.common, "title") {

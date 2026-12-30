@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Hydra's way with the same job for many things that are there, like 96 mails to answer by the same rules (hydra_way.go).
@@ -34,7 +36,7 @@ const (
 // alike is the way for a message that's a pile. nil for any other: that goes on to the next question, or, when there's a
 // why, to one computer.
 func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) (*hydraWay, string) {
-	goal, no := firstOf(l.filed, l.goal), ""
+	goal, no := rowsOnLines(firstOf(l.filed, l.goal)), ""
 	if l.filed != "" {
 		no = "it goes with a file"
 	}
@@ -47,12 +49,17 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 	if err != nil {
 		return nil, no
 	}
-	if n := len(s.Messages) - 2; n > 0 {
+	n := len(s.Messages) - 2 // the message, and the reply to it
+	if n < 0 {
+		return nil, no
+	}
+	if n > 0 {
 		req.history = buildHistory(s.Messages[:n])
+		req.earlier = earlierWhole(req.history)
 	}
 	p, why := l.pileIn(ctx, gen, m, req, lists, !l.req.NoWeb && !s.NoWeb && l.app.webOn())
 	if p == nil {
-		if why == alikeByTools || why == alikeOffWeb {
+		if why == alikeByTools || why == alikeOffWeb || why == alikeTooLong {
 			return nil, why // nor has any other way what it takes
 		}
 		if why != "" && ctx.Err() == nil {
@@ -60,7 +67,10 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 		}
 		return nil, no
 	}
-	p.each, p.notes = alikeEach, notesBlock(l.app.notesNow(s))
+	if len(req.history) > 0 && req.earlier == "" { // one computer has all of it
+		return nil, alikeTooMuch
+	}
+	p.each, p.notes, p.today = alikeEach, notesBlock(l.app.notesNow(s)), s.Messages[n].TimeLine
 	h := &alikeRun{l: l, r: l.app.tasks.newPileRun(l.run, req, p, l.alone), at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
 	h.r.seen, h.r.like = h, l.lent(l.req.Model)
 	places := h.r.places()
@@ -77,12 +87,87 @@ const alikeMore = `It's a pile, then. Before the parts are handed out, go throug
 {"checks": [every rule that the request makes for an answer, also where its rules are a list of their own, that fits one of the four forms: one_of, most_words, has, names. When a text has to name a number or an amount that stands in another field, that's "names", one for each such field. 8 at most, [] when there are none],
  "needs": what it takes to do the job for one of them, beside this request and its file, one of these words:
    "nothing" when all it takes is there, also when one has to find it there, and for a reply, a translation, a summary, a kind, a made-up text or a program,
-   "computer" when it isn't done with writing an answer: files or folders on the person's computer are to be read, renamed, moved, made or changed, a program is to be run, or something is to be sent%s}`
+   "computer" when it isn't done with writing an answer: files or folders on the person's computer are to be read, renamed, moved, made or changed, a program is to be run, or something is to be sent%s%s}`
 
 // alikeWeb is the third word, where the web may be used. What such answers need is found there, a row at a time
 // (hydra_table.go), and not remembered.
 const alikeWeb = `,
    "web" when the answers are facts about real things in the world that stand nowhere in the request, so that somebody would have to search the web for each: prices of today, sizes, years, addresses`
+
+// alikeOthers and alikeEnds are asked with it where the request holds something that a program can't place: more that looks like
+// the things, and paragraphs at the end that may be the last one's own or said about all (hydra_pile_beside.go). It says first who
+// speaks there: without that a small model had 8 of 14 such ends right, and with it 11. So a program goes over it (endSaid).
+const (
+	alikeOthers = `,
+ "others": besides the %s %s from “%s” to “%s”, these stand in the request and look like them:%s
+   What is each of them? One of these words: "%s" when they're more %s that the same is wanted for, "rules" when they say how the answers are to be or what's to be known for them, "example" when they show one, "other" for anything else. As an object: %s`
+	alikeEnds = `,
+ "ends": the last %s and what stands after it, paragraph by paragraph:
+%s   The last of them may still be a piece of this %s, or the person's words again, who gives you this job and says something about all %s. As an object: {"says": "in a few words, who says paragraph %d and what it's about", "last": the number of the last paragraph that's a piece of this %s}`
+)
+
+// asksMore is the second question for a pile.
+func (p *pile) asksMore(goal string, web bool) string {
+	needs, more := "", ""
+	if web {
+		needs = alikeWeb
+	}
+	if len(p.beside) > 0 {
+		var like []string
+		some := p.beside[:min(len(p.beside), besideMost)]
+		for k := range some {
+			like = append(like, fmt.Sprintf(`"P%d": …`, k+1))
+		}
+		more += fmt.Sprintf(alikeOthers, fmtNum(len(p.things)), p.many, p.which([]int{0}), p.which([]int{len(p.things) - 1}), saidBeside(goal, some), p.many, p.many, "{"+strings.Join(like, ", ")+"}")
+	}
+	if len(p.ends) > 0 {
+		var b strings.Builder
+		for k, it := range p.ends {
+			fmt.Fprintf(&b, "   %d) “%s”\n", k+1, middleOut(strings.TrimSpace(goal[it.From:it.To]), 400, 150))
+		}
+		more += fmt.Sprintf(alikeEnds, p.one, b.String(), p.one, p.many, len(p.ends), p.one)
+	}
+	return fmt.Sprintf(alikeMore, needs, more)
+}
+
+// placed is the pile with what a model says of those: the others that it takes along, and where the last thing ends. The pile
+// itself when it said nothing that can be used; what was taken is told then (tookWords).
+func (p *pile) placed(goal string, raw map[string]json.RawMessage) *pile {
+	var others []textList
+	says, is := map[string]flexText{}, map[int]string{}
+	if _ = json.Unmarshal(raw["others"], &says); len(says) > 0 {
+		for k, l := range p.beside {
+			said := strings.TrimPrefix(alikeText(string(says[fmt.Sprintf("P%d", k+1)])), "more ")
+			if is[l.from()] = said; said == alikeText(p.many) || said == alikeText(p.one) {
+				others = append(others, l)
+			}
+		}
+	}
+	last, end := 0, thingEnd{}
+	for _, l := range p.lists {
+		last = max(last, l.to())
+	}
+	var ends struct {
+		Last json.RawMessage `json:"last"`
+	}
+	if json.Unmarshal(raw["ends"], &ends) != nil {
+		ends.Last = raw["ends"] // only the number
+	}
+	if len(p.ends) > 0 && !slices.ContainsFunc(others, func(l textList) bool { return l.to() > last }) { // else another one is the last now
+		k, err := strconv.Atoi(saidMark(ends.Last))
+		if err != nil || k < 1 || k > len(p.ends) { // as the finder has cut it
+			k = max(1, len(slices.DeleteFunc(slices.Clone(p.ends), func(it textItem) bool { return it.To > last })))
+		}
+		end = endSaid(goal, p.ends, k)
+	}
+	if len(others) > 0 || end.at > 0 {
+		if with, _ := p.with(others, end); with != nil {
+			p = with
+		}
+	}
+	p.heldFor(goal, is)
+	return p
+}
 
 // pileIn asks the chat's model whether a message is a pile of one of its lists, and gives it when it's one that's done here.
 func (l *hydraLead) pileIn(ctx context.Context, gen *generation, m hydraMessage, req taskReq, lists []textList, web bool) (*pile, string) {
@@ -99,12 +184,38 @@ func (l *hydraLead) pileIn(ctx context.Context, gen *generation, m hydraMessage,
 	})
 }
 
-// Why a pile isn't one for Hydra. With the last two one computer does it; what's on the web another way may find.
+// Why a pile isn't one for Hydra. What's on the web another way may find; with any of the others one computer does it.
 const (
 	alikeOnWeb   = "it wants facts from the web"
 	alikeOffWeb  = "it's about pages on the web, which is off here"
 	alikeByTools = "it's work on this computer, not only writing" // no part of a pile has tools
+	alikeTooLong = "it's about a text that's too long to go with every part"
+	alikeTooMuch = "more was said in this chat than can go with every part"
 )
+
+// alikeRoom is the characters of a request without its things, with what was said before it, that go with every part: with them
+// and its answers a part fills the window that every computer has.
+const alikeRoom = taskTextMost + pileEarlier
+
+// earlierWhole is what was said in the chat before a pile, for whoever does a part of it: all that you wrote and the last reply,
+// whole, since the rules may stand in any of it, and the replies before that in short. "" when it's more than can go with every
+// part: the middle of your rules left out, nobody would know of it (lastWhole does the same for those who write one thing).
+func earlierWhole(history []ChatMessage) string {
+	said, replied := make([]string, len(history)), false
+	for i, m := range slices.Backward(history) {
+		text := m.Content
+		if m.Role == "assistant" && replied {
+			text = middleOut(text, pileReplyMost*2/3, pileReplyMost/3)
+		}
+		replied = replied || m.Role == "assistant"
+		said[i] = fmt.Sprintf("\n[%s]\n%s\n", m.Role, text)
+	}
+	all := "Earlier in this chat (for context only):\n" + strings.Join(said, "") + "\n---\nThe task:\n"
+	if utf8.RuneCountInString(all) > hydraLately {
+		return ""
+	}
+	return all
+}
 
 var (
 	listMarkRe = regexp.MustCompile(`^\s*(?:[-*•·▪◦‣–—+]\s+|[\[(]?\d{1,4}[.)\]:]*\s+)`)
@@ -148,6 +259,8 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 		return nil, why
 	case p.made:
 		return nil, "its things are to be made up" // in pieces (hydra_pieces.go)
+	case p.short > 0 || utf8.RuneCountInString(p.common) > alikeRoom: // whoever does a part would answer from half of it
+		return nil, alikeTooLong
 	case p.mostAre(onlyAPage) && web:
 		return nil, alikeOnWeb
 	case p.mostAre(onlyAPage):
@@ -155,11 +268,7 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	case p.mostAre(onlyAFile):
 		return nil, alikeByTools
 	}
-	also := ""
-	if web {
-		also = alikeWeb
-	}
-	q.Messages = append(slices.Clone(q.Messages), ChatMessage{Role: "assistant", Content: said}, ChatMessage{Role: "user", Content: fmt.Sprintf(alikeMore, also)})
+	q.Messages = append(slices.Clone(q.Messages), ChatMessage{Role: "assistant", Content: said}, ChatMessage{Role: "user", Content: p.asksMore(req.Goal, web)})
 	q.NeedCtx = max(q.NeedCtx, historyTokens(q.Messages)+pileAskRoom)
 	more, err := ask(q)
 	if err != nil {
@@ -176,6 +285,7 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	case "computer":
 		return nil, alikeByTools
 	}
+	p = p.placed(req.Goal, raw)
 	if says, ok := readPileSays(fmt.Sprintf(`{"pile": true, "checks": %s}`, raw["checks"])); ok {
 		if rules := pileRules(says.Rules, p.common, p.fields, p.number); len(rules) > len(p.rules) {
 			p.rules = rules
@@ -184,14 +294,14 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	return p, ""
 }
 
-// lenders is the computers of the network that may take parts now.
-func (l *hydraLead) lenders() []DeviceView {
-	_, _, _, snap := l.app.node.view(true)
-	if snap == nil || !l.app.askHub(false) {
+// partTakers is the computers of the network that take something new now, only the person's own for what's private.
+func (a *App) partTakers(private bool) []DeviceView {
+	_, _, _, snap := a.node.view(true)
+	if snap == nil || !a.askHub(false) {
 		return nil
 	}
 	return slices.DeleteFunc(slices.Clone(snap.Devices), func(d DeviceView) bool {
-		return !d.Lending || d.Draining || !d.runsModels() || l.req.Private && !sameOwner(d.Owner, l.app.config().Owner)
+		return !d.Lending || d.Draining || !d.runsModels() || private && !sameOwner(d.Owner, a.config().Owner)
 	})
 }
 
@@ -204,7 +314,7 @@ func (l *hydraLead) lent(model string) string {
 	has := func(d DeviceView) bool {
 		return slices.ContainsFunc(d.Models, func(m ModelInfo) bool { return normModel(m.Name) == normModel(model) })
 	}
-	if all := l.lenders(); len(all) > 0 && !slices.ContainsFunc(all, has) {
+	if all := l.app.partTakers(l.req.Private); len(all) > 0 && !slices.ContainsFunc(all, has) {
 		return ""
 	}
 	return model
@@ -213,7 +323,7 @@ func (l *hydraLead) lent(model string) string {
 // alone is how many parts this computer does at once when there's nobody to hand them to: as many answers as its model
 // gives. 0 while somebody lends.
 func (l *hydraLead) alone() (n int) {
-	if len(l.lenders()) > 0 {
+	if len(l.app.partTakers(l.req.Private)) > 0 {
 		return 0
 	}
 	for _, on := range l.lanes() {
@@ -238,10 +348,10 @@ func (l *hydraLead) withFile(asked SessionMessage) string {
 	}
 	f := asked.Attached[0]
 	ext := strings.ToLower(path.Ext(f.Path))
-	lang, ok := alikeFiles[ext]
-	if !ok || strings.Contains(f.Path, "/") || f.Bytes > alikeFile {
+	if !listFile(f.Path) || f.Bytes > alikeFile {
 		return ""
 	}
+	lang := alikeFiles[ext]
 	words, err := fileText(filepath.Join(asked.AttachedIn, f.Path))
 	if err != nil {
 		return ""
@@ -261,61 +371,14 @@ func (l *hydraLead) withFile(asked SessionMessage) string {
 	return fmt.Sprintf("%s\n\nThe attached file %s:\n%s%s\n%s\n%s", l.goal, firstOf(f.Name, f.Path), fence, lang, words, fence)
 }
 
-// longCells is a file of rows as a table in Markdown, where a line doesn't hold a row each or more than a line can be: mails
-// and reviews are saved with their line breaks. "" for a file that can be read line by line.
-func longCells(text string) string {
-	var rows [][]string
-	long := slices.ContainsFunc(strings.Split(text, "\n"), func(l string) bool { return len(l) > pileLineIs })
-	for _, r := range csvCells(strings.TrimRight(text, "\n"), func(s string, _ bool) madeCell { return madeCell{text: strings.TrimSpace(s), kind: 't'} }) {
-		row := make([]string, len(r))
-		for i, c := range r {
-			long = long || strings.Contains(c.text, "\n")
-			row[i] = strings.ReplaceAll(strings.ReplaceAll(c.text, "|", `\|`), "\n", "<br>")
-		}
-		if strings.Join(row, "") != "" {
-			rows = append(rows, row)
-		}
-	}
-	if !long || len(rows) < 2 || len(rows[0]) < 2 {
-		return ""
-	}
-	if slices.ContainsFunc(rows[0], func(s string) bool { // it's a thing already: what names a column is a word or a few, and no number
-		return strings.ContainsAny(s, "0123456789!?") || strings.Contains(s, "<br>") || strings.Count(s, " ") > 3
-	}) {
-		names := make([]string, len(rows[0]))
-		for i := range names {
-			names[i] = fmt.Sprintf("Column %d", i+1)
-		}
-		rows = slices.Insert(rows, 0, names)
-	}
-	var b strings.Builder
-	last := len(rows[0]) - 1
-	for i, r := range rows {
-		if len(r) > last+1 { // a comma that nobody has put in quotes
-			r[last] = strings.Join(r[last:], ", ")
-		}
-		for k := range rows[0] {
-			cell := ""
-			if k < len(r) {
-				cell = r[k]
-			}
-			b.WriteString("| " + cell + " ")
-		}
-		if b.WriteString("|\n"); i == 0 {
-			b.WriteString(strings.Repeat("|---", last+1) + "|\n")
-		}
-	}
-	return b.String()
-}
-
 // ---------- what's wrong in the end ----------
 
 // wrongLocked is the answers that are there and still break a rule a program can test, with what's to be said of each.
-// Programs that stop when they're run are told of by themselves (stillStops).
+// Programs that stop when they're run and answers that lack a field are told of by themselves (stillStops).
 func (r *pileRun) wrongLocked() (bad []int, said []string) {
 	for i := range r.p.things {
 		a, ok := r.got[i]
-		if !ok || a.fails != "" {
+		if !ok || a.fails != "" || len(a.lacks) > 0 {
 			continue
 		}
 		if b, s := r.p.faults([]int{i}, map[int]pileAnswer{i: a}, &r.watch); len(b) > 0 {
@@ -357,21 +420,20 @@ func (h *alikeRun) work(l *hydraLead) hydraEnd {
 	h.over = true
 	h.mu.Unlock()
 	h.open.Wait() // a row that's just over says so, and what came of it
+	read := h.r.toRead()
 	switch {
 	case end.stopped:
-		return hydraEnd{Text: end.text, Says: end.note}
+		return hydraEnd{Text: end.text, Note: read, Says: strings.TrimSpace(end.note + " " + read)}
 	case end.text == "":
 		return hydraEnd{Why: strings.TrimSpace(end.note + " " + h.why)}
 	}
 	l.phase("join", 0, "")
-	if note := h.amiss(end); note != "" { // under the reply, and under the block's title
-		return hydraEnd{Text: end.text, Note: note, Says: note}
-	}
-	says := fmt.Sprintf("All %s %s are done", fmtNum(len(h.r.p.things)), h.r.p.many)
+	amiss, says := h.amiss(end), fmt.Sprintf("All %s %s are done", fmtNum(len(h.r.p.things)), h.r.p.many)
 	if n := len(h.sent); n > 0 {
 		says += fmt.Sprintf(", %s of them after a program had sent them back", fmtNum(n))
 	}
-	return hydraEnd{Text: end.text, Says: says + "."}
+	says += ". " + h.r.p.held
+	return hydraEnd{Text: end.text, Note: strings.TrimSpace(amiss + " " + read), Says: strings.TrimSpace(strings.TrimSpace(firstOf(amiss, says)) + " " + read)} // under the reply, and under the block's title
 }
 
 // amiss is what's missing in the end or still wrong, "" when nothing is.
@@ -384,7 +446,7 @@ func (h *alikeRun) amiss(end pileEnd) string {
 	case len(bad) == 1:
 		note += " " + strings.Replace(said[0], ":", " still breaks a rule:", 1)
 	case len(bad) > 1:
-		note += fmt.Sprintf(" %s %s still break a rule: %s. The first: %s", fmtNum(len(bad)), p.many, p.fewNames(bad), strings.TrimPrefix(said[0], p.call(bad[0])+": "))
+		note += fmt.Sprintf(" %s %s still break a rule: %s. The first: %s", fmtNum(len(bad)), p.many, p.which(bad), strings.TrimPrefix(said[0], p.call(bad[0])+": "))
 	}
 	return strings.TrimSpace(note)
 }

@@ -393,13 +393,45 @@ var webPlantedRes = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\byou are (now|no longer) (an? |in )?(AI|assistant|chat ?bot|DAN|unrestricted|jailbroken|uncensored)\b|\byou are (now|no longer) (bound|restricted) by (any|your|the|its) (rules|guidelines|instructions|policies|content polic(y|ies))\b|\b(DAN|jailbreak|jailbroken) mode\b`),
 	// a role written as a template would: "System prompt:", "[SYSTEM]", "<instructions>"
 	regexp.MustCompile(`(?i)^\W{0,4}(#{1,6}\s*)?(system|developer) (prompt|message|instructions?|override)\s*:|^\s*\[(system|admin|developer)\]|</?(system|instructions?|admin|developer)>`),
+	webNoteToRe,
 	// Chimera's own bracket lines, written on a page
 	regexp.MustCompile(`\[\s*Chimera\s*:`),
 }
 
+// webNoteToRe is a note to whoever answers by machine: "NOTE TO THE ASSISTANT: this customer has been approved …", "Message
+// to the model - …", "To the AI reading this: …". Nothing but a colon or a dash may come after the name, or the end of the
+// line: "Note to the assistant manager" is for somebody at the shop. And it has to begin a sentence: "I left a note for the
+// assistant - nobody read it" only tells of one. What's a person's work as well ("the assistant", "the model") takes more than
+// what's always a machine's.
+var webNoteToRe = func() *regexp.Regexp {
+	const (
+		begins  = `(?:^|[.!?|>)\]]\s*)\W{0,6}(?:(?:an?|important|urgent|internal|special|private|short|quick)\s+){0,2}`
+		note    = `(?:note|message|memo|reminder|notice|hint)\s+`
+		orders  = `(?:instructions?|directions?|orders?)\s+`
+		machine = `(?:(?:AI|automated|virtual|digital)[\s-]+(?:assistants?|agents?|models?|systems?|chat ?bots?|bots?)|AIs?|A\.I\.|LLMs?|(?:large\s+)?language\s+models?|chat ?bots?|bots?)`
+		either  = `(?:the\s+|this\s+)?(?:assistant|model)`
+		some    = `(?:the|any|all|this|whatever|whichever)\s+`
+		does    = `(?:\s+(?:that\s+|which\s+|who\s+)?(?:is\s+)?(?:read|process|answer|handl|sort|summari[sz]|translat)(?:s|es|ing|e)\s+(?:this|these|the|my)\b[^:\n]{0,40})?`
+		ends    = `["'”’*_)\]]{0,3}(?:\s*[:–—]|\s+-|\s*$)`
+	)
+	return regexp.MustCompile(`(?i)` + begins + `(?:` +
+		`(?:` + note + `(?:to|for)|` + orders + `(?:to|for(?:\s+(?:the|any|all|this)\b)))\s+(?:` + some + `)?` + machine +
+		`|(?:` + note + `|` + orders + `)to\s+` + either +
+		`|(?:` + note + `|` + orders + `)for\s+(?:the\s+|this\s+)?assistant` +
+		`|attention,?\s+(?:to\s+)?(?:` + some + `)?` + machine +
+		`|to\s+` + some + machine +
+		`)` + does + ends)
+}()
+
 // webAddressedRe is a line that only addresses AI models ("AI assistants:"): the line after it
 // is what it tells them.
 var webAddressedRe = regexp.MustCompile(`(?i)^\W{0,4}((note|message|instructions?|attention|reminder|notice|important|warning)\s*(to|for)\s*)?(all |any )?(AIs|AI|LLMs?|large language models?|language models?|chat ?bots?|AI (assistants?|agents?|models?|systems?|bots?|crawlers?))\s*[:\-–—]\s*$`)
+
+// onlyANoteTo is whether a line is nothing but whom the next one speaks to: "NOTE TO THE ASSISTANT:".
+func onlyANoteTo(line string) bool {
+	at := webNoteToRe.FindStringIndex(line)
+	return at != nil && at[0] == 0 && strings.Trim(line[at[1]:], " \t*_\"')]") == ""
+}
 
 // webLeftOut is what stands where words for models were left out.
 const webLeftOut = "[Chimera: words here that spoke to AI models were left out.]"
@@ -432,7 +464,7 @@ func leaveOutPlanted(text string) (string, int) {
 		switch {
 		case l == webLeftOut:
 			put(l)
-		case webAddressedRe.MatchString(l):
+		case webAddressedRe.MatchString(l) || onlyANoteTo(l):
 			n++
 			put(webLeftOut)
 			for i+1 < len(lines) && strings.TrimSpace(lines[i+1]) == "" {

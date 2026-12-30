@@ -78,6 +78,7 @@ type pileGo struct {
 	since                      time.Time // since when one has it, zero while it waits
 	first                      time.Time // when its answers began
 	written                    int       // how many of them have
+	text                       string    // what it has written so far
 	again                      int       // answers that went back to it, 0 for none
 }
 
@@ -97,6 +98,7 @@ type pileRun struct {
 	mu    sync.Mutex
 	parts []*pilePart
 	got   map[int]pileAnswer // the answers there are, by thing
+	spare map[int]pileAnswer // and what came and wasn't taken: a part's before it was put right, a stopped computer's (takeSpare)
 	pace  map[string]float64 // seconds a thing took, by computer
 	long  int                // tokens a thing took, the most so far
 	watch ruleWatch
@@ -222,13 +224,13 @@ func (a *App) places(private bool) int {
 
 // newPileRun is a pile ready to be done, cut into its parts.
 func (t *TaskManager) newPileRun(id string, req taskReq, p *pile, alone func() int) *pileRun {
-	r := &pileRun{t: t, id: id, alone: alone, req: req, p: p, mends: pileMends, got: map[int]pileAnswer{}, pace: map[string]float64{}}
+	r := &pileRun{t: t, id: id, alone: alone, req: req, p: p, mends: pileMends, got: map[int]pileAnswer{}, spare: map[int]pileAnswer{}, pace: map[string]float64{}}
 	if req.Loop {
 		r.mends = pileMendsLoop
 	}
 	for k, things := range p.cut(r.places()) {
 		r.parts = append(r.parts, &pilePart{step: k, all: things, left: slices.Clone(things)})
-		r.need = max(r.need, historyTokens(pileMessages(p, things))+p.room(len(things), p.hard)+p.room(len(things), false)/2)
+		r.need = max(r.need, historyTokens(pileMessages(p, things))+p.room(len(things), p.thinks(things))+p.room(len(things), false)/2)
 	}
 	return r
 }
@@ -255,6 +257,7 @@ type pileEnd struct {
 // does has the pile done, to its end.
 func (r *pileRun) does(ctx context.Context) pileEnd {
 	r.work(ctx)
+	r.takeSpare()
 
 	p := r.p
 	text, lost := p.join(r.got), r.lost()
@@ -274,9 +277,9 @@ func (r *pileRun) does(ctx context.Context) pileEnd {
 		if len(lost) == 1 {
 			have, them = "has", "it"
 		}
-		note = fmt.Sprintf("%s of the %s %s %s no answer: %s. The tries at %s came to nothing.", fmtNum(len(lost)), fmtNum(len(p.things)), p.many, have, p.fewNames(lost), them)
+		note = fmt.Sprintf("%s of the %s %s %s no answer: %s. The tries at %s came to nothing.", fmtNum(len(lost)), fmtNum(len(p.things)), p.many, have, p.which(lost), them)
 	}
-	note = strings.TrimSpace(note + " " + r.stillStops())
+	note = strings.Join(strings.Fields(note+" "+r.stillStops()+" "+p.took), " ")
 	if p.also != "" {
 		more, ok := r.more(ctx, text)
 		switch {
@@ -293,14 +296,60 @@ func (r *pileRun) does(ctx context.Context) pileEnd {
 	return pileEnd{false, text, note, lost}
 }
 
-// stillStops says which of a pile's programs still stop when they're run, the first three with where.
+// sparesLocked keeps answers that may not make it into the result, for the case that nothing better comes.
+func (r *pileRun) sparesLocked(got map[int]pileAnswer) {
+	for i, a := range got {
+		if was, had := r.spare[i]; !had || better(a, was, had, r.p) || !was.whole() && len(a.broken) < len(was.broken) {
+			r.spare[i] = a
+		}
+	}
+}
+
+// takeSpare gives the things that have no answer what there was of one, when all is over or was stopped: the two right answers of
+// a part whose third was being put right (Dec 29 2026: all three were gone, "the tries at them came to nothing"), what a computer
+// had written when it was stopped, and one that lacks a field. What it lacks is said below the result.
+func (r *pileRun) takeSpare() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, part := range r.parts {
+		for _, g := range part.goes { // still writing
+			r.sparesLocked(r.p.read(g.text, g.things, true))
+		}
+	}
+	for i, a := range r.spare {
+		if _, ok := r.got[i]; ok {
+			continue
+		}
+		if !a.whole() {
+			said := 0
+			for name, v := range a.fields {
+				if name != r.p.number && strings.TrimSpace(valueWords(v)) != "" {
+					said++
+				}
+			}
+			if a.text == "" || 2*said < len(r.p.fields) { // next to nothing isn't an answer
+				continue
+			}
+			a.lacks, a.broken = a.broken, nil
+		}
+		r.got[i] = a
+	}
+}
+
+// stillStops says what's still wrong with answers that are there and no rule tells of: a program that stops when it's run, a
+// field that's missing. The first three with what it is.
 func (r *pileRun) stillStops() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var said []string
 	for i := range r.p.things {
-		if a := r.got[i]; a.fails != "" {
+		switch a := r.got[i]; {
+		case a.fails != "":
 			said = append(said, r.p.call(i)+" still "+sentence(a.fails))
+		case len(a.lacks) > 0 && strings.HasPrefix(a.lacks[0], "has no "):
+			said = append(said, r.p.call(i)+" "+sentence(a.lacks[0]))
+		case len(a.lacks) > 0:
+			said = append(said, r.p.call(i)+": "+sentence(a.lacks[0]))
 		}
 	}
 	more := ""
@@ -331,6 +380,9 @@ func (p *pile) partTitle(things []int) string {
 			return p.call(things[0]) + ": " + name
 		}
 		return p.call(things[0])
+	}
+	if p.things[things[0]].under != "" && p.things[things[0]].own != "" { // "Mains 3 to 6"
+		return p.names(things)
 	}
 	return upperFirst(p.many) + " " + p.names(things)
 }
@@ -577,7 +629,7 @@ func (r *pileRun) do(g *pileGo) {
 	defer g.stop()
 	msgs := pileMessages(r.p, g.things)
 	r.mu.Lock()
-	thinks := r.p.hard && !g.part.still
+	thinks := r.p.thinks(g.things) && !g.part.still
 	room, need, _ := r.roomLocked(msgs, len(g.things), thinks)
 	ask := submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", PreferModel: r.like, TaskWork: true, TaskID: r.id, NeedCtx: need, Think: "off",
 		Options: map[string]any{"num_predict": room}, Purpose: fmt.Sprintf("Hydra: part %d of %d", g.part.step+1, len(r.parts)), alone: g.too}
@@ -593,6 +645,11 @@ func (r *pileRun) do(g *pileGo) {
 	}
 	text, ev := r.say(g, ask, false)
 	var got map[int]pileAnswer
+	if ev.Type != "done" { // what was whole by then is
+		r.mu.Lock()
+		r.sparesLocked(r.p.read(text, g.things, true))
+		r.mu.Unlock()
+	}
 	if ev.Type == "done" {
 		r.pacedBy(g)
 		got = r.p.read(text, g.things, ev.DoneReason == "length")
@@ -637,6 +694,11 @@ func (r *pileRun) say(g *pileGo, req submitReq, again bool) (string, genEvent) {
 			if g.written = n; g.first.IsZero() {
 				g.first = time.Now()
 			}
+			r.mu.Unlock()
+		}
+		if !again {
+			r.mu.Lock()
+			g.text = text.String()
 			r.mu.Unlock()
 		}
 		r.shown().hears(g, ev)
@@ -713,6 +775,7 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 			return got
 		}
 		r.mu.Lock()
+		r.sparesLocked(got) // whatever comes after this
 		g.again, g.since = len(bad), time.Now()
 		r.mu.Unlock()
 		ask.Think, ask.alone, ask.Options, ask.NeedCtx = "off", false, map[string]any{"num_predict": room}, need
@@ -805,6 +868,7 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 	part := g.part
 	r.mu.Lock()
 	part.goes = slices.DeleteFunc(part.goes, func(o *pileGo) bool { return o == g })
+	r.sparesLocked(got)
 	if r.shut || part.over || ev.Type != "done" && g.ctx.Err() != nil { // it was called off
 		r.mu.Unlock()
 		return
@@ -870,7 +934,7 @@ func (r *pileRun) more(ctx context.Context, answers string) (string, bool) {
 		where = "before"
 	}
 	msgs := []ChatMessage{{Role: "system", Content: p.tells(fmt.Sprintf(pileMorePrompt, len(p.things), p.many, p.also, where))},
-		{Role: "user", Content: fmt.Sprintf(pileMoreAsk, p.common, middleOut(answers, pileMoreText*2/3, pileMoreText/3), p.counted(r.got), where, p.also)}}
+		{Role: "user", Content: fmt.Sprintf(pileMoreAsk, p.request(), middleOut(answers, pileMoreText*2/3, pileMoreText/3), p.counted(r.got), where, p.also)}}
 	r.mu.Lock()
 	need := max(r.need, historyTokens(msgs)+pileMoreRoom)
 	r.mu.Unlock()
