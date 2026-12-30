@@ -348,11 +348,12 @@ A question about the game goes to one computer. How loud the music is can't be c
 Ask for a table of many real things, like *all national parks in Utah and Arizona with their size, the year they were founded and how many people come a year*, and your computers look them up together. You get it in the reply, as a page to sort, filter and search that works on a phone and offline, and as a CSV.
 
 - **The block first says what Chimera took a row to be.** If that's wrong, press **Stop** and say it another way.
-- **Pick a value on the page** to see the words it was taken from and their address.
-- **What no page says stays empty,** and what was left out is listed with why.
+- **List the things yourself,** if you like: each gets a row, in your order. Where nothing was found, the row says so.
+- **Pick a value on the page** to see the words it was taken from and their address. Where the page says which year a figure is of, the year stands beside it.
+- **What no page says stays empty,** and so does a figure that can be read in two ways. Money is never converted. What was left out is listed with why.
 - **Keep improving** has a second computer read every value. Without it, a second one only looks at gaps and doubts.
 
-In our tries, checked by hand, 26 of 27 values were right for nine parks, and 13 of 14 for the prices of old cameras. So look up what matters: Chimera can't tell whether a page is right.
+In our last tries, all 27 values for nine parks and all 40 sums for the largest companies were what their pages say, checked by hand. Look up what matters all the same: Chimera can't tell whether a page is right.
 
 ### A pile, from the message or a file
 
