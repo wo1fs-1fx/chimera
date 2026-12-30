@@ -28,6 +28,7 @@ type tablePlan struct {
 	Belongs  []string       `json:"belongs"`
 	Out      []string       `json:"out"` // what looks like one and isn't
 	Many     json.Number    `json:"many"`
+	Listed   []string       `json:"listed"` // the first and the last of the things, where the message lists them itself
 	Subject  string         `json:"subject"`
 	Columns  []*tableColumn `json:"columns"`
 	Limits   []*tableLimit  `json:"limits"`
@@ -38,6 +39,9 @@ type tablePlan struct {
 	Searches []string       `json:"searches"`
 
 	message string
+	several map[string]bool // those of them that mean more than one: "parks"
+	firms   bool            // the rows are companies
+	apart   map[string]bool // names several things have, told apart by what stands behind them in brackets (tellApart)
 	many    int             // how many rows were asked for, 0 for all there are
 	kind    map[string]bool // the words that say what kind of thing it is, as nameTokens gives them
 	order   int             // the column it's sorted by, -1 for the name
@@ -84,6 +88,7 @@ Answer with this JSON and nothing else:
  "belongs": ["what a thing must be to stand in it, a short condition each"],
  "out": ["what looks like one and isn't"],
  "many": 0,
+ "listed": [],
  "subject": "other",
  "columns": [{"name": "one to three words", "asked": "the words of the message that want it, copied", "kind": "number", "unit": "what it's measured in", "counts": "what counts as the answer, in one sentence", "look": ["words", "pages", "use"], "of": []}],
  "limits": [],
@@ -96,10 +101,11 @@ Answer with this JSON and nothing else:
 - belongs and out: only what the message says, and what its words mean to anybody. One to four each. Make up no condition of your own: whatever it turns away would be missing. Where there are doubtful ones, one of these says in a few words how it is with them, so that nobody has to decide it alone, like "also those that lie only partly in the country", "also closed ones" or "a new version of an old one counts by its own day".
 - columns: one for each thing the message wants to know, in its order, and none it doesn't ask for. A thing's name and a link to its page are there without a column. If the message doesn't say what it wants to know, take the three to five facts people ask first about such things, and leave "asked" empty.
 - kind is one of these: "words" (a few), "number", "year", "date", "yes/no", "one of" (then "of" has the answers there are), "quote" (a sentence of the page's own, copied).
-- unit: only for a number, what it's measured in or what it counts, one for all rows, like "grams", "US dollars" or "visitors a year".
+- unit: only for a number, what it's measured in or what it counts, one for all rows, like "km²", "US dollars" or "visitors a year". Only a unit of measure is its sign or its English name whatever the language, like "km²"; what's counted is said in the message's. Sums that run into the millions say so in it: "billion US dollars".
 - counts: so exact that two readers write the same. Where there are several, say which one: the whole or a part of it, the newest, the first. Where it can be written in several ways, say which one: a state's name in full, not its letters. It has to stand on a page: nobody works anything out or converts it.
 - look: two to six words a page may use where it says it.
 - many: how many rows the message asks for. 0 when it wants all there are, or doesn't say.
+- listed: only where the message itself lists one by one all the things that get a row: the first of them and the last, each copied as it stands there. Otherwise [], also where it names a few as examples or lists something else, like makers.
 - subject: "AI models" or "software" if that's what the rows are, else "other".
 - limits: where the message itself sets a number, a year or a day, like {"column": "Weight", "least": null, "most": 500, "asked": "under 500 grams"} or {"column": "Released", "least": "2026-09-01", "most": null, "asked": "since September 2026"}. If no column has that in it yet, make one for it, with "asked" empty: it shows that the thing belongs. Otherwise [].
 - first: only where the message wants those that come first by a figure, a year or a day, like "the twenty largest lakes" or "the five oldest bridges": the name of the column that decides it, and "most" or "least" of it ("least" of the year for the oldest). If the message asks for that figure anyway, it's that column, and no second one with the same in it. If it doesn't, the column is there all the same, with "asked" empty. Whether something is among the first isn't for "belongs" or "out": the figures of all decide it in the end. Otherwise leave "column" empty.
@@ -121,7 +127,7 @@ func (l *hydraLead) tablePlanned(again string) (*tablePlan, error) {
 	if chat := firstOf(l.lately, l.before); chat != "" {
 		before = "\n" + chat + "\n" + before
 	}
-	words := fmt.Sprintf(tablePlanWords, time.Now().Format("January 2, 2006"), truncate(l.goal, 8000), before)
+	words := fmt.Sprintf(tablePlanWords, time.Now().Format("January 2, 2006"), shortMessage(l.goal, tableMessage), before)
 	why := errors.New("no computer is there for it")
 	for _, on := range firstFew(l.planners(), 3) {
 		p, err := l.tablePlannedBy(on, words)
@@ -237,7 +243,7 @@ func readTableJSON(answer string, into *tablePlan) bool {
 	}
 	for k, v := range loose { // a word where a list or a figure belongs
 		switch k {
-		case "belongs", "out", "corners", "lists", "searches":
+		case "belongs", "out", "corners", "lists", "searches", "listed":
 			if s, ok := v.(string); ok {
 				loose[k] = []string{s}
 			}
@@ -267,7 +273,8 @@ func readTableJSON(answer string, into *tablePlan) bool {
 var (
 	tableOwnColumn = regexp.MustCompile(`(?i)^(?:name|names|title|link|links|page|web ?page|url|website|web ?site|source|sources|address of its page)$`)
 	listOnRe       = regexp.MustCompile(`(?i)^\s*(?:english )?wikipedia\s*[:\-–]\s*|\s*(?:\(wikipedia\)|(?:on|from|[-–]) wikipedia)\s*$`)
-	rowOfRe        = regexp.MustCompile(`(?i),[^,]*\b(?:its names?|the message|columns?|asks? (?:for|about)|asked (?:for|about))\b.*$`) // what a sentence about the rows says of the plan
+	rowOfRe        = regexp.MustCompile(`(?i),[^,]*\b(?:its names?|the message|the table|columns?|asks? (?:for|about)|asked (?:for|about))\b.*$`) // what a sentence about the rows says of the plan
+	convertRe      = regexp.MustCompile(`(?i)[,;]?\s*(?:and\s+)?(?:in the currency|not (?:a |an )?convert|no conver|without conver)[^,;.]*`)      // the unit says which currency
 	rowOneRe       = regexp.MustCompile(`^(?:One|An?|A single) `)
 	exampleRe      = regexp.MustCompile(`(?i)[,;:]?\s*(?:e\.\s?g\.|for example|such as|like)\s.*$`)
 	articleRe      = regexp.MustCompile(`(?i)^(?:an?|the|one)\s+`)
@@ -304,6 +311,9 @@ func (p *tablePlan) faults() (bad []string) {
 	if len(p.Belongs) == 0 {
 		bad = append(bad, `"belongs" says nothing`)
 	}
+	if n := len(p.Listed); n > 1 && (len(wordPlaces(p.message, strings.TrimSpace(p.Listed[0]))) == 0 || len(wordPlaces(p.message, strings.TrimSpace(p.Listed[n-1]))) == 0) {
+		bad = append(bad, fmt.Sprintf(`"listed" has %q and %q, and the message doesn't write them like that: copy both as they stand there, or leave it empty`, shortLine(p.Listed[0], 60), shortLine(p.Listed[n-1], 60)))
+	}
 	needed := p.needed()
 	seen, asked := map[string]bool{}, 0
 	for _, c := range p.Columns {
@@ -318,7 +328,7 @@ func (p *tablePlan) faults() (bad []string) {
 			continue
 		}
 		name := strings.TrimSpace(c.Name)
-		if tableOwnColumn.MatchString(name) {
+		if p.ownColumn(name) {
 			continue // it's there by itself
 		}
 		own++
@@ -458,16 +468,22 @@ func limitSaid(v any) string {
 // limit is a limit as the column's cells have it: "1 kg" is 1000 where they hold grams.
 func (c *tableColumn) limit(s string) (x float64, ok bool) {
 	unit, scale := columnUnit(c.Unit)
-	a := amountsOf(s, unit)
-	switch {
-	case len(a) == 0:
+	a := figuresOf(s, unit, pointForm)
+	if len(a) == 0 {
 		return 0, false
-	case a[0].unit.known() && a[0].unit.of == unit.of:
-		return (a[0].base() - unit.plus) / unit.times / scale, true
-	case a[0].times > 1:
-		return a[0].full() / scale, true
 	}
-	return a[0].n, true
+	return a[0].in(unit, scale), true
+}
+
+// in is a figure as a column in that unit has it, where it says none of its own it's taken as that.
+func (a tableAmount) in(unit tableUnit, scale float64) float64 {
+	switch {
+	case a.unit.known() && a.unit.of == unit.of:
+		return (a.base() - unit.plus) / unit.times / scale
+	case a.times > 1:
+		return a.full() / scale
+	}
+	return a.n
 }
 
 // saidIn is whether the message says a limit: the figure itself, also in another unit, or the year of a date.
@@ -475,14 +491,17 @@ func (c *tableColumn) saidIn(message, limit string) bool {
 	if d := datesIn(limit); tableKind(c) != tableNumber && len(d) > 0 && len(limit) >= 4 && limit[:4] == d[0][:4] {
 		return strings.Contains(message, d[0][:4])
 	}
-	want := amountsOf(limit, tableUnit{})
+	want := figuresOf(limit, tableUnit{}, pointForm)
 	if len(want) == 0 {
 		return false
 	}
 	x, _ := c.limit(limit)
-	for _, a := range amountsOf(message, tableUnit{}) {
-		if y, ok := c.limit(a.text); a.n == want[0].n || a.full() == want[0].full() || ok && math.Abs(x-y) <= .005*math.Abs(x) {
-			return true
+	unit, scale := columnUnit(c.Unit)
+	for _, a := range amountsOf(message, unit) {
+		for _, a := range a.reads() {
+			if a.n == want[0].n || a.full() == want[0].full() || math.Abs(x-a.in(unit, scale)) <= .005*math.Abs(x) {
+				return true
+			}
 		}
 	}
 	return slices.Contains(countsIn(message), int(math.Abs(want[0].full())))
@@ -516,6 +535,7 @@ func (p *tablePlan) tidy() {
 		}
 	}
 	p.Belongs, p.Out = lines(p.Belongs, 8, 240), lines(p.Out, 8, 240)
+	p.Belongs = slices.DeleteFunc(p.Belongs, p.keptOut)
 	if p.many > 0 { // that it's among the twelve nobody can say who reads about one
 		among := func(s string) bool { return slices.Contains(countsIn(s), p.many) }
 		p.Belongs, p.Out = slices.DeleteFunc(p.Belongs, among), slices.DeleteFunc(p.Out, among)
@@ -532,18 +552,18 @@ func (p *tablePlan) tidy() {
 			continue
 		}
 		c.Name = line(c.Name, 40)
-		if c.Name == "" || tableOwnColumn.MatchString(c.Name) || asked && strings.TrimSpace(c.Asked) == "" && !needed[squashed(c.Name)] || len(cols) == tableColumnsMost ||
+		if c.Name == "" || p.ownColumn(c.Name) || asked && strings.TrimSpace(c.Asked) == "" && !needed[squashed(c.Name)] || len(cols) == tableColumnsMost ||
 			slices.ContainsFunc(cols, func(o *tableColumn) bool { return squashed(o.Name) == squashed(c.Name) }) {
 			continue
 		}
 		if c.Kind = firstOf(tableKind(c), tableWords); c.Kind == tableOne && len(c.Of) < 2 {
 			c.Kind = tableWords
 		}
-		c.Counts, c.Look, c.Of = line(c.Counts, 260), lines(c.Look, 8, 40), lines(c.Of, 20, 40)
+		c.Counts, c.Look, c.Of = line(convertRe.ReplaceAllString(c.Counts, ""), 260), lines(c.Look, 8, 40), lines(c.Of, 20, 40)
 		if c.Unit = line(c.Unit, 40); c.Kind != tableNumber {
 			c.Unit = ""
 		}
-		c.unit, c.scale = columnUnit(c.Unit)
+		c.unit, c.scale, c.per = columnMeasure(c.Unit)
 		c.words = map[string]bool{}
 		for _, w := range append(slices.Clone(c.Look), c.Name) {
 			for _, k := range nameTokens(w) {
@@ -589,11 +609,17 @@ func (p *tablePlan) tidy() {
 	default:
 		p.Subject = "other"
 	}
-	p.kind = map[string]bool{}
+	p.firms = firmRe.MatchString(p.One)
+	p.kind, p.several = map[string]bool{}, map[string]bool{}
 	for _, w := range nameTokens(p.One) {
-		if !docStop[w] {
-			p.kind[w], p.kind[w+"s"] = true, true
+		if docStop[w] {
+			continue
 		}
+		many := w + "s"
+		if strings.HasSuffix(w, "y") {
+			many = strings.TrimSuffix(w, "y") + "ies"
+		}
+		p.kind[w], p.kind[many], p.kind[w+"s"], p.several[many] = true, true, true, true
 	}
 }
 
@@ -619,11 +645,44 @@ func (p *tablePlan) withoutColumns(row string) string {
 	return row
 }
 
+// keptOut is whether a sentence lets in what the plan keeps out by name: "a national monument is in unless ..." beside
+// "national monuments, historic sites". Of the two the shorter one is what was meant.
+func (p *tablePlan) keptOut(says string) bool {
+	ws := slices.DeleteFunc(nameTokens(says), func(w string) bool { return w == "also" || w == "a" || w == "an" || w == "the" || w == "any" })
+	return slices.ContainsFunc(p.Out, func(out string) bool {
+		return slices.ContainsFunc(betweenOwnRe.Split(out, -1), func(one string) bool {
+			kind := nameTokens(articleRe.ReplaceAllString(strings.TrimSpace(one), ""))
+			if len(kind) == 0 || len(kind) > 4 || len(kind) >= len(ws) {
+				return false
+			}
+			for i, k := range kind {
+				if !sameStem(ws[i], k) {
+					return false
+				}
+			}
+			return !slices.ContainsFunc(ws[len(kind):], func(w string) bool { return w == "not" || w == "isnt" || w == "arent" || w == "out" || w == "never" })
+		})
+	})
+}
+
+// ownColumn is whether a column only says again what a row is called, or where its page is.
+func (p *tablePlan) ownColumn(name string) bool {
+	return tableOwnColumn.MatchString(name) || squashed(name) == squashed(articleRe.ReplaceAllString(strings.TrimSpace(p.One), "")) && p.One != ""
+}
+
 // strangeNames are the names a sentence has and the message doesn't: words with a capital that don't begin it, or with one
-// in their middle. Initials like U.S. aren't meant.
+// in their middle. Initials like U.S. aren't meant, and in German no noun behind an article, a number or how it is, for there
+// each has a capital.
 func strangeNames(sentence, message string) (out []string) {
 	has := " " + plainWords(message) + " "
-	for i, w := range strings.Fields(sentence) {
+	words := strings.Fields(sentence)
+	nouns := nounsUp(words)
+	for i, w := range words {
+		if nouns && i > 0 && nounAfterRe.MatchString(words[i-1]) && (i == 1 || !startsUpper(words[i-1])) {
+			if r, size := utf8.DecodeRuneInString(w); unicode.IsUpper(r) && !strings.ContainsFunc(w[size:], unicode.IsUpper) {
+				continue
+			}
+		}
 		w = strings.TrimFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 		w = strings.TrimSuffix(strings.TrimSuffix(w, "'s"), "’s")
 		if utf8.RuneCountInString(w) < 3 || strings.ToUpper(w) == w || strings.Contains(w, ".") {
@@ -645,6 +704,27 @@ func strangeNames(sentence, message string) (out []string) {
 		}
 	}
 	return out
+}
+
+var (
+	nounAfterRe   = regexp.MustCompile(`(?i)^(?:der|die|das|den|dem|des|(?:k|m|d|s)?ein(?:e[mnrs]?)?|[\d.,]+|\p{L}{3,}e[mnrs]?)$`)
+	nounLangWords = strings.Fields("der das ein eine einen ist und mit von jede jeder jedes wurde sind hat im zum zur")
+)
+
+// nounsUp is whether a sentence is German, where every noun has a capital.
+func nounsUp(words []string) bool {
+	n := 0
+	for _, w := range words {
+		if slices.Contains(nounLangWords, strings.ToLower(w)) {
+			n++
+		}
+	}
+	return n >= 2
+}
+
+func startsUpper(s string) bool {
+	r, _ := utf8.DecodeRuneInString(s)
+	return unicode.IsUpper(r)
 }
 
 var countNames = map[string]int{"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
@@ -680,10 +760,13 @@ func countsIn(message string) (all []int) {
 	return all
 }
 
-// frame is what everybody who works on the table is told of it.
-func (p *tablePlan) frame() string {
+// frame is what everybody who looks for its rows is told of a table, with most of the message; frameFor is that with as much
+// of it as somebody needs who reads about one thing.
+func (p *tablePlan) frame() string { return p.frameFor(tableMessage) }
+
+func (p *tablePlan) frameFor(most int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Today is %s. Somebody asked for a table:\n<<<\n%s\n>>>\nMany make it together, and a program puts it together. You do one small part of the work, which comes last here, and nothing else: no table, no page.\n%s", time.Now().Format("January 2, 2006"), truncate(p.message, 1500), p.Row)
+	fmt.Fprintf(&b, "Today is %s. Somebody asked for a table:\n<<<\n%s\n>>>\nMany make it together, and a program puts it together. You do one small part of the work, which comes last here, and nothing else: no table, no page.\n%s", time.Now().Format("January 2, 2006"), shortMessage(p.message, most), p.Row)
 	if len(p.Belongs) > 0 {
 		b.WriteString("\nIt belongs when: " + strings.Join(p.Belongs, "; "))
 	}

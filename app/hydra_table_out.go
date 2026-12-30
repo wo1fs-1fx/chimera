@@ -62,7 +62,7 @@ type tablePageRow struct {
 
 type tablePageCell struct {
 	V   *string `json:"v"` // null for an empty one
-	N   float64 `json:"n,omitempty"`
+	N   float64 `json:"n"` // also 0: a figure like any other
 	W   string  `json:"w,omitempty"`
 	U   string  `json:"u,omitempty"`
 	Was string  `json:"was,omitempty"`
@@ -76,6 +76,10 @@ type tablePageCell struct {
 func (r *tableRun) sorted(in []*tableThing) []*tableThing {
 	in = slices.Clone(in)
 	k := r.p.order
+	if r.asListed() {
+		slices.SortStableFunc(in, func(a, b *tableThing) int { return a.place - b.place })
+		return in
+	}
 	slices.SortStableFunc(in, func(a, b *tableThing) int {
 		if k >= 0 {
 			x, y := a.cells[k], b.cells[k]
@@ -83,7 +87,7 @@ func (r *tableRun) sorted(in []*tableThing) []*tableThing {
 				return map[bool]int{true: 1, false: -1}[x.empty()]
 			}
 			d := strings.Compare(foldName(x.Value), foldName(y.Value))
-			if r.p.Columns[k].Kind == tableNumber {
+			if kind := r.p.Columns[k].Kind; kind == tableNumber || kind == tableYear {
 				d = cmp.Compare(x.Num, y.Num)
 			}
 			if !r.p.up {
@@ -97,6 +101,11 @@ func (r *tableRun) sorted(in []*tableThing) []*tableThing {
 	})
 	return in
 }
+
+const tableAsListed = -2 // the page's word for that order
+
+// asListed is whether the rows keep the order in which the message lists them.
+func (r *tableRun) asListed() bool { return r.own && r.p.rank < 0 }
 
 // alike is what the pages say with every figure of a column, "" when they differ: then each says it itself.
 func (r *tableRun) alike(in []*tableThing, k int) string {
@@ -135,19 +144,20 @@ func (t *tableThing) source() string {
 func (r *tableRun) page(in []*tableThing, out []tableLeft, says []string, final bool) (string, error) {
 	p := r.p
 	d := tablePageData{One: p.nameHead(), Order: p.order, Up: p.up}
+	if r.asListed() { // as they come
+		d.Order, d.Up = tableAsListed, true
+		in = r.sorted(in)
+	}
 	for _, c := range p.Columns {
 		d.Columns = append(d.Columns, tablePageColumn{c.Name, c.Kind, c.Unit, c.Counts})
 	}
 	for _, t := range in {
 		row := tablePageRow{Name: t.name, URL: t.source(), What: t.what}
-		for k, c := range t.cells {
+		for _, c := range t.cells {
 			x := tablePageCell{Why: c.Why}
 			if !c.empty() {
 				v := c.Value
 				x = tablePageCell{V: &v, N: c.Num, W: c.Words, U: c.URL, Was: c.Was, M: c.More, How: c.How}
-				if p.Columns[k].Kind == tableYear {
-					x.N, _ = strconv.ParseFloat(c.Value, 64)
-				}
 			}
 			row.Cells = append(row.Cells, x)
 		}
@@ -243,7 +253,13 @@ func (r *tableRun) made(in []*tableThing) (out []string) {
 		s += fmt.Sprintf(" %s didn't hold against their page at first, and %d of those were put right.", countOf(n, "answer", "answers"), r.n["cells put right"])
 	}
 	if a, d := r.n["cells two read alike"], r.n["cells two read differently"]; a+d > 0 {
-		s += fmt.Sprintf(" %s read by two computers, which said the same %d times.", countOf(a+d, "cell was", "cells were"), a)
+		same := fmt.Sprintf(" %d times", a)
+		if d == 0 {
+			same = ""
+		} else if a == 1 {
+			same = " once"
+		}
+		s += fmt.Sprintf(" %s read by two computers, which said the same%s.", countOf(a+d, "cell was", "cells were"), same)
 	}
 	out = append(out, s)
 	if r.web != nil && r.web.noSearch != "" {
@@ -346,7 +362,7 @@ func (r *tableRun) reply(in []*tableThing, out []tableLeft, says []string, final
 	parts = append(parts, r.markdown(in))
 	var notes []string
 	if n := len(in) - tableRowsShown; n > 0 {
-		notes = append(notes, fmt.Sprintf("And %d more in the page above.", n))
+		notes = append(notes, fmt.Sprintf("And %d more are on the page.", n))
 	}
 	for k, c := range r.p.Columns {
 		if s := r.alike(in, k); s != "" {
@@ -356,23 +372,51 @@ func (r *tableRun) reply(in []*tableThing, out []tableLeft, says []string, final
 	if full, all := cellsOf(in); final && full < all {
 		notes = append(notes, fmt.Sprintf("%s empty: no page that was read says it.", countOf(all-full, "cell is", "cells are")))
 	}
-	var late []string
+	some := func(names []string) string { // the first of many
+		if n := len(names); n > 6 {
+			names = append(slices.Clone(names[:5]), fmt.Sprintf("%d others", n-5))
+		}
+		return andList(names)
+	}
+	var late, never, gone, bare []string
+	why := ""
 	for _, x := range out {
-		if x.why == "there was no time to read about it" {
-			late = append(late, tableMarks.Replace(x.name))
+		name := tableMarks.Replace(x.name)
+		switch {
+		case x.why == tableNoTime:
+			late = append(late, name)
+		case strings.HasPrefix(x.why, tableUnlooked):
+			never, why = append(never, name), strings.TrimPrefix(strings.TrimPrefix(x.why, tableUnlooked), ": ")
+		case r.own:
+			gone = append(gone, name+" ("+tableMarks.Replace(shortLine(x.why, 90))+")")
 		}
 	}
-	if len(late) > 6 {
-		late = append(late[:5], fmt.Sprintf("%d others", len(late)-5))
-	}
-	if final && len(late) > 0 {
-		notes = append(notes, map[bool]string{true: "It was stopped before these were looked up: ", false: "There was no time left to look these up: "}[r.l.stopped()]+andList(late)+".")
-	}
-	if r.p.many > len(in) && final && !r.l.stopped() {
-		notes = append(notes, fmt.Sprintf("You asked for %d, and that's how many could be shown to belong.", r.p.many))
+	for _, t := range in {
+		if r.own && !slices.ContainsFunc(t.cells, func(c tableCell) bool { return !c.empty() }) {
+			bare = append(bare, tableMarks.Replace(t.name))
+		}
 	}
 	if final {
-		notes = append(notes, "The page above has all of it, to sort, filter and search. Pick a value there to see the words it was taken from.")
+		if len(bare) > 0 {
+			notes = append(notes, "Nothing could be found about "+some(bare)+".")
+		}
+		if len(gone) > 0 {
+			notes = append(notes, "Of those you listed these aren't in it: "+some(gone)+".")
+		}
+		if len(late) > 0 {
+			notes = append(notes, map[bool]string{true: "It was stopped before these were looked up: ", false: "There was no time left to look these up: "}[r.l.stopped()]+some(late)+".")
+		}
+		if len(never) > 0 {
+			notes = append(notes, "These were never searched for, since "+why+": "+some(never)+".")
+		}
+		if r.p.many > len(in) && !r.l.stopped() {
+			if len(late)+len(never) > 0 {
+				notes = append(notes, fmt.Sprintf("You asked for %d, and %s in the table.", r.p.many, countOf(len(in), "is", "are")))
+			} else {
+				notes = append(notes, fmt.Sprintf("You asked for %d, and that's how many could be shown to belong.", r.p.many))
+			}
+		}
+		notes = append(notes, "The page has all of it, to sort, filter and search. Pick a value there to see the words it was taken from.")
 	} else {
 		notes = append(notes, "It grows while the rest is being looked up.")
 	}

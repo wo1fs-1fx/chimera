@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -199,13 +200,20 @@ func TestOneThingUnderTwoNames(t *testing.T) {
 	if len(in) != 3 || len(out) != 1 || out[0].name != "The Harbor X kit" || out[0].why != "it's the same as Harbor X" {
 		t.Errorf("%d rows, left out %+v", len(in), out)
 	}
+	// Three values from one page, and all alike: that page speaks of one thing, whatever both are called.
+	r.p.Columns = append(r.p.Columns, aColumn(tableNumber, "People", ""))
+	r.things = []*tableThing{aRow("Harbor Oil", aFigure(415.52), aFigure(4.75), aFigure(488019)), aRow("Norland Petroleum", aFigure(415.52), aFigure(4.75), aFigure(488019)), aRow("Elk Oil 2", aFigure(415.52), aFigure(4.75), aFigure(488019))}
+	if in, out = r.rows(); len(in) != 2 || len(out) != 1 || out[0].name != "Norland Petroleum" {
+		t.Errorf("%d rows, left out %+v", len(in), out)
+	}
 }
 
 // What a sentence says has to stand in the lines it names, and what is the most of all in the counted ones.
 func TestASentenceAgainstTheRows(t *testing.T) {
 	r := &tableRun{p: &tablePlan{message: "boats with weight and year", Columns: []*tableColumn{aColumn(tableNumber, "Weight", "grams"), aColumn(tableYear, "Year", ""), aColumn(tableWords, "Hull", "")}}}
 	row := func(name string, g float64, year, hull string) *tableThing {
-		return aRow(name, aFigure(g), tableCell{Value: year}, tableCell{Value: hull})
+		n, _ := strconv.Atoi(year)
+		return aRow(name, aFigure(g), tableCell{Value: year, Num: float64(n)}, tableCell{Value: hull})
 	}
 	in := []*tableThing{row("Cedar Star", 440, "1990", "oak"), row("Elk Moon", 1200, "1990", "steel"), row("Gull Sun", 650, "2004", "oak")}
 	facts := r.tableFacts(in)
@@ -234,19 +242,51 @@ func TestASentenceAgainstTheRows(t *testing.T) {
 			t.Errorf("%s\n%q instead of %q", s, got, want)
 		}
 	}
+	// In German every noun has a capital, and a thousand its point.
+	size := []string{"The table has 16 rows.", "Größe: the smallest is 30.1 km² (Jasmund), the largest is 4,410 km² (Elchwatt). 16 of 16 rows say it."}
+	for s, want := range map[string]string{
+		"Der größte Park ist das Elchwatt mit 4.410 Quadratkilometern [2].": "",
+		"Der kleinste Park ist Jasmund mit 30,1 Quadratkilometern [2].":     "",
+		"Der größte Park ist das Elchwatt mit 4.420 Quadratkilometern [2].": "4.420 Quadratkilometern isn't in line 2",
+		"Der größte Park ist mit 4.410 km² Bergheim [2].":                   `"Bergheim" isn't in line 2`,
+	} {
+		if got := holdsSentence(s, size, 2, "Eine Tabelle der Nationalparks mit ihrer Größe"); got != want {
+			t.Errorf("%s\n%q instead of %q", s, got, want)
+		}
+	}
 	// What stands in a thing's own row may be said of it, whatever lines somebody names.
 	if s := "Elk Moon of 1990 is the heaviest at 1,200 grams [2]."; holdsSentence(s, lines, len(facts), r.p.message) != "1990 isn't in line 2" || holdsSentence(s, lines, len(facts), r.p.message, r.factRow(in[1])) != "" {
 		t.Error("its own row doesn't count")
 	}
 	// Sentences in one paragraph are held one by one.
+	if got := saidSentences("Let me see.\n- Gull Sun [6]\n- Elk Moon [7] = [8]\nCedar Star [5]. Elk Moon [7]."); len(got) > 0 {
+		t.Errorf("names are no sentences: %q", got)
+	}
 	got := saidSentences("The boats weigh 440 grams or more [2]. Two are of oak [4, 5], and one is of steel [6]. Half of them [2] weigh 650 grams or less [2].\n- **Gull Sun** is the newest [3].\nThat's it.")
 	if want := []string{"The boats weigh 440 grams or more [2].", "Two are of oak [4, 5], and one is of steel [6].", "Half of them [2] weigh 650 grams or less [2].", "Gull Sun is the newest [3]."}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
+	}
+	if s := []string{"They weigh from 440 grams to 1,200 (Elk Moon)."}; !saidAgain("Their weight runs from 440 to 1,200 grams", s) || saidAgain("Half of them weigh from 440 to 650 grams", s) || saidAgain("Elk Moon weighs 1,200 grams", s) {
+		t.Error("what was said once is said again")
 	}
 	if got := r.ownFigures("Gull Sun and Cedar Star both weigh 440 grams", in); got != "Gull Sun" {
 		t.Errorf("%q", got)
 	}
 	if got := r.ownFigures("Gull Sun weighs 650 grams, Cedar Star 440", in); got != "" {
 		t.Errorf("%q", got)
+	}
+}
+
+// Two columns that the message asks for both stay, however much alike they are: the few rows in which they differ are why
+// somebody asks.
+func TestTwoColumnsTheMessageWants(t *testing.T) {
+	p := &tablePlan{message: "open AI models with their total and their active parameters", One: "model", Columns: []*tableColumn{{Name: "Total parameters", Asked: "total parameters", Kind: tableNumber, Unit: "billion"}, {Name: "Active parameters", Asked: "active parameters", Kind: tableNumber, Unit: "billion"}}}
+	p.tidy()
+	r := &tableRun{l: &hydraLead{}, p: p}
+	for i, x := range [][2]float64{{7, 7}, {14, 14}, {32, 32}, {70, 70}, {671, 37}} {
+		r.things = append(r.things, aRow(fmt.Sprint("Harbor ", i), aFigure(x[0]), aFigure(x[1])))
+	}
+	if r.oneColumn(); len(r.p.Columns) != 2 || len(r.things[4].cells) != 2 {
+		t.Errorf("%q is left, with %s in the last row", r.p.Columns[0].Name, r.things[4].cells[0].Value)
 	}
 }

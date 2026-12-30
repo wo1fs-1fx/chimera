@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // What a program checks of a table's cells (hydra_table_cells.go, hydra_table_units.go) and of its plan
@@ -92,6 +93,8 @@ func TestDaysYearsAndWordsAgainstAPage(t *testing.T) {
 	day, year := aColumn(tableDate, "Released", ""), aColumn(tableYear, "Founded", "", "established")
 	yes, one := aColumn(tableYesNo, "Stabilizer", "", "stabilized", "stabilization"), aColumn(tableOne, "Sensor", "", "sensor")
 	words, quote := aColumn(tableWords, "Mount", ""), aColumn(tableQuote, "Best at", "")
+	state := aColumn(tableOne, "State", "", "volcano")
+	state.Of = []string{"active", "dormant", "extinct"}
 	for _, x := range []struct {
 		c                  *tableColumn
 		value, words, want string
@@ -104,6 +107,26 @@ func TestDaysYearsAndWordsAgainstAPage(t *testing.T) {
 		{day, "soon", "Released: 27 January 2014", "", false},
 		{day, "2014-01-27", "Released 01/27/2014", "2014-01-27", false},
 		{day, "2199-01-01", "Coming 2199-01-01", "", false},
+		{day, "2004-12-14", "Inauguration : 14 décembre 2004", "2004-12-14", false},
+		{day, "1954-01-22", "Fecha de creación | 22 de enero de 1954", "1954-01-22", false},
+		{day, "1970-10-07", "Name: Nationalpark Elchgrund | Gründung: 07.10.1970", "1970-10-07", false},
+		{day, "1970-10-07", "Opened: 07/10/1970", "1970", false}, // it may be July
+		{day, "1350 BC", "Built: 1350 BC", "", false},
+		{year, "1970 BC", "Built: c. 1970 BCE", "1970 BC", false},
+		{year, "1350", "Built: 1350 BC", "1350 BC", false}, // whoever left it out
+		{year, "2000 BC", "It was built in the Middle Kingdom (c. 2000–1700 BC).", "2000 BC", false},
+		{year, "1971 v. Chr.", "Erbaut: 1971–1926 v. Chr.", "1971 BC", false},
+		{year, "312 av. J.-C.", "Construit en 312 av. J.-C.", "312 BC", false},
+		{year, "79", "It was buried in AD 79, 79 people say.", "", false}, // which 79 is the year nobody can tell
+		{year, "532 AD", "Built: 532 AD", "532", false},
+		{year, "1350 BC", "Built: 1350", "", false},
+		{one, "not full frame", "It's not full frame.", "", false},
+		{state, "active", "The volcano is active.", "active", false},
+		{state, "inactive", "The volcano is inactive.", "", false},
+		{state, "not active", "The volcano is not active.", "", false},
+		{state, "active", "The volcano is not active.", "active", true},
+		{state, "active", "The volcano is no longer active.", "active", true},
+		{state, "active volcano", "An active volcano in the west", "active", false},
 		{year, "1919", "Established: November 19, 1919", "1919", false},
 		{year, "1919", "It has 1,919 visitors, 19191 stones and 11919 steps.", "", false},
 		{year, "1909", "Established: November 19, 1919", "", false},
@@ -301,7 +324,7 @@ func TestANewerFigureOnAnotherLine(t *testing.T) {
 	}
 	c.Asked, c.Counts = "", ""
 	lines := []tableLine{{"Name: Cedar | Founded: 1919 | Recreation visitors (2025): 1,967,367 | Area (2026): 35,835 acres", "a"}, {"Visitors: 2,498,075 (in 2024)", "b"}, {"It was made larger in 2026 by 300 acres.", "b"}}
-	cell := tableCell{Value: "2,498,075", Words: lines[1].text}
+	cell := tableCell{Value: "2,498,075", Num: 2498075, Words: lines[1].text}
 	if n, _ := c.newer(cell, lines); n != 0 {
 		t.Error("nobody asked for the newest")
 	}
@@ -309,9 +332,53 @@ func TestANewerFigureOnAnotherLine(t *testing.T) {
 	if n, says := c.newer(cell, lines); n != 1 || says != "line 1 has a newer one, of 2025: 1,967,367" {
 		t.Errorf("%d: %s", n, says)
 	}
-	cell.Words = lines[0].text
+	cell.Words, cell.Num = lines[0].text, 1967367
 	if n, says := c.newer(cell, lines); n != 0 {
 		t.Errorf("%d: %s", n, says)
+	}
+	// The year may stand in the row's own cell for it, or be the heading of each figure.
+	c = aColumn(tableNumber, "Revenue", "US dollars", "revenue")
+	c.Counts = "of its most recent full year"
+	pages := []tableLine{{"Year: 2024 | Period end: 31 Dec 2024 | Revenue: $402.56 B | Change: -5.49%", "a"}, {"Year: 2025 | Period end: 31 Dec 2025 | Revenue: $398.10 B | Change: -1.11%", "a"}, {"Revenue (US$ billion) | 2025: 398.1 | 2024: 402.56 | 2023: 425.9", "b"}, {"2023 | Revenue (USD million): 425,900", "c"}}
+	// A figure that no year stands with yields to one of this year or the last.
+	now := time.Now().Year()
+	undated := tableCell{Value: "281.7", Num: 281.7e9, Words: "Rank: 3 | Company: Acme | Revenue ($B) USD: $281.7", URL: "b"}
+	for _, x := range []struct {
+		line string
+		want string
+	}{{fmt.Sprintf("Revenue: US$331.8 billion (%d)", now), fmt.Sprintf("its line doesn't say which year it's of, and line 2 has one of %d: US$331.8 billion", now)}, {fmt.Sprintf("Revenue: US$331.8 billion (%d)", now-4), ""}, {"Revenue: US$331.8 billion", ""}} {
+		if _, says := c.newer(undated, []tableLine{{undated.Words, "b"}, {x.line, "a"}}); says != x.want {
+			t.Errorf("%q: %q", x.line, says)
+		}
+	}
+	// What sets the column against something else isn't the column's, nor what's of another size altogether.
+	dated := tableCell{Value: "713.2", Num: 713.2e9, Words: "Revenue: US$713.20 billion (2025)", URL: "a"}
+	for _, line := range []string{"Rank: 16 | Name: Acme | Profit per $100 in Revenue (2026): $3.10 | Profit: $22B", "Year: 2026 | Revenue growth: $31 billion", "Revenue per employee (2026): $339,000", "Name: Acme | Revenue (2026): $3.10"} {
+		if n, says := c.newer(dated, []tableLine{{dated.Words, "a"}, {line, "b"}}); n != 0 {
+			t.Errorf("%q is said to be a newer one: %s", line, says)
+		}
+	}
+	// A sentence with several years says of none of its figures which year it's of, and net income is no revenue.
+	loose := []tableLine{{"Year: 2024 | Revenue: $205.03 B", "a"}, {"Its current revenue (TTM) is $408.95 billion. In 2025 it made a revenue of $232.00 billion, in 2024 one of $205.03 billion.", "a"}, {"Net income: CN¥31.8 billion (2025) (US$4.75 billion)", "b"}}
+	c.Look = append(c.Look, "net revenue")
+	h, _ := c.check("$205.03 B", loose[0].text)
+	h.cell.Words, h.cell.URL = loose[0].text, "a"
+	if n, says := c.newer(h.cell, loose); n != 0 {
+		t.Errorf("line %d is said to have a newer one: %s", n, says)
+	}
+	if n, says := c.newer(h.cell, append(loose, tableLine{"Revenue: CN¥2.78 trillion (2025) (US$415.52 billion)", "b"})); n != 4 || !strings.HasSuffix(says, "of 2025: US$415.52 billion") {
+		t.Errorf("line %d: %s", n, says)
+	}
+	for _, x := range []struct {
+		value     string
+		at, newer int
+		more      string
+	}{{"$402.56 B", 1, 2, "in 2024"}, {"$398.10 B", 2, 0, "in 2025"}, {"402.56", 3, 2, "in 2024"}, {"398.1", 3, 0, "in 2025"}, {"425,900", 4, 2, "in 2023"}} {
+		h, why := c.check(x.value, pages[x.at-1].text)
+		h.cell.Words, h.cell.URL = pages[x.at-1].text, pages[x.at-1].url
+		if n, says := c.newer(h.cell, pages); n != x.newer || h.cell.More != x.more {
+			t.Errorf("%s in line %d: %q (%q) %s, newer in line %d, not %d: %s", x.value, x.at, h.cell.Value, h.cell.More, why, n, x.newer, says)
+		}
 	}
 }
 
@@ -408,6 +475,20 @@ func TestThePlanOfATable(t *testing.T) {
 	if p, bad = readTablePlan(since, parkMessage); len(bad) != 2 || len(p.Columns) != 2 { // the message says nothing of 1950
 		t.Errorf("%v: %+v", bad, p)
 	}
+	// Nor does it say what the table does.
+	q := &tablePlan{message: "the twenty largest makers with what they earn", Row: "Each row is one maker, and the table says what it earns, what it profits and when it was founded.", Columns: []*tableColumn{{Name: "Revenue"}}}
+	if q.tidy(); q.Row != "Each row is one maker." {
+		t.Errorf("what a row is: %q", q.Row)
+	}
+	// What it keeps out by name no other sentence of it lets in.
+	q = &tablePlan{message: "parks", Row: "Each row is one national park.", Belongs: []string{"it's called a national park", "a national monument is in unless the page also calls it a park", "a historic site is not one", "also closed ones", "a camera without a mirror, no reflex camera"}, Out: []string{"national monuments, historic sites and trails", "reflex cameras"}, Columns: []*tableColumn{{Name: "Size"}}}
+	if q.tidy(); strings.Join(q.Belongs, "; ") != "it's called a national park; a historic site is not one; also closed ones; a camera without a mirror, no reflex camera" {
+		t.Errorf("it belongs when: %q", q.Belongs)
+	}
+	q = &tablePlan{message: "makers with their revenue", Row: "Each row is one maker.", One: "a maker", Columns: []*tableColumn{{Name: "Maker", Kind: tableWords, Asked: "makers"}, {Name: "Revenue", Kind: tableNumber, Unit: "US dollars", Asked: "revenue"}}}
+	if q.tidy(); len(q.Columns) != 1 || q.Columns[0].Name != "Revenue" { // what a row is called is there by itself
+		t.Errorf("%d columns", len(q.Columns))
+	}
 	// The message says "AI" and a row is a model, whatever somebody calls the subject.
 	for _, x := range []struct{ message, row, want string }{
 		{"twelve open AI models for programming", "Each row is one open AI model for programming.", "AI models"},
@@ -478,5 +559,68 @@ func TestThePlanOfATable(t *testing.T) {
 	p.Subject = "software"
 	if p.tidy(); p.Subject != "other" {
 		t.Error("parks are no software")
+	}
+}
+
+// "Inactive" has "active" in it, and says the opposite.
+func TestAnAnswerThatSaysItIsntSo(t *testing.T) {
+	p := &tablePlan{message: "x", Columns: []*tableColumn{{Name: "State", Kind: tableOne, Of: []string{"active", "dormant", "extinct"}}}}
+	p.tidy()
+	for _, x := range []struct {
+		value, words, want string
+		doubt              bool
+	}{
+		{"inactive", "The volcano is inactive.", "", false}, // it's none of the three
+		{"not active", "The volcano is not active.", "", false},
+		{"no longer active", "The volcano is no longer active.", "", false},
+		{"active", "The volcano is inactive.", "active", true}, // somebody else looks at that
+		{"still active", "The volcano is still active.", "active", false},
+		{"dormant", "The volcano is dormant, and not active.", "dormant", false},
+	} {
+		if h, why := p.Columns[0].check(x.value, x.words); h.cell.Value != x.want || (why == "") != (x.want != "") || (h.doubt != "") != x.doubt {
+			t.Errorf("%q in %q stands as %q, doubt %q %s", x.value, x.words, h.cell.Value, h.doubt, why)
+		}
+	}
+}
+
+// The year a row of figures is of says nothing of when a thing was founded, and a row about a sister of it is one to look at
+// twice.
+func TestWhatARowIsAbout(t *testing.T) {
+	p := &tablePlan{message: "x", One: "company", Columns: []*tableColumn{{Name: "Size"}}}
+	p.tidy()
+	all := p.gather([]tableFound{{name: "Acme"}, {name: "Harbor Group"}, {name: "Lantern"}})
+	for _, x := range all {
+		p.settle(x)
+	}
+	founded, year, day := aColumn(tableYear, "Founded", "", "founded", "established"), aColumn(tableYear, "Year", ""), aColumn(tableDate, "Founded", "", "founded")
+	sum := aColumn(tableNumber, "Revenue", "billion US dollars", "revenue")
+	for _, x := range []struct {
+		c           *tableColumn
+		of          int
+		value, line string
+		want, doubt string
+	}{
+		{founded, 0, "1997", "Year: 1997 | Revenue in million US$: 148 | Employees: 614", "", ""},
+		{founded, 0, "1997", "1997 | Revenue (USD million): 148", "", ""},
+		{founded, 0, "1994", "Founded: July 5, 1994", "1994", ""},
+		{day, 0, "1997", "Year: 1997 | Revenue in million US$: 148 | Employees: 614", "", ""},
+		{day, 0, "1997", "Year: 1997 | Founded: May 2, 1997", "1997-05-02", ""},
+		{founded, 2, "1962", "Title: Lantern | Year: 1962 | Box office: $59.5 million", "1962", ""},
+		{founded, 2, "1962", "Year: 1962 | Title: Lantern | Box office: $59.5 million", "1962", ""},
+		{year, 2, "1962", "Year: 1962 | Director: Kim Sato", "1962", ""},
+		{founded, 0, "1990", "Name: Acme | Founded: 01.01.2006 | Note: one before it 1990/94", "", ""}, // the row has another for it
+		{founded, 0, "2006", "Name: Acme | Founded: 01.01.2006 | Note: one before it 1990/94", "2006", ""},
+		{founded, 0, "1978", "Name: Acme | Land: BY BY | Gründung: 01.08.1978 | Größe [ha]: 20.804", "1978", ""},
+		{sum, 0, "77.7", "Name: Acme | Revenue USD (in billions): 717 | Profit USD (in billions): 77.7", "", ""},
+		{sum, 0, "717", "Name: Acme | Revenue USD (in billions): 717 | Profit USD (in billions): 77.7", "717", ""},
+		{sum, 0, "717", "Name: Acme | Sales USD (in billions): 717 | Profit USD (in billions): 77.7", "717", ""}, // no heading says it as the column does
+		{founded, 1, "1926", "Group company: Harbor Industries | Established: 1926 | Products: looms", "1926", "that row is about Harbor Industries"},
+		{founded, 1, "1937", "Name: Harbor | Established: 1937 | Products: boats", "1937", ""},
+		{founded, 1, "1937", "Rank: 3 | Name: Harbor Holdings Inc. | Established: 1937", "1937", ""},
+	} {
+		cell, why, doubt := x.c.hold(tableSaid{x.value, []int{1}}, []tableLine{{x.line, "a"}}, all[x.of], all)
+		if cell.Value != x.want || doubt != x.doubt {
+			t.Errorf("%s of %s from %q: %q, doubt %q, %s", x.c.Name, all[x.of].name, x.line, cell.Value, doubt, why)
+		}
 	}
 }

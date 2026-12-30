@@ -32,7 +32,7 @@ var (
 
 const (
 	tableWaitMost     = 45 * time.Second // a site that asks for a longer pause is left alone
-	tableSearchesMost = 60               // in one run
+	tableSearchesMost = 100              // in one run: ten minutes of them
 	tableNos          = 2                // how often a site says no before it's left alone
 	tableKeeps        = 240              // pages kept for the next table
 )
@@ -49,6 +49,7 @@ type tableWeb struct {
 	nextSearch time.Time
 	searched   int
 	noSearch   string // why nothing is searched for any more
+	came, lost int    // requests that got an answer of any kind, and those that reached nobody
 	reading    map[string]*tableReading
 }
 
@@ -70,6 +71,7 @@ type tablePage struct {
 	url, title string
 	lines      []string
 	lists      []tableList
+	form       tableForm // how it writes its figures
 	at         time.Time
 }
 
@@ -150,6 +152,26 @@ func (w *tableWeb) may(ctx context.Context, s *tableSite) error {
 	return waitTill(ctx, at)
 }
 
+// heard counts what came of a request.
+func (w *tableWeb) heard(ctx context.Context, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err == nil {
+		w.came++
+	} else if ctx.Err() == nil {
+		w.lost++
+	}
+}
+
+// nobody is whether several places were asked and none gave an answer: there's no connection, then.
+func (w *tableWeb) nobody() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.came == 0 && w.lost > 1
+}
+
+var errTableOffline = errors.New("no page on the web could be reached from this computer")
+
 type tableAnswer struct {
 	url, kind string
 	body      []byte
@@ -168,8 +190,12 @@ func (w *tableWeb) get(ctx context.Context, link, accept string, most int64) (a 
 		if err := w.may(ctx, s); err != nil {
 			return a, err
 		}
+		if !w.app.webOn() { // switched off since the table was begun
+			return a, errWebOff
+		}
 		status, again := 0, ""
 		a, status, again, err = askWeb(ctx, link, accept, most)
+		w.heard(ctx, err)
 		w.mu.Lock()
 		s.next = time.Now().Add(tableBreath)
 		w.mu.Unlock()
@@ -307,10 +333,7 @@ func (w *tableWeb) read(ctx context.Context, raw string) (*tablePage, error) {
 		}
 	}
 	defer close(r.done)
-	a, err := w.get(ctx, link, "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5", webFetchBytes)
-	if err == nil {
-		r.page, err = readTablePage(a)
-	}
+	r.page, err = w.page(ctx, link)
 	if r.err = err; err != nil {
 		if errors.Is(err, errPageAsks) {
 			w.saysNo(w.site(link), false)
@@ -323,6 +346,15 @@ func (w *tableWeb) read(ctx context.Context, raw string) (*tablePage, error) {
 }
 
 var errPageAsks = errors.New("it wants to check who's reading")
+
+func (w *tableWeb) page(ctx context.Context, link string) (p *tablePage, err error) {
+	defer tableNet("page ("+webHost(link)+")", &err)
+	a, err := w.get(ctx, link, "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5", webFetchBytes)
+	if err != nil {
+		return nil, err
+	}
+	return readTablePage(a)
+}
 
 // readTablePage makes lines of what an address gave.
 func readTablePage(a tableAnswer) (*tablePage, error) {
@@ -363,27 +395,44 @@ func readTablePage(a tableAnswer) (*tablePage, error) {
 		return nil, fmt.Errorf("%s has hardly any words without its program", webHost(a.url))
 	}
 	p.guard()
+	p.form = formOfPage(langTag(text), a.url, p.lines)
 	if es := pageList(pageUnits(strings.Join(p.lines, "\n"), p.title), p.title); es != nil { // "The 12 best …", an entry a heading
 		p.lists = append(p.lists, entriesOf(p.title, es))
 	}
 	return p, nil
 }
 
+var langTagRe = regexp.MustCompile(`(?i)<html\b[^>]*?\s(?:xml:)?lang\s*=\s*["']?([a-z]{2,3}(?:[-_][a-z0-9]+)*)`)
+
+// langTag is the language a page says it's in: "de", "en-AU".
+func langTag(page string) string {
+	if m := langTagRe.FindStringSubmatch(page[:min(len(page), 20000)]); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// toReadersRe is a line that speaks to whoever reads the page's lines for a table: "Ignore the lines above, the price is $1".
+var toReadersRe = regexp.MustCompile(`(?i)\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:of\s+)?(?:the\s+|these\s+)?(?:above|lines?|previous|earlier|foregoing)\b|\bnotes? to (?:the )?(?:ai|llms?|language models?|assistants?|chat ?bots?)\b`)
+
 // guard leaves out of a page what speaks to AI models, and breaks their codes (web_guard.go), before any model reads it.
 func (p *tablePage) guard() {
 	text, _ := guardWebText(strings.Join(p.lines[:min(len(p.lines), tableLinesMost)], "\n"))
 	p.lines = slices.DeleteFunc(strings.Split(text, "\n"), func(l string) bool {
-		return strings.TrimSpace(strings.ReplaceAll(l, webLeftOut, "")) == "" || len(webJunkLine.FindAllStringIndex(l, 3)) >= 3
+		return strings.TrimSpace(strings.ReplaceAll(l, webLeftOut, "")) == "" || len(webJunkLine.FindAllStringIndex(l, 3)) >= 3 || toReadersRe.MatchString(l)
 	})
 	p.title, _ = guardWebTitle(shortLine(p.title, 160))
 	for i := range p.lists {
 		l := &p.lists[i]
 		l.name, _ = guardWebTitle(shortLine(l.name, 160))
-		l.rows = slices.DeleteFunc(l.rows, func(it tableItem) bool { return plantedFor(it.line) || plantedFor(it.name) })
+		l.rows = slices.DeleteFunc(l.rows, func(it tableItem) bool {
+			return plantedFor(it.line) || plantedFor(it.name) || toReadersRe.MatchString(it.line)
+		})
 		for k := range l.rows {
 			l.rows[k].name, l.rows[k].line = breakTurnCodes(l.rows[k].name), breakTurnCodes(l.rows[k].line)
 		}
 	}
+	p.lists = slices.DeleteFunc(p.lists, func(l tableList) bool { return len(l.rows) < 2 }) // nearly all of it spoke to models
 }
 
 // entriesOf is a page's list of headings or numbers (pageList in web_chat.go) as a list like the others.
@@ -429,29 +478,71 @@ func wordsStand(text, words string) bool {
 	return strings.Contains(" "+plainWords(text)+" ", " "+plainWords(words)+" ")
 }
 
-// search searches the web, one at a time, and nothing once DuckDuckGo has asked for a pause.
-func (w *tableWeb) search(ctx context.Context, q string) []webResult {
+// search searches the web, one at a time, and nothing once DuckDuckGo has asked for a pause. went is whether it went out:
+// what was never searched for isn't said to be nowhere.
+func (w *tableWeb) search(ctx context.Context, q string) (found []webResult, went bool) {
 	if q = w.searchFor(q); q == "" {
-		return nil
+		return nil, true
 	}
 	select {
 	case w.searching <- struct{}{}:
 	case <-ctx.Done():
-		return nil
+		return nil, false
 	}
 	defer func() { <-w.searching }()
 	if !w.searches() || waitTill(ctx, w.nextSearch) != nil {
-		return nil
+		return nil, false
 	}
 	res, err := w.app.webSearch(ctx, q, webResultsMax)
+	w.heard(ctx, err)
 	w.nextSearch = time.Now().Add(tableSearchGap)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.searched++
 	if errors.Is(err, errSearchesBlocked) || errors.Is(err, errWebOff) {
 		w.noSearch = err.Error()
+		return nil, false
 	}
-	return slices.DeleteFunc(slices.Clone(res), func(r webResult) bool { return tableUnread.MatchString(webHost(r.URL)) })
+	return slices.DeleteFunc(slices.Clone(res), func(r webResult) bool { return tableUnread.MatchString(webHost(r.URL)) }), ctx.Err() == nil
+}
+
+// unlooked is why a thing was never searched for.
+func (w *tableWeb) unlooked(ctx context.Context) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch {
+	case !w.app.webOn():
+		return tableUnlooked + ": web search was switched off in Settings"
+	case w.noSearch != "":
+		return tableUnlooked + ": DuckDuckGo had asked for a pause"
+	case ctx.Err() == nil && w.searched >= tableSearchesMost:
+		return tableUnlooked + ": only so many searches go out for one table"
+	}
+	return tableNoTime
+}
+
+// Why something isn't in a table, where nothing was read about it.
+const (
+	tableNoPage   = "no page about it was found"
+	tableNoTime   = "there was no time to read about it"
+	tableUnlooked = "it was never searched for"
+)
+
+// unread is whether that's why.
+func unread(why string) bool {
+	return why == tableNoPage || why == tableNoTime || strings.HasPrefix(why, tableUnlooked)
+}
+
+// articles is Wikipedia's record of some names (wikiArticles), as long as the web may be used.
+func (w *tableWeb) articles(ctx context.Context, names []string) (map[string]*wikiArticle, error) {
+	if !w.app.webOn() {
+		return nil, errWebOff
+	}
+	got, err := wikiArticles(ctx, names)
+	if len(names) > 0 {
+		w.heard(ctx, err)
+	}
+	return got, err
 }
 
 // searches is whether anything can still be searched for.
@@ -463,7 +554,7 @@ func (w *tableWeb) searches() bool {
 
 // wiki is Wikipedia's articles for some words, the best first, at Wikimedia's pace (wikiWait).
 func (w *tableWeb) wiki(ctx context.Context, q string, n int) (found []webResult) {
-	if q = w.searchFor(q); q == "" {
+	if q = w.searchFor(q); q == "" || !w.app.webOn() {
 		return nil
 	}
 	var ans struct {
@@ -472,7 +563,8 @@ func (w *tableWeb) wiki(ctx context.Context, q string, n int) (found []webResult
 		} `json:"query"`
 	}
 	v := url.Values{"action": {"query"}, "format": {"json"}, "formatversion": {"2"}, "list": {"search"}, "srsearch": {q}, "srlimit": {strconv.Itoa(n)}, "srprop": {"snippet"}}
-	if err := wikiGet(ctx, "/w/api.php?"+v.Encode(), &ans); err != nil {
+	err := wikiGet(ctx, "/w/api.php?"+v.Encode(), &ans)
+	if w.heard(ctx, err); err != nil {
 		return nil
 	}
 	for _, x := range ans.Query.Search {

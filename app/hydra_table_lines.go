@@ -27,11 +27,12 @@ type tableList struct {
 type tableItem struct{ name, link, line string }
 
 const (
-	tableLineMost  = 320  // characters of a line of sentences
-	tableRowMost   = 900  // and of a table's row
-	tableCellMost  = 260  // and of one cell in it
-	tableLinesMost = 2500 // lines of a page
-	tableListLeast = 4    // rows that make a list
+	tableLineMost  = 320    // characters of a line of sentences
+	tableRowMost   = 900    // and of a table's row
+	tableCellMost  = 260    // and of one cell in it
+	tableLinesMost = 2500   // lines of a page
+	tableListLeast = 4      // rows that make a list
+	tableCellsMost = 60_000 // cells of a page's tables, and points of its lists: more is no page for people
 	lineBreak      = '\x01'
 )
 
@@ -50,6 +51,7 @@ type linesReader struct {
 	href    string // of the link it's in
 	linked  strings.Builder
 	bold    int
+	cells   int // of all its tables, and points, so far
 }
 
 type linesTable struct {
@@ -261,10 +263,18 @@ func (r *linesReader) tag(t htmlTok) {
 		}
 		if tab.cellEnds(); !t.end {
 			c := &linesCell{th: t.name == "th", row: strings.EqualFold(htmlAttr(t.attrs, "scope"), "row"), across: cellSpan(t.attrs, "colspan")}
+			if r.cells += c.across; r.cells > tableCellsMost {
+				tab.open = c // its words go nowhere
+				return
+			}
 			tab.put(c, cellSpan(t.attrs, "rowspan"))
 		}
 	case "thead", "tbody", "tfoot", "colgroup", "col":
 	case "span", "label":
+		if s := r.into().String(); !t.end && t.name == "span" && strings.Contains(t.attrs, "margin-left") && s != "" && figureDigit(s[len(s)-1]) { // 60268 with a little gap in it
+			r.into().WriteRune('\u202f')
+			return
+		}
 		r.apart = true
 	default: // everything else stands by itself
 		r.ends()
@@ -309,21 +319,24 @@ var wikiAsideRe = regexp.MustCompile(`(?i)^(?:file|image|help|category|template|
 
 var (
 	groupedRe  = regexp.MustCompile(`(\d)[\x{a0}\x{2009}\x{202f}](\d{3})\b`)
+	keptGap    = "\x02" // while the other spaces are tidied
 	noWidthRe  = regexp.MustCompile(`[\x{ad}\x{200b}-\x{200f}\x{2060}\x{feff}]`)
 	footMarkRe = regexp.MustCompile(`\s?\[(?:\d{1,3}|[a-z]|note \d+|citation needed)\]`)
 	// whereAgain is a place's coordinates in their second and third form, as Wikipedia's pages hold them unseen.
 	whereAgain = regexp.MustCompile(`\s?/\s-?[\d.]+°[NS] -?[\d.]+°[EW] / -?[\d.]+; -?[\d.]+(?: \([^()]*\))?`)
 )
 
-// tidyLine is words as they read: one space between them, no marks of footnotes, and 146 597 as one number.
+// tidyLine is words as they read: one space between them, and no marks of footnotes. A space that holds the thousands of a
+// number together stays the narrow one it is: as a comma it would say something else on a page that writes 146 597,5.
 func tidyLine(s string) string {
-	s = groupedRe.ReplaceAllString(groupedRe.ReplaceAllString(s, "$1,$2"), "$1,$2")
+	s = strings.ReplaceAll(s, keptGap, "")
+	s = groupedRe.ReplaceAllString(groupedRe.ReplaceAllString(s, "${1}"+keptGap+"$2"), "${1}"+keptGap+"$2")
 	s = footMarkRe.ReplaceAllString(noWidthRe.ReplaceAllString(s, ""), "")
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == lineBreak }), " ")
 	if strings.Contains(s, "°") {
 		s = whereAgain.ReplaceAllString(s, "")
 	}
-	return s
+	return strings.ReplaceAll(s, keptGap, "\u202f")
 }
 
 // flushOut ends the line around a table, whatever it's in.
@@ -350,7 +363,9 @@ func (r *linesReader) flush() {
 	if n := len(r.points); n > 0 && r.points[n-1].open {
 		r.points[n-1].words = append(r.points[n-1].words, s)
 	}
-	r.lines = append(r.lines, shortLines(s, tableLineMost)...)
+	if len(r.lines) < 2*tableLinesMost {
+		r.lines = append(r.lines, shortLines(s, tableLineMost)...)
+	}
 }
 
 // shortLines cuts a long line into ones of whole sentences, so that a number names one or two of them.
@@ -383,14 +398,18 @@ func shortLines(s string, most int) (out []string) {
 
 // cutAtWord is the first n characters of s at most, up to the end of a word.
 func cutAtWord(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
+	k := 0
+	for i := range s {
+		if k == n { // there's more of it
+			cut := s[:i]
+			if j := strings.LastIndexByte(cut, ' '); j > len(cut)/2 {
+				cut = cut[:j]
+			}
+			return cut
+		}
+		k++
 	}
-	cut := string([]rune(s)[:n])
-	if i := strings.LastIndexByte(cut, ' '); i > len(cut)/2 {
-		cut = cut[:i]
-	}
-	return cut
+	return s
 }
 
 // ---------- lists ----------
@@ -412,7 +431,7 @@ func (p *linesPoints) ends() {
 		}
 	}
 	it.line = cutAtWord(line, tableRowMost)
-	if n := utf8.RuneCountInString(it.name); n > 1 && n <= 90 {
+	if n := utf8.RuneCountInString(it.name); n > 1 && n <= 90 && len(p.items) < tableCellsMost/10 {
 		p.items = append(p.items, it)
 	}
 }
@@ -486,6 +505,7 @@ func (r *linesReader) tableDone(t *linesTable) {
 			return !c.copied && (len(c.text) > 1200 || strings.Count(c.text, string(lineBreak)) > 24)
 		})
 	}
+	paired := func(row []*linesCell) bool { return len(row) == 2 && row[0].th && !row[1].th } // "Surface area", and what it is
 	for _, row := range t.rows {
 		if fullCells(row) == 0 {
 			continue
@@ -493,7 +513,7 @@ func (r *linesReader) tableDone(t *linesTable) {
 		rows, wide = append(rows, row), max(wide, len(row))
 		if big(row) {
 			loose++
-		} else if len(row) == 2 && row[0].th && !row[1].th { // "Surface area", and what it is
+		} else if paired(row) {
 			pairs++
 		}
 	}
@@ -517,13 +537,15 @@ func (r *linesReader) tableDone(t *linesTable) {
 		}
 		return
 	}
-	if loose > 0 { // a box beside the text, with a map in one of its rows
-		for _, row := range rows {
-			if big(row) {
-				apart(row)
+	if loose > 0 { // a box beside the text, with a map in one of its rows: that comes last, and a long list of a pair is cut like any cell
+		defer func(all [][]*linesCell) {
+			for _, row := range all {
+				if big(row) && !paired(row) {
+					apart(row)
+				}
 			}
-		}
-		rows = slices.DeleteFunc(rows, big)
+		}(rows)
+		rows = slices.DeleteFunc(slices.Clone(rows), func(row []*linesCell) bool { return big(row) && !paired(row) })
 	}
 	caption := tidyLine(t.caption)
 	if caption != "" {
@@ -547,6 +569,8 @@ func (r *linesReader) tableDone(t *linesTable) {
 		}
 		if part != "" && len(head) > 0 {
 			line = part + " | " + line
+		} else if caption != "" && len(head) > 0 && captionOf(caption+" | ") != "" {
+			line = cutAtWord(caption, 160) + " | " + line
 		} else if s := strings.TrimLeft(line, "•·- "); part != "" && s != line { // "Population (2020)", and under it "• City: 652,503"
 			line = part + ", " + s
 		}
