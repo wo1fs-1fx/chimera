@@ -166,3 +166,18 @@ func TestATablesPageInABrowser(t *testing.T) {
 		log.mu.Unlock()
 	}
 }
+
+// A 0 is a figure like any other: without it the page would compare nothing with numbers, sort in a jumble, and leave those
+// rows out of "at most 5".
+func TestAZeroOnATablesPage(t *testing.T) {
+	r := &tableRun{p: &tablePlan{One: "team", order: 0, rank: -1, Columns: []*tableColumn{aColumn(tableNumber, "Titles", "titles")}}, n: map[string]int{}, who: map[string]int{}, began: time.Now()}
+	page, err := r.page([]*tableThing{aRow("Cedar", aFigure(5)), aRow("Elk", aFigure(0))}, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []string{`{"v":"5","n":5`, `{"v":"0","n":0`} {
+		if !strings.Contains(page, x) {
+			t.Errorf("not in the page's data: %s", x)
+		}
+	}
+}

@@ -124,7 +124,7 @@ summary { cursor: pointer; min-height: 32px; }
     e.append(...kids.filter((x) => x !== null && x !== undefined && x !== ""));
     return e;
   };
-  const NAME = -1; // the column of the names, which every row has
+  const NAME = -1, GIVEN = -2; // the column of the names, which every row has, and the order in which the message lists them
   const S = { by: D.order, up: D.up, q: "", f: C.map(() => ({})), off: new Set() };
   const cell = (r, i) => (i === NAME ? { v: r.name } : r.cells[i]);
   const kind = (i) => (i === NAME ? "words" : C[i].kind);
@@ -158,6 +158,7 @@ summary { cursor: pointer; min-height: 32px; }
     });
   };
   const compare = (a, b) => {
+    if (S.by === GIVEN) return S.up ? D.rows.indexOf(a) - D.rows.indexOf(b) : D.rows.indexOf(b) - D.rows.indexOf(a);
     const x = key(a, S.by), y = key(b, S.by);
     if (x === null || y === null) return (x === null) - (y === null); // empty ones last, whichever way
     const d = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "en", { numeric: true, sensitivity: "base" });
@@ -236,7 +237,7 @@ summary { cursor: pointer; min-height: 32px; }
   $("clear").onclick = () => { S.q = $("q").value = ""; filters(); draw(); };
   $("q").oninput = (e) => { S.q = e.target.value; draw(); };
   $("cols").replaceChildren(...C.map((c, i) => el("label", {}, el("input", { type: "checkbox", checked: true, onchange: (e) => { if (e.target.checked) S.off.delete(i); else S.off.add(i); draw(); } }), c.name)));
-  $("by").replaceChildren(...[NAME, ...C.keys()].map((i) => el("option", { value: i }, "Sort by " + head(i))));
+  $("by").replaceChildren(...[...(D.order === GIVEN ? [GIVEN] : []), NAME, ...C.keys()].map((i) => el("option", { value: i }, i === GIVEN ? "In your order" : "Sort by " + head(i))));
   $("by").onchange = (e) => { S.by = +e.target.value; draw(); };
   $("up").onclick = () => { S.up = !S.up; draw(); };
   filters();

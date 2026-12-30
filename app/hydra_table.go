@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -101,7 +102,7 @@ func (l *hydraLead) table() hydraEnd {
 	l.named(p.Title)
 	r := l.newTable(p)
 	things, err := r.find()
-	if want := max(3, p.many/3); len(things) < want && !l.stopped() && time.Now().Before(r.until(.3)) {
+	if want := max(3, p.many/3); len(things) < want && !r.own && !errors.Is(err, errTableOffline) && !l.stopped() && time.Now().Before(r.until(.3)) {
 		// Hardly anything belongs in it: more likely than not the message was taken wrong.
 		log.Printf("hydra: only %d things for %q, so the plan is made once more", len(things), p.Row)
 		if again, bad := l.tablePlanned(tableTooFew(p, things)); bad == nil {
@@ -157,9 +158,9 @@ func (r *tableRun) most(things []*tableThing) []*tableThing {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.p.many == 0 {
-		for _, t := range things[n:] {
-			r.left = append(r.left, tableLeft{t.name, "there was no time to read about it", t.page()})
+	for i, t := range things[n:] {
+		if r.p.many == 0 || n+i < r.p.many { // else it's one more than were asked for
+			r.left = append(r.left, tableLeft{t.name, tableNoTime, t.page()})
 		}
 	}
 	return things[:n]
@@ -172,7 +173,14 @@ func (r *tableRun) finish() hydraEnd {
 	in, out := r.rows()
 	in = r.chosen(in, &out)
 	if len(in) == 0 {
-		return hydraEnd{Why: "There's no table: of " + countOf(len(r.things), "thing", "things") + " that were looked up none could be shown to belong in it."}
+		why := "of " + countOf(len(r.things), "thing", "things") + " that were looked up none could be shown to belong in it"
+		switch {
+		case !l.app.webOn():
+			why = "web search was switched off in Settings while it was being made"
+		case r.web.nobody():
+			why = errTableOffline.Error()
+		}
+		return hydraEnd{Why: "There's no table: " + why + "."}
 	}
 	var says []string
 	if !l.stopped() {

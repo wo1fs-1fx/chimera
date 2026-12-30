@@ -1,0 +1,146 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Only so many searches go out for one table. What nobody searched for any more isn't said to have no page or not to belong, and
+// each thing's own page is searched for before anything that others still lack.
+func TestThingsNobodySearchedFor(t *testing.T) {
+	w := newTableWorld(t)
+	cameras := func(n, left int) (*tableRun, *tableModels, []*tableThing) {
+		l, m := tableLead(t)
+		r := l.newTable(&tablePlan{message: "cameras with weight and price", Row: "Each row is one camera.", One: "camera", many: n, order: -1, rank: -1, Columns: []*tableColumn{aColumn(tableNumber, "Weight", "grams"), aColumn(tableNumber, "Price", "US dollars")}})
+		r.web.searched = tableSearchesMost - left
+		var things []*tableThing
+		for i := range n {
+			x := &tableThing{names: []string{fmt.Sprintf("Harbor K%d", 101+i)}, by: map[string]bool{"model 0": true}}
+			r.p.settle(x)
+			things = append(things, x)
+		}
+		return r, m, things
+	}
+	r, _, things := cameras(3, 0)
+	things[0].facts = []tableLine{{"Name: Harbor K101 | Weight: 440 g", "https://cameras.example/list"}}
+	r.l.send = func(_ context.Context, _ hydraLane, _ hydraPrompt) (hydraSaid, error) {
+		return hydraSaid{Text: "BELONGS: yes\n1: 440 g [1]\n2: NOT THERE", Chat: "x"}, nil
+	}
+	r.readAll(things)
+	in, out := r.rows()
+	said := r.reply(in, out, nil, true)
+	if len(in) != 1 || len(out) != 2 || strings.Contains(out[0].why, "no page about it was found") || strings.Contains(said, "could be shown to belong") || !strings.Contains(said, "Harbor K102 and Harbor K103") {
+		t.Errorf("%d rows, left out %+v\n%s", len(in), out, said)
+	}
+
+	// Of 500 that were asked for 400 were found, and there's time for 200: the reply says that there are more.
+	r, _, things = cameras(400, 9)
+	r.p.many = 500
+	if got := r.most(things); len(got) != tableThingsMax || len(r.left) != 200 || r.left[0].name != "Harbor K301" {
+		t.Errorf("%d are looked up, %d left out", len(got), len(r.left))
+	}
+
+	// Twelve searches for twelve cameras, whose price stands nowhere.
+	r, _, things = cameras(12, 12)
+	r.l.send = func(_ context.Context, _ hydraLane, q hydraPrompt) (hydraSaid, error) {
+		return hydraSaid{Text: "BELONGS: yes\n1: 440 g [" + askedLineWith(q.Words, "440 g") + "]\n2: NOT THERE", Chat: "x"}, nil
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, q *http.Request) {
+		fmt.Fprintf(rw, "<html><title>%[1]s, a camera</title><body><p>%[2]s</p><p>The %[1]s weighs 440 g.</p></body></html>", q.URL.Query().Get("c"), strings.Repeat("Many people like to carry it around. ", 8))
+	}))
+	defer site.Close()
+	ddg := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, q *http.Request) {
+		name := regexp.MustCompile(`Harbor K\d+`).FindString(q.URL.Query().Get("q"))
+		w.mu.Lock()
+		w.searches = append(w.searches, name)
+		w.mu.Unlock()
+		fmt.Fprintf(rw, `<html><body><div class="result results_links"><a class="result__a" href="//duckduckgo.com/l/?uddg=%s">%s, a camera</a><a class="result__snippet" href="x">%s</a></div></body></html>`, url.QueryEscape(site.URL+"/?c="+url.QueryEscape(name)), name, name)
+	}))
+	defer ddg.Close()
+	webSearchURLFor, tableSearchGap = func() string { return ddg.URL + "/html/" }, 5*time.Millisecond
+	r.readAll(things)
+	if in, _ = r.rows(); len(in) != 12 {
+		t.Errorf("of 12 cameras %d are in the table; searched for: %v", len(in), w.searches)
+	}
+}
+
+// Web search is switched off in Settings while a table is being looked up: from then on nothing is read any more.
+func TestTheWebSwitchedOffInTheMiddle(t *testing.T) {
+	w := newTableWorld(t)
+	l, _ := tableLead(t)
+	web := newTableWeb(l)
+	if _, err := web.read(context.Background(), w.wiki.URL+"/wiki/Elk_Canyon_National_Park"); err != nil {
+		t.Fatal(err)
+	}
+	l.app.updateConfig(func(c *Config) { c.WebOff = true })
+	if _, err := web.read(context.Background(), w.wiki.URL+"/wiki/Gull_Point_National_Park"); !errors.Is(err, errWebOff) {
+		t.Errorf("a page is read: %v", err)
+	}
+	if got := web.wiki(context.Background(), "national parks", 5); len(got) > 0 {
+		t.Errorf("Wikipedia is asked: %+v", got)
+	}
+	if w.mu.Lock(); len(w.reads) != 1 {
+		t.Errorf("read: %v", w.reads)
+	}
+	w.mu.Unlock()
+}
+
+// Whoever plans a table has the person's notes. What it wants looked up goes out without their name, their address and their
+// numbers, the lists as well as the searches.
+func TestWhatAPlansListsSendOut(t *testing.T) {
+	newTableWorld(t)
+	var mu sync.Mutex
+	var sent []string
+	wiki := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sent = append(sent, r.URL.Query().Get("titles")+r.URL.Query().Get("srsearch"))
+		mu.Unlock()
+		json.NewEncoder(rw).Encode(map[string]any{"query": map[string]any{"pages": []any{}, "search": []any{}}})
+	}))
+	defer wiki.Close()
+	wikiBaseFor = func() string { return wiki.URL }
+	l, _ := tableLead(t)
+	l.app.updateConfig(func(c *Config) { c.Owner = "Alex Rivera" })
+	l.goal = "A table of all hotels near our office with price and stars"
+	r := l.newTable(&tablePlan{message: l.goal, Row: "Each row is one hotel.", Lists: []string{"List of hotels near Alex Rivera, alex@example.com, +1 (555) 010-9999"}})
+	r.findPages(context.Background(), func(*tablePage) bool { return true })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sent) != 2 {
+		t.Errorf("it was asked %d times", len(sent))
+	}
+	for _, s := range sent {
+		if !strings.Contains(s, "List of hotels near") || strings.Contains(s, "Rivera") || strings.Contains(s, "example.com") || strings.Contains(s, "555") {
+			t.Errorf("Wikipedia gets %q", s)
+		}
+	}
+}
+
+// Without a connection it says so, and doesn't have models look over names nobody can look up.
+func TestATableWithoutAConnection(t *testing.T) {
+	w := newTableWorld(t)
+	for _, s := range []*httptest.Server{w.wiki, w.site, w.ddg} {
+		s.Close()
+	}
+	l, m := tableLead(t)
+	if end := l.aTable(); end.Text != "" || !strings.Contains(end.Why, "could be reached from this computer") {
+		t.Errorf("%+v", end)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for title := range m.by {
+		if strings.HasPrefix(title, "Which belong") || strings.HasPrefix(title, "What's missing") {
+			t.Errorf("somebody was still asked: %s", title)
+		}
+	}
+}

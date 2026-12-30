@@ -28,6 +28,7 @@ type tablePlan struct {
 	Belongs  []string       `json:"belongs"`
 	Out      []string       `json:"out"` // what looks like one and isn't
 	Many     json.Number    `json:"many"`
+	Listed   []string       `json:"listed"` // the first and the last of the things, where the message lists them itself
 	Subject  string         `json:"subject"`
 	Columns  []*tableColumn `json:"columns"`
 	Limits   []*tableLimit  `json:"limits"`
@@ -38,6 +39,7 @@ type tablePlan struct {
 	Searches []string       `json:"searches"`
 
 	message string
+	apart   map[string]bool // names several things have, told apart by what stands behind them in brackets (tellApart)
 	many    int             // how many rows were asked for, 0 for all there are
 	kind    map[string]bool // the words that say what kind of thing it is, as nameTokens gives them
 	order   int             // the column it's sorted by, -1 for the name
@@ -84,6 +86,7 @@ Answer with this JSON and nothing else:
  "belongs": ["what a thing must be to stand in it, a short condition each"],
  "out": ["what looks like one and isn't"],
  "many": 0,
+ "listed": [],
  "subject": "other",
  "columns": [{"name": "one to three words", "asked": "the words of the message that want it, copied", "kind": "number", "unit": "what it's measured in", "counts": "what counts as the answer, in one sentence", "look": ["words", "pages", "use"], "of": []}],
  "limits": [],
@@ -100,6 +103,7 @@ Answer with this JSON and nothing else:
 - counts: so exact that two readers write the same. Where there are several, say which one: the whole or a part of it, the newest, the first. Where it can be written in several ways, say which one: a state's name in full, not its letters. It has to stand on a page: nobody works anything out or converts it.
 - look: two to six words a page may use where it says it.
 - many: how many rows the message asks for. 0 when it wants all there are, or doesn't say.
+- listed: only where the message itself lists one by one all the things that get a row: the first of them and the last, each copied as it stands there. Otherwise [], also where it names a few as examples or lists something else, like makers.
 - subject: "AI models" or "software" if that's what the rows are, else "other".
 - limits: where the message itself sets a number, a year or a day, like {"column": "Weight", "least": null, "most": 500, "asked": "under 500 grams"} or {"column": "Released", "least": "2026-09-01", "most": null, "asked": "since September 2026"}. If no column has that in it yet, make one for it, with "asked" empty: it shows that the thing belongs. Otherwise [].
 - first: only where the message wants those that come first by a figure, a year or a day, like "the twenty largest lakes" or "the five oldest bridges": the name of the column that decides it, and "most" or "least" of it ("least" of the year for the oldest). If the message asks for that figure anyway, it's that column, and no second one with the same in it. If it doesn't, the column is there all the same, with "asked" empty. Whether something is among the first isn't for "belongs" or "out": the figures of all decide it in the end. Otherwise leave "column" empty.
@@ -121,7 +125,7 @@ func (l *hydraLead) tablePlanned(again string) (*tablePlan, error) {
 	if chat := firstOf(l.lately, l.before); chat != "" {
 		before = "\n" + chat + "\n" + before
 	}
-	words := fmt.Sprintf(tablePlanWords, time.Now().Format("January 2, 2006"), truncate(l.goal, 8000), before)
+	words := fmt.Sprintf(tablePlanWords, time.Now().Format("January 2, 2006"), shortMessage(l.goal, tableMessage), before)
 	why := errors.New("no computer is there for it")
 	for _, on := range firstFew(l.planners(), 3) {
 		p, err := l.tablePlannedBy(on, words)
@@ -237,7 +241,7 @@ func readTableJSON(answer string, into *tablePlan) bool {
 	}
 	for k, v := range loose { // a word where a list or a figure belongs
 		switch k {
-		case "belongs", "out", "corners", "lists", "searches":
+		case "belongs", "out", "corners", "lists", "searches", "listed":
 			if s, ok := v.(string); ok {
 				loose[k] = []string{s}
 			}
@@ -303,6 +307,9 @@ func (p *tablePlan) faults() (bad []string) {
 	}
 	if len(p.Belongs) == 0 {
 		bad = append(bad, `"belongs" says nothing`)
+	}
+	if n := len(p.Listed); n > 1 && (!strings.Contains(p.message, strings.TrimSpace(p.Listed[0])) || !strings.Contains(p.message, strings.TrimSpace(p.Listed[n-1]))) {
+		bad = append(bad, fmt.Sprintf(`"listed" has %q and %q, and the message doesn't write them like that: copy both as they stand there, or leave it empty`, shortLine(p.Listed[0], 60), shortLine(p.Listed[n-1], 60)))
 	}
 	needed := p.needed()
 	seen, asked := map[string]bool{}, 0
@@ -718,10 +725,13 @@ func countsIn(message string) (all []int) {
 	return all
 }
 
-// frame is what everybody who works on the table is told of it.
-func (p *tablePlan) frame() string {
+// frame is what everybody who looks for its rows is told of a table, with most of the message; frameFor is that with as much
+// of it as somebody needs who reads about one thing.
+func (p *tablePlan) frame() string { return p.frameFor(tableMessage) }
+
+func (p *tablePlan) frameFor(most int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Today is %s. Somebody asked for a table:\n<<<\n%s\n>>>\nMany make it together, and a program puts it together. You do one small part of the work, which comes last here, and nothing else: no table, no page.\n%s", time.Now().Format("January 2, 2006"), truncate(p.message, 1500), p.Row)
+	fmt.Fprintf(&b, "Today is %s. Somebody asked for a table:\n<<<\n%s\n>>>\nMany make it together, and a program puts it together. You do one small part of the work, which comes last here, and nothing else: no table, no page.\n%s", time.Now().Format("January 2, 2006"), shortMessage(p.message, most), p.Row)
 	if len(p.Belongs) > 0 {
 		b.WriteString("\nIt belongs when: " + strings.Join(p.Belongs, "; "))
 	}

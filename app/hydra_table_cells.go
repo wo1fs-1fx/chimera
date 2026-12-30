@@ -936,7 +936,7 @@ var greekAs = map[rune]string{'α': "a", 'β': "b", 'γ': "g", 'δ': "d", 'ε': 
 var namesAsideRe = regexp.MustCompile(`\([^()]*\)|\[[^\[\]]*\]`)
 
 // nameTokens is a name's words as its forms share them: small letters without marks, what's joined by a hyphen or a point as
-// one ("X-T1" is xt1), and a plus as a word of its own kind, since an S8+ is no S8.
+// one ("X-T1" is xt1), with a point only between two figures, and a plus as a word of its own kind, since an S8+ is no S8.
 func nameTokens(s string) (out []string) {
 	var b strings.Builder
 	end := func() {
@@ -945,8 +945,11 @@ func nameTokens(s string) (out []string) {
 			b.Reset()
 		}
 	}
-	for _, r := range foldName(s) {
+	name := []rune(foldName(s))
+	for i, r := range name {
 		switch {
+		case r == '.' && b.Len() > 0 && i > 0 && i+1 < len(name) && unicode.IsDigit(name[i-1]) && unicode.IsDigit(name[i+1]):
+			b.WriteRune(r) // Harbor OS 1.0 is no Harbor OS 10
 		case unicode.Is(unicode.Mn, r):
 		case greekAs[r] != "":
 			b.WriteString(greekAs[r])
@@ -995,23 +998,53 @@ func (t *tableThing) strays(words string, at int, all []*tableThing) string {
 			}
 		}
 	}
+	line := " " + strings.Join(nameTokens(words), " ") + " "
 	if it, other := t.namedIn(words); it {
+		if o := t.longer(line, all); o != nil {
+			return o.name
+		}
 		return ""
 	} else if other {
 		return "another version of it"
 	}
-	line := " " + strings.Join(nameTokens(words), " ") + " "
 	for _, o := range all {
 		if o == t {
 			continue
 		}
 		for _, m := range o.marks {
-			if strings.Contains(line, " "+m+" ") && !slices.ContainsFunc(t.marks, func(x string) bool { return strings.Contains(" "+x+" ", " "+m+" ") }) {
+			if strings.Contains(line, " "+m+" ") && (!o.bare[m] || withCapital(words, m)) && !slices.ContainsFunc(t.marks, func(x string) bool { return strings.Contains(" "+x+" ", " "+m+" ") }) {
 				return o.name
 			}
 		}
 	}
 	return ""
+}
+
+// longer is the other thing that a line names where it seems to name this one: the Harbor 8 Plus, for the Harbor 8.
+func (t *tableThing) longer(line string, all []*tableThing) *tableThing {
+	for _, o := range all {
+		if o == t {
+			continue
+		}
+		for _, m := range o.marks {
+			if !strings.Contains(line, " "+m+" ") || !slices.ContainsFunc(t.marks, func(x string) bool { return strings.HasPrefix(m, x+" ") }) {
+				continue
+			}
+			rest := strings.ReplaceAll(line, " "+m+" ", " | ")
+			if !slices.ContainsFunc(t.marks, func(x string) bool { return strings.Contains(rest, " "+x+" ") }) {
+				return o
+			}
+		}
+	}
+	return nil
+}
+
+// withCapital is whether a word stands in some others as a name does: Long is a lake, and "12 miles long" says how long one is.
+func withCapital(words, mark string) bool {
+	return slices.ContainsFunc(strings.FieldsFunc(words, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("()[],;:/\"“”", r) }), func(w string) bool {
+		r, _ := utf8.DecodeRuneInString(w)
+		return !unicode.IsLower(r) && strings.Join(nameTokens(w), " ") == mark
+	})
 }
 
 // named is whether some words name the thing, in any of its forms.
@@ -1027,6 +1060,9 @@ var nameVersionRe = regexp.MustCompile(`^(?:mark|mk)(?:\d+|i{1,3}|iv|vi{0,3}|ix)
 func (t *tableThing) namedIn(words string) (it, other bool) {
 	line := " " + strings.Join(nameTokens(words), " ") + " "
 	for _, m := range t.marks {
+		if len(m) < 4 && t.bare[m] && !withCapital(words, m) { // Go is a language, and so many other things go
+			continue
+		}
 		for from := 0; ; from++ {
 			i := strings.Index(line[from:], " "+m+" ")
 			if i < 0 {

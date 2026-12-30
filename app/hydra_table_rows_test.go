@@ -264,3 +264,17 @@ func TestASentenceAgainstTheRows(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// Two columns that the message asks for both stay, however much alike they are: the few rows in which they differ are why
+// somebody asks.
+func TestTwoColumnsTheMessageWants(t *testing.T) {
+	p := &tablePlan{message: "open AI models with their total and their active parameters", One: "model", Columns: []*tableColumn{{Name: "Total parameters", Asked: "total parameters", Kind: tableNumber, Unit: "billion"}, {Name: "Active parameters", Asked: "active parameters", Kind: tableNumber, Unit: "billion"}}}
+	p.tidy()
+	r := &tableRun{l: &hydraLead{}, p: p}
+	for i, x := range [][2]float64{{7, 7}, {14, 14}, {32, 32}, {70, 70}, {671, 37}} {
+		r.things = append(r.things, aRow(fmt.Sprint("Harbor ", i), aFigure(x[0]), aFigure(x[1])))
+	}
+	if r.oneColumn(); len(r.p.Columns) != 2 || len(r.things[4].cells) != 2 {
+		t.Errorf("%q is left, with %s in the last row", r.p.Columns[0].Name, r.things[4].cells[0].Value)
+	}
+}

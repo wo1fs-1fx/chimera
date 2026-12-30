@@ -502,3 +502,24 @@ func TestThePlanOfATable(t *testing.T) {
 		t.Error("parks are no software")
 	}
 }
+
+// "Inactive" has "active" in it, and says the opposite.
+func TestAnAnswerThatSaysItIsntSo(t *testing.T) {
+	p := &tablePlan{message: "x", Columns: []*tableColumn{{Name: "State", Kind: tableOne, Of: []string{"active", "dormant", "extinct"}}}}
+	p.tidy()
+	for _, x := range []struct {
+		value, words, want string
+		doubt              bool
+	}{
+		{"inactive", "The volcano is inactive.", "", false}, // it's none of the three
+		{"not active", "The volcano is not active.", "", false},
+		{"no longer active", "The volcano is no longer active.", "", false},
+		{"active", "The volcano is inactive.", "active", true}, // somebody else looks at that
+		{"still active", "The volcano is still active.", "active", false},
+		{"dormant", "The volcano is dormant, and not active.", "dormant", false},
+	} {
+		if h, why := p.Columns[0].check(x.value, x.words); h.cell.Value != x.want || (why == "") != (x.want != "") || (h.doubt != "") != x.doubt {
+			t.Errorf("%q in %q stands as %q, doubt %q %s", x.value, x.words, h.cell.Value, h.doubt, why)
+		}
+	}
+}
