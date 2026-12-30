@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 // How a message is done best when Hydra is on (hydra_lead.go). What the tests of Dec 27 to 29 2026 said: many separate
@@ -57,6 +58,9 @@ func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, m hyd
 	if way, why := l.gameMeant(s); way != nil { // clearly a pixel game, or a change to the one here: nobody has to be asked
 		return way, why
 	}
+	if way, why := l.sameAgain(s); way != nil {
+		return way, why
+	}
 	gen.emit(genEvent{Type: "status", Reason: "Hydra looks at how your computers do this best…"})
 	if way, why := l.alike(ctx, gen, m); way != nil || why != "" || ctx.Err() != nil { // a why alone: one computer does it
 		return way, why
@@ -65,6 +69,31 @@ func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, m hyd
 		return nil, "it's one thing, so one computer does it"
 	}
 	return l.askWay(ctx, gen, l.hydraWays(s), m)
+}
+
+// sameRe is a message that wants the last table once more, for something else: "Now the same for Finland", "Und dasselbe für Schweden, aber
+// die zehn größten".
+var sameRe = regexp.MustCompile(`(?i)^\W*(?:(?:(?:ok|okay|now|and|then|next|please|also|great|thanks|perfect|good)\W+)*(?:(?:do|make|make me|give me|show me|can you do|could you do|i want|i'd like|i need|try|get|get me)\s+)?(?:exactly\s+|just\s+)?(?:the\s+|that\s+)?same(?:\s+(?:thing|table|list|one))?(?:\s+again)?(?:\s+please)?,?\s+(?:for|with|but|in|of|about|on)\b` +
+	`|(?:(?:jetzt|nun|und|dann|bitte|mach|mache|mach mir|gib mir|auch|noch)\W+)*(?:das\s?gleiche|das\s?selbe|die\s?(?:gleiche|selbe) (?:tabelle|liste))(?:\s+(?:nochmal|noch einmal|bitte))?,?\s+(?:für|mit|aber|in|von|zu)(?:\s|$)` +
+	`|(?:(?:et|maintenant|puis|fais|fais-moi|donne-moi)\W+)*(?:la même chose|le même tableau|la même liste|pareil),?\s+(?:pour|avec|mais|en|de|dans|sur)\b` +
+	`|(?:(?:y|ahora|haz|hazme|dame)\W+)*(?:lo mismo|la misma tabla|la misma lista),?\s+(?:para|con|pero|en|de|sobre)\b)`)
+
+// sameAgain has such a message go the way its table went. Asked how that's done, a model now and then calls it a small thing, and one computer
+// wrote it from memory: Finland's third largest lake was missing. (nil: it's no such message.)
+func (l *hydraLead) sameAgain(s *Session) (*hydraWay, string) {
+	n := len(s.Messages) - 3 // the reply before it
+	if n < 0 || utf8.RuneCountInString(l.goal) > 300 || !sameRe.MatchString(l.goal) {
+		return nil, ""
+	}
+	if r := s.Messages[n].LongRun; r == nil || !r.Hydra || r.Kind != "hydra-table" || r.State != "done" {
+		return nil, ""
+	}
+	for _, w := range l.hydraWays(s) {
+		if w.id == "table" {
+			return w, "It's the same table once more, for something else."
+		}
+	}
+	return nil, ""
 }
 
 // fromOneHand is why a message goes to one computer without asking anybody, "" when that isn't clear.

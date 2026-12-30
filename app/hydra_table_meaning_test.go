@@ -334,3 +334,35 @@ func TestThePlanAfterAnotherTable(t *testing.T) {
 		}
 	}
 }
+
+// "Now the same for Finland" went to one computer once, which wrote it from memory without the third largest lake. After a table it's a table,
+// and nobody has to be asked.
+func TestTheSameTableForSomethingElse(t *testing.T) {
+	newTableWorld(t)
+	table := &LongRun{Hydra: true, Kind: "hydra-table", State: "done"}
+	for _, x := range []struct {
+		message string
+		before  *LongRun
+		want    bool
+	}{
+		{"Now the same for Harland.", table, true}, {"now the same for harland", table, true}, {"Great, do the same thing for Westland, but the ten largest", table, true}, {"Give me the same table with their depth in feet", table, true},
+		{"Und jetzt das Gleiche für Harland", table, true}, {"Dasselbe bitte mit der Tiefe in Metern", table, true}, {"Maintenant la même chose pour la Westlande", table, true}, {"Ahora lo mismo para Harland", table, true},
+		{"Now the same for Harland.", nil, false}, {"Now the same for Harland.", &LongRun{Kind: "hydra-table", State: "done"}, false}, {"Now the same for Harland.", &LongRun{Hydra: true, Kind: "hydra-table", State: "failed"}, false},
+		{"Now the same for autumn.", &LongRun{Hydra: true, Kind: "hydra-pieces", State: "done"}, false},
+		{"Are the two largest at the same height?", table, false}, {"Why is the depth the same for two of them?", table, false}, {"Write me a poem about them", table, false}, {"The same goes for Elk Lake, which you forgot", table, false},
+		{"Now the same for Harland. " + strings.Repeat("And tell me a long story about it. ", 12), table, false},
+	} {
+		l, _ := tableLead(t)
+		l.goal = x.message
+		s := &Session{ID: "c", Messages: []SessionMessage{{Role: "user", Content: "The six largest lakes of Norland as a table"}, {Role: "assistant", LongRun: x.before, Content: "| a table |"}, {Role: "user", Content: x.message}, {Role: "assistant"}}}
+		way, why := l.sameAgain(s)
+		if (way != nil) != x.want || x.want && (way.id != "table" || why == "") {
+			t.Errorf("%q: %+v, %q", x.message, way, why)
+		}
+		if x.want {
+			if way, _ = l.pick(context.Background(), &generation{}, s, hydraMessage{text: x.message}); way == nil || way.id != "table" {
+				t.Errorf("%q goes another way: %+v", x.message, way)
+			}
+		}
+	}
+}
