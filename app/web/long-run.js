@@ -364,7 +364,7 @@ function fillLongRun(el, m) {
   setNote(el, m.note);
   lrDraw(el, m);
   const body = $(".body", el), tools = $(".msg-tools", el), r = m.long_run, held = afterWeb(el, m), live = r.state === "working";
-  if (!body._parts) { body._parts = [1, 2, 3].map(lrDiv()); body.replaceChildren(...body._parts); body.classList.add("lr-made"); }
+  if (!body._parts) { body._parts = [1, 2, 3].map(lrDiv()); body.replaceChildren(body._parts[1], body._parts[0], body._parts[2]); body.classList.add("lr-made"); } // what it made comes first: that's what you were waiting for
   const [said, pages, files] = body._parts, key = JSON.stringify([pagesWritten(m), r.made || 0, live, held]);
   lrWords(said, m.content || "", live);
   if (pages._key !== key) { pages._key = key; lrPages(pages, m, held); }
