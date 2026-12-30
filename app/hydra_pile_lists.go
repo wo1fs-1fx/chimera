@@ -129,7 +129,7 @@ func listsIn(s string) []textList {
 				}
 				continue
 			}
-			if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(s, l) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
+			if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(s, l) || l.torn(s) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
 				continue
 			}
 			found = append(found, l)
@@ -899,20 +899,17 @@ func plainIn(lines []textLine) []textList {
 		if b = afterColon(b); len(b) < pileLeast || wrappedProse(b) || slices.ContainsFunc(b, func(l textLine) bool { return utf8.RuneCountInString(l.s) > pileLineIs }) {
 			continue
 		}
-		l, mark := textList{Kind: "lines"}, csvMark(b)
+		l := textList{Kind: "lines"}
 		var head []string
-		if csvHead(b) > 0 {
-			l.Head, b = b[0].s, b[1:]
-			head = strings.Split(l.Head, mark)
+		cells, first := cellsOfLines(b)
+		if first >= 0 { // what stands above the columns' names is a title
+			l.Head, head = b[first].s, cells[first]
+			b, cells = b[first+1:], cells[first+1:]
 		}
-		var cells [][]string
 		for _, x := range b {
 			l.Items = append(l.Items, textItem{From: x.from, To: x.to, N: len(l.Items) + 1, Name: strings.TrimSpace(x.s)})
-			if mark != "" {
-				cells = append(cells, strings.Split(x.s, mark))
-			}
 		}
-		if mark != "" {
+		if cells != nil {
 			l.giveIDs(head, cells)
 		}
 		out = append(out, l.namedOnce())
@@ -1011,35 +1008,22 @@ func wrappedProse(b []textLine) bool {
 	return 10*full >= 6*(len(b)-1) && 10*goesOn >= 3*(len(b)-1)
 }
 
-// csvMark is what parts the cells of some lines when they're rows: all have as many of it. "" when they're none.
-func csvMark(b []textLine) string {
-	for _, mark := range []string{"\t", ";", ","} {
-		if n := strings.Count(b[0].s, mark); n > 0 && !slices.ContainsFunc(b, func(l textLine) bool { return strings.Count(l.s, mark) != n }) {
-			return mark
-		}
+// cellsOfLines is what stands in the cells of some lines when they're rows, nil when they're none, and which of them names the
+// columns: -1 when none does.
+func cellsOfLines(b []textLine) ([][]string, int) {
+	text := make([]string, len(b))
+	for i, l := range b {
+		text[i] = l.s
 	}
-	return ""
-}
-
-// csvHead is 1 when the first of the lines names the columns of the others: all have as many of the same mark, and only
-// the first has no number in it, or every line has a name where it stands.
-func csvHead(b []textLine) int {
-	for _, mark := range []string{"\t", ";", ","} {
-		n := strings.Count(b[0].s, mark)
-		if n == 0 || slices.ContainsFunc(b, func(l textLine) bool { return strings.Count(l.s, mark) != n }) {
-			continue
-		}
-		digits := 0
-		for _, l := range b[1:] {
-			if strings.ContainsAny(l.s, "0123456789") {
-				digits++
-			}
-		}
-		if !strings.ContainsAny(b[0].s, "0123456789") && 2*digits >= len(b)-1 {
-			return 1
-		}
+	rows, mark := rowsOfCSV(strings.Join(text, "\n"))
+	if mark == 0 || len(rows) != len(b) {
+		return nil, -1
 	}
-	return 0
+	titles, head := rowsHead(rows)
+	if !head {
+		return rows, -1
+	}
+	return rows, titles
 }
 
 // ---------- a number of things asked for ----------

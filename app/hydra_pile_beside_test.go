@@ -117,10 +117,10 @@ func TestSeveralListsAreOnePile(t *testing.T) {
 func TestWhatWasTakenIsSaid(t *testing.T) {
 	mails := func(n int) string { return lots(1, n, "## Mail @\n\nWhere is order @?\n\n") }
 	for goal, want := range map[string]string{
-		"Answer these 24 mails.\n\n" + mails(24):                                       "",
-		"Answer these 25 mails.\n\n" + mails(24):                                       "Taken were the 24 mails from 1 to 24. Your message speaks of 25.",
-		"Answer all twenty e-mails, please.\n\n" + mails(24):                           "Taken were the 24 mails from 1 to 24. Your message speaks of 20.",
-		"Answer the 24 mails below, the 12 mails from abroad in English.\n\n" + mails(24): "",
+		"Answer these 24 mails.\n\n" + mails(24):                                           "",
+		"Answer these 25 mails.\n\n" + mails(24):                                           "Taken were the 24 mails from 1 to 24. Your message speaks of 25.",
+		"Answer all twenty e-mails, please.\n\n" + mails(24):                               "Taken were the 24 mails from 1 to 24. Your message speaks of 20.",
+		"Answer the 24 mails below, the 12 mails from abroad in English.\n\n" + mails(24):  "",
 		"Answer these mails in 30 words each. We had 400 mails last year.\n\n" + mails(24): "",
 	} {
 		if p := madePile(t, goal, saysText("mail")); p.took != want {
@@ -152,7 +152,7 @@ func TestHydraAsksWhatElseBelongsToIt(t *testing.T) {
 		"no answer":   {menu(), "dish", `nothing I can say`, nil, 12, "12. Soup 12", "Taken were the 12 dishs from 1 to 12. Not taken: 11 more that look like them, from “1. Roast 1” on."},
 		"the last one's words": {"Answer them.\n\n" + mails, "mail", `{"checks": [], "needs": "nothing", "rest": "its"}`,
 			[]string{"after the last of them the request goes on with these words:\n<<<\nGive everybody the money back.\n\nMia\n>>>", "still a piece of the last mail"}, 12, "## Mail 12\n\nHello.\n\nIt broke.\n\nGive everybody the money back.\n\nMia", ""},
-		"words for all": {"Answer them.\n\n" + strings.Replace(mails, "Give everybody the money back.\n\nMia", "All of it in French, please.", 1), "mail", `{"checks": [], "needs": "nothing", "rest": "all"}`, nil, 12, "## Mail 12\n\nHello.\n\nIt broke.", ""},
+		"words for all":  {"Answer them.\n\n" + strings.Replace(mails, "Give everybody the money back.\n\nMia", "All of it in French, please.", 1), "mail", `{"checks": [], "needs": "nothing", "rest": "all"}`, nil, 12, "## Mail 12\n\nHello.\n\nIt broke.", ""},
 		"nothing to ask": {"Answer them.\n\n" + lots(1, 12, "@. Where is order @?\n"), "mail", `{"checks": [], "needs": "nothing"}`, nil, 12, "12. Where is order 12?", ""},
 	} {
 		var asked string

@@ -35,7 +35,7 @@ const (
 // alike is the way for a message that's a pile. nil for any other: that goes on to the next question, or, when there's a
 // why, to one computer.
 func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) (*hydraWay, string) {
-	goal, no := firstOf(l.filed, l.goal), ""
+	goal, no := rowsOnLines(firstOf(l.filed, l.goal)), ""
 	if l.filed != "" {
 		no = "it goes with a file"
 	}
@@ -318,53 +318,6 @@ func (l *hydraLead) withFile(asked SessionMessage) string {
 	}
 	fence := codeFence(words)
 	return fmt.Sprintf("%s\n\nThe attached file %s:\n%s%s\n%s\n%s", l.goal, firstOf(f.Name, f.Path), fence, lang, words, fence)
-}
-
-// longCells is a file of rows as a table in Markdown, where a line doesn't hold a row each or more than a line can be: mails
-// and reviews are saved with their line breaks. "" for a file that can be read line by line.
-func longCells(text string) string {
-	var rows [][]string
-	long := slices.ContainsFunc(strings.Split(text, "\n"), func(l string) bool { return len(l) > pileLineIs })
-	for _, r := range csvCells(strings.TrimRight(text, "\n"), func(s string, _ bool) madeCell { return madeCell{text: strings.TrimSpace(s), kind: 't'} }) {
-		row := make([]string, len(r))
-		for i, c := range r {
-			long = long || strings.Contains(c.text, "\n")
-			row[i] = strings.ReplaceAll(strings.ReplaceAll(c.text, "|", `\|`), "\n", "<br>")
-		}
-		if strings.Join(row, "") != "" {
-			rows = append(rows, row)
-		}
-	}
-	if !long || len(rows) < 2 || len(rows[0]) < 2 {
-		return ""
-	}
-	if slices.ContainsFunc(rows[0], func(s string) bool { // it's a thing already: what names a column is a word or a few, and no number
-		return strings.ContainsAny(s, "0123456789!?") || strings.Contains(s, "<br>") || strings.Count(s, " ") > 3
-	}) {
-		names := make([]string, len(rows[0]))
-		for i := range names {
-			names[i] = fmt.Sprintf("Column %d", i+1)
-		}
-		rows = slices.Insert(rows, 0, names)
-	}
-	var b strings.Builder
-	last := len(rows[0]) - 1
-	for i, r := range rows {
-		if len(r) > last+1 { // a comma that nobody has put in quotes
-			r[last] = strings.Join(r[last:], ", ")
-		}
-		for k := range rows[0] {
-			cell := ""
-			if k < len(r) {
-				cell = r[k]
-			}
-			b.WriteString("| " + cell + " ")
-		}
-		if b.WriteString("|\n"); i == 0 {
-			b.WriteString(strings.Repeat("|---", last+1) + "|\n")
-		}
-	}
-	return b.String()
 }
 
 // ---------- what's wrong in the end ----------

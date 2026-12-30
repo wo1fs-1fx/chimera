@@ -1076,6 +1076,7 @@ func containsWord(s, word string) bool {
 // pile does the task when its request is one, and says whether it was: else nothing has been done yet, and it goes the
 // way of every long task.
 func (t *TaskManager) pile(ctx context.Context, run *taskRun, req taskReq) bool {
+	req.Goal = rowsOnLines(req.Goal) // for the pile alone: when it's none, the task goes on with the request as it came
 	lists := listsIn(req.Goal)
 	n, asked := countAsked(req.Goal)
 	if len(lists) == 0 && n == 0 {
