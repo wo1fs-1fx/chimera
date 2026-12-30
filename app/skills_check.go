@@ -231,7 +231,7 @@ func startPageRig(ctx context.Context, held bool, switches ...string) (*pageRig,
 		return nil, "Chimera couldn't serve pages (" + err.Error() + ")"
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /preview/{token}/{path...}", r.pa.servePreview)
+	mux.HandleFunc("GET /preview/{token}/{path...}", r.pa.servePlayed)
 	r.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = r.srv.Serve(ln) }()
 	r.port = ln.Addr().(*net.TCPAddr).Port
@@ -282,7 +282,7 @@ func (r *pageRig) open(ctx context.Context) (why string) {
 		params any
 	}{
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Log.enable", nil}, {"Network.enable", nil},
-		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument}},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + "\n" + pageStorageJS}},
 		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": pageW, "height": pageH, "deviceScaleFactor": 1, "mobile": false}},
 	} {
 		if _, err := r.cc.call(ctx, x.method, x.params); err != nil {

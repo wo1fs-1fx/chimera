@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -579,28 +580,102 @@ func TestTheLineOnAPageThatWasTriedOut(t *testing.T) {
 	}
 }
 
-// A change that only got to the next thing that breaks: with "Keep improving" its page goes on from there, and once only it
-// goes back to how it was.
-func TestAPageGoesOnFromWhatItGotPast(t *testing.T) {
+// planMend is an edit to triedPlanner, as a model gives it.
+func planMend(from, to string) string {
+	return "Mended.\n\n<<<<<<< FIND\n" + from + "\n=======\n" + to + "\n>>>>>>> END"
+}
+
+const (
+	planBest  = `$("best").onclick = () => { $("found").textContent = "Best: day " + result.day; };`
+	planWorst = `$("worst").onclick = () => { $("found").textContent = "Worst: day " + days.slice().sort((x, y) => x.high - y.high)[0].day; };`
+)
+
+// Once a mend stays and something still breaks, the page goes back a second time, and no more: often that lay behind what's
+// mended now. To the person all of it is one story.
+func TestAPageGoesBackASecondTime(t *testing.T) {
 	triedChrome(t)
 	o := newToolsOllama(t)
 	_, send := toolsApp(t, o)
 	reply := func(page string) string { return "Here it is.\n\n```html\n" + page + "\n```" }
-	first := toolsSay("Another day.\n\n<<<<<<< FIND\n$(\"best\").onclick = () => { $(\"found\").textContent = \"Best: day \" + result.day; };\n=======\n$(\"best\").onclick = () => { $(\"found\").textContent = \"Best: day \" + top1().day; mark(top1()); };\n>>>>>>> END")
-	then := toolsSay("No mark.\n\n<<<<<<< FIND\n$(\"best\").onclick = () => { $(\"found\").textContent = \"Best: day \" + top1().day; mark(top1()); };\n=======\n$(\"best\").onclick = () => { $(\"found\").textContent = \"Best: day \" + top1().day; };\n>>>>>>> END")
-	o.next(toolsSay(reply(triedPlanner)), first, then)
-	_, m := send(chatReq{Message: "A weather planner, please.", Model: "eyes:12b", Here: true, Hydra: true, Better: true})
+	good := strings.Replace(planBest, "result.day", "top1().day", 1)
+	further := strings.Replace(planBest, "result.day; }", "top1().day; mark(top1()); }", 1)
+	badWorst := strings.Replace(planWorst, "days.slice()", "daily.slice()", 1)
+	both := strings.Replace(triedPlanner, planWorst, badWorst, 1)
+	const best, worst = "a script error when “Best day” was pressed", "a script error when “Worst day” was pressed"
+	for _, c := range []struct {
+		name          string
+		page          string
+		answers       []string // to the page's going back, one after the other
+		left          int      // of them that weren't asked for
+		is            string   // the page the person gets
+		mended, broke []string
+		back, not     string
+	}{
+		{"the next lay behind the first", triedPlanner, []string{planMend(planBest, further), planMend(further, good), planMend("x", "y")}, 1, strings.Replace(triedPlanner, planBest, good, 1), []string{best, best}, nil, "", ""},
+		{"it mends one, then the other", both, []string{planMend(planBest, good), planMend(badWorst, planWorst), planMend("x", "y")}, 1, strings.Replace(triedPlanner, planBest, good, 1), []string{best, worst}, nil, "", ""},
+		{"the second loses something", both, []string{planMend(planBest, good), planMend(badWorst, planWorst) + "\n\n<<<<<<< FIND\n[\"May\", \"June\", \"July\"]\n=======\n[\"May\"]\n>>>>>>> END"}, 0, strings.Replace(both, planBest, good, 1), []string{best}, []string{worst}, "“Month” had fewer choices", ""},
+		{"the second only gets further", triedPlanner, []string{planMend(planBest, further), planMend(further, strings.Replace(further, "mark(", "note(", 1)), planMend("x", "y")}, 1, triedPlanner, nil, []string{best}, "", triedNoMend},
+		{"the first mends nothing", both, []string{planMend("[\"May\", \"June\", \"July\"]", "[\"May\", \"June\", \"July\", \"August\"]"), planMend(planBest, good)}, 1, both, nil, []string{best, worst}, "", triedNoMend},
+	} {
+		say := []toolsReply{toolsSay(reply(c.page))}
+		for _, a := range c.answers {
+			say = append(say, toolsSay(a))
+		}
+		o.next(say...)
+		_, m := send(chatReq{Message: "A weather planner, please.", Model: "eyes:12b", Here: true, Hydra: true})
+		reqs, _, left := o.got()
+		if got := triedOf(t, m); left != c.left || m.Content != reply(c.is) || !slices.Equal(got.Mended, c.mended) || !slices.Equal(got.Broke, c.broke) || got.Back != c.back || got.Not != c.not {
+			t.Errorf("%s: %d answers left, the page is as wanted: %v; %s", c.name, left, m.Content == reply(c.is), mustJSON(m.PageCheck))
+		}
+		if c.name == "the next lay behind the first" {
+			if told := lastOf(reqs[2]); !strings.Contains(told, "mark is not defined") || !strings.Contains(told, "Your page was tried out") || strings.Contains(told, "Your change was") {
+				t.Errorf("what it's told the second time: %s", told)
+			}
+		}
+	}
+}
+
+// With "Keep improving" it goes back three times, and a fourth when the third change stayed.
+func TestAPageGoesBackAFourthTime(t *testing.T) {
+	triedChrome(t)
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	var buttons, js []string
+	for i := range 5 {
+		buttons = append(buttons, fmt.Sprintf("<button id=b%d>Do %c</button>", i, 'A'+i))
+		js = append(js, fmt.Sprintf("document.getElementById('b%d').onclick = () => { thing%d.run(); };", i, i))
+	}
+	page := triedHTML(strings.Join(buttons, " ")+"<p id=o></p>", strings.Join(js, "\n"))
+	say := []toolsReply{toolsSay("Here.\n\n```html\n" + page + "\n```")}
+	for i := range 5 {
+		say = append(say, toolsSay(planMend(js[i], fmt.Sprintf("document.getElementById('b%d').onclick = () => { document.getElementById('o').textContent = 'Done %d.'; };", i, i))))
+	}
+	o.next(say...)
+	_, m := send(chatReq{Message: "A page with buttons, please.", Model: "eyes:12b", Here: true, Hydra: true, Better: true})
+	_, _, left := o.got()
+	if got := triedOf(t, m); len(got.Mended) != 4 || len(got.Broke) != 1 || got.Broke[0] != "a script error when “Do E” was pressed" || left != 1 {
+		t.Errorf("%d answers left: %s", left, mustJSON(m.PageCheck))
+	}
+}
+
+// In the chat's folder the model knows what it did: it's told that its change stays, and what still breaks.
+func TestAPageInTheFolderGoesBackASecondTime(t *testing.T) {
+	triedChrome(t)
+	o := newToolsOllama(t)
+	_, send := toolsApp(t, o)
+	dir := triedFolderChat(t)
+	const said = "It's in `index.html`."
+	badWorst := strings.Replace(planWorst, "days.slice()", "daily.slice()", 1)
+	good := strings.Replace(planBest, "result.day", "top1().day", 1)
+	o.next(callsTool("write_file", toolArgsOf(map[string]any{"path": "index.html", "content": strings.Replace(triedPlanner, planWorst, badWorst, 1)})), toolsSay(said),
+		callsTool("edit_file", toolArgsOf(map[string]any{"path": "index.html", "old_string": planBest, "new_string": good})), toolsSay("The best day is found now."),
+		callsTool("edit_file", toolArgsOf(map[string]any{"path": "index.html", "old_string": "daily.slice()", "new_string": "days.slice()"})), toolsSay("And the worst."))
+	_, m := send(chatReq{Message: "A weather planner, please.", Model: "eyes:12b", Here: true, Hydra: true, ToolsOn: true, Folder: dir})
 	reqs, _, left := o.got()
-	if got := triedOf(t, m); left != 0 || m.Content != reply(changedPage(t, triedPlanner, triedGoodPlan)) || len(got.Mended) != 1 || len(got.Broke) > 0 {
-		t.Fatalf("%d requests, %d left: %s", len(reqs), left, mustJSON(m.PageCheck))
+	if got := triedOf(t, m); left != 0 || len(got.Mended) != 2 || len(got.Broke) > 0 || m.Content != said || fileIn(t, dir, "index.html") != strings.Replace(triedPlanner, planBest, good, 1) {
+		t.Fatalf("%d answers left; %q; %s", left, m.Content, mustJSON(m.PageCheck))
 	}
-	if told := lastOf(reqs[2]); !strings.Contains(told, "mark is not defined") || !strings.Contains(told, "Your page was tried out") || strings.Contains(told, "Your change was") {
-		t.Errorf("what it's told the second time: %s", told)
-	}
-	// Once only, that's no mend: the page goes back to how it was.
-	o.next(toolsSay(reply(triedPlanner)), first, then)
-	_, m = send(chatReq{Message: "A weather planner, please.", Model: "eyes:12b", Here: true, Hydra: true})
-	if got := triedOf(t, m); m.Content != reply(triedPlanner) || len(got.Broke) != 1 || got.Not != "its change didn't mend it" {
-		t.Errorf("once: %s", mustJSON(m.PageCheck))
+	if told := lastOf(reqs[4]); !strings.HasPrefix(told, "[Chimera: before the person gets this, your page was tried out again the same way, with your change in it, which stays. This still breaks:") || !strings.Contains(told, "daily is not defined") {
+		t.Errorf("the second time it's told %s", told)
 	}
 }

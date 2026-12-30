@@ -202,6 +202,9 @@ func (t *TaskManager) Start(req taskReq) (*taskRun, error) {
 			return nil, errors.New("a reply is still being written in this chat")
 		}
 	}
+	if t.app.hydraLeads(sess.ID) {
+		return nil, errHydraAtWork
+	}
 	if len(sess.Messages) == 0 || sess.Title == "New chat" {
 		sess.Title = titleFrom(goal)
 	}

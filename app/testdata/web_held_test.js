@@ -61,7 +61,7 @@ same([page({ held: "" }).pageWaits(old), page().pageWaits(old)], ["", ""], "a wi
   const words = new Function("WAITS", cut("const heldTip = ", "function pagesHTML") + "\nreturn { heldTip, heldBy };")(page().WAITS);
   check(/never came to an end/.test(words.heldTip("unfinished")) && words.heldBy("unfinished") === "its test run never ended", "an unfinished one says why");
   check(/read files from outside/.test(words.heldTip("files")) && /read the web/.test(words.heldBy("web")) && /read pages from the web/.test(words.heldTip(true)), "what a chat had read is said as before");
-  const after = (m, before) => new Function("readsWeb", "pageWaits", cut("function afterWeb(", "// md()'s choices") + "\nreturn afterWeb;")((x) => (x && x.web ? "web" : ""), () => "stuck")(before ? { previousElementSibling: { _m: before } } : null, m);
+  const after = (m, before) => new Function("readsWeb", "ownPage", "pageWaits", cut("function afterWeb(", "// md()'s choices") + "\nreturn afterWeb;")((x) => (x && x.web ? "web" : ""), () => false, () => "stuck")(before ? { previousElementSibling: { _m: before } } : null, m);
   same([after({}), after({ web: 1 }), after({}, { web: 1 })], ["stuck", "web", "web"], "what a chat had read comes first");
   check(/if \(box\._frame \|\| !stage \|\| modelWaits\(box\)\) return;/.test(app), "a 3D preview asks too");
 }

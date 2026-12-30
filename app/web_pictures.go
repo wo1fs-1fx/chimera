@@ -1494,6 +1494,8 @@ func (g *GenManager) newPicFinder(ctx context.Context, gen *generation, req chat
 	switch {
 	case err != nil:
 		f.off = "the chat couldn't be read"
+	case req.plain:
+		f.off = "a run puts only the words together" // nobody waits for a picture that nobody sees (linkCites)
 	case req.Offline:
 		f.off = "Offline keeps this chat on this computer"
 	case !g.app.webOn():
