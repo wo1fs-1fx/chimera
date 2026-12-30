@@ -106,6 +106,9 @@ func (l *hydraLead) inPieces() hydraEnd {
 	if text == "" {
 		return hydraEnd{Why: "None of the pieces came back."}
 	}
+	for _, p := range cut.Pieces { // and what's still missing in one that is there
+		lost = append(lost, slices.DeleteFunc(cut.look(p, p.text).gone, func(t string) bool { return containsWord(alikeText(p.text), alikeText(t)) })...)
+	}
 	end := hydraEnd{Text: text}
 	if l.stopped() {
 		return end
@@ -332,12 +335,15 @@ func (c *hydraCut) look(p *hydraPiece, text string) (s hydraSlips) {
 }
 
 // mends is whether what came back for a piece is that piece with less wrong in it: some answer with a word about it, or with
-// only what was missing. A good part of it may go when something is to go, and next to nothing when it isn't.
+// only what was missing. A good part of it may go when something is to go, and next to nothing when only its end is missing.
 func (c *hydraCut) mends(p *hydraPiece, was, now string) bool {
 	old, all := c.look(p, was), titlesIn(now)
 	least := 9 * len(was) / 10
-	if len(old.twice)+len(old.others) > 0 {
+	switch {
+	case len(old.twice)+len(old.others) > 0:
 		least = len(was) / 3
+	case len(old.gone) > 0:
+		least = len(was) / 2
 	}
 	return len(now) > least && len(c.slips(p, now)) < len(old.say()) && !slices.ContainsFunc(p.Things, func(t string) bool {
 		return amongTitles(titlesIn(was), t) && !amongTitles(all, t)

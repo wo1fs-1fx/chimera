@@ -764,8 +764,12 @@ func TestAPieceIsOnlyReplacedByAllOfIt(t *testing.T) {
 			return "## Barn\n\nWarm."
 		}
 		gen := hydraSends(t, a, chatReq{Message: seasons})
-		if s, _ := hydraDone(t, a, gen.sessionID); s.Messages[1].Content != want+"\n\n## Barn\n\nWarm." {
-			t.Errorf("sent back, it came as %q, and the reply is now %q", back, s.Messages[1].Content)
+		note := "" // what's still missing is said under the reply
+		if want == first {
+			note = "Not in it: Harbor. No computer got that done."
+		}
+		if s, _ := hydraDone(t, a, gen.sessionID); s.Messages[1].Content != want+"\n\n## Barn\n\nWarm." || s.Messages[1].Note != note {
+			t.Errorf("sent back, it came as %q, and the reply is now %q, with %q under it", back, s.Messages[1].Content, s.Messages[1].Note)
 		}
 	}
 	c := &hydraCut{Pieces: []*hydraPiece{{}}}
