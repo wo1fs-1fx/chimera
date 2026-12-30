@@ -97,6 +97,10 @@ func TestSeveralListsAreOnePile(t *testing.T) {
 	if at := []int{strings.Index(out, "## Starters\n\n- **Soup 1:** Good, Starters 1."), strings.Index(out, "\n\n## Mains\n\n- **Roast 1:** Good, Mains 1."), strings.Index(out, "*Mains 3 has no answer.*"), strings.Index(out, "\n\n## Desserts\n\n- **Tart 1:** Good, Desserts 1.")}; at[0] != 0 || !slices.IsSorted(at) {
 		t.Errorf("%v in\n%s", at, out)
 	}
+	// A model that finds no letter for "all of them" says "new", though nothing is to be made up: then it means them all.
+	if p = madePile(t, menu(), strings.Replace(saysText("dish"), `"A"`, `"new"`, 1)); p.made || len(p.things) != 20 || p.label(12) != "Mains 1" || len(p.beside) != 1 {
+		t.Errorf("with \"new\" it's %d things made up: %v, %s", len(p.things), p.made, labelsOf(p))
+	}
 	// Without headings a letter tells them apart, and where the numbers just go on nothing has to.
 	plain := "Answer each.\n\n" + lots(1, 9, "@) Why is it @?\n") + "\nSo much for those, and now to the ones of last week, which are older.\n\n" + lots(1, 8, "@) Where is it, @?\n")
 	if p = madePile(t, plain, strings.Replace(saysText("question"), `"A"`, `"A, B"`, 1)); labelsOf(p) != "A1 A2 A3 A4 A5 A6 A7 A8 A9 B1 B2 B3 B4 B5 B6 B7 B8" {
