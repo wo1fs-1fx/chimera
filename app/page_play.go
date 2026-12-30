@@ -570,7 +570,8 @@ func (r *pageRig) answer(cc *cdpConn, method string, params any) {
 // leaving says whether a document asked for is the page going elsewhere: the first one asked
 // for is the page itself (its frame is noted), and another for that frame is it leaving
 // (said in keptWords' words, and its failure isn't the page's). A frame inside the page loads
-// as it would.
+// as it would. One that isn't open yet may still go on, to another page beside it or to itself, a few times: an intro shown
+// once, a sign-in. Called off there, it would stand half made for good, since Chrome never says that it has loaded.
 func (l *pageLog) leaving(frame, netID, u, method string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -580,6 +581,13 @@ func (l *pageLog) leaving(frame, netID, u, method string) bool {
 	}
 	if frame != l.frame {
 		return false
+	}
+	select {
+	case <-l.loaded:
+	default:
+		if l.goesOn++; l.goesOn < 5 && method == "GET" && strings.HasPrefix(u, l.base) {
+			return false
+		}
 	}
 	if netID != "" {
 		if l.calledOff == nil {

@@ -11,10 +11,10 @@ const contrast = (a, b) => { const [x, y] = [lum(tok(a)), lum(tok(b))].sort((p, 
 T.assert(contrast("--text", "--surface") >= 7 && contrast("--muted", "--surface") >= 4.5 && contrast("--accent", "--surface") >= 4.5, "text, muted text and the accent read on a card");
 T.assert(contrast("--accent-ink", "--accent") >= 4.5 && contrast("--ok", "--surface") >= 4.5 && contrast("--danger", "--surface") >= 4.5 && contrast("--bg", "--ok") >= 4.5 && contrast("--bg", "--danger") >= 4.5, "the buttons' words read, filled or not");
 
-// It opens on a due card's front, every card in box 1, nothing saved where storage throws.
+// It opens on a due card's front, every card in box 1, nothing saved where it wouldn't last.
 const N = cards.CARDS.length, turn = () => { const t = getComputedStyle($(".inner")).transform; return t === "none" ? 1 : new DOMMatrix(t).m11; };
 let canStore = false;
-try { localStorage.setItem("fc-test", "1"); localStorage.removeItem("fc-test"); canStore = true; } catch (e) {}
+try { localStorage.setItem("fc-test", "1"); localStorage.removeItem("fc-test"); canStore = self.origin !== "null"; } catch (e) {}
 T.assert(cards.saved === canStore && $("#stats").textContent.includes(canStore ? "saved in this browser" : "can't save"), "it says whether progress can be saved here");
 T.assert(cards.deck.length === N && cards.queue.length === N && cards.boxes().join() === [N, 0, 0, 0, 0].join(), "every card starts due, in box 1");
 let graded = 0; // every grade that counts, to check the stats against

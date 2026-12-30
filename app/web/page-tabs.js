@@ -62,13 +62,12 @@ window.addEventListener("message", (e) => {
   if (sizes && !same(told.sizes, st.sizes)) toolSay(host, { sizes: { ...Object.fromEntries(Object.keys(told.sizes).map((n) => [n, 1])), ...st.sizes } });
 });
 // A page has saved something, in the stand-in it has for the browser's storage (page_storage.js). How long that lasts is said
-// under the first page that does so, and under no other while that one is there. Below its frame, so that the page neither
-// moves nor changes its size under the mouse of whoever is using it. (A tab of its own is Chimera's preview still, so what it
-// saves there goes the same way.)
+// under each page that does so, once: whoever uses the third version of a list doesn't look under the first. Below its frame, so
+// that the page neither moves nor changes its size under the mouse of whoever is using it. (In a tab of its own the page says it.)
 window.addEventListener("message", (e) => {
-  if (!e.data || e.data.type !== "chimera-keeps" || $("#messages .preview + .preview-keeps")) return;
+  if (!e.data || e.data.type !== "chimera-keeps") return;
   const host = toolHost(e.source);
-  if (host && host.closest("#messages")) host.insertAdjacentHTML("afterend", '<div class="fine preview-keeps">What this page saves is gone once it\'s loaded again here. Opened as a file in a browser, it keeps it.</div>');
+  if (host && host.closest("#messages") && !(host.nextElementSibling && host.nextElementSibling.matches(".preview-keeps"))) host.insertAdjacentHTML("afterend", '<div class="fine preview-keeps">What this page saves is gone once it\'s loaded again here. Opened as a file in a browser, it keeps it.</div>');
 });
 function askPictures(host) { // of what's in the list and has none yet
   const st = toolsOf(host), lack = st.open === "c3d" ? [...st.things.keys()].filter((n) => !st.asked.has(n)) : [];
@@ -306,8 +305,9 @@ function renewBlock(msg, block, r) {
 }
 // Reload, and the page in a window of its own, show it as it is now.
 async function renewPreview(host, block) {
-  const f = $("iframe", host), a = $(".preview-bar a.btn", host);
+  const a = $(".preview-bar a.btn", host);
   const r = await api("POST", "/api/preview", { session_id: toolChat(host), html: bundledPage(block).html, instead: a ? new URL(a.href).pathname : "" });
+  const f = $("iframe", host); // the one that's there now: Reload brings a new one
   if (f) f._next = inChat(r.url);
   if (a) a.href = r.url;
 }

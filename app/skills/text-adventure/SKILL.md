@@ -26,7 +26,7 @@ A tested one-file story engine, The Drowned Bell: nine scenes under sea cliffs, 
 - `check()` runs as the page loads and logs a console error for each `go` to no scene and each dead end; Chimera's play reports them, so fix them all.
 - Items are one of each; count things with a stat (`add: { arrows: 3 }`). Every stat but `hp` and `maxHp` shows in the panel by itself.
 - A choice that stays and changes things needs `noFlag` with `set`, or `lacks`, or it can be taken again and again. Staying doesn't repeat the scene's text or effects.
-- `localStorage` throws in a sandboxed page, as in Chimera's chat: saving stays inside `try`, and a save lasts the visit anyway.
+- `localStorage` can throw in a sandboxed page, and in Chimera's chat what it holds is gone with the page: saving stays inside `try` and goes by `LASTS`, and a save lasts the visit anyway.
 - Choices are buttons with `click` handlers (mouse, touch, keys); the key handler leaves Enter and Space to a focused button, or a choice is taken twice. No `alert` or `confirm`; text goes through `esc()`.
 
 ## Verification

@@ -133,9 +133,10 @@ const STORY = {
 };
 const SAVE_KEY = "drowned-bell-save", TYPE_SPEED = 90; // characters a second as text types out; 0 shows it at once
 
-// ===== Saving: storage can be blocked (a sandboxed page), so always in try; a save lasts the visit anyway =====
+// ===== Saving: storage can be blocked, so always in try, and in a sandboxed page (a chat's) it doesn't last; a save lasts the visit anyway =====
+const LASTS = self.origin !== "null" || location.protocol === "file:";
 let kept = null;
-const store = (v) => { kept = v; try { localStorage.setItem(SAVE_KEY, v); return true; } catch (e) { return false; } };
+const store = (v) => { kept = v; try { localStorage.setItem(SAVE_KEY, v); return LASTS; } catch (e) { return false; } };
 const stored = () => { try { return localStorage.getItem(SAVE_KEY) || kept; } catch (e) { return kept; } };
 
 // ===== The adventure =====

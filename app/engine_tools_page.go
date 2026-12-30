@@ -118,6 +118,7 @@ type pageLog struct {
 	frame     string
 	dialogs   []string
 	left      []string
+	goesOn    int // how often it went to another page, or to itself, before it had loaded
 	calledOff map[string]bool
 	// check_page's steps (engine_tools_page_steps.go): what the page did besides breaking, in
 	// words and in order, where it is, whether it's on its way to another page, and whether the
@@ -324,6 +325,11 @@ func (l *pageLog) take(m cdpMsg) {
 			} else {
 				what = first
 			}
+		}
+		// Thrown by what stands in for the browser's own (page_storage.js), which has no address: the page's line that asked is told.
+		if at := slices.IndexFunc(d.StackTrace.CallFrames, func(f callFrame) bool { return f.URL != "" }); d.URL == "" && at >= 0 {
+			f := d.StackTrace.CallFrames[at]
+			d.URL, d.LineNumber, d.ColumnNumber = f.URL, f.LineNumber, f.ColumnNumber
 		}
 		var calls []pageCall
 		if d.URL != "" {

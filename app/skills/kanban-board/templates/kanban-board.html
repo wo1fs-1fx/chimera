@@ -88,9 +88,10 @@ function readBoard(v) { // Export's file, checked: [cols, cards], or null
   return cs.length ? [cs.map(({ cards, ...c }) => c), cs.flatMap((c) => c.cards.filter((k) => str(k?.title)).map((k) => card(k, c.id)))] : null;
 }
 const exportJSON = () => JSON.stringify({ columns: cols.map(({ id, ...c }) => ({ ...c, cards: cards.filter((k) => k.col === id).map(({ id, col, ...k }) => k) })) }, null, 2);
+const LASTS = self.origin !== "null" || location.protocol === "file:"; // in a sandboxed page (a chat's) nothing does
 let saved = false, cols, cards, editing = null; // editing: a card id
 try { [cols, cards] = readBoard(JSON.parse(localStorage.getItem(STORE_KEY))); } catch (e) { [cols, cards] = readBoard(SAMPLE); } // storage can be blocked
-function save() { try { localStorage.setItem(STORE_KEY, exportJSON()); saved = true; } catch (e) { saved = false; } }
+function save() { try { localStorage.setItem(STORE_KEY, exportJSON()); saved = LASTS; } catch (e) { saved = false; } }
 const ui = { q: "", show: "" }, undos = []; // show: "" for all, "p:<priority>" or "l:<label>"
 const colOf = (id) => cols.find((c) => c.id === id), find = (id) => cards.find((k) => k.id === id);
 const visible = (c) => cards.filter((k) => k.col === c.id && ["", "p:" + k.priority, ...k.labels.map((l) => "l:" + l)].includes(ui.show) &&

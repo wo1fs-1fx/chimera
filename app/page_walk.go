@@ -451,7 +451,6 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 		return w
 	}
 	h := &pageHands{cc: r.cc}
-	base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, r.pa.previews.addFile(rel, folder))
 	var log *pageLog
 	had := map[string]bool{}
 	add := func(kind string, rank int, at, format string, args ...any) {
@@ -467,6 +466,8 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 	knownErrs := map[string]bool{} // as it opens: said once, and not again when it's opened anew
 	open := func(width, height int) error {
 		size(width, height)
+		// Under an address of its own each time: it finds nothing of what it saved before (page_storage.js).
+		base := fmt.Sprintf("http://127.0.0.1:%d/preview/%s/", r.port, r.pa.previews.addFile(rel, folder))
 		scripts, starts := map[string]string{}, map[string]int{} // the page there now may be the one that doesn't answer
 		if log != nil {
 			log.mu.Lock()
@@ -489,6 +490,14 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 		log.mu.Lock()
 		log.went = nil // its own opening isn't something the first button did
 		log.mu.Unlock()
+		var at struct{ Path string }
+		if err := eval(`JSON.stringify({ path: location.pathname.split("/").slice(3).map(decodeURIComponent).join("/") })`, &at); err != nil {
+			return err
+		}
+		if at.Path != rel {
+			w.Why = "it goes on to `" + at.Path + "` by itself as it opens" // what's there is that page's
+			return fmt.Errorf("it is elsewhere")
+		}
 		var none struct{}
 		return eval(walkKitJS, &none)
 	}

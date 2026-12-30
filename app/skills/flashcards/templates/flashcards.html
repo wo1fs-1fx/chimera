@@ -107,11 +107,12 @@ const CARDS = [
   { front: "buenos días", back: "good morning" },
 ];
 
-// ===== Saved progress (in try: storage throws in a sandboxed page) =====
+// ===== Saved progress (in try: storage can be blocked; and in a sandboxed page, a chat's, it doesn't last) =====
+const LASTS = self.origin !== "null" || location.protocol === "file:";
 function load() { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch (e) { return {}; } }
 function save() {
   const boxes = Object.fromEntries(app.deck.map((c) => [c.key, [c.box, c.due]]));
-  try { localStorage.setItem(STORE_KEY, JSON.stringify({ boxes, added: app.added, stats: app.stats })); app.saved = true; } catch (e) { app.saved = false; }
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ boxes, added: app.added, stats: app.stats })); app.saved = LASTS; } catch (e) { app.saved = false; }
 }
 
 // ===== Typed answers, compared forgivingly =====

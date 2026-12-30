@@ -11,9 +11,9 @@ const contrast = (a, b) => { const [x, y] = [lum(tok(a)), lum(tok(b))].sort((p, 
 T.assert(contrast("--text", "--raised") >= 7 && contrast("--muted", "--raised") >= 4.5, "text and muted text read on a card");
 T.assert(contrast("--accent-ink", "--accent") >= 4.5 && ["--low", "--med", "--high", "--urgent"].every((p) => contrast(p, "--raised") >= 4.5), "the accent and the priorities' colours read");
 
-// Storage: the chat's sandbox refuses localStorage; the board says so and works all the same.
+// Storage: in the chat's sandbox nothing lasts; the board says so and works all the same.
 let canStore = false;
-try { localStorage.setItem("kanban-test", "1"); localStorage.removeItem("kanban-test"); canStore = true; } catch (e) {}
+try { localStorage.setItem("kanban-test", "1"); localStorage.removeItem("kanban-test"); canStore = self.origin !== "null"; } catch (e) {}
 T.assert(B.state().saved === canStore && document.getElementById("saved").textContent.startsWith(canStore ? "Saved" : "Not saved"), "it says whether it can save here");
 const d = B.day;
 if (canStore) B.importJSON(JSON.stringify({ columns: [ // what a first visit shows; a board saved before would differ

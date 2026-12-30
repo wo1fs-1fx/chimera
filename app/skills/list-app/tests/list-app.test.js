@@ -10,9 +10,9 @@ const contrast = (a, b) => { const [x, y] = [lum(tok(a)), lum(tok(b))].sort((p, 
 T.assert(contrast("--text", "--surface") >= 7 && contrast("--muted", "--surface") >= 4.5, "text and muted text read on a row");
 T.assert(contrast("--accent-ink", "--accent") >= 4.5 && contrast("--accent", "--surface") >= 3, "the accent and the text on it read");
 
-// Storage: the chat's sandbox refuses localStorage; the app says so and works all the same.
+// Storage: in the chat's sandbox nothing lasts; the app says so and works all the same.
 let canStore = false;
-try { localStorage.setItem("list-app-test", "1"); localStorage.removeItem("list-app-test"); canStore = true; } catch (e) {}
+try { localStorage.setItem("list-app-test", "1"); localStorage.removeItem("list-app-test"); canStore = self.origin !== "null"; } catch (e) {}
 T.assert(app.saved === canStore && document.getElementById("saved").textContent.startsWith(canStore ? "Saved" : "Not saved"), "it says whether it can save here (" + (canStore ? "it can" : "a sandbox: it can't") + ")");
 const START = [{ text: "Water the plants", note: "The fern likes a little extra." }, { text: "Book the dentist" }, { text: "Read two chapters", note: "Before Friday's book club." },
   { text: "Pick up the parcel", done: true }, { text: "Plan the weekend walk", note: "Check the forecast first." }];

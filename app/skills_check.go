@@ -57,6 +57,10 @@ type SkillPageResult struct {
 	silent   bool     // its Chrome gave no sign of life
 }
 
+// shopHadNoStorage is a line of the storefront's test as Chimera brought it until 1.5.5, when a page here had no storage. A shop
+// that somebody changed keeps that test (installBuiltins), and nothing is wrong with it for that (page_storage.go).
+const shopHadNoStorage = `T.assert((() => { try { localStorage.length; return false; } catch (e) { return true; } })() && save() === false, "here the sandbox refuses storage, and the shop works without it");`
+
 // skillTestKit is what a page's test gets as T.
 const skillTestKit = `const T = (() => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -712,7 +716,7 @@ func checkSkillPage(ctx context.Context, rig *pageRig, dir, rel string) (r Skill
 			r.Problems = []string{"its test can't be read: " + err.Error()}
 			return r
 		}
-		script = string(code)
+		script = strings.Replace(string(code), shopHadNoStorage, "", 1)
 	}
 	run := rig.run(ctx, string(html), folder, assets, script, r.Test)
 	r.Said, r.Offline, r.silent = run.Said, run.Offline, run.Silent

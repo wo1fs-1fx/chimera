@@ -52,7 +52,7 @@ await pick("Talk to the net-mender");
 await ready();
 T.assert(S().scene === "mender" && !texts().includes("Sell her the black pearl"), "a choice with hide: true stays out of sight while it's shut");
 await T.click("#save");
-T.assert(/Saved/.test($("#note").textContent), "Save says it saved");
+T.assert(/Saved/.test($("#note").textContent) && /for this visit/.test($("#note").textContent) === (self.origin === "null"), "Save says it saved, and when that won't last");
 await pick("Buy her rope (5 gold)");
 await ready();
 T.assert(S().items.includes("Tarred rope") && S().stats.gold === 0 && !texts().some((t) => t.startsWith("Buy")), "the rope costs 5 gold, and then the offer is gone (lacks)");

@@ -138,7 +138,8 @@ func TestAStandInDoesWhatTheRealStorageDoes(t *testing.T) {
 	}
 }
 
-// A page that has the browser's own storage keeps it, and what it holds is there when it's loaded again. In a chat it isn't.
+// A page that has the browser's own storage keeps it, and what it holds is there when it's loaded again. So is what the
+// stand-in holds, when the page loads itself again.
 func TestAPageWithARealStorageKeepsIt(t *testing.T) {
 	if chromePath() == "" {
 		t.Skip("no Chrome here")
@@ -153,7 +154,7 @@ func TestAPageWithARealStorageKeepsIt(t *testing.T) {
 			t.Errorf("sandboxed %v: %s", sandboxed, got)
 		}
 		again()
-		if got, want := is(), map[bool]string{true: `[null,"1","yes",1,true]`, false: `["1","2","yes",1,true]`}[sandboxed]; got != want {
+		if got := is(); got != `["1","2","yes",1,true]` {
 			t.Errorf("sandboxed %v, loaded again: %s", sandboxed, got)
 		}
 	}
@@ -302,8 +303,8 @@ func TestWhateverPlaysAPageLetsItKeepThings(t *testing.T) {
 	}
 }
 
-// In a chat, in a real (hidden) browser: a page in a reply and one in the folder run and keep things, and it's said once how
-// long. Loaded again they begin with nothing. In a window of its own a page runs just so.
+// In a chat, in a real (hidden) browser: a page in a reply and one in the folder run and keep things, and under each it's said
+// once how long. Loaded again there they begin with nothing. In a window of its own a page runs just so.
 func TestAPageInAChatKeepsThingsUntilItsLoadedAgain(t *testing.T) {
 	if chromePath() == "" {
 		t.Skip("no Chrome here")
@@ -330,14 +331,14 @@ func TestAPageInAChatKeepsThingsUntilItsLoadedAgain(t *testing.T) {
 	p.eval(`for (const f of frames_()) f.contentWindow.postMessage("add", "*"); 1`)
 	p.untilTrue(`says(0) === "2,2,2" && says(1) === "2,2,2"`, "keeping one more in each")
 	const line = "What this page saves is gone once it's loaded again here. Opened as a file in a browser, it keeps it."
-	p.untilTrue(`document.querySelectorAll(".preview-keeps").length === 1`, "saying how long that lasts")
+	p.untilTrue(`document.querySelectorAll(".preview-keeps").length === 2`, "saying how long that lasts")
 	if got := p.eval(`document.querySelector("#messages .code .preview + .preview-keeps").textContent`); got != line {
 		t.Errorf("it says %q", got)
 	}
 	p.eval(`told.clear(); for (const b of document.querySelectorAll('#messages [data-code-act="reload"]')) b.click(); 1`)
 	p.untilTrue(`says(0) === "1,1,1" && says(1) === "1,1,1"`, "beginning anew")
 	time.Sleep(700 * time.Millisecond)
-	if n := p.eval(`document.querySelectorAll(".preview-keeps").length`); n != "1" {
+	if n := p.eval(`document.querySelectorAll(".preview-keeps").length`); n != "2" {
 		t.Errorf("it's said %s times", n)
 	}
 	if got := p.eval(`const n = document.querySelector(".preview-keeps"), b = n.closest(".code"), seen = () => getComputedStyle(n).display; const was = seen(); b.classList.remove("previewing"); const code = seen(); b.classList.add("previewing"); [was, code, seen()].join()`); got != "block,none,block" {

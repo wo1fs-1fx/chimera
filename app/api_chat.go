@@ -555,6 +555,7 @@ type previewPage struct {
 	file   string // a page in the folder, read from it each time (previewFile); html is then unused
 	folder string
 	at     time.Time
+	opened []time.Time // when it was last opened in a window of its own (spins, page_storage.go)
 }
 
 type previewStore struct {
@@ -669,6 +670,9 @@ func (a *App) servePreview(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		http.Error(w, "This preview has expired: show it again from the chat.", http.StatusNotFound)
 		return
+	}
+	if r.Header.Get("Sec-Fetch-Dest") == "document" && a.previews.spins(pg) {
+		r = asWritten(r)
 	}
 	w.Header().Set("Content-Security-Policy", previewCSP)
 	w.Header().Set("Referrer-Policy", "no-referrer")

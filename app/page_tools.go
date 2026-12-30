@@ -97,20 +97,30 @@ func pageModels(page string) (at int, three, loader string) {
 	return -1, "", "" // no module could find it by that name
 }
 
+var pageCommentRe = regexp.MustCompile(`(?s)<!--.*?-->`)
+
 // firstInHead puts a script first in a page: right after <head>, else after <html>, else after the doctype, else at the very
-// start, and always before its own first script: that may hold another page in its words, with a <head>. The page is otherwise
-// as written.
+// start, and always before its own first script: that may hold another page in its words, with a <head>. What a comment says of
+// such tags doesn't count. The page is otherwise as written, and one in UTF-16 (a report of PowerShell's) gets no script: in
+// other letters than its own that would spoil it.
 func firstInHead(page, script string) string {
-	top := page
-	if loc := scriptOpenRe.FindStringIndex(page); loc != nil {
-		top = page[:loc[0]]
+	if strings.HasPrefix(page, "\xff\xfe") || strings.HasPrefix(page, "\xfe\xff") {
+		return page
+	}
+	mark := ""
+	if strings.HasPrefix(page, "\ufeff") { // UTF-8's own stays the first of all
+		mark, page = page[:3], page[3:]
+	}
+	top := pageCommentRe.ReplaceAllStringFunc(page, func(s string) string { return strings.Repeat(" ", len(s)) })
+	if loc := scriptOpenRe.FindStringIndex(top); loc != nil {
+		top = top[:loc[0]]
 	}
 	for _, re := range []*regexp.Regexp{headOpenRe, htmlOpenRe, doctypeRe} {
 		if loc := re.FindStringIndex(top); loc != nil {
-			return page[:loc[1]] + script + page[loc[1]:]
+			return mark + page[:loc[1]] + script + page[loc[1]:]
 		}
 	}
-	return script + page
+	return mark + script + page
 }
 
 // ---------- kept in the page ----------

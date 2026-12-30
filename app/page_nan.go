@@ -73,6 +73,7 @@ func whenceNaN(ctx context.Context, cc *cdpConn, url string) string {
 	defer func() {
 		_, _ = cc.call(ctx, "Page.removeScriptToEvaluateOnNewDocument", map[string]any{"identifier": id.Identifier})
 	}()
+	_, _ = cc.call(ctx, "Runtime.evaluate", map[string]any{"expression": "localStorage.clear(); sessionStorage.clear()"}) // it's to begin as it did the first time
 	if _, err := cc.call(ctx, "Page.navigate", map[string]any{"url": url}); err != nil {
 		return ""
 	}

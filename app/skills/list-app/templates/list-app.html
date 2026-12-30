@@ -82,10 +82,11 @@ const SAMPLE = [ // the list on a first visit
 ];
 const FILTERS = { all: ["All", () => true], active: ["To do", (it) => !it.done], done: ["Done", (it) => it.done] };
 
-// ===== Saved items: storage can be blocked (a sandboxed page), so always in try =====
+// ===== Saved items: storage can be blocked, so always in try; and in a sandboxed page (a chat's) it doesn't last =====
+const LASTS = self.origin !== "null" || location.protocol === "file:";
 let saved = false;
 function load() { try { return JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { return null; } }
-function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(items)); saved = true; } catch (e) { saved = false; } }
+function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(items)); saved = LASTS; } catch (e) { saved = false; } }
 
 // ===== The list: an item is { id, text, note, done }; changes go through change() =====
 const clean = (x) => ({ id: Math.random().toString(36).slice(2, 10), text: String(x.text).trim().slice(0, 500), note: String(x.note || "").trim(), done: !!x.done });

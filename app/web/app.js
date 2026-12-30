@@ -2953,9 +2953,9 @@ const inChat = (url) => url + (url.includes("?") ? "&" : "?") + "in=chat"; // wi
 async function showAgain(f) { // as it was changed since (_next), with what was set just now
   lrTook(f); // what's newer under a run comes with it (long-run.js)
   await toolsKept(f.closest(".preview"));
-  const to = f._next || f.src;
-  f._next = "";
-  f.src = to;
+  const g = f.cloneNode(); // a new frame, where the page finds nothing of what it saved before (page_storage.js)
+  g.src = f._next || f.src;
+  f.replaceWith(g);
 }
 // A page from the chat's folder: the server reads it, and what it loads, from there each
 // time it's asked for, so Reload shows the newest version.
