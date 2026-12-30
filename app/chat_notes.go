@@ -154,9 +154,15 @@ func (a *App) notesNow(sess *Session) ChatNotes {
 		n.Memory = a.memory.Active()
 		folderFiles = !a.memory.Get().FolderFilesOff
 	}
-	if sess.Group != "" {
+	group := sess.Group
+	if group == "" && sess.StepOf != "" { // a step of a run stands in no group: its run's chat does
+		if run, err := a.sessions.Get(sess.StepOf); err == nil {
+			group = run.Group
+		}
+	}
+	if group != "" {
 		for _, g := range a.sessions.Groups() {
-			if g.ID == sess.Group && g.Notes != "" {
+			if g.ID == group && g.Notes != "" {
 				n.GroupName, n.Group = g.Name, g.Notes
 			}
 		}
@@ -492,7 +498,7 @@ func hasHeadReply(msgs []SessionMessage) bool {
 // chatPicturesOn says whether a chat's replies may show pictures from the web: web search on in
 // Settings, the chat not kept off the web, and the message not sent Offline.
 func (a *App) chatPicturesOn(sess *Session, req chatReq) bool {
-	return a.webOn() && sess != nil && !sess.NoWeb && !req.Offline
+	return a.webOn() && sess != nil && !sess.NoWeb && !req.Offline && !req.plain // (a run puts only the words together)
 }
 
 // chatPagesNote tells a chat model what the page does with its reply (Nov 27, the user's ask:

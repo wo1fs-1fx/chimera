@@ -299,7 +299,7 @@
     </div>
     <form class="panel lib-add" id="lib-add" hidden autocomplete="off">
       <h2 class="section-title">Add to the library</h2>
-      <p class="fine">Entries are checked by the network's biggest model before long tasks use them. Python and Blender scripts can also be test-run on the host's computer.</p>
+      <p class="fine">Entries are checked by the network's biggest model before they're used. For now only the older long tasks use them, which a script can start. Python and Blender scripts can also be test-run on the host's computer.</p>
       <div class="lib-add-grid">
         <label class="row stack"><span>Kind</span><select class="field" id="la-kind"><option value="snippet">Code snippet</option><option value="blender">Blender script</option><option value="lesson">Lesson</option><option value="prompt">Prompt</option></select></label>
         <label class="row stack"><span>Language</span><input class="field" id="la-lang" placeholder="python" spellcheck="false"></label>
@@ -503,8 +503,8 @@
         <p class="fine">Bigger models leave less memory for you while you're connected. 0 means no limit.</p>
         <label class="row toggle"><span>Free model memory when I disconnect</span><input type="checkbox" data-setting="free_memory_on_disconnect"></label>
         <label class="row toggle"><span>Connect when Chimera opens</span><input type="checkbox" data-setting="connect_on_launch"></label>
-        <label class="row toggle"><span>Let my devices help my long tasks</span><input type="checkbox" data-setting="auto_help"></label>
-        <p class="fine">When you start a long task, your other devices connect to pitch in, then stand down when it's done.</p>
+        <label class="row toggle"><span>Let my devices help with my big jobs</span><input type="checkbox" data-setting="auto_help"></label>
+        <p class="fine">When Hydra has a message done by all your computers, your other devices connect to pitch in, then stand down when it's done.</p>
         <label class="row toggle"><span>My own programs go first</span><input type="checkbox" data-setting="yours_first"></label>
         <p class="fine">While another program here needs the graphics chip, a model that works for the network waits or takes turns with it, and nothing new begins. Lending stays on, and goes on by itself when your program is done.</p>
         <label class="row toggle"><span>Run my long tasks' scripts here to check them</span><input type="checkbox" data-setting="check_results"></label>

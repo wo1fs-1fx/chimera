@@ -622,7 +622,7 @@ func readPast(msgs []SessionMessage) bool {
 // messages (web_chat.go), or an engine's web_search or read_url that gave something.
 func readTheWeb(msgs []SessionMessage) bool {
 	for _, m := range msgs {
-		if m.Orchestra != nil && m.Orchestra.Web { // its pieces did
+		if m.Orchestra != nil && m.Orchestra.Web || m.LongRun != nil && m.LongRun.Web { // its pieces did, or the steps of its run
 			return true
 		}
 		for _, h := range m.DocHits {

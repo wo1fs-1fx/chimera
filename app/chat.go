@@ -1805,7 +1805,8 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 		history, need = g.fitEdits(gen, req, history, need, picTokens)
 	}
 	sreq := submitReq{Model: req.Model, Target: req.Target, Private: req.Private, Messages: history,
-		NeedCtx: need + g.app.thinkingRoom(req, need), Think: g.app.chatThink(req), NoShift: true, offline: req.Offline}
+		NeedCtx: need + g.app.thinkingRoom(req, need), Think: g.app.chatThink(req), NoShift: true, offline: req.Offline,
+		TaskWork: req.plain} // a step of a big job: the owner's other computers connect for it (Settings, Lending)
 	if route.sees && req.Model == "" && stepImages(history) {
 		sreq.NeedCaps = []string{"vision"} // Best available: a model that sees
 	}
