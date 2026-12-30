@@ -138,6 +138,51 @@ def hydra(c):
     c.eval(switch % "false")
 
 
+def hydra_game(c):
+    """A pixel game that Hydra made, being played under its run. GAME is such a game's folder: without one the picture stays as it was."""
+    at = os.environ.get("GAME", "")
+    if not at:
+        print("hydra-game.png stays as it was: no GAME")
+        return
+    plan = open(os.path.join(at, "plan.js"), encoding="utf-8").read()
+    plan = json.loads(plan[plan.index("window.PLAN = ") + 14:].rstrip().rstrip(";"))
+    names = lambda kind: ", ".join(x["name"] for x in plan[kind][:-1]) + " and " + plan[kind][-1]["name"]
+    phases = [("plan", "The plan", ["What there is in it"]), ("pieces", "The pieces", ["The hero " + plan["hero"]["name"]] + ["The world " + x["name"] for x in plan["worlds"]] + ["The monster " + x["name"] for x in plan["monsters"]][:7]),
+              ("play", "Played through", ["From the beginning to the end"]), ("mend", "Mended", ["The monster " + plan["monsters"][0]["name"]])]
+    devices = [d["id"] for d in stack.api(18470, "GET", "/api/state")[1]["network"]["devices"]]
+    run = stack.api(18470, "POST", "/api/runs", {"title": plan["title"], "goal": "Make a big pixel art game about a small robot in a frozen world, with a boss at the end.", "kind": "game", "phases": [{"id": i, "name": n, "of": len(t)} for i, n, t in phases]})[1]["id"]
+    for phase, _, titles in phases:
+        for k, title in enumerate(titles):
+            conn = http.client.HTTPConnection("127.0.0.1", 18470, timeout=60)
+            conn.request("POST", "/api/chat", json.dumps({"message": "%s. Write a short text about it (takes 0 seconds)." % title, "model": "", "no_web": True, "target": devices[k % len(devices)],
+                                                          "step": {"run": run, "phase": phase, "title": title, "doing": "writing"}}).encode(), {"X-Chimera": "1", "Content-Type": "application/json"})
+            conn.getresponse().read()
+    words = "**%s** is a pixel art game. %s\n\n**What's in it:** %d worlds (%s), %d monsters and %d weapons (%s)." % (plan["title"], plan["story"], len(plan["worlds"]), names("worlds"), len(plan["monsters"]), len(plan["weapons"]), names("weapons"))
+    stack.api(18470, "PATCH", "/api/runs/" + run, {"made": {"folder": at, "show": ["index.html"]}, "text": words})
+    stack.api(18470, "PATCH", "/api/runs/" + run, {"state": "done"})
+    c.resize(W, 980)
+    c.eval("setHydra(true)")
+    c.eval("newChat(); loadSessions().then(() => openSession(%s)).then(() => 1)" % json.dumps(run), wait=True)
+    c.until("!!document.querySelector('#messages .pagefile iframe')", 20, "the game")
+    time.sleep(3)
+    press(c, "document.querySelector('#messages .pagefile iframe')")
+    time.sleep(1.2)
+    keys = lambda kind, key, code: c.call("Input.dispatchKeyEvent", {"type": kind, "key": key, "code": code, "windowsVirtualKeyCode": 88 if key == "x" else 32})
+    keys("keyDown", "x", "KeyX")  # it shoots as long as that's held, and jumps now and then
+    for _ in range(int(os.environ.get("GAME_JUMPS", "4"))):
+        keys("keyDown", " ", "Space")
+        time.sleep(0.25)
+        keys("keyUp", " ", "Space")
+        time.sleep(0.9)
+    # it was put together here in seconds: the line says what such a game took (12 minutes and 79,562 tokens on three computers, Dec 29 2026)
+    c.eval("""(() => { const el = document.querySelector('#messages .long-run'), r = el._m.long_run, n = r.steps.length;
+      r.began = new Date(Date.parse(r.ended) - 12 * 60000).toISOString(); r.steps.forEach((s, i) => { s.tokens = Math.floor(79562 / n) + (i < 79562 % n ? 1 : 0); }); lrDraw(el, el._m); })()""")
+    c.shot(os.path.join(OUT, "hydra-game.png"))
+    print("hydra's game:", c.eval("document.querySelector('#messages .plan').innerText").replace("\n", " | ")[:300])
+    keys("keyUp", "x", "KeyX")
+    c.eval("setHydra(false)")
+
+
 def long_run(c):
     """A long run while it goes on (app/long_run.go): three computers take its steps, one after another, as a script would hand them out."""
     phases = [("plan", "Plan", 4, "A plan by the %s", "writing"), ("things", "3D models", 6, "The model of a %s", "modeling"), ("parts", "Parts", 9, "The part %s", "writing"),
@@ -271,6 +316,7 @@ def run(out):
 
         # 6. a long task, as a script starts one, and Hydra's run
         hydra(c)
+        hydra_game(c)
         c.resize(W, 820)
         long_task(c, GOAL)
         mid = ("(() => { const t = document.querySelector('#messages').innerText; return t.includes('Working') && (t.match(/\\bOn \\S/g) || []).length >= 3 && t.includes('tokens'); })()")

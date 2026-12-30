@@ -669,18 +669,19 @@ function liveCited(box) {
 // Your place in the chat. At its end (within 120 px, as while a reply is written) it stays there; further up, the
 // first message that begins in sight keeps its place, whatever changed above it (or the one that fills the window). So it
 // does when a run's words came on (long-run.js): those come a whole piece at a time, and whoever read the last one would
-// have lost their place.
+// have lost their place. Within a run it's finer still (lrPlace): its block grows, and folds to one line as it ends.
 function livePlace(box) {
   const end = box.scrollHeight - box.scrollTop - box.clientHeight, said = lrSaid(), { top, bottom } = box.getBoundingClientRect();
   const all = $$(":scope > .msg", box).map((x) => [x, x.getBoundingClientRect()]);
   const [el] = all.find(([, r]) => r.top >= top && r.top < bottom - 20) || all.find(([, r]) => r.bottom > top + 1) || [];
-  const at = el ? el.getBoundingClientRect().top : 0, idx = el ? el.dataset.index : "";
+  const at = el ? el.getBoundingClientRect().top : 0, idx = el ? el.dataset.index : "", inRun = lrPlace(box);
   return (added) => {
-    const more = !added && lrSaid() !== said;
-    if (end < 120 && !more) { box.scrollTop = box.scrollHeight - box.clientHeight - (added ? 0 : end); return; }
-    const now = el && (el.isConnected ? el : $(`:scope > .msg[data-index="${idx}"]`, box));
+    const more = !added && lrSaid() !== said, held = !added && inRun && inRun();
+    if (end < 120 && !more && !held) { box.scrollTop = box.scrollHeight - box.clientHeight - (added ? 0 : end); return; }
+    const now = !held && el && (el.isConnected ? el : $(`:scope > .msg[data-index="${idx}"]`, box));
     if (now) box.scrollTop += now.getBoundingClientRect().top - at;
-    if (added || (more && box.scrollHeight - box.scrollTop - box.clientHeight >= 120)) $("#to-bottom").hidden = false;
+    if (held === "line") $("#to-bottom").hidden = true; // all of it is new, and it's seen from its beginning (over a game on a phone the arrow lay where the thumb shoots)
+    else if (added || (more && box.scrollHeight - box.scrollTop - box.clientHeight >= 120)) $("#to-bottom").hidden = false;
   };
 }
 // The open chat isn't there any more: deleted in another window, on a phone, or from its folder. What's typed in
@@ -758,7 +759,7 @@ function liveReload() {
 function liveLeft() {
   const p = $("#prompt"), a = document.activeElement, box = $("#messages"), at = chat.current || "";
   const place = () => {
-    if (box.scrollHeight - box.scrollTop - box.clientHeight < 120) return null; // its end, as a chat opens
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 120 && !lrCame(box)) return null; // its end, as a chat opens (but for one that ends with a run: lrOpens)
     const top = box.getBoundingClientRect().top, el = $$(":scope > .msg", box).find((x) => x.getBoundingClientRect().bottom > top + 1);
     return el ? { i: Number(el.dataset.index), y: Math.round(el.getBoundingClientRect().top - top) } : null;
   };
