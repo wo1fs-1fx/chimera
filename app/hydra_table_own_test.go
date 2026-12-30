@@ -419,6 +419,23 @@ func TestNotesWhereNoModelAnswers(t *testing.T) {
 	}
 }
 
+// What a message asks for is found in it in languages that write an article onto the next word, too. A plan was sent back twice for
+// "l'année de fondation", which stood in the message, until it left the year out (Dec 30 2026).
+func TestWhatAFrenchMessageAsksFor(t *testing.T) {
+	for _, x := range [][]string{
+		{"Fais-moi un tableau de mes clients avec l'année de fondation, le siège et le nombre d'employés.", "l'année de fondation", "année de la fondation", "le siège", "le nombre d'employés", "!le chiffre d'affaires"},
+		{"Una tabella dei miei clienti con l’anno di fondazione e l’indirizzo dell’azienda.", "l'anno di fondazione", "anno di fondazione", "l'indirizzo dell'azienda", "indirizzo", "!il numero di dipendenti"},
+	} {
+		for _, asked := range x[1:] {
+			asked, no := strings.CutPrefix(asked, "!")
+			p := &tablePlan{message: x[0], One: "client", Row: "Each row is one of these.", Belongs: []string{"it is one"}, Columns: []*tableColumn{{Name: "Column", Asked: asked, Kind: tableWords, Counts: "as it stands there"}}}
+			if bad := strings.Join(p.faults(), "|"); strings.Contains(bad, "isn't in the message") != no {
+				t.Errorf("%q: %q", asked, bad)
+			}
+		}
+	}
+}
+
 // "Michelin, Clermont-Ferrand" is Michelin, though nobody calls it so. But a town with another land behind it is another one, and so is a
 // film from another year. A line that has both of it somewhere is about it, too.
 func TestALongerNameInYourList(t *testing.T) {

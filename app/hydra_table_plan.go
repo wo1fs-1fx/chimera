@@ -285,10 +285,16 @@ var (
 	tableSoftware  = regexp.MustCompile(`(?i)\b(?:software|programs?|apps?|librar(?:y|ies)|frameworks?|packages?|tools?|repos?(?:itor(?:y|ies))?|open[- ]?source|github|plug-?ins?|extensions?|editors?|databases?|browsers?|operating systems?|engines?)\b`)
 )
 
+// elidedRe is a short word that French and Italian write onto the next one: "l'année", "d'employés", "dell'azienda".
+var elidedRe = regexp.MustCompile(`(?i)\b(?:[cdjlmnst]|qu|un|dell|all|dall|nell|sull|quest)['’]`)
+
 // faults is what a program finds wrong with a plan as it came, each in words for whoever wrote it.
 func (p *tablePlan) faults() (bad []string) {
-	has := nameTokens(p.message)
+	has := append(nameTokens(p.message), nameTokens(elidedRe.ReplaceAllString(p.message, " "))...)
 	inMessage := func(words string) bool {
+		if wordsStand(p.message, words) { // word for word, "l'année de fondation"
+			return true
+		}
 		ws, n := docTokens(words), 0
 		for _, w := range ws {
 			for _, k := range nameTokens(w) {
