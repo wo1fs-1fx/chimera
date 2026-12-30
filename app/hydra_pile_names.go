@@ -137,7 +137,7 @@ var (
 
 // ownID is a cell or a value as a thing's own number or code, "" when it's neither.
 func ownID(s string) string {
-	s = strings.TrimSpace(strings.Trim(strings.TrimSpace(s), "*_`"))
+	s = strings.TrimRight(strings.TrimSpace(strings.Trim(strings.TrimSpace(s), "*_`")), ".:)")
 	if !ownIDRe.MatchString(s) || !strings.ContainsFunc(s, unicode.IsDigit) {
 		return ""
 	}

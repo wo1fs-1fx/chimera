@@ -558,6 +558,9 @@ func rowLists(s string, lines []textLine, least int) []textList {
 		for k, it := range l.Items {
 			cells[k] = rowCells(s[it.From:it.To])
 		}
+		if n := len(cells) - 1; n > 0 && addsUp(cells[n]) { // "Total" is no customer
+			l.Items, cells = l.Items[:n], cells[:n]
+		}
 		l.giveIDs(head, cells)
 		out = append(out, l.namedOnce())
 		i = j - 1
@@ -906,6 +909,9 @@ func plainIn(lines []textLine) []textList {
 		if first >= 0 { // what stands above the columns' names is a title
 			l.Head, head = b[first].s, cells[first]
 			b, cells = b[first+1:], cells[first+1:]
+		}
+		if n := len(cells) - 1; n > 0 && addsUp(cells[n]) {
+			b, cells = b[:n], cells[:n]
 		}
 		for _, x := range b {
 			l.Items = append(l.Items, textItem{From: x.from, To: x.to, N: len(l.Items) + 1, Name: strings.TrimSpace(x.s)})

@@ -46,6 +46,15 @@ func TestEveryRowOfAFileIsAThing(t *testing.T) {
 			t.Errorf("%s: they go by %s", name, labelsOf(p))
 		}
 	}
+	// A last row that adds up the others is none of them, and everybody can read it.
+	for name, goal := range map[string]string{
+		"a table": "Write to each.\n\n| No. | Name | Owes |\n|---|---|---|\n" + lots(1, 9, "| @. | Mia | 3.00 |\n") + "| **Total** | | 27.00 |\n",
+		"lines":   "Write to each.\n\nno,name,owes\n" + lots(1, 9, "@.,Mia,3.00\n") + ",Total,27.00\n",
+	} {
+		if p := madePile(t, goal, saysText("customer")); labelsOf(p) != "1 2 3 4 5 6 7 8 9" || !strings.Contains(p.common, "27.00") {
+			t.Errorf("%s with a total: they go by %s, and every part gets\n%s", name, labelsOf(p), p.common)
+		}
+	}
 	for name, file := range map[string]string{
 		"a line each":              "id,name\n" + lots(1, 10, "@,Mia @\n"),
 		"with commas in quotes":    "id,name\n" + lots(1, 10, "@,\"Berg, Mia @\"\n"),

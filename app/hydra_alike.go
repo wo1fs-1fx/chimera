@@ -184,7 +184,7 @@ func (l *hydraLead) pileIn(ctx context.Context, gen *generation, m hydraMessage,
 	})
 }
 
-// Why a pile isn't one for Hydra. With the last two one computer does it; what's on the web another way may find.
+// Why a pile isn't one for Hydra. What's on the web another way may find; with any of the others one computer does it.
 const (
 	alikeOnWeb   = "it wants facts from the web"
 	alikeOffWeb  = "it's about pages on the web, which is off here"

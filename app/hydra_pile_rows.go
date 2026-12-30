@@ -155,6 +155,15 @@ func rowsHead(rows [][]string) (titles int, head bool) {
 	return apart, false
 }
 
+// addsUpRe is what the last row of a table begins with when it adds up the others.
+var addsUpRe = regexp.MustCompile(`(?i)^[^\p{L}]*(?:(?:sub)?totals?|sums?|summe|gesamt(?:summe|betrag|preis)?|zwischensumme|insgesamt|somme|totale|suma)[^\p{L}]*$`)
+
+// addsUp is whether a row is the sum of those above it, and none of them.
+func addsUp(row []string) bool {
+	at := slices.IndexFunc(row, func(c string) bool { return c != "" })
+	return at >= 0 && len(row) > 1 && addsUpRe.MatchString(row[at])
+}
+
 // longCells is a CSV as a table in Markdown where a line of it isn't a row: cells have line breaks, a title stands above the
 // columns' names or an empty line between two rows, or it's a single column in quotes. Also when a row is longer than a line can
 // be. "" for one that can be read line by line.
