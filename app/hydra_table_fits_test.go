@@ -462,7 +462,7 @@ func TestIslandsInTwoLanguages(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			if strings.HasPrefix(q.Title, "What has two names") {
-				if asked++; !strings.Contains(q.Words, "\n1. Chypre | ") || !strings.Contains(q.Words, "\n   Cyprus | ") || strings.Contains(q.Words, "\n2. ") {
+				if asked++; !strings.Contains(q.Words, "\n1. Chypre / Cyprus\n   Chypre | ") || !strings.Contains(q.Words, "\n   Cyprus | ") || strings.Contains(q.Words, "\n2. ") {
 					t.Errorf("asked about %s", q.Words)
 				}
 				return x.pairs, nil, true

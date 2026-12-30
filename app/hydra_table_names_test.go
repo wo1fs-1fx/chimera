@@ -517,3 +517,29 @@ func TestAPageThatCountsItsThings(t *testing.T) {
 		}
 	}
 }
+
+// "Auf den Main folgen die Weser mit 451 km und die Saale": two of the ten longest rivers of Germany stood there twice, once with their article.
+func TestTheWeserAndDieWeser(t *testing.T) {
+	p := &tablePlan{message: "die längsten Flüsse", Row: "Each row is one Fluss.", One: "Fluss", Columns: []*tableColumn{{Name: "Länge", Kind: tableNumber, Unit: "km"}}}
+	p.tidy()
+	gather := func(names ...string) string {
+		var found []tableFound
+		for i, n := range names {
+			found = append(found, tableFound{name: n, by: fmt.Sprint("list ", i), line: "Fluss: " + n, at: fmt.Sprintf("https://%d.example/", i)})
+		}
+		things := p.gather(found)
+		for _, one := range things {
+			p.settle(one)
+		}
+		return thingNames(things)
+	}
+	if got := gather("Die Weser", "Weser", "Saale", "die Saale", "Das Elchbrett"); got != "Das Elchbrett; Saale; Weser" {
+		t.Errorf("they are %s", got) // the one that stands alone keeps its article
+	}
+	if n := len(p.gather([]tableFound{{name: "Weser", by: "a"}, {name: "Die Weser", by: "b"}})); n != 1 {
+		t.Errorf("the Weser is %d", n)
+	}
+	if n := len(p.gather([]tableFound{{name: "Weser", by: "a", row: "a 1"}, {name: "Die Weser", by: "a", row: "a 1"}})); n != 2 {
+		t.Errorf("two rows of one list are %d", n)
+	}
+}

@@ -274,6 +274,17 @@ func (p *tablePlan) gather(found []tableFound) (all []*tableThing) {
 		}
 		t.take(f)
 	}
+	for _, t := range slices.Clone(all) { // a sentence speaks of "die Weser", and the list beside it has the Weser
+		if m := germanTheRe.FindStringSubmatch(t.names[0]); m != nil && t.place == 0 {
+			if o := by[p.key(m[1])]; o != nil && o != t && o.place == 0 && o.aside == t.aside && !o.twoOf(t) {
+				for i, n := range t.names {
+					t.names[i] = germanTheRe.ReplaceAllString(n, "$1")
+				}
+				o.join(t)
+				all = slices.DeleteFunc(all, func(x *tableThing) bool { return x == t })
+			}
+		}
+	}
 	all = slices.DeleteFunc(all, func(t *tableThing) bool { // a name alone that several things have is one of those
 		k := strings.Join(p.thingTokens(t.names[0]), "")
 		return t.aside == "" && (p.apart[k] || p.kinds[k]) && len(t.links)+len(t.facts) == 0 && t.repo == nil && t.place == 0
@@ -302,6 +313,8 @@ func uncounted(found []tableFound) []tableFound {
 	}
 	return found
 }
+
+var germanTheRe = regexp.MustCompile(`^(?i:der|die|das|den|dem) (.+)$`)
 
 func (t *tableThing) take(f tableFound) {
 	t.names = append(t.names, f.name)
@@ -1737,7 +1750,7 @@ First say in a few words what the one is and what the other is, and where each i
 SAME: both names mean one and the same thing
 TWO: they don't, or you can't tell
 A line for each pair and nothing else, in this form:
-1: Munich in Bavaria; the German name of Munich - SAME`
+1: Munich / München: a city in Bavaria; its German name - SAME`
 
 var pairSaidRe = regexp.MustCompile(`(?m)^\W*(\d{1,2})\W+(?:.*?\W)?(SAME|TWO)\b\W*$`)
 
@@ -1754,7 +1767,7 @@ func (r *tableRun) twoNames(pairs []tablePair, in []*tableThing) []*tableThing {
 	}
 	var b strings.Builder
 	for k, p := range pairs {
-		fmt.Fprintf(&b, "%d. %s\n   %s\n", k+1, r.brief(p.a, 160), r.brief(p.b, 160))
+		fmt.Fprintf(&b, "%d. %s / %s\n   %s\n   %s\n", k+1, p.a.name, p.b.name, r.brief(p.a, 160), r.brief(p.b, 160)) // with both names in front nobody takes one pair for the next
 	}
 	var jobs []hydraJob[map[int]string]
 	for n, again := range []string{"", ", a second reading", ", a third reading"} {
