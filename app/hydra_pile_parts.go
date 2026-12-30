@@ -163,7 +163,7 @@ func (p *pile) room(things int, thinks bool) int {
 // shops in JavaScript the first try had two, the next one more). It keeps to a window that every computer has, if it can
 // (fits), and never goes back to a smaller one, for which Ollama would load the model anew.
 func (r *pileRun) roomLocked(msgs []ChatMessage, things int, thinks bool) (room, need int, fits bool) {
-	said, most := historyTokens(msgs), max(pileWindow, r.need)
+	said, most := chatTokens(msgs), max(pileWindow, r.need)
 	room = max(r.p.room(things, thinks), things*r.long*3/2+1000)
 	room = min(room, max(pilePartRoom, most-said))
 	need = max(r.need, said+room)
@@ -231,7 +231,7 @@ func (t *TaskManager) newPileRun(id string, req taskReq, p *pile, alone func() i
 	}
 	for k, things := range p.cut(r.places()) {
 		r.parts = append(r.parts, &pilePart{step: k, all: things, left: slices.Clone(things)})
-		r.need = max(r.need, historyTokens(pileMessages(p, things))+p.room(len(things), p.thinks(things))+p.room(len(things), false)/2)
+		r.need = max(r.need, chatTokens(pileMessages(p, things))+p.room(len(things), p.thinks(things))+p.room(len(things), false)/2)
 	}
 	return r
 }
@@ -940,7 +940,7 @@ func (r *pileRun) more(ctx context.Context, answers string) (string, bool) {
 	msgs := []ChatMessage{{Role: "system", Content: p.tells(fmt.Sprintf(pileMorePrompt, len(p.things), p.many, p.also, where))},
 		{Role: "user", Content: fmt.Sprintf(pileMoreAsk, p.request(), middleOut(answers, pileMoreText*2/3, pileMoreText/3), p.counted(r.got), where, p.also)}}
 	r.mu.Lock()
-	need := max(r.need, historyTokens(msgs)+pileMoreRoom)
+	need := max(r.need, chatTokens(msgs)+pileMoreRoom)
 	r.mu.Unlock()
 	req := r.t.bySize(submitReq{Private: r.req.Private, Messages: msgs, Prefer: "part", PreferModel: r.like, TaskWork: true, Think: "off", NeedCtx: need,
 		Options: map[string]any{"num_predict": pileMoreRoom}, Purpose: "Hydra: about all of the " + p.many})

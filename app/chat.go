@@ -536,7 +536,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		g.app.startOlder(sess, now)
 	}
 	user := SessionMessage{Role: "user", Content: text, At: userAt,
-		Attached: kept.Attached, AttachedIn: kept.AttachedIn, FilesNote: kept.FilesNote, NoPics: kept.NoPics}
+		Attached: kept.Attached, AttachedIn: kept.AttachedIn, FilesNote: kept.FilesNote, FileCut: kept.FileCut, NoPics: kept.NoPics}
 	if req.Regenerate {
 		user.By = kept.By // Chimera's message stays Chimera's
 	}
@@ -814,9 +814,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		briefTo = engine
 	}
 	g.giveBrief(gen, sess, req, &user, kept, start, briefTo, run.Sees && predicted)
-	leftOut := ""
+	beside := estimateTokens(text + sentNotes(user) + user.SkillLine + sent.line() + user.EditLine)
 	if textFile {
-		leftOut = g.app.giveWords(req, &user, historyTokens(history)+estimateTokens(text+sentNotes(user)+user.SkillLine+sent.line()+user.EditLine))
+		user.FileCut = g.app.giveWords(req, &user, chatTokens(history)+beside)
 	}
 	last := ChatMessage{Role: "user", Content: withNotesLine(withNotesLine(withNotesLine(withNotesLine(withNotesLine(
 		withFilesNote(text, user.FilesNote), sentNotes(user)), user.SkillLine), user.DocsLine), sent.line()), user.EditLine)}
@@ -953,10 +953,30 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	// Another model's reply to a message that asked for the chat to be compacted first has it compacted
 	// before it starts (an engine's does in RunWith, with the engine writing the summary).
-	compactFirst := func() {
-		if req.Compact && gen.tools == nil {
-			history = g.compactFirst(gen, req, history, pageChange, sent, auto)
+	compacts := req.Compact && !isEngine && gen.tools == nil
+	fileCut := func() {
+		if user.FileCut != "" {
+			gen.addNote(user.FileCut)
 		}
+	}
+	compactFirst := func() {
+		if !compacts {
+			return
+		}
+		history = g.compactFirst(gen, req, history, pageChange, sent, auto)
+		if n := len(history) - 1; textFile && n >= 0 { // there may be room for the file's words now
+			was := user.FilesNote
+			user.FileCut = g.app.giveWords(req, &user, chatTokens(history[:n])+beside)
+			history[n].Content = strings.Replace(history[n].Content, was, user.FilesNote, 1)
+			_, _ = g.app.sessions.Update(sess.ID, func(s *Session) {
+				for i := 1; i < len(s.Messages); i++ {
+					if s.Messages[i].GenID == gen.id {
+						s.Messages[i-1].FilesNote, s.Messages[i-1].FileCut = user.FilesNote, user.FileCut
+					}
+				}
+			})
+		}
+		fileCut()
 	}
 	// Words that ask for a model of the chat to be of another material, where the reply would come from a model without
 	// tools (model_above.go).
@@ -998,8 +1018,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, hydraMessage{text: text, called: calledNames(called), history: history, ready: ready}) { // all your computers do it (hydra_lead.go)
 			return
 		}
-		if leftOut != "" {
-			gen.addNote(leftOut)
+		if !compacts {
+			fileCut()
 		}
 		if shut && req.Hydra {
 			gen.addNote(gameShut + gameShutSay)
@@ -1824,7 +1844,7 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	if hasChatPictures(history) && gen.tools == nil {
 		history, picTokens = ollamaPictures(history, newPicLoader(g.app.picturesOf(gen.sessionID)), route.sees)
 	}
-	need := historyTokens(history) + 2048 + room + picTokens
+	need := chatTokens(history) + 2048 + room + picTokens
 	for _, job := range []*pageEditJob{gen.edit, gen.editAnyway} {
 		if job != nil {
 			job.need, job.alone = need, historyTokens(pageAlone(history, job.base))+2048+estimateTokens(job.base)+picTokens

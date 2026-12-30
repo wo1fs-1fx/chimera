@@ -273,6 +273,8 @@ func pileMessages(p *pile, things []int) []ChatMessage {
 	if p.head != "" {
 		b.WriteString(p.head + "\n")
 	}
+	head := b.String() // the person's own words
+	b.Reset()
 	under, over := "", []pileOver(nil)
 	for _, i := range things {
 		th := p.things[i]
@@ -304,7 +306,7 @@ func pileMessages(p *pile, things []int) []ChatMessage {
 			fmt.Fprintf(&b, "(After it the request goes on: “%s” If that's still a piece of number %s, it belongs to it. If it's said about all of them, it doesn't.)\n", p.rest, p.label(i))
 		}
 	}
-	return []ChatMessage{{Role: "system", Content: p.tells(pilePartPrompt)}, {Role: "user", Content: strings.TrimRight(b.String(), "\n") + "\n\n---\n" + pileFormAsk(p, things)}}
+	return []ChatMessage{{Role: "system", Content: p.tells(pilePartPrompt)}, {Role: "user", Content: head + onlyItsWords(strings.TrimRight(b.String(), "\n")) + "\n\n---\n" + pileFormAsk(p, things)}}
 }
 
 // request is the request without its things as every part reads it, with the day it was asked at below it, as below any message

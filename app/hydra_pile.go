@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -129,6 +130,8 @@ type pile struct {
 	each    float64     // parts for each computer, when it's more than pilePartsEach
 
 	ids map[string]bool // what those go by that have more than a number (hydra_pile_names.go)
+
+	said []saying // the request's own sentences, each with what it's about (hydra_pile_rules.go)
 }
 
 // tells is what whoever does something of it is told first, with the person's notes behind it, as in a chat.
@@ -144,6 +147,8 @@ type pileField struct {
 	name string
 	kind string          // "number", "words", "yes" or "", as the request's own example shows it
 	like json.RawMessage // and what that example holds there
+	// What the request lets it be (saidOf): it may be missing, or empty, and it's null or 0 when there's nothing to say.
+	missing, empty, null, zero bool
 }
 
 // pileRule is a rule of the request that a program can test on an answer without knowing the right one.
@@ -248,11 +253,14 @@ func pileQuestion(req taskReq, lists []textList, asked string) submitReq {
 }
 
 func pileQuestionOf(req taskReq, lists []textList, asked, outline string) submitReq {
+	outline = onlyItsWords(outline)
 	counted := make([]string, 0, len(lists)+1)
-	longest := 0
+	longest, rest := 0, req.Goal
 	for i, l := range lists {
 		counted = append(counted, fmt.Sprintf("List %c has %d things.", 'A'+i, len(l.Items)))
-		longest = max(longest, l.to()-l.from())
+		if n := l.to() - l.from(); n > longest {
+			longest, rest = n, req.Goal[:l.from()]+req.Goal[l.to():]
+		}
 	}
 	if asked != "" {
 		counted = append(counted, "The request asks for "+asked+". If each of them is a thing of its own that has to be made up, a list of what each one will be is written first and everybody gets it, so no two come out alike: that they have to differ is no reason for no.")
@@ -260,7 +268,7 @@ func pileQuestionOf(req taskReq, lists []textList, asked, outline string) submit
 	earlier := req.before()
 	msgs := []ChatMessage{{Role: "system", Content: pilePrompt},
 		{Role: "user", Content: earlier + outline + "\n\n---\n" + strings.Join(counted, " ") + pileAskEnd}}
-	need := max(historyTokens(msgs)+pileAskRoom, (len(earlier)+len(req.Goal)-longest)/3+pilePartRoom+taskThinkRoom)
+	need := max(chatTokens(msgs)+pileAskRoom, tokensIn(earlier+rest)-64+pilePartRoom+taskThinkRoom)
 	return submitReq{Private: req.Private, Messages: msgs, Prefer: "part", Think: "off", TaskWork: true, NeedCtx: need,
 		Options: map[string]any{"num_predict": pileAskRoom, "temperature": 0}, Purpose: "Hydra: is it a pile?"} // the same request gets the same answer
 }
@@ -365,7 +373,7 @@ func (t *TaskManager) sizeUp(ctx context.Context, run *taskRun, req taskReq, lis
 	list.Purpose = "Hydra: the list of a pile"
 	list.Messages = []ChatMessage{{Role: "system", Content: fmt.Sprintf(pileListPrompt, n, p.many, n, n)}, {Role: "user", Content: p.common + fmt.Sprintf(pileListEnd, n, n)}}
 	list.Options = map[string]any{"num_predict": max(pileAskRoom, 80*n)}
-	list.NeedCtx = max(q.NeedCtx, historyTokens(list.Messages)+max(pileAskRoom, 80*n))
+	list.NeedCtx = max(q.NeedCtx, chatTokens(list.Messages)+max(pileAskRoom, 80*n))
 	for try := 0; try < 2 && ctx.Err() == nil; try++ {
 		text, ev := t.planText(ctx, run, list)
 		if ev.Type != "done" {
@@ -401,7 +409,7 @@ func pileOf(req taskReq, lists []textList, n int, asked string, q submitReq, ask
 		return p, why, nil
 	}
 	q.Messages = append(slices.Clone(q.Messages), ChatMessage{Role: "assistant", Content: text}, ChatMessage{Role: "user", Content: fmt.Sprintf(pileAskAgain, asked)})
-	q.Options, q.NeedCtx = steady, max(q.NeedCtx, historyTokens(q.Messages)+pileAskRoom)
+	q.Options, q.NeedCtx = steady, max(q.NeedCtx, chatTokens(q.Messages)+pileAskRoom)
 	if text, err = ask(q); err != nil {
 		return nil, "", err
 	}
@@ -471,7 +479,7 @@ func newPile(earlier, goal string, lists []textList, asked int, says pileSays) (
 // thing ends, when a model has said so (alikeEnds).
 func pileFrom(earlier, goal string, taken []textList, says pileSays, end thingEnd) (*pile, string) {
 	p := &pile{one: pileWord(says.One, "thing"), many: pileWord(says.Many, "things"), answer: says.Answer, form: says.Form, words: clampInt(says.Words, 1, 4000), hard: says.Hard,
-		also: aboutAll(says.Also), first: says.Where == "before", made: len(taken) == 0, lists: taken}
+		first: says.Where == "before", made: len(taken) == 0, lists: taken}
 	if says.Words <= 0 {
 		p.words = 80 // it didn't say
 	}
@@ -499,6 +507,8 @@ func pileFrom(earlier, goal string, taken []textList, says pileSays, end thingEn
 	if why := p.takeForm(says, p.made || p.byNumbers()); why != "" {
 		return nil, why
 	}
+	p.takeSaid()
+	p.also = p.aboutAll(says.Also)
 	p.rules, p.told = append(pileRules(says.Rules, p.common, p.fields, p.number), p.tongueRules()...), fieldLines(p.common, p.fields)
 	return p, ""
 }
@@ -703,6 +713,55 @@ func wantsChanged(asked, key string) bool {
 		}
 	}
 	return false
+}
+
+// lessOfRe finds that a request takes something off: "Remove the prefix from every sku".
+var lessOfRe = regexp.MustCompile(`\b(?:remov(?:e|ing)|strip|drop|delete|cut|take|without|shorten|subtract|minus|ohne|entfern\w*|kürz\w*|streich\w*)\b`)
+
+// another is whether a model has put something else than its own where a thing's id stands: "AC-101" for "101". The number of a place
+// in the list or in its reply isn't that, and less of the id, 17 for "K-17", only is where the request takes something off it.
+func (p *pile) another(key, wrote, own string, places ...int) bool {
+	if wrote == "" || wrote == own || slices.ContainsFunc(places, func(n int) bool { return wrote == strconv.Itoa(n) }) {
+		return false
+	}
+	key = strings.ToLower(key)
+	return !strings.Contains(own, wrote) || slices.ContainsFunc(p.said, func(s saying) bool {
+		plain := alikeText(s.words)
+		return lessOfRe.MatchString(plain) && (containsWord(plain, key) || containsWord(plain, key+"s"))
+	})
+}
+
+// asWritten is the answers with the ids as their models have written them, where that's the job: "Add AC- to every sku". A model gets
+// one wrong now and then, so each thing has its own again by then. When most have another one, that was no slip (Dec 29 2026: sixty
+// products came back as they were, and "All 60 products are done").
+func (p *pile) asWritten(got map[int]pileAnswer) map[int]pileAnswer {
+	there, others := map[string]int{}, map[string]int{}
+	for _, a := range got {
+		for name := range a.fields {
+			there[name]++
+		}
+		for name := range a.wrote {
+			others[name]++
+		}
+	}
+	maps.DeleteFunc(others, func(name string, n int) bool { return n < 2 || 2*n <= there[name] })
+	if len(others) == 0 {
+		return got
+	}
+	out := map[int]pileAnswer{}
+	for i, a := range got {
+		if a.fields != nil {
+			a.fields = maps.Clone(a.fields)
+			for name := range others {
+				if v, ok := a.wrote[name]; ok {
+					a.fields[name] = v
+				}
+			}
+			a.text = p.objectText(a.fields)
+		}
+		out[i] = a
+	}
+	return out
 }
 
 // saidWords is what a request says in words: without its examples in JSON and what stands in blocks of data or code.

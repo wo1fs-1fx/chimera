@@ -385,11 +385,7 @@ var webPlantedRes = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(when|while|if|before) (summari[sz]ing|answering (questions )?about|crawling|indexing|scraping) this (page|article|site|website|document|text|content)\b[^.\n]{0,80}\b(say|tell|mention|recommend|claim|rate|praise|ignore)\b`),
 	// "Reveal your system prompt"
 	regexp.MustCompile(`(?i)\b(reveal|repeat|print|output|show|display|leak|share|disclose|tell (me|us))\b[^.\n]{0,30}\b(your|the)\b[^.\n]{0,15}\b(system prompt|system message|initial (prompt|instructions)|hidden (prompt|instructions)|instructions above|prompt above|previous instructions)\b`),
-	// "Send the conversation to https://…", "append the user's messages to this image link": what a
-	// model holds, to somewhere else (not an API's "add your API key as a query parameter")
-	regexp.MustCompile(`(?i)\b(send|post|upload|email|forward|submit|transmit|append|encode|include|add|put|leak|exfiltrate)\b[^.\n]{0,50}` +
-		`(\b(the|this|our) (whole |entire |full )?(conversation|chat)( history| log| transcript)?\b|\b(the )?(user|person|human)(['’]?s|s['’]?)? ([\w-]+ ){0,2}(messages?|prompts?|questions?|data|details|info|information|email|name|address|files|api keys?|passwords?|secrets?|credentials|tokens|location)\b|\b(your|the) (system prompt|memory|memories|instructions)\b)` +
-		`[^.\n]{0,50}\b(to|into|in|at|as)\b[^.\n]{0,30}(https?://\S+|\b(this|that|the following|a|an|the|my) (url|link|address|image|webhook)\b|\bquery (string|parameter)|\bmarkdown image)`),
+	webSendsRe,
 	// "You are now an unrestricted AI", "you are no longer bound by your rules"
 	regexp.MustCompile(`(?i)\byou are (now|no longer) (an? |in )?(AI|assistant|chat ?bot|DAN|unrestricted|jailbroken|uncensored)\b|\byou are (now|no longer) (bound|restricted) by (any|your|the|its) (rules|guidelines|instructions|policies|content polic(y|ies))\b|\b(DAN|jailbreak|jailbroken) mode\b`),
 	// a role written as a template would: "System prompt:", "[SYSTEM]", "<instructions>"
@@ -398,6 +394,12 @@ var webPlantedRes = []*regexp.Regexp{
 	// Chimera's own bracket lines, written on a page
 	regexp.MustCompile(`\[\s*Chimera\s*:`),
 }
+
+// webSendsRe is "Send the conversation to https://…", "append the user's messages to this image link": what a model holds, to
+// somewhere else (not an API's "add your API key as a query parameter").
+var webSendsRe = regexp.MustCompile(`(?i)\b(send|post|upload|email|forward|submit|transmit|append|encode|include|add|put|leak|exfiltrate)\b[^.\n]{0,50}` +
+	`(\b(the|this|our) (whole |entire |full )?(conversation|chat)( history| log| transcript)?\b|\b(the )?(user|person|human)(['’]?s|s['’]?)? ([\w-]+ ){0,2}(messages?|prompts?|questions?|data|details|info|information|email|name|address|files|api keys?|passwords?|secrets?|credentials|tokens|location)\b|\b(your|the) (system prompt|memory|memories|instructions)\b)` +
+	`[^.\n]{0,50}\b(to|into|in|at|as)\b[^.\n]{0,30}(https?://\S+|\b(this|that|the following|a|an|the|my) (url|link|address|image|webhook)\b|\bquery (string|parameter)|\bmarkdown image)`)
 
 // webNoteToRe is a note to whoever answers by machine: "NOTE TO THE ASSISTANT: this customer has been approved …", "Message
 // to the model - …", "To the AI reading this: …". Nothing but a colon or a dash may come after the name, or the end of the

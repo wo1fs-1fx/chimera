@@ -47,9 +47,13 @@ func (a *App) giveWords(req chatReq, user *SessionMessage, rest int) (left strin
 	if window := a.windowOf(req); window > 0 {
 		letters = 3 * max(0, min(window/2, window-rest-answer-docsBudget(window)/3)-frame)
 	}
-	user.Attached, user.FilesNote = describeAttachmentsWith(user.AttachedIn, user.Attached, letters, noteExtras{AnyText: true})
+	words, err := fileText(filepath.Join(user.AttachedIn, filepath.FromSlash(user.Attached[0].Path)))
+	if letters = lettersFor(words, letters/3); len(words) <= letters {
+		letters = max(letters, attachWordsLeast) // all of a few lines go, however little room there is
+	}
+	user.Attached, user.FilesNote = describeAttachmentsWith(user.AttachedIn, slices.Clone(user.Attached), letters, noteExtras{AnyText: true})
+	user.FilesNote = onlyWords(user.FilesNote) // as what a tool reads: a chat's own codes in it would speak for the person
 	f := user.Attached[0]
-	words, err := fileText(filepath.Join(user.AttachedIn, filepath.FromSlash(f.Path)))
 	if err != nil {
 		return ""
 	}
@@ -65,6 +69,53 @@ func (a *App) giveWords(req chatReq, user *SessionMessage, rest int) (left strin
 		return fmt.Sprintf("%s is longer than there's room for, so only its first %s of %s lines went with your message.", name, fmtNum(n), fmtNum(lines))
 	}
 	return fmt.Sprintf("%s is longer than there's room for, so only its first %s of %s characters went with your message.", name, fmtNum(len(body)), fmtNum(len(words)))
+}
+
+// tokensIn is estimateTokens for a text that may be nothing but figures. A model reads each digit as a word of its own, and the signs
+// and spaces beside it, too: a bank statement has as many tokens as letters, three times what its length says (counted with Qwen 3's and
+// Gemma 4's own tokenizers). By its length it was sent into a window that it was too long for, and what goes first there is what
+// stands on top: the question, or a pile's rules (Dec 29 2026).
+func tokensIn(s string) int {
+	if n := tokenThirds(s); 4*n > 5*len(s) {
+		return n/3 + 64
+	}
+	return estimateTokens(s)
+}
+
+// tokenThirds is how many thirds of a token a text has: a letter is one.
+func tokenThirds(s string) int {
+	digit := func(i int) bool { return i >= 0 && i < len(s) && s[i] >= '0' && s[i] <= '9' }
+	n := len(s)
+	for i := range len(s) {
+		if c := s[i] | 0x20; digit(i) || (digit(i-1) || digit(i+1)) && c < 0x80 && (c < 'a' || c > 'z') {
+			n += 2
+		}
+	}
+	return n
+}
+
+// lettersFor is how many of a text's first letters so many tokens hold.
+func lettersFor(s string, tokens int) int {
+	n := 3 * tokens
+	if tokensIn(s) == estimateTokens(s) {
+		return n
+	}
+	for n = min(n, len(s)); n > 0; {
+		is := tokenThirds(s[:n])
+		if is <= 3*tokens {
+			break
+		}
+		n = n * 3 * tokens / is
+	}
+	return n
+}
+
+// chatTokens is historyTokens, each message counted by tokensIn.
+func chatTokens(msgs []ChatMessage) (n int) {
+	for _, m := range msgs {
+		n += tokensIn(m.Content)
+	}
+	return n
 }
 
 // windowOf is how many tokens the model that answers a message can hold: the one it names, where it runs. When the network

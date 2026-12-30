@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -224,6 +226,251 @@ func TestNumbersMayJump(t *testing.T) {
 	} {
 		if n, longest := count(c.goal); n != c.n || longest != c.longest {
 			t.Errorf("%s: %d things, the longest of %d lines, want %d and %d\n%s", name, n, longest, c.n, c.longest, listsSaid(c.goal))
+		}
+	}
+}
+
+// numberedTowns is a list of twelve, and townPile a pile of texts on them.
+var twelveTowns = strings.Fields("Bergen Ghent Porto Graz Turku Tartu Galway Aarhus Split Lyon Trieste Utrecht")
+
+func townPile(t *testing.T, ask, before string) *pile {
+	t.Helper()
+	list := ""
+	for i, town := range twelveTowns {
+		list += strings.ReplaceAll(before, "@", fmt.Sprint(i+1)) + town + "\n"
+	}
+	return madePile(t, ask+"\n\n"+list, saysText("town"))
+}
+
+// A line that's only nearly the next one's mark is that one's all the same where it says so, and else the answer it stands in goes
+// back: with "[[T-2927 Ulla Berg]]" for T-2927 Mia's letter had Ulla's in it, whole, and "all 12 orders" were done (Dec 29 2026).
+func TestTheNextOnesLetterIsInNobodyElses(t *testing.T) {
+	goal, names := "Write a letter of 90 words to each of these customers: the order is ready.\n\n| Order | Customer | Item |\n|---|---|---|\n", strings.Fields("Mia Ulla Ben Zoe Tom Ida Jon Lea Max Ana Kim Sam")
+	for i, n := range names {
+		goal += fmt.Sprintf("| T-%d | %s Berg | kettle |\n", 2848+79*i, n)
+	}
+	row := regexp.MustCompile(`(?m)^(?:\[[^\]]+\] )?\| (T-\d+) \| (\w+) Berg \| kettle \|$`)
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for slip, back := range map[string]bool{"T-2927 Ulla Berg": false, "T-2972": true, "Ulla Berg": true} {
+		for _, o := range by {
+			o.says = func(q pileAsked) string {
+				if q.kind == "question" {
+					return `{"pile": true, "list": "A", "one": "order", "many": "orders", "form": "text", "words": 300, "checks": [], "needs": "nothing"}`
+				}
+				_, things, _ := strings.Cut(q.msgs[1].Content, "=== END OF THE REQUEST ===")
+				again, reply := q.msgs[len(q.msgs)-1].Content, ""
+				for _, m := range row.FindAllStringSubmatch(things, -1) {
+					mark := m[1]
+					if q.kind == "part" && mark == "T-2927" {
+						mark = slip
+					} else if q.kind == "back" && !regexp.MustCompile(`again: [^\n]*\b`+mark+`\b`).MatchString(again) {
+						continue
+					}
+					reply += "[[" + mark + "]]\nDear " + m[2] + ",\n\nyour order " + m[1] + " is ready.\n\n"
+				}
+				return reply
+			}
+		}
+		s, r := hydraDone(t, a, alikeSends(t, a, chatReq{Message: goal}).sessionID)
+		if r == nil {
+			t.Fatalf("%q: it became no run: %+v", slip, s.Messages[1])
+		}
+		for i, letter := range strings.Split(s.Messages[1].Content, "### ")[1:] {
+			if strings.Count(letter, "Dear ") != 1 || !strings.Contains(letter, "Dear "+names[i]) || !strings.Contains(letter, fmt.Sprintf("T-%d is ready", 2848+79*i)) || strings.Contains(letter, "[[") {
+				t.Errorf("%q: %s's letter is\n%s", slip, names[i], letter)
+			}
+		}
+		if n := strings.Count(s.Messages[1].Content, "### "); n != 12 || s.Messages[1].Note != "" || strings.Contains(r.Says, "after a program had sent them back") != back {
+			t.Errorf("%q: %d letters, note %q, block %q", slip, n, s.Messages[1].Note, r.Says)
+		}
+	}
+	p := townPile(t, "A text on each of these towns.", "@. ")
+	for reply, want := range map[string]string{
+		"[[4]]\nGraz is red.\n\n[[5. Turku]]\nTurku is blue.\n\n[[6]]\nTartu is white.":                                             `Graz is red.|Turku is blue.|Tartu is white.`,
+		"[[4]]\nGraz is red.\n\n[[5 Turku]]\nTurku is blue.\n\n[[6]]\nTartu is white.":                                              `Graz is red.|Turku is blue.|Tartu is white.`,
+		"[[4]]\nGraz is red.\n\n[[Turku]]\nTurku is blue.\n\n[[6]]\nTartu is white.":                                                `Town 4: another one's answer may stand in it.|Town 5 is missing.`,
+		"[[4]]\nGraz is red. [[5]]\nTurku is blue.\n\n[[6]]\nTartu is white.":                                                       `Town 4: another one's answer may stand in it.|Town 5 is missing.`,
+		"[[4]]\nGraz is red.\n\n[[2026 plans]]\nTurku is blue.\n\n[[6]]\nTartu is white.":                                           `Town 4: another one's answer may stand in it.|Town 5 is missing.`,
+		"[[4]]\nGraz is red.\n[[Category: Towns]]\n\n[[5]]\nTurku is blue.\n[[Category: Tow":                                        `Town 5 is missing.|Town 6 is missing.`, // it broke off, and nothing speaks for more
+		"[[4]]\nGraz is red.\n[[Porto]]\nIt has a hill.\n\n[[6]]\nTartu is white.\n\n[[7]]\nGal":                                    `Town 4: another one's answer may stand in it.|Town 5 is missing.`,
+		"[[4]]\nGraz is red.\n\n[[5]] Turku is blue.\n\n[[Town 6 (late)]]\nTartu is white.":                                         `Graz is red.|Turku is blue.|Tartu is white.`,
+		"[[4]]\nGraz is red.\n\n[[Turku]]\nTurku is blue.\n[[Town 6]]\nSee there.\n\n[[Town 6]]\nTartu is white.\n[[Town 6]]\nBye.": `Town 4: another one's answer may stand in it.|Town 5 is missing.|Town 6 is missing.`,
+	} {
+		things := []int{3, 4, 5}
+		got := p.read(reply, things, strings.HasSuffix(reply, "Tow") || strings.HasSuffix(reply, "Gal"))
+		_, said := p.faults(things, got, &ruleWatch{})
+		if len(said) == 0 {
+			for _, i := range things {
+				said = append(said, got[i].text)
+			}
+		}
+		if strings.Join(said, "|") != want {
+			t.Errorf("%q: %q", reply, said)
+		}
+	}
+}
+
+// An answer may have lines of its own in two brackets: its sources, "[[1]](https://…)", a wiki's links to the lessons beside it. It
+// isn't cut off there, and what stands behind one is no answer for number 1 (Dec 29 2026).
+func TestLinesInTwoBracketsStayInTheirAnswer(t *testing.T) {
+	texts := madePile(t, "Translate these texts into German, with their sources.\n\n"+lots(1, 12, "## Text @\n\nThe mill at Bergen @ is old [1][2].\n\nSources:\n[[1]](https://a.example/@) Acme News\n[[2]](https://b.example/@) Zeta Daily\n\n"), saysText("text"))
+	lessons := madePile(t, "Make a note for my wiki from each of these lessons, and below it links to the lessons before and after it, like [[Lesson 4]], each on its own line.\n\n"+lots(1, 30, "Lesson @: what happens in chapter @\n"), saysText("lesson"))
+	for name, c := range map[string]struct {
+		p    *pile
+		text func(n int) string
+	}{
+		"links as sources": {texts, func(n int) string {
+			return fmt.Sprintf("Die Mühle %d [1].\n\nQuellen:\n[[1]](https://a.example/%d) Acme News\n[[2]](https://b.example/%d) Zeta Daily", n, n, n)
+		}},
+		"sources without links": {texts, func(n int) string {
+			return fmt.Sprintf("Die Mühle %d [1].\n\nQuellen:\n[[1]] Acme News\n[[2]] Zeta Daily\n[[3]]: https://c.example", n)
+		}},
+		"links to the ones beside it": {lessons, func(n int) string {
+			return fmt.Sprintf("What happens in chapter %d.\n\n[[Lesson %d]]\n[[Lesson %d]]", n, n-1, n+1)
+		}},
+		"links by name": {lessons, func(n int) string {
+			return fmt.Sprintf("What happens in chapter %d.\n[[Category: Lessons]]\n[[%d plans]]", n, n)
+		}},
+	} {
+		for _, things := range [][]int{{0, 1, 2}, {3, 4, 5}, {4}} {
+			for _, marked := range []bool{true, false} {
+				if !marked && len(things) > 1 {
+					continue // then nobody can tell them apart
+				}
+				reply := ""
+				for _, i := range things {
+					if marked {
+						reply += fmt.Sprintf("[[%d]]\n", i+1)
+					}
+					reply += c.text(i+1) + "\n\n"
+				}
+				got := c.p.read(reply, things, false)
+				for _, i := range things {
+					if a := got[i]; a.text != c.text(i+1) || !a.whole() {
+						t.Errorf("%s, marked: %v: the answer for %d is %q %q", name, marked, i+1, a.text, a.broken)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Numbers that count from 1 where one is left out, and lists within the answers, say nothing of whose an answer is: it goes back. Three
+// mails got the replies to the next ones, and the three steps of one walk stood as three walks (Dec 29 2026).
+func TestNobodyGuessesWhoseAnAnswerIs(t *testing.T) {
+	mails := madePile(t, "Answer the rest of these mails.\n\n"+lots(3, 40, "Mail @\nWhere's my parcel number @?\n\n"), saysText("mail")) // 3 to 40
+	parcel := func(marks ...int) (s string) {                                                                                            // the k-th number stands before the answer for the k-th mail, 0 for one that's left out
+		for k, n := range marks {
+			if n > 0 {
+				s += fmt.Sprintf("[[%d]]\nAbout parcel %d.\n\n", n, 3+k)
+			}
+		}
+		return s
+	}
+	read := func(p *pile, reply string, things ...int) string {
+		got, said := p.read(reply, things, false), []string{}
+		for _, i := range things {
+			said = append(said, strings.ReplaceAll(firstOf(got[i].text, "-"), "\n", "/"))
+		}
+		return strings.Join(said, "|")
+	}
+	for name, c := range map[string]struct{ got, want string }{
+		"counted from 1":                  {read(mails, parcel(1, 2, 3, 4), 0, 1, 2, 3), "About parcel 3.|About parcel 4.|About parcel 5.|About parcel 6."},
+		"and the last left out":           {read(mails, parcel(1, 2, 3, 4, 5), 0, 1, 2, 3, 4, 5), "-|-|-|-|-|-"},
+		"and one in the middle":           {read(mails, parcel(1, 2, 0, 4, 5), 0, 1, 2, 3, 4), "-|-|-|-|-"},
+		"by their own, and one left out":  {read(mails, parcel(3, 4, 0, 6), 0, 1, 2, 3), "About parcel 3.|About parcel 4.|-|About parcel 6."},
+		"right both ways":                 {read(madePile(t, tableOf(strings.Fields("1 2 4 5 6 7 8 9")...), saysText("customer")), "[[1]]\nMia.\n[[2]]\nBen.\n[[3]]\nEva.\n[[4]]\nTom.", 0, 1, 2, 3, 4), "Mia.|Ben.|-|-|-"},
+		"in JSON, and one left out":       {read(madePile(t, strings.Replace(pileMails(20), lots(1, 2, "## Mail @\n\nHello, my order A-00@ isn't what I hoped for.\n\nCustomer @\n\n"), "", 1), pileYes), "["+mail(4, `"mail": 4`, `"mail": 1`)+","+mail(6, `"mail": 6`, `"mail": 3`)+"]", 0, 1, 2, 3), "-|-|-|-"},
+		"walks in three steps, by name":   {read(townPile(t, "A walk through each in three numbered steps.", "- "), walks("### %s\n\n", 3, 3, 3), 3, 4, 5), "### Graz//1. a Graz/2. b Graz/3. c Graz|### Turku//1. a Turku/2. b Turku/3. c Turku|### Tartu//1. a Tartu/2. b Tartu/3. c Tartu"},
+		"walks with bold names":           {read(townPile(t, "A walk through each in three numbered steps.", "- "), walks("**%s**\n\n", 3, 3, 3), 3, 4, 5), "-|-|-"},
+		"walks of the first three":        {read(townPile(t, "A walk through each in three numbered steps.", "@. "), walks("**%s**\n\n", 3, 3, 3), 0, 1, 2), "-|-|-"},
+		"only one of them in three steps": {read(townPile(t, "A walk through each in a few numbered steps.", "- "), walks("**%s**\n\n", 3, 2, 4), 3, 4, 5), "-|-|-"},
+		"by name, in another order":       {read(townPile(t, "A line on each.", "@. "), "### Turku\n\nBlue.\n\n### Graz\n\nRed.\n\n### Tartu\n\nWhite.", 3, 4, 5), "-|-|-"},
+		"by code, in another order":       {read(madePile(t, tableOf(strings.Fields("A-17 A-18 B-03 B-04 C-1 C-2 C-3 C-4")...), saysText("customer")), "### A-18, Ben\n\nBlue.\n\n### A-17, Mia\n\nRed.", 0, 1), "-|-"},
+		"numbered, in another order":      {read(townPile(t, "A line on each.", "- "), "1. Turku: blue.\n2. Graz: red.\n3. Tartu: white.", 3, 4, 5), "-|-|-"},
+		"a list of its own":               {read(townPile(t, "A line on each.", "@. "), "Here they are:\n\n4. Red.\n5. Blue.\n6. White.", 3, 4, 5), "Red.|Blue.|White."},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: %s", name, c.got)
+		}
+	}
+}
+
+// Without marks, under headings or numbers, the last answer goes to its end like the others: with more paragraphs than they had it lost
+// what was over (Dec 29 2026).
+func TestTheLastAnswerWithoutAMarkIsWhole(t *testing.T) {
+	p := townPile(t, "A text on each.", "@. ")
+	got := p.read("Here they are:\n\n### Graz\n\nRed.\n\n### Turku\n\nBlue.\n\nIt rains.\n\nCome soon.", []int{3, 4}, false)
+	if got[3].text != "### Graz\n\nRed." || got[4].text != "### Turku\n\nBlue.\n\nIt rains.\n\nCome soon." {
+		t.Errorf("under headings: %q, %q", got[3].text, got[4].text)
+	}
+	got = p.read("4. Red.\n\n5. Blue.\n\n6. White.\n\nCome soon.", []int{3, 4, 5}, false)
+	if got[5].text != "White.\n\nCome soon." {
+		t.Errorf("with numbers: %q", got[5].text)
+	}
+	if got = p.read("4. Red.\n\n5. Blue.\n\n6. White.\n\nCome soon.\n\nOr stay.", []int{3, 4, 5}, false); len(got) > 0 && !strings.Contains(got[5].text, "Or stay.") {
+		t.Errorf("with numbers, and more behind them: %q", got[5].text)
+	}
+}
+
+// walks is a walk through each of three towns, with so many steps.
+func walks(head string, steps ...int) (s string) {
+	towns := twelveTowns[3:6]
+	for k, n := range steps {
+		s += fmt.Sprintf(head, towns[k])
+		for i := range n {
+			s += fmt.Sprintf("%d. %c %s\n", i+1, 'a'+i, towns[k])
+		}
+		s += "\n"
+	}
+	return s
+}
+
+// Where the job is about the ids themselves, what the models write counts, in whatever words it's asked for: sixty products came back
+// without the prefix that all answers had, and "All 60 products are done" (Dec 29 2026). A slip in one of them is still put right,
+// and so is a list's own number, or an id that has lost its letters without anybody having asked for that.
+func TestIDsThatAreToBeOthers(t *testing.T) {
+	goal := func(ask string) string {
+		return ask + "\n[" + strings.TrimSuffix(lots(101, 109, "{\"sku\": \"ab-@\", \"name\": \"Mug @\"},\n"), ",\n") + "]"
+	}
+	of := func(ask string, wrote func(n, nth int) string) string { // three parts of four, four and one, as the network has them
+		p, all := madePile(t, goal(ask), `{"pile": true, "list": "A", "one": "product", "many": "products", "form": "objects", "fields": ["sku", "name"], "words": 9}`), map[int]pileAnswer{}
+		for _, things := range [][]int{{0, 1, 2, 3}, {4, 5, 6, 7}, {8}} {
+			reply := []string{}
+			for k, i := range things {
+				reply = append(reply, fmt.Sprintf(`{"#": "ab-%d", "sku": %s, "name": "Mug %d"}`, 101+i, plainJSON(wrote(101+i, k+1)), 101+i))
+			}
+			maps.Copy(all, p.read("["+strings.Join(reply, ",\n")+"]", things, false))
+		}
+		var skus []string
+		for _, m := range regexp.MustCompile(`"sku": ("?[^",]*"?), "name": "Mug`).FindAllStringSubmatch(p.join(all), -1) {
+			skus = append(skus, m[1])
+		}
+		return strings.Join(skus, " ")
+	}
+	row := func(form string) string {
+		return strings.TrimSpace(lots(101, 109, `"`+form+`" `))
+	}
+	for _, ask := range []string{"Bring all SKUs into the form AC-101 and give me the JSON back:", "Add the prefix AC- to every sku and give me the JSON back:", "Prefix each sku with AC- and give me the JSON back:", "Set the sku to AC- and the number, and give me the JSON back:",
+		"Rename the SKUs to AC-101, AC-102 and so on, as JSON again:", "Replace ab in every sku by AC and give me the JSON back:", "The SKUs are wrong: they begin with ab and it has to be AC. The same JSON again, please:", "Same JSON, but each one begins with AC:"} {
+		if got := of(ask, func(n, _ int) string { return fmt.Sprintf("AC-%d", n) }); got != row("AC-@") {
+			t.Errorf("%q: %s", ask, got)
+		}
+	}
+	for name, c := range map[string]struct {
+		ask   string
+		wrote func(n, nth int) string
+		want  string
+	}{
+		"in capitals":                  {"I need every sku in capital letters, as JSON again:", func(n, _ int) string { return fmt.Sprintf("AB-%d", n) }, "AB-@"},
+		"without the letters":          {"Remove the ab- from every sku and give me the JSON back:", func(n, _ int) string { return fmt.Sprint(n) }, "@"},
+		"kept":                         {"Translate the names and give me the JSON back:", func(n, _ int) string { return fmt.Sprintf("ab-%d", n) }, "ab-@"},
+		"one that went wrong":          {"Translate the names and give me the JSON back:", func(n, _ int) string { return strings.Replace(fmt.Sprintf("ab-%d", n), "105", "150", 1) }, "ab-@"},
+		"numbers of the reply":         {"Translate the names and give me JSON with sku and name:", func(_, nth int) string { return fmt.Sprint(nth) }, "ab-@"},
+		"letters that nobody took off": {"Translate the names and give me JSON with sku and name:", func(n, _ int) string { return fmt.Sprint(n) }, "ab-@"},
+	} {
+		if got := of(c.ask, c.wrote); got != row(c.want) {
+			t.Errorf("%s: %s", name, got)
 		}
 	}
 }

@@ -268,8 +268,8 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	case p.mostAre(onlyAFile):
 		return nil, alikeByTools
 	}
-	q.Messages = append(slices.Clone(q.Messages), ChatMessage{Role: "assistant", Content: said}, ChatMessage{Role: "user", Content: p.asksMore(req.Goal, web)})
-	q.NeedCtx = max(q.NeedCtx, historyTokens(q.Messages)+pileAskRoom)
+	q.Messages = append(slices.Clone(q.Messages), ChatMessage{Role: "assistant", Content: said}, ChatMessage{Role: "user", Content: onlyItsWords(p.asksMore(req.Goal, web))})
+	q.NeedCtx = max(q.NeedCtx, chatTokens(q.Messages)+pileAskRoom)
 	more, err := ask(q)
 	if err != nil {
 		return p, "" // it's one all the same

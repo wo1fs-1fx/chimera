@@ -64,7 +64,8 @@ type SessionMessage struct {
 	Attached   []AttachedFile `json:"attached,omitempty"`
 	AttachedIn string         `json:"attached_in,omitempty"`
 	FilesNote  string         `json:"files_note,omitempty"`
-	NoPics     bool           `json:"no_pics,omitempty"` // its pictures were switched off: no model is shown them, or told what they show
+	NoPics     bool           `json:"no_pics,omitempty"`  // its pictures were switched off: no model is shown them, or told what they show
+	FileCut    string         `json:"file_cut,omitempty"` // what of its text file had no room (giveWords), as every reply to it says it
 
 	PromptTokens int     `json:"prompt_tokens,omitempty"`
 	ThinkLevel   string  `json:"think_level,omitempty"` // the thinking asked of an engine

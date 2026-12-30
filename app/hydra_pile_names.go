@@ -337,26 +337,134 @@ var (
 	markNumberRe = regexp.MustCompile(`^(?:\p{L}[\p{L} .]{0,30})?#?(\d{1,18})$`)
 )
 
+// markNumber is a mark's number alone, "7" of "Mail 007"; any other mark stays as it is.
+func markNumber(s string) string {
+	if m := markNumberRe.FindStringSubmatch(s); m != nil {
+		return firstOf(strings.TrimLeft(m[1], "0"), "0")
+	}
+	return s
+}
+
 // bareMark is a mark without what models put around it.
 func bareMark(s string) string { return strings.Trim(alikeText(s), "#[]()\"'`.:*_ ") }
 
-// marksIn is where the marks of a reply stand and what each says. What stands in two brackets and is nobody's name isn't one:
-// a wiki's "[[Category: Towns]]".
-func (p *pile) marksIn(reply string) (at [][]int, said []string) {
+// replyMark is a mark in a reply.
+type replyMark struct {
+	from, to int // the answer before it ends there, and its own begins here
+	says     string
+	asked    bool // it's as it was asked for: a line with nothing but a number or a code, and perhaps the thing's name
+	of       int  // whose answer it begins (marksOf), -1 for nobody's
+}
+
+// marksIn is what may be a mark in a reply. What stands in two brackets and is nobody's name isn't one: a wiki's
+// "[[Category: Towns]]". Nor is a link, "[[1]](https://…)".
+func (p *pile) marksIn(reply string) (out []replyMark) {
 	for _, m := range answerMarkRe.FindAllStringSubmatchIndex(reply, -1) {
+		if _, after, _ := strings.Cut(reply[m[3]:], "]]"); strings.HasPrefix(after, "(") {
+			continue
+		}
+		known := func(s string) bool { return markNumberRe.MatchString(s) || p.ids[s] || p.ids[p.withoutOne(s)] }
 		s := bareMark(reply[m[2]:m[3]])
-		if short := bareMark(markRestRe.ReplaceAllString(s, "")); !markNumberRe.MatchString(s) && !p.ids[s] && !p.ids[p.withoutOne(s)] {
-			if s = short; !markNumberRe.MatchString(s) && !p.ids[s] && !p.ids[p.withoutOne(s)] {
-				continue
+		asked := s != "" && (p.ids[s] || strings.Trim(s, "0123456789") == "")
+		if !asked {
+			if named := p.withName(s); named != "" {
+				s, asked = named, true
+			} else if !known(s) {
+				if s = bareMark(markRestRe.ReplaceAllString(s, "")); !known(s) {
+					continue
+				}
 			}
 		}
-		at, said = append(at, m), append(said, s)
+		alone := m[1] == len(reply) || reply[m[1]] == '\n' || reply[m[1]] == '\r'
+		out = append(out, replyMark{from: m[0], to: m[1], says: s, asked: asked && alone, of: -1})
 	}
-	return at, said
+	return out
 }
 
 // markRestRe is what a model may write after a number in a mark: "4711: Mia Berg".
 var markRestRe = regexp.MustCompile(`[:,(].*$| - .*$`)
+
+// withName is the number or the code that a mark begins with, where words of that very thing follow it: "T-2927 Ulla Berg",
+// "5. Turku". "" for any other, a wiki's "[[2026 plans]]".
+func (p *pile) withName(s string) string {
+	for i, th := range p.things {
+		label := bareMark(p.label(i))
+		if rest, ok := strings.CutPrefix(s, label); ok {
+			if name := strings.Trim(rest, ` .:,;()|/"'-`); name != "" && !strings.HasPrefix(rest, name) && containsWord(alikeText(th.text), name) {
+				return label
+			}
+		}
+	}
+	return ""
+}
+
+// marksOf is the marks at which the answers of a part begin, and whose each is; nil when none does. Those that are as they were
+// asked for come first, and where every thing has one, nothing else is a mark: an answer may have lines of its own in two brackets, its
+// sources, "[[1]] Acme News", or a wiki's links, "[[Lesson 5]]" (Dec 29 2026: such answers were cut off there, and the piece behind a
+// source stood as the answer for number 1). A thing without one may have one that's nearly so, "[[Mail 5 (late)]]", when there's just
+// one like it.
+func (p *pile) marksOf(reply string, things []int) []replyMark {
+	var marks, near []replyMark
+	for _, m := range p.marksIn(reply) {
+		if m.asked {
+			marks = append(marks, m)
+		} else {
+			near = append(near, m)
+		}
+	}
+	asked := marks != nil
+	if !asked {
+		marks, near = near, nil
+	}
+	said := make([]string, len(marks))
+	for k, m := range marks {
+		said[k] = m.says
+	}
+	place, named := p.places(said, things), len(p.byMark(said, things))
+	if len(place) == 0 && !asked {
+		return nil
+	}
+	// Behind the first words of an answer they may be a piece of it, "[[1]] Acme News" under one alone, unless they say whose they are.
+	lead := strings.TrimSpace(reply[:marks[0].from])
+	if named == 0 && (!asked && lead != "" || !onlyLeads(lead)) || !asked && !onlyLeads(lead) && (named < len(things) || named < len(marks)) {
+		return nil
+	}
+	for k, i := range place {
+		marks[k].of = i
+	}
+	for _, i := range things {
+		if slices.ContainsFunc(marks, func(m replyMark) bool { return m.of == i }) {
+			continue
+		}
+		its := slices.DeleteFunc(slices.Clone(near), func(m replyMark) bool { return len(p.byMark([]string{m.says}, []int{i})) == 0 })
+		if len(its) == 1 {
+			its[0].of = i
+			marks = append(marks, its[0])
+		}
+	}
+	slices.SortFunc(marks, func(a, b replyMark) int { return a.from - b.from })
+	return marks
+}
+
+// onlyLeads is whether what stands before the first answer only leads to it: "Sure! Here they are:".
+func onlyLeads(s string) bool {
+	return len(s) <= 200 && strings.Count(s, "\n") <= 2 && !strings.Contains(s, "[")
+}
+
+// astray is whether the answer of one of those that have no mark may stand in another's: after a line with nothing but something in two
+// brackets, "[[T-2972]]" for T-2927 or the customer's name, or after its own mark at the end of a line.
+func (p *pile) astray(answer string, lost []int) bool {
+	plain := ""
+	if strings.Contains(answer, "[[") {
+		plain = alikeText(answer)
+	}
+	return len(lost) > 0 && plain != "" && (strayMarkRe.MatchString(answer) || slices.ContainsFunc(lost, func(i int) bool {
+		label := bareMark(p.label(i)) + "]]"
+		return strings.Contains(plain, "[["+label) || strings.Contains(plain, "[["+alikeText(p.one)+" "+label)
+	}))
+}
+
+var strayMarkRe = regexp.MustCompile(`(?m)^[ \t]*[#>*_ \t]*\[\[[^\[\]\n]{1,80}\]\][*_:. \t]*$`)
 
 // withoutOne is a mark without the word for one of the things: "customer a-17".
 func (p *pile) withoutOne(s string) string {
@@ -373,22 +481,42 @@ func (p *pile) knowsMarks() {
 	}
 }
 
-// places is which thing each of the answers is for, by what they say before them. One that a part doesn't have is nobody's, and of
-// two that say the same the first counts. A number alone will do where only one of the part's things has it, "7" for "007" or
-// "Mains 7"; of several with the same all have to be there, in their order. And as many as there are things, numbered from 1, are
-// those things in their order.
+// places is which thing each of the answers is for, by what they say before them (byMark). When they count from 1 instead, which
+// shows by numbers that the part doesn't have, as many as there are things are those things in their order. With one left out nobody
+// knows for sure, and only those count that are right both ways: of the mails 3 to 8 the answers to 5, 6 and 7 stood as those to 3, 4
+// and 5 (Dec 29 2026).
 func (p *pile) places(said []string, things []int) map[int]int {
+	out := p.byMark(said, things)
+	if len(out) == len(said) {
+		return out
+	}
+	at := make([]int, len(said))
+	for k, s := range said {
+		n, err := strconv.Atoi(markNumber(bareMark(s)))
+		if err != nil || n < 1 || n > len(things) || k > 0 && n <= at[k-1] {
+			return out
+		}
+		at[k] = n
+	}
+	for k, n := range at {
+		if len(said) == len(things) {
+			out[k] = things[k]
+		} else if out[k] != things[n-1] {
+			delete(out, k)
+		}
+	}
+	return out
+}
+
+// byMark is that by what the things go by. One that a part doesn't have is nobody's, and of two that say the same the first counts. A
+// number alone will do where only one of the part's things has it, "7" for "007" or "Mains 7"; of several with the same all have to be
+// there, in their order.
+func (p *pile) byMark(said []string, things []int) map[int]int {
 	out, taken := map[int]int{}, map[int]bool{}
 	by, same := map[string]int{}, map[string][]int{} // by what they go by, and by their numbers and codes as they stand in the text
-	number := func(s string) string {
-		if m := markNumberRe.FindStringSubmatch(s); m != nil {
-			return firstOf(strings.TrimLeft(m[1], "0"), "0")
-		}
-		return s
-	}
 	for _, i := range things {
 		by[bareMark(p.label(i))] = i
-		own := number(bareMark(firstOf(p.things[i].own, p.label(i))))
+		own := markNumber(bareMark(firstOf(p.things[i].own, p.label(i))))
 		same[own] = append(same[own], i)
 	}
 	asked := map[string][]int{}
@@ -399,7 +527,7 @@ func (p *pile) places(said []string, things []int) map[int]int {
 			i, ok = by[p.withoutOne(s)]
 		}
 		if !ok {
-			n := number(p.withoutOne(s))
+			n := markNumber(p.withoutOne(s))
 			asked[n] = append(asked[n], k)
 		} else if !taken[i] {
 			out[k], taken[i] = i, true
@@ -413,18 +541,6 @@ func (p *pile) places(said []string, things []int) map[int]int {
 		for j, i := range left {
 			out[ks[j]] = i
 		}
-	}
-	if len(said) != len(things) || len(out) == len(said) {
-		return out
-	}
-	for k, s := range said {
-		if number(bareMark(s)) != strconv.Itoa(k+1) {
-			return out
-		}
-	}
-	clear(out)
-	for k := range said {
-		out[k] = things[k]
 	}
 	return out
 }

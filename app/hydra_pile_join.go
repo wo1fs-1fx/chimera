@@ -23,6 +23,7 @@ const (
 
 // join is the result: the answers that are there, one after the other.
 func (p *pile) join(got map[int]pileAnswer) string {
+	got = p.asWritten(got)
 	var there []int
 	for i := range p.things {
 		if a, ok := got[i]; ok && a.whole() {
@@ -224,10 +225,13 @@ func (p *pile) ownTitle(i int, text string) (title, marks, rest string) {
 	return title, line[:len(line)-len(strings.TrimLeft(line, "#*_ "))], rest
 }
 
-// saysNumber says whether an answer begins with its thing's number, as in a list: "17." or "[17]".
+// saysNumber says whether an answer begins with its thing's number, as in a list: "17." or "[17]", and not "17.50 €".
 func (p *pile) saysNumber(i int, text string) bool {
 	line, n := strings.TrimLeft(text, "#>*_-\"' "), p.here(i)
-	return slices.ContainsFunc([]string{n + ".", n + ")", n + ":", "[" + n + "]", "(" + n + ")"}, func(s string) bool { return strings.HasPrefix(line, s) })
+	return slices.ContainsFunc([]string{n + ".", n + ")", n + ":", "[" + n + "]", "(" + n + ")"}, func(s string) bool {
+		rest, is := strings.CutPrefix(line, s)
+		return is && (rest == "" || rest[0] < '0' || rest[0] > '9')
+	})
 }
 
 // titled says whether a text begins with a name as its title: "## Mail 17", "**The Clock Mender** at the gate", "Bergen: …".

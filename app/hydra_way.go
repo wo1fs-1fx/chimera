@@ -195,7 +195,7 @@ func (l *hydraLead) asking(ctx context.Context, gen *generation, m hydraMessage,
 	on := who[max(0, slices.IndexFunc(who, func(x hydraLane) bool { return !x.starts }))]
 	first := hydraRoute{model: on.model, target: on.device, here: on.here, at: l.idOf(on), loads: hydraWayTime}
 	if !engine {
-		reply := historyTokens(m.history) + 2048
+		reply := chatTokens(m.history) + 2048 // as run counts
 		first = hydraRoute{model: l.req.Model, target: l.req.Target, here: l.req.Here && l.req.Model != "", at: l.req.Target, loads: hydraWayLoads, need: reply + l.app.thinkingRoom(l.req, reply)}
 		if gen.tools != nil { // with its tools it may be another model's, and its window is always the same
 			if t, ok := l.app.ollamaModel(gen.tools.model); ok {

@@ -346,6 +346,54 @@ func TestAPartsAnswersAreRead(t *testing.T) {
 	}
 }
 
+// A quote in the middle of an answer's words, as German is often typed, „ja", or in She said "yes", breaks its JSON and is a piece of
+// the words all the same, and so is the apostrophe in "We\'re": such an answer was written six times and lost (Dec 29 2026). The others
+// beside it stay what they are, and where nobody can say what belongs to the words nothing is made up.
+func TestQuotesInTheWordsOfAnAnswer(t *testing.T) {
+	p := madePile(t, pileMails(20), pileYes)
+	things := []int{4, 5, 6} // mails 5 to 7
+	for words, want := range map[string]string{
+		`We\'re sorry about @.`:                  `We're sorry about @.`,
+		`She said "yes" to @.`:                   `She said "yes" to @.`,
+		`Er sagte „ja" zu @.`:                    `Er sagte „ja" zu @.`,
+		`Er sagte „ja", und @ kommt.`:            `Er sagte „ja", und @ kommt.`,
+		`"@" is on its way.`:                     `"@" is on its way.`,
+		`It's "@"`:                               `It's "@"`,
+		`@ is 5" wide {see "below"}`:             `@ is 5" wide {see "below"}`,
+		`The "yes": really, for @`:               `The "yes": really, for @`,
+		"@:\nshe said \"no\"\nand \\\"yes\\\".":  "@:\nshe said \"no\"\nand \"yes\".",
+		`Er sagte „ja", "nein", "@", "so", "x".`: "", // it reads like a list
+	} {
+		one := func(n int) string {
+			return mail(n, fmt.Sprintf("About A-%03d: yes.", n), strings.ReplaceAll(words, "@", fmt.Sprintf("A-%03d", n)))
+		}
+		for name, reply := range map[string]string{
+			"all three": "```json\n[" + one(5) + ",\n" + one(6) + ",\n" + one(7) + "]\n```",
+			"the first": "[" + one(5) + ",\n" + mail(6) + ",\n" + mail(7) + "]",
+			"the last":  `{"replies": [` + mail(5) + ",\n" + mail(6) + ",\n" + one(7) + "]}",
+		} {
+			got := p.read(reply, things, false)
+			for k, i := range things {
+				has := map[string][]bool{"all three": {true, true, true}, "the first": {true, false, false}, "the last": {false, false, true}}[name][k]
+				var o struct {
+					Mail         int
+					Order, Reply string
+				}
+				_ = json.Unmarshal([]byte(got[i].text), &o)
+				order := fmt.Sprintf("A-%03d", i+1)
+				reply := map[bool]string{true: strings.ReplaceAll(want, "@", order), false: "About " + order + ": yes."}[has]
+				if has && want == "" {
+					if len(got[i].fields) > 0 {
+						t.Errorf("%s, %s: mail %d is %s", words, name, i+1, got[i].text)
+					}
+				} else if o.Mail != i+1 || o.Order != order || o.Reply != reply {
+					t.Errorf("%s, %s: mail %d is %q", words, name, i+1, got[i].text)
+				}
+			}
+		}
+	}
+}
+
 // What a program can test is tested: what's missing, a field that isn't there or holds no number, and the rules the
 // request itself gives. The words that go back name each by its number.
 func TestAPartsAnswersAreGoneOver(t *testing.T) {
@@ -679,6 +727,29 @@ func TestAPilesAnswersArePutInARow(t *testing.T) {
 	p = madePile(t, goal, pileYes)
 	if text := p.join(all(p, "["+strings.Join(mails, ",")+"]")); !strings.HasPrefix(text, "```json\n{\"replies\": [\n{\"mail\": 1,") || !strings.HasSuffix(text, "}\n]}\n```") {
 		t.Errorf("in an object:\n%s", text)
+	}
+}
+
+// An answer that begins with an amount or a time doesn't say its thing's number with that: "12.50 €" for the 12th stood without one,
+// behind the 11th (Dec 29 2026).
+func TestAPriceIsNoNumberOfItsThing(t *testing.T) {
+	p := madePile(t, "Which price does each of these name?\n\n"+lots(1, 14, "@. A long review of a kettle with many words in it, which is no name of anything, and which speaks of what was paid for number @.\n"), `{"pile": true, "list": "A", "one": "review", "many": "reviews", "form": "text", "words": 2}`)
+	if text := p.join(map[int]pileAnswer{9: {text: "10:30"}, 10: {text: "7.20 €"}, 11: {text: "12.50 €"}, 12: {text: "13. 3.10 €"}, 13: {text: "14"}}); text != "10. 10:30\n11. 7.20 €\n12. 12.50 €\n13. 3.10 €\n14. 14" {
+		t.Errorf("the prices are\n%s", text)
+	}
+}
+
+// A block of code that a model forgot to close ends with its answer, or all answers after it stand in it (Dec 29 2026).
+func TestAnOpenBlockEndsWithItsAnswer(t *testing.T) {
+	p := madePile(t, "An example for each.\n\n"+lots(1, 9, "@. Function f@\n"), `{"pile": true, "list": "A", "one": "function", "many": "functions", "form": "text", "words": 60}`)
+	got := p.read("[[1]]\nLike this:\n```js\nlet a = 1;\n\n[[2]]\n~~~~md\n```\nb\n```\n~~~~\nTwo.\n\n[[3]]\nUse ```c``` there.\n```go\nd()\n```\n\n[[4]]\n````\n```\ne", []int{0, 1, 2, 3}, false)
+	for i, want := range []string{"Like this:\n```js\nlet a = 1;\n```", "~~~~md\n```\nb\n```\n~~~~\nTwo.", "Use ```c``` there.\n```go\nd()\n```", "````\n```\ne\n````"} {
+		if got[i].text != want {
+			t.Errorf("the answer for %d is %q, want %q", i+1, got[i].text, want)
+		}
+	}
+	if got = p.read("```\n[[1]]\nOne.\n\n[[2]]\nTwo.\n```", []int{0, 1}, false); got[0].text != "One." || got[1].text != "Two." { // all in one block
+		t.Errorf("%q, %q", got[0].text, got[1].text)
 	}
 }
 
