@@ -325,6 +325,12 @@ The line under the reply says how it went. It takes from ten seconds to a few mi
 
 Ask for a pixel art game with several worlds, like *a pixel game about a lighthouse keeper who flees the rising sea, two worlds, four monsters, two weapons and a boss, really detailed*, and all your computers make it together.
 
+<p align="center">
+  <img src="screenshots/hydra-game.png" width="860" alt="A finished pixel game being played in the chat: a small blue robot shoots his way through a brown and orange world, under one line that says what the run took">
+  <br>
+  <sub>Three computers made this one from a single message in 12 minutes: four worlds, twelve monsters, five weapons and a boss.</sub>
+</p>
+
 - **Each hero, world, monster and weapon is made by itself** and tried in a hidden browser. A program then plays the game through and sets how hard it is.
 - **You can play a first version** while the rest is still being made. When a better one comes while you're in it, it waits until you press **Show it**.
 - **Later, write what else you want in it,** like two more worlds, a boss for each or a shop. It's built onto the game as it is in the chat's folder, so what you changed there by hand stays. If the addition comes out worse, the game stays as it was, and the reply says so.
@@ -399,7 +405,7 @@ A script can have models on all your computers work on one thing in many steps: 
 - **Show opens a step's prompts,** a row each: which computer, what came of it, how long it took. When several computers were asked the same question, that's one row (*"Plan A, 4 of 6"*).
 - **A click on a prompt opens its whole log:** what it was asked, thought and wrote, what it was sent back for, and what came then. What was written a second time shows only the lines that changed. **More** shows all of a long one, **Open as a chat** goes there, to look around or to go on with it.
 - **The computers** stand at the foot of the block. Each has a mark, Chimera's logo in 8-bit and in the computer's colour. It moves, and turns into what the computer is doing: a brain while it thinks, lines of text, an eye that reads, a picture, a cube. A click on a computer opens the prompt it's at.
-- **Minimize** makes the whole block one line. In it each computer takes turns between itself, a laptop or a desktop with what it's doing on its little screen, and its mark. A run that's done is one line by itself, unless you have a step open in it, with what came of it below.
+- **Minimize** makes the whole block one line. In it each computer takes turns between itself, a laptop or a desktop with what it's doing on its little screen, and its mark. A run that's done is one line by itself, with what came of it below, unless you have a step open in it or are reading what's under it just then. A chat that ends with a run opens at that line.
 - **What it made** is right under the block: a finished scene, game or website plays there, and pictures, 3D models, films and songs show as under any reply. While the run goes on, its page so far waits there for a click. A newer version takes its place by itself, but not while you're playing or typing in it: then yours goes on, and a small **Show it** has the new one. All of it is kept in the chat's folder, in Documents → Chimera. So you can write on in the same chat (*"make the rain heavier"*), with a model that may use this computer. The files of its steps are together in another folder there, **Steps of long runs**.
 - **Stop** ends the run. Its script hears that with the next step it begins.
 
