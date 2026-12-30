@@ -45,6 +45,21 @@ func (p *pile) here(i int) string {
 
 func (p *pile) callHere(i int) string { return upperFirst(p.one) + " " + p.here(i) }
 
+// heads is how a thing's answer is headed: "Customer 4711: Mia Berg", in a list "4711, Mia Berg", or its name alone where that
+// says all.
+func (p *pile) heads(i int, listed bool) string {
+	th := p.things[i]
+	switch {
+	case th.name == "":
+		return p.callHere(i)
+	case th.own == "" || p.byPlace || containsWord(alikeText(th.name), alikeText(th.own)):
+		return th.name
+	case listed:
+		return p.here(i) + ", " + th.name
+	}
+	return p.callHere(i) + ": " + th.name
+}
+
 // names is how several things are spoken of: "17 to 24", "3, 5 and 9", "Mains 1 to 4".
 func (p *pile) names(things []int) string {
 	var said []string
@@ -114,9 +129,10 @@ var (
 	// ownIDRe is a number or a code as people give their things: 4711, #1230, A-17, 007, INV/2026/14. It has a digit in it.
 	ownIDRe = regexp.MustCompile(`^#?[\p{L}\p{N}][\p{L}\p{N}._/-]{0,23}$`)
 	// idHeadRe is what a column or a field with such numbers is called.
-	idHeadRe = regexp.MustCompile(`(?i)^(?:#|(?:[\p{L}]+[ ._-]?)?(?:id|no|nr|num|number|nummer|numero|número|numéro|key|sku|code|ref|reference|isbn|ean|uuid)\.?)$`)
+	idHeadRe    = regexp.MustCompile(`(?i)^(?:#|(?:[\p{L}]+[ ._-]?)?(?:id|no|nr|num|number|nummer|numero|número|numéro|key|sku|code|ref|reference|isbn|ean|uuid)\.?)$`)
+	titleHeadRe = regexp.MustCompile(`(?i)\b(?:name|title|subject|titel|betreff|nom|titre|sujet|nombre|título|asunto)\b`)
 	// amountHeadRe is what a column is called whose numbers are no names: how many, how much, how old.
-	amountHeadRe = regexp.MustCompile(`(?i)\b(?:qty|quantity|amount|pieces?|pcs|count|price|total|sum|cost|stock|age|year|size|weight|score|points|rating|stars|rank|menge|anzahl|preis|betrag|summe|stück|jahr|alter|größe|gewicht|percent|%)`)
+	amountHeadRe = regexp.MustCompile(`(?i)\b(?:qty|quantity|amount|pieces?|pcs|count|price|total|sum|cost|stock|age|size|weight|score|points|rating|stars|rank|menge|anzahl|preis|betrag|summe|stück|alter|größe|gewicht|percent|%)`)
 )
 
 // ownID is a cell or a value as a thing's own number or code, "" when it's neither.
@@ -183,6 +199,27 @@ func (p *pile) leadIDs() []string {
 	return ids
 }
 
+// titleColumn is which column has a name for each row beside its number, -1 when none has: a word or a few in every one, in the
+// first column that's called a name or a title, else in the first that can be one.
+func titleColumn(head []string, rows [][]string, id int) int {
+	fits := func(c int) bool {
+		return !slices.ContainsFunc(rows, func(r []string) bool {
+			return c >= len(r) || !strings.ContainsFunc(r[c], unicode.IsLetter) || utf8.RuneCountInString(r[c]) > 40 || len(strings.Fields(r[c])) > 4 || strings.ContainsAny(strings.TrimRight(r[c], "."), "!?<") // a sentence is no name
+		})
+	}
+	for c, h := range head {
+		if c != id && titleHeadRe.MatchString(h) && fits(c) {
+			return c
+		}
+	}
+	for c := range max(len(head), 3) {
+		if c != id && fits(c) {
+			return c
+		}
+	}
+	return -1
+}
+
 // ownNumbers gives the things of a list what they're told apart by, where that isn't their place. ids is what each has of its
 // own, "" for none.
 func (p *pile) ownNumbers(ids []string) bool {
@@ -241,18 +278,18 @@ func (p *pile) ownWord() []string {
 	if utf8.RuneCountInString(p.one) < 2 || len(p.things) == 0 {
 		return nil
 	}
-	re, err := regexp.Compile(`(?i)(?:^|[^\p{L}])` + regexp.QuoteMeta(p.one) + `(?:[ -]?(?:no|nr|number|nummer|id))?[ .:#-]{1,3}([\p{L}\p{N}][\p{L}\p{N}/-]{0,23})`)
+	re, err := regexp.Compile(`(?i)(^[^\p{L}]*|[^\p{L}])` + regexp.QuoteMeta(p.one) + `(?:[ -]?(?:no|nr|number|nummer|id))?[ .:#-]{1,3}([\p{L}\p{N}][\p{L}\p{N}/-]{0,23})`)
 	if err != nil {
 		return nil
 	}
 	ids, seen := make([]string, len(p.things)), map[string]bool{}
 	for k, th := range p.things {
 		line, _, _ := strings.Cut(th.text, "\n")
-		m := re.FindStringSubmatch(line)
+		m := re.FindStringSubmatchIndex(line)
 		if m == nil {
 			return nil
 		}
-		if ids[k] = ownID(strings.TrimRight(m[1], "/-")); ids[k] == "" || seen[ids[k]] {
+		if ids[k] = ownID(strings.TrimRight(line[m[4]:m[5]], "/-")); ids[k] == "" || seen[ids[k]] || m[2] > 0 && len(ids[k]) < 3 { // "we'd order 5 mugs"
 			return nil
 		}
 		seen[ids[k]] = true

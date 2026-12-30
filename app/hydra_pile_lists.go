@@ -48,6 +48,7 @@ type textItem struct {
 	From, To int
 	Name     string // what its text calls it, "Mail 17"; "" without a name
 	ID       string // its own number or code as it stands there, 17 or A-17; "" without one
+	Title    string // and what names it beside that: "Mia Berg"
 	N        int    // its number there, else its place in the list
 	Next     int    // where a heading in it begins that may be meant for those after it; 0 for none
 	More     int    // of the last one: as far as this, what follows may still be a piece of it; 0 for nothing
@@ -565,15 +566,16 @@ func rowLists(s string, lines []textLine, least int) []textList {
 	return out
 }
 
-// giveIDs notes the number or code each row has of its own.
+// giveIDs notes the number or code each row has of its own, and the name beside it.
 func (l *textList) giveIDs(head []string, cells [][]string) {
 	c := idColumn(head, cells)
-	if c < 0 {
-		return
-	}
+	name := titleColumn(head, cells, c)
 	for k := range l.Items {
-		if c < len(cells[k]) {
+		if c >= 0 && c < len(cells[k]) {
 			l.Items[k].ID = ownID(cells[k][c])
+		}
+		if name >= 0 && name < len(cells[k]) {
+			l.Items[k].Title = cells[k][name]
 		}
 	}
 }

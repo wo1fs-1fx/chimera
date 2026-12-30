@@ -124,9 +124,10 @@ func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer
 		}
 	}
 	marked := jumps > 2 && 4*jumps > len(there) || slices.ContainsFunc(there, func(i int) bool { _, is := ownInt(p.here(i)); return !is })
+	numbered := func(i int) bool { return !marked && (p.things[i].name == "" || !p.tagged) } // it's written as "17."
 	for k, i := range there {
 		th, text := p.things[i], got[i].text
-		if k > 0 && (there[k-1] != i-1 || !marked && !p.follows(there[k-1], i)) {
+		if k > 0 && (there[k-1] != i-1 || numbered(i) && !p.follows(there[k-1], i)) {
 			said := "…"
 			if gap := i - there[k-1] - 1; gap > 0 {
 				var gone []int
@@ -150,10 +151,10 @@ func (p *pile) joinTexts(b *strings.Builder, there []int, got map[int]pileAnswer
 			b.WriteString("- **" + p.callHere(i) + ":** " + text + "\n")
 		case counts:
 			b.WriteString(p.here(i) + ". " + text + "\n")
-		case titled(text, th.name):
+		case titled(text, th.name) && p.heads(i, true) == th.name:
 			b.WriteString("- " + text + "\n")
 		default:
-			b.WriteString("- **" + th.name + colon + "** " + text + "\n")
+			b.WriteString("- **" + p.heads(i, true) + colon + "** " + text + "\n")
 		}
 	}
 }
@@ -176,7 +177,7 @@ func (p *pile) joinSections(b *strings.Builder, there []int, got map[int]pileAns
 		case title != "":
 			text = rest
 		case !numbers && !titled(text, p.call(i)) && !titled(text, p.callHere(i)) && (th.name == "" || !titled(text, th.name)):
-			title = firstOf(th.name, p.callHere(i))
+			title = p.heads(i, false)
 		}
 		if title != "" {
 			switch {

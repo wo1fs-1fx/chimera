@@ -23,9 +23,9 @@ func labelsOf(p *pile) string {
 }
 
 func tableOf(ids ...string) string {
-	s := "Write to each:\n\n| No. | Name |\n|---|---|\n"
-	for _, id := range ids {
-		s += "| " + id + " | Mr. " + id + " |\n"
+	s, names := "Write to each:\n\n| No. | Name |\n|---|---|\n", strings.Fields("Mia Ben Eva Tom Ida Jon Kim Leo Pia Max")
+	for k, id := range ids {
+		s += "| " + id + " | " + names[k%len(names)] + " |\n"
 	}
 	return s
 }
@@ -35,21 +35,21 @@ func tableOf(ids ...string) string {
 // Counted by their places, the letter to customer 5 of 1, 2, 4, 5 came back as customer 4's (Dec 29 2026).
 func TestThingsGoByThePersonsNumbers(t *testing.T) {
 	for _, c := range []struct{ name, one, goal, labels, from3to5, said, first string }{
-		{"one is missing", "customer", tableOf(strings.Fields("1 2 4 5 6 7 8 9 10")...), "1 2 4 5 6 7 8 9 10", "4 to 6", "5", "1. A1."},
-		{"in no order", "customer", tableOf(strings.Fields("4711 4713 4720 4702 4731 4740 4741 4750")...), "4711 4713 4720 4702 4731 4740 4741 4750", "4720, 4702 and 4731", "4702", "- **Customer 4711:** A4711."},
-		{"codes", "customer", tableOf(strings.Fields("A-17 A-18 B-03 B-04 C-1 C-2 C-3 C-4")...), "A-17 A-18 B-03 B-04 C-1 C-2 C-3 C-4", "B-03, B-04 and C-1", "customer b-04", "- **Customer A-17:** AA-17."},
-		{"zeros before them", "customer", tableOf(strings.Fields("001 002 003 005 006 007 008 009")...), "001 002 003 005 006 007 008 009", "003, 005 and 006", "5", "- **Customer 001:** A001."},
+		{"one is missing", "customer", tableOf(strings.Fields("1 2 4 5 6 7 8 9 10")...), "1 2 4 5 6 7 8 9 10", "4 to 6", "5", "- **1, Mia:** A1.\n- **2, Ben:** A2.\n- **4, Eva:** A4."},
+		{"in no order", "customer", tableOf(strings.Fields("4711 4713 4720 4702 4731 4740 4741 4750")...), "4711 4713 4720 4702 4731 4740 4741 4750", "4720, 4702 and 4731", "4702", "- **4711, Mia:** A4711."},
+		{"codes", "customer", tableOf(strings.Fields("A-17 A-18 B-03 B-04 C-1 C-2 C-3 C-4")...), "A-17 A-18 B-03 B-04 C-1 C-2 C-3 C-4", "B-03, B-04 and C-1", "customer b-04", "- **A-17, Mia:** AA-17."},
+		{"zeros before them", "customer", tableOf(strings.Fields("001 002 003 005 006 007 008 009")...), "001 002 003 005 006 007 008 009", "003, 005 and 006", "5", "- **001, Mia:** A001."},
 		{"one there twice", "mail", "Answer:\n\n" + lots(17, 20, "## Mail @\n\nHello @.\n\n") + "## Mail 20\n\nAgain.\n\n" + lots(21, 25, "## Mail @\n\nHello @.\n\n"), "17 18 19 20a 20b 21 22 23 24 25", "19, 20a and 20b", "20a", "- **Mail 17:** A17."},
-		{"rows with commas", "customer", "Write to each:\n\nid,name,city\n4711,Mia,Bonn\n4712,Ben,Graz\n4715,Eva,Bern\n4720,Tom,Rom\n4721,Ida,Ulm\n4730,Jon,Linz\n4731,Kim,Wien\n4740,Leo,Kiel\n", "4711 4712 4715 4720 4721 4730 4731 4740", "4715, 4720 and 4721", "4720", "- **Customer 4711:** A4711."},
-		{"a column further on", "customer", "Write to each:\n\n| Name | Customer no. |\n|---|---|\n| Mia | 31 |\n| Ben | 32 |\n| Eva | 35 |\n| Tom | 36 |\n| Ida | 37 |\n| Jon | 38 |\n| Kim | 39 |\n| Leo | 40 |\n", "31 32 35 36 37 38 39 40", "35 to 37", "36", "31. A31."},
+		{"rows with commas", "customer", "Write to each:\n\nid,name,city\n4711,Mia,Bonn\n4712,Ben,Graz\n4715,Eva,Bern\n4720,Tom,Rom\n4721,Ida,Ulm\n4730,Jon,Linz\n4731,Kim,Wien\n4740,Leo,Kiel\n", "4711 4712 4715 4720 4721 4730 4731 4740", "4715, 4720 and 4721", "4720", "- **4711, Mia:** A4711."},
+		{"a column further on", "customer", "Write to each:\n\n| Name | Customer no. |\n|---|---|\n| Mia | 31 |\n| Ben | 32 |\n| Eva | 35 |\n| Tom | 36 |\n| Ida | 37 |\n| Jon | 38 |\n| Kim | 39 |\n| Leo | 40 |\n", "31 32 35 36 37 38 39 40", "35 to 37", "36", "- **31, Mia:** A31."},
 		{"their own, in a list that counts them", "order", "A line on each:\n\n" + lots(1, 9, "@. Order 47@0 from Customer @\n"), "4710 4720 4730 4740 4750 4760 4770 4780 4790", "4730, 4740 and 4750", "4740", "- **Order 4710 from Customer 1:** A4710."},
 		{"after a word", "ticket", "Answer:\n\n" + lots(104, 112, "Ticket: @\nFrom: C@\nIt broke.\n\n"), "104 105 106 107 108 109 110 111 112", "106 to 108", "ticket 107", "104. A104."},
 		{"a code at the beginning", "fault", "Answer:\n\n- A-17: It broke.\n- A-18: It leaks.\n- B-3: Late.\n- B-4: Lost.\n- C-1: Bent.\n- C-2: Wrong.\n- C-9: Old.\n- D-1: New.\n", "A-17 A-18 B-3 B-4 C-1 C-2 C-9 D-1", "B-3, B-4 and C-1", "B-4", "- **A-17: It broke.:** AA-17."},
 		{"objects", "text", "Shorten each:\n[" + strings.TrimSuffix(lots(1, 9, "{\"id\": \"K-@\", \"text\": \"t@\"},\n"), ",\n") + "]", "K-1 K-2 K-3 K-4 K-5 K-6 K-7 K-8 K-9", "K-3, K-4 and K-5", "k-4", "- **Text K-1:** AK-1."},
-		{"how many of each is no number of theirs", "product", "Describe each:\n\n| Qty | Thing |\n|---|---|\n| 5 | Mug |\n| 12 | Cup |\n| 7 | Pan |\n| 3 | Pot |\n| 9 | Jar |\n| 20 | Lid |\n| 1 | Tin |\n| 2 | Box |\n", "1 2 3 4 5 6 7 8", "3 to 5", "4", "1. A1."},
+		{"how many of each is no number of theirs", "product", "Describe each:\n\n| Qty | Thing |\n|---|---|\n| 5 | Mug |\n| 12 | Cup |\n| 7 | Pan |\n| 3 | Pot |\n| 9 | Jar |\n| 20 | Lid |\n| 1 | Tin |\n| 2 | Box |\n", "1 2 3 4 5 6 7 8", "3 to 5", "4", "- **Mug:** A1."},
 		{"nor is a price", "thing", "Describe each:\n\n" + lots(3, 11, "Price: @\nColour: c@\n\n"), "1 2 3 4 5 6 7 8 9", "3 to 5", "4", "1. A1."},
 		{"names have none", "town", "A line on each:\n\n- Bergen\n- Ghent\n- Porto\n- Graz\n- Turku\n- Tartu\n- Galway\n- Split\n", "1 2 3 4 5 6 7 8", "3 to 5", "4", "- **Bergen:** A1."},
-		{"nor has a number that three share", "thing", "A line on each:\n\n| Id | What |\n|---|---|\n" + lots(1, 5, "| 1 | a@ |\n| 2 | b@ |\n"), "1 2 3 4 5 6 7 8 9 10", "3 to 5", "4", "1. A1."},
+		{"nor has a number that three share", "thing", "A line on each:\n\n| Id | What |\n|---|---|\n" + lots(1, 5, "| 1 | cup @ |\n| 2 | pan @ |\n"), "1 2 3 4 5 6 7 8 9 10", "3 to 5", "4", "- **cup 1:** A1."},
 	} {
 		p := madePile(t, c.goal, saysText(c.one))
 		if got := labelsOf(p); got != c.labels {

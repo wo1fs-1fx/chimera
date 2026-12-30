@@ -601,6 +601,11 @@ func (p *pile) takeThings(earlier, goal string, l textList, after, rest string) 
 	if l.Kind == "numbers" {
 		p.nameByText()
 	}
+	for k, it := range items { // "Mia Berg" says more than the whole of her row
+		if it.Title != "" {
+			p.things[k].name = it.Title
+		}
+	}
 	p.knowsMarks()
 	var b, asked strings.Builder // what every part gets, and the person's own words in it
 	says := func(s string) { b.WriteString(s); asked.WriteString(s) }
