@@ -1154,6 +1154,13 @@ func (r *tableRun) alikeRows(a, b *tableThing) bool {
 	return both > 1 && telling
 }
 
+// otherFigures is whether two names have figures in them that tell them apart. With one in only one of them they may be the old name and
+// the new one: Merdeka 118 is the Merdeka Maybank Tower.
+func (p *tablePlan) otherFigures(a, b string) bool {
+	x, y := p.figures(a), p.figures(b)
+	return x != y && x != "" && y != ""
+}
+
 // twins puts together what stands in the table twice: the Lower Elk Valley and the Unteres Elchtal, Castle Peak and Castle Peak
 // (Colorado). A program finds the rows that say the same, and a model, who knows both names, says whether they mean one thing.
 func (r *tableRun) twins() {
@@ -1165,7 +1172,7 @@ func (r *tableRun) twins() {
 	var b strings.Builder
 	for i, t := range in {
 		for _, o := range in[:i] {
-			if len(pairs) == tableTwinsMost || t.aside != "" && o.aside != "" && t.aside != o.aside || t.twoOf(o) || r.p.figures(t.name) != r.p.figures(o.name) || !r.alikeRows(o, t) {
+			if len(pairs) == tableTwinsMost || t.aside != "" && o.aside != "" && t.aside != o.aside || t.twoOf(o) || r.p.otherFigures(t.name, o.name) || !r.alikeRows(o, t) {
 				continue
 			}
 			pairs = append(pairs, [2]*tableThing{o, t})

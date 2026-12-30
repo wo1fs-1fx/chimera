@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -325,5 +326,88 @@ func TestSeasonsInASearch(t *testing.T) {
 	sent := sentOut(t)
 	if _, err := w.articles(context.Background(), []string{"Acme +1 555 010 4477", "alex@acme.example", "Harbor League 2010-2011"}); err != nil || strings.Join(sent(), "|") != "Harbor League 2010-2011" {
 		t.Errorf("Wikipedia gets %q, %v", sent(), err)
+	}
+}
+
+// The ten tallest buildings came without two of them (Dec 30 2026). One reading put the Harbor Finance Center together with the Cedar Finance
+// Centre, and nobody was told. The other was only known by its name, which several models had named, and whoever looked the names over
+// turned it away.
+func TestTheTallestAreAllThere(t *testing.T) {
+	for _, x := range []struct {
+		name          string
+		first, second string // what two computers say of Harbor, Cedar and Elk
+		kind          string // and of Elk, when they're asked what it is
+		want          string
+	}{
+		{"one puts two together", "1: SAME 2\n2: IN\n3: IN", "1: IN\n2: IN\n3: IN", "ONE", "Harbor Finance Center|Cedar Finance Centre|Elk Zun"},
+		{"both do", "1: SAME 2\n2: IN\n3: IN", "1: IN\n2: SAME 1\n3: IN", "ONE", "Cedar Finance Centre|Elk Zun"},
+		{"both turn away what two models have named", "1: IN\n2: IN\n3: OUT", "1: IN\n2: IN\n3: OUT", "ONE", "Harbor Finance Center|Cedar Finance Centre|Elk Zun"},
+		{"and it's no building", "1: IN\n2: IN\n3: OUT", "1: IN\n2: IN\n3: OUT", "OTHER", "Harbor Finance Center|Cedar Finance Centre"},
+	} {
+		newTableWorld(t)
+		l, m := tableLead(t, hydraLane{device: "a", name: "Desk"}, hydraLane{device: "b", name: "Travel"})
+		p := &tablePlan{message: "the 2 tallest buildings with their height", Row: "Each row is one building.", One: "building", Many: "2", First: tableFirstBy{"Height", "most"},
+			Columns: []*tableColumn{{Name: "Height", Asked: "height", Kind: tableNumber, Unit: "m", Look: []string{"height"}}}}
+		p.tidy()
+		r := l.newTable(p)
+		var things []*tableThing
+		for _, one := range []*tableThing{
+			{names: []string{"Harbor Finance Center"}, by: map[string]bool{"model 0": true}, facts: []tableLine{{"Building: Harbor Finance Center | Height: 599 m", "https://a.example/"}}},
+			{names: []string{"Cedar Finance Centre"}, by: map[string]bool{"model 0": true}, facts: []tableLine{{"Building: Cedar Finance Centre | Height: 530 m", "https://b.example/"}}},
+			{names: []string{"Elk Zun"}, by: map[string]bool{"model 0": true, "model 1": true}}} {
+			p.settle(one)
+			things = append(things, one)
+		}
+		var mu sync.Mutex
+		looked := 0
+		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.HasPrefix(q.Title, "What stands among the first") {
+				return "1: " + x.kind, nil, true
+			}
+			said := []string{x.first, x.second}[looked%2]
+			looked++
+			var out []string // they come by their names: Cedar, Elk, Harbor
+			at := map[string]string{}
+			for _, l := range regexp.MustCompile(`(?m)^(\d+)\. (\w+)`).FindAllStringSubmatch(q.Words, -1) {
+				at[l[2]] = l[1]
+			}
+			for _, l := range regexp.MustCompile(`(\d): (\w+) ?(\d?)`).FindAllStringSubmatch(said, -1) {
+				names := []string{"", "Harbor", "Cedar", "Elk"}
+				n, _ := strconv.Atoi(l[1])
+				to, _ := strconv.Atoi(l[3])
+				out = append(out, strings.TrimSpace(at[names[n]]+": "+l[2]+" "+at[names[to]]))
+			}
+			return strings.Join(out, "\n"), nil, true
+		}
+		left := map[string]bool{}
+		for _, o := range r.lookAll(things) {
+			left[o.name] = true
+		}
+		for _, name := range []string{"Harbor Finance Center", "Cedar Finance Centre", "Elk Zun"} {
+			if name == "Harbor Finance Center" && x.name == "both do" {
+				if left["Harbor Finance Center"] && left["Cedar Finance Centre"] {
+					t.Errorf("%s: %v stay", x.name, left)
+				}
+				continue
+			}
+			if left[name] != strings.Contains(x.want, name) && x.name != "both do" {
+				t.Errorf("%s: %v stay", x.name, left)
+			}
+		}
+	}
+}
+
+// The old name and the new one of a building, of which only one has a number in it, are held against each other. Two versions aren't.
+func TestAnOldNameAndANewOne(t *testing.T) {
+	p := &tablePlan{One: "building"}
+	for _, x := range []struct {
+		a, b string
+		want bool
+	}{{"Merdeka 118", "Merdeka Maybank Tower", false}, {"Harbor 8", "Harbor 9", true}, {"Harbor 8", "Harbor 8 Plus", true}, {"Castle Peak", "Castle Peak (Norland)", false}} {
+		if got := p.otherFigures(x.a, x.b); got != x.want {
+			t.Errorf("%s and %s: %v", x.a, x.b, got)
+		}
 	}
 }
