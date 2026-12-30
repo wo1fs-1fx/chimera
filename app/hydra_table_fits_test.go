@@ -250,14 +250,6 @@ func TestWhatSeveralNamedIsLookedUp(t *testing.T) {
 	if chosen[6].name != "Moor Clock" {
 		t.Errorf("then %s", chosen[6].name)
 	}
-
-	// Whoever looks the names over calls it a complex, and so do all who are asked what it is. Those who named it knew the message.
-	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
-		return regexp.MustCompile(`(?m)^(\d+)\. .*$`).ReplaceAllString(q.Words[strings.LastIndex(q.Words, "\n1. ")+1:], "$1: OTHER"), nil, true
-	}
-	if out := r.otherKinds(things[8:]); thingNames(out) != "Reed Hall" {
-		t.Errorf("of another kind are %s", thingNames(out))
-	}
 }
 
 // Nine came where ten were asked for, and nobody had looked at the next in line.
@@ -480,6 +472,53 @@ func TestIslandsInTwoLanguages(t *testing.T) {
 		}
 		if got := thingNames(r.lookAll(things)); got != x.want && got != strings.Replace(x.want, "Cyprus; Rhodes", "Chypre; Rhodes", 1) || asked != x.asked {
 			t.Errorf("%q and %q: %s, asked %d times", x.first, x.second, got, asked)
+		}
+	}
+}
+
+// The ten largest islands of the Mediterranean began with New Guinea and Madagascar (Dec 30 2026): the lists were of the whole world, so
+// more than half of what they had among the first wasn't what was asked for. What models named with the message in mind says whether that's
+// the lists' doing, or the condition was taken wrong.
+func TestNewGuineaIsNotInTheMediterranean(t *testing.T) {
+	for _, x := range []struct {
+		says string // what's said of the islands that models named
+		want string
+	}{
+		{"an island there - MEETS", "Chypre; Crete; Rhodes; Sicily"},
+		{"it isn't the largest of all - BREAKS", "Baffin; Borneo; Chypre; Crete; Honshu; Madagascar; New Guinea; Rhodes; Sicily; Sumatra"},
+	} {
+		newTableWorld(t)
+		l, m := tableLead(t)
+		p := &tablePlan{message: "the 3 largest islands of the Mediterranean with their size", Row: "Each row is one island.", One: "island", Many: "3", First: tableFirstBy{"Size", "most"}, Belongs: []string{"is an island", "is in the Mediterranean"},
+			Columns: []*tableColumn{{Name: "Size", Asked: "size", Kind: tableNumber, Unit: "km²", Look: []string{"area"}}}}
+		p.tidy()
+		r := l.newTable(p)
+		var things []*tableThing
+		for i, n := range []string{"New Guinea", "Borneo", "Madagascar", "Baffin", "Sumatra", "Honshu", "Sicily", "Chypre", "Crete", "Rhodes"} {
+			one := &tableThing{names: []string{n}, by: map[string]bool{"list a": true, "list b": true}, facts: []tableLine{{fmt.Sprintf("Island: %s | Area: %d,000 km²", n, 900-50*i), "https://a.example/"}}}
+			if i > 5 {
+				one.by = map[string]bool{"model 0": true, "model 1": true}
+			}
+			p.settle(one)
+			things = append(things, one)
+		}
+		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			var out []string
+			for _, l := range regexp.MustCompile(`(?m)^(\d+)\. ([^|\n]+?) \|`).FindAllStringSubmatch(q.Words, -1) {
+				if strings.Contains("Sicily Chypre Crete Rhodes", l[2]) {
+					out = append(out, l[1]+": "+x.says)
+				} else {
+					out = append(out, l[1]+": an island elsewhere - BREAKS")
+				}
+			}
+			return strings.Join(out, "\n"), nil, true
+		}
+		if got := thingNames(r.suited(things)); got != x.want {
+			t.Errorf("%s: %s", x.says, got)
+		}
+		// Nobody is asked about one twice.
+		if jobs := r.fitJobs(r.things); len(jobs) != 0 || len(r.fitJobs([]*tableThing{{name: "Elk", names: []string{"Elk"}}})) == 0 {
+			t.Error("who is asked about once more")
 		}
 	}
 }

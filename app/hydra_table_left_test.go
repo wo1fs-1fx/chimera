@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -185,11 +186,11 @@ func TestTheLargestIsntForgotten(t *testing.T) {
 }
 
 // But a list of countries by their area begins with the whole Earth. All said that it can't belong, and it stood in the table as the largest
-// country, since what's among the first stays. So they're asked what it is. A new one that nobody has heard of is one all the same.
+// country, since what's among the first stays. So these are held against the message by themselves. A new one that nobody has heard of stays.
 func TestTheWholeEarthIsNoCountry(t *testing.T) {
 	newTableWorld(t)
 	l, m := tableLead(t)
-	p := &tablePlan{message: "the 3 largest countries with their area", Row: "Each row is one country.", One: "country", Many: "3", First: tableFirstBy{"Area", "most"},
+	p := &tablePlan{message: "the 3 largest countries with their area", Row: "Each row is one country.", One: "country", Many: "3", First: tableFirstBy{"Area", "most"}, Belongs: []string{"is a country"},
 		Columns: []*tableColumn{{Name: "Area", Asked: "area", Kind: tableNumber, Unit: "km²", Look: []string{"total", "area"}}}}
 	p.tidy()
 	r := l.newTable(p)
@@ -199,6 +200,7 @@ func TestTheWholeEarthIsNoCountry(t *testing.T) {
 		p.settle(one)
 		things = append(things, one)
 	}
+	var mu sync.Mutex
 	asked := 0
 	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
 		lines := regexp.MustCompile(`(?m)^(\d+)\. (\w+)`).FindAllStringSubmatch(q.Words, -1)
@@ -208,21 +210,22 @@ func TestTheWholeEarthIsNoCountry(t *testing.T) {
 			for _, x := range lines {
 				out = append(out, x[1]+": "+map[bool]string{true: "OUT", false: "IN"}[x[2] == "Earth" || x[2] == "Newland"])
 			}
-		case strings.HasPrefix(q.Title, "What stands among the first"):
-			if asked++; len(lines) != 2 {
-				t.Errorf("asked about %q", lines)
-			}
+		case strings.HasPrefix(q.Title, "Whether they're what was asked for"):
+			mu.Lock()
+			asked++
+			mu.Unlock()
 			for _, x := range lines {
-				out = append(out, x[1]+". "+map[bool]string{true: "ALL", false: "ONE"}[x[2] == "Earth"])
+				out = append(out, x[1]+": "+map[string]string{"Earth": "a planet - BREAKS", "Newland": "nobody knows it - UNKNOWN"}[x[2]]+strings.Repeat("a country - MEETS", map[bool]int{true: 0, false: 1}[x[2] == "Earth" || x[2] == "Newland"]))
 			}
 		}
 		return strings.Join(out, "\n"), nil, true
 	}
 	var names []string
-	for _, x := range r.lookAll(things) {
+	for _, x := range r.suited(r.lookAll(things)) {
 		names = append(names, x.name)
 	}
-	if got := strings.Join(names, " "); got != "Harland Newland Norland Sudland" || asked != 3 || len(r.left) != 1 || r.left[0].name != "Earth" {
+	slices.Sort(names)
+	if got := strings.Join(names, " "); got != "Harland Newland Norland Sudland" || asked != 3 || len(r.left) != 1 || r.left[0] != (tableLeft{"Earth", "it isn't what was asked for: a planet", "https://lands.example/"}) {
 		t.Errorf("%q stay, asked %d times, left out %+v", got, asked, r.left)
 	}
 }
@@ -339,14 +342,14 @@ func TestTheTallestAreAllThere(t *testing.T) {
 		kind          string // and of Elk, when they're asked what it is
 		want          string
 	}{
-		{"one puts two together", "1: SAME 2\n2: IN\n3: IN", "1: IN\n2: IN\n3: IN", "ONE", "Harbor Finance Center|Cedar Finance Centre|Elk Zun"},
-		{"both do", "1: SAME 2\n2: IN\n3: IN", "1: IN\n2: SAME 1\n3: IN", "ONE", "Cedar Finance Centre|Elk Zun"},
-		{"both turn away what two models have named", "1: IN\n2: IN\n3: OUT", "1: IN\n2: IN\n3: OUT", "ONE", "Harbor Finance Center|Cedar Finance Centre|Elk Zun"},
-		{"and it's no building", "1: IN\n2: IN\n3: OUT", "1: IN\n2: IN\n3: OUT", "OTHER", "Harbor Finance Center|Cedar Finance Centre"},
+		{"one puts two together", "1: SAME 2\n2: IN\n3: IN", "1: IN\n2: IN\n3: IN", "MEETS", "Harbor Finance Center|Cedar Finance Centre|Elk Zun"},
+		{"both do", "1: SAME 2\n2: IN\n3: IN", "1: IN\n2: SAME 1\n3: IN", "MEETS", "Cedar Finance Centre|Elk Zun"},
+		{"both turn away what two models have named", "1: IN\n2: IN\n3: OUT", "1: IN\n2: IN\n3: OUT", "MEETS", "Harbor Finance Center|Cedar Finance Centre|Elk Zun"},
+		{"and it's no building", "1: IN\n2: IN\n3: OUT", "1: IN\n2: IN\n3: OUT", "BREAKS", "Harbor Finance Center|Cedar Finance Centre"},
 	} {
 		newTableWorld(t)
 		l, m := tableLead(t, hydraLane{device: "a", name: "Desk"}, hydraLane{device: "b", name: "Travel"})
-		p := &tablePlan{message: "the 2 tallest buildings with their height", Row: "Each row is one building.", One: "building", Many: "2", First: tableFirstBy{"Height", "most"},
+		p := &tablePlan{message: "the 2 tallest buildings with their height", Row: "Each row is one building.", One: "building", Many: "2", First: tableFirstBy{"Height", "most"}, Belongs: []string{"is a building"},
 			Columns: []*tableColumn{{Name: "Height", Asked: "height", Kind: tableNumber, Unit: "m", Look: []string{"height"}}}}
 		p.tidy()
 		r := l.newTable(p)
@@ -363,8 +366,14 @@ func TestTheTallestAreAllThere(t *testing.T) {
 		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
 			mu.Lock()
 			defer mu.Unlock()
-			if strings.HasPrefix(q.Title, "What stands among the first") {
-				return "1: " + x.kind, nil, true
+			if strings.HasPrefix(q.Title, "Whether they're what was asked for") {
+				return regexp.MustCompile(`(?m)^(\d+)\. (?:Elk (Zun)|\w+).*$`).ReplaceAllStringFunc(q.Words[strings.Index(q.Words, "\n1. ")+1:strings.Index(q.Words, "\n\nA thing belongs")], func(l string) string {
+					n, _, _ := strings.Cut(l, ".")
+					return n + ": what it is - " + map[bool]string{true: x.kind, false: "MEETS"}[strings.Contains(l, "Elk Zun")]
+				}), nil, true
+			}
+			if strings.HasPrefix(q.Title, "What has two names") {
+				return "1: two of them - " + map[bool]string{true: "SAME", false: "TWO"}[x.name == "both do"], nil, true
 			}
 			said := []string{x.first, x.second}[looked%2]
 			looked++
@@ -382,7 +391,7 @@ func TestTheTallestAreAllThere(t *testing.T) {
 			return strings.Join(out, "\n"), nil, true
 		}
 		left := map[string]bool{}
-		for _, o := range r.lookAll(things) {
+		for _, o := range r.suited(r.lookAll(things)) {
 			left[o.name] = true
 		}
 		for _, name := range []string{"Harbor Finance Center", "Cedar Finance Centre", "Elk Zun"} {

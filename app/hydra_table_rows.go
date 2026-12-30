@@ -670,12 +670,49 @@ type tableSuits struct {
 	why         string
 }
 
-// fitJobs has several computers hold the things against what the message asks for, while their pages are still being fetched. Whoever looks
+// suited holds those that are the likeliest to go into a table of so many against the message, before anybody reads about them: what lists
+// have among the first, and what several models named. A list of countries by their area begins with the whole Earth, and one of islands with
+// New Guinea, which stood among those of the Mediterranean.
+func (r *tableRun) suited(things []*tableThing) []*tableThing {
+	if r.p.many == 0 || r.own || r.l.stopped() {
+		return things
+	}
+	slices.SortStableFunc(things, func(a, b *tableThing) int { return b.weight() - a.weight() })
+	first := r.firstOnes(things)
+	from := slices.Clone(first[:min(len(first), r.p.many+5)])
+	for _, t := range things {
+		if len(from) < 2*tableFitEach && !slices.Contains(from, t) && (t.fromMemory() > 1 || r.p.rank < 0 && len(from) < r.p.many+10) {
+			from = append(from, t)
+		}
+	}
+	tableShare(r.l, hydraPool{Until: r.until(.5), Tries: 2}, r.fitJobs(from))
+	out := r.unsuited(from)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, t := range out {
+		r.left = append(r.left, tableLeft{name: t.name, why: r.fits[t].says(), url: t.page()})
+	}
+	return slices.DeleteFunc(things, func(t *tableThing) bool { return slices.Contains(out, t) })
+}
+
+func (f *tableSuits) says() string {
+	return "it isn't what was asked for: " + firstOf(f.why, "it breaks a condition of the message")
+}
+
+// fitJobs has several computers hold the things against what the message asks for, those that nobody has asked about yet. Whoever looks
 // over a long list leaves out only what's of another kind, and whoever reads a page takes nearly everything: so the Ob, which is in Siberia,
 // led the longest rivers in Europe. With each condition before them, and what's the case said first, they see it.
 func (r *tableRun) fitJobs(things []*tableThing) (jobs []hydraJob[tableTold]) {
-	r.fits = map[*tableThing]*tableSuits{}
+	r.mu.Lock()
+	if r.fits == nil {
+		r.fits = map[*tableThing]*tableSuits{}
+	}
+	things = slices.DeleteFunc(slices.Clone(things), func(t *tableThing) bool { return r.fits[t] != nil })
+	r.mu.Unlock()
 	when := slices.DeleteFunc(slices.Clone(r.p.Belongs), func(s string) bool { return len(r.p.Limits) > 0 && hasDigit(s) }) // those a program holds against the pages' own figures
+	if len(r.p.Belongs) == 0 && r.p.One != "" {
+		when = []string{"is one " + r.p.One}
+	}
 	if r.own || len(when) == 0 {
 		return nil
 	}
@@ -737,23 +774,41 @@ func (t *tableThing) without(says string) string {
 	return shortLine(strings.Trim(says, " .|"), 160)
 }
 
-// fitting turns away what most of the readers say breaks a condition of the message. Where that would be more than half of all, they have
-// taken the conditions wrong, and it's left to those who read the pages.
-func (r *tableRun) fitting() {
+// unsuited is what most of those who were asked say breaks a condition of the message. Where that's more than half of what models named with
+// the message in mind, or of all when they named hardly any, a condition was taken wrong, and it's left to those who read the pages.
+func (r *tableRun) unsuited(things []*tableThing) (out []*tableThing) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var out []*tableThing
-	for _, t := range r.things {
-		if f := r.fits[t]; f != nil && f.breaks > 1 && 2*f.breaks > f.all {
+	meant, gone := 0, 0
+	for _, t := range things {
+		f := r.fits[t]
+		if f == nil {
+			continue
+		}
+		breaks := f.breaks > 1 && 2*f.breaks > f.all
+		if breaks {
 			out = append(out, t)
 		}
+		if t.meant() {
+			if meant++; breaks {
+				gone++
+			}
+		}
 	}
-	if 2*len(out) > len(r.things) {
-		return
+	if meant > 2 && 2*gone > meant || meant < 3 && 2*len(out) > len(things) {
+		return nil
 	}
+	return out
+}
+
+// fitting is that for the rows: those that weren't asked about before are held against the message while pages are being read.
+func (r *tableRun) fitting() {
+	out := r.unsuited(r.things)
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, t := range out {
 		if t.belongs || t.whyNot == "" {
-			t.whyNot = "it isn't what was asked for: " + firstOf(r.fits[t].why, "it breaks a condition of the message")
+			t.whyNot = r.fits[t].says()
 		}
 		t.belongs, t.asks, t.differ = false, nil, nil
 	}
