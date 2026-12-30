@@ -25,7 +25,7 @@ function run(code, known, calls = []) {
   const form = { addEventListener: (k, f) => { on[k] = f; }, remove() { this.gone = true; } };
   const msg = (m, i) => ({ _m: m, dataset: { index: String(i) }, classList: { contains: () => false, add() {}, remove() {} }, insertBefore() {}, get nextSibling() { return box[box.indexOf(this) + 1] || null; }, remove() { box.splice(box.indexOf(this), 1); }, replaceWith(x) { box.splice(box.indexOf(this), 1, x); } });
   const chat = { busy: null, current: "c1", count: 4, sess: null }, said = [], posted = [];
-  const find = { ".bubble": { hidden: false }, textarea: ta, "#messages": { appendChild: (x) => box.push(x) }, "[data-edit-cancel]": { addEventListener() {} } };
+  const find = { ".bubble": { hidden: false }, textarea: ta, "#messages": { appendChild: (x) => box.push(x) }, "[data-edit-cancel]": { addEventListener() {} }, "[type=submit]": { disabled: true } };
   const known = { chat, $: (q) => find[q], document: { createElement: () => form }, messageEl: msg, toast: (words) => said.push(words), chatBody: (b) => b, postReply: (url, body) => posted.push(body), needsModel: () => false, liveMessage: () => ({}) };
   box.push(msg({ role: "user", content: "first" }, 0), msg({ role: "assistant", content: "one" }, 1), msg({ role: "user", content: "second" }, 2), msg({ role: "assistant", status: "pending", content: "tw" }, 3));
   run(`${fn("editMessage")}; return editMessage;`, known)(box[0]);
@@ -35,6 +35,9 @@ function run(code, known, calls = []) {
   same([box.map((x) => x._m.content), posted, !!form.gone, ta.value], [["first", "one", "second", "tw"], [], false, "first, changed"], "while a reply is written nothing goes, and the box stays with what's typed in it");
   same(said, ["A reply is being written here. Send it once that's done."], "and it says why");
   chat.busy = null;
+  on.submit({ preventDefault() {} });
+  same([box.map((x) => x._m.content), posted], [["first", "one", "second", "tw"], []], "with a run after it nothing goes, and nothing leaves the page");
+  find["[type=submit]"].disabled = false;
   on.submit({ preventDefault() {} });
   same([box.map((x) => x._m.content), posted], [["first, changed", ""], [{ message: "first, changed", edit_at: 0 }]], "once it's done it's sent, in place of what came after it");
 }

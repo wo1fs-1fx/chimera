@@ -357,9 +357,17 @@ In our last tries, all 27 values for nine parks and all 40 sums for the largest 
 
 ### A pile, from the message or a file
 
-[The same job for many things](#a-pile-of-equal-things), like 96 mails to answer by your rules, can stand in the message or come as one text file (txt, md, csv, tsv or json, up to 300 KB): say in the message what to do with each. A model in Ollama takes a file once **Let it use this computer** is on, which Chimera offers as you attach it. The answers stand under the run in your order, and you can read the first ones while the rest is written. In the end the line under the title says what has no answer or still breaks a rule.
+[The same job for many things](#a-pile-of-equal-things), like 96 mails to answer by your rules, can stand in the message or come as one text file (txt, md, csv, tsv or json, up to 300 KB): say in the message what to do with each. With Hydra on, the paper clip takes such a file for any model. If there's no list in it, like in a contract you want summed up, its words go to the one computer that answers.
 
-A list that belongs together, like an agenda or a recipe, stays with one computer. Read the answers before you send them: no program sees whether a decision is right, and a stranger's mail may hold words meant to mislead a model.
+The answers stand under the run in your order, and you can read the first ones while the rest is written. In the end the line under the title says what has no answer or still breaks a rule.
+
+- **Your things keep their own numbers,** also with gaps or as codes like A-17, and several lists come back under their headings.
+- **Every part knows** today's date, your notes and the rules you gave earlier in the chat.
+- **What looks like one of them and wasn't taken** is named in the note under the run.
+- **When a mail speaks to AI models,** to have money paid out for example, the note names it. Read that answer first.
+- **Stop** keeps what was finished.
+
+A list that belongs together, like an agenda or a recipe, stays with one computer. Read the answers before you send them: no program sees whether a decision is right.
 
 ## Long tasks
 
