@@ -331,7 +331,7 @@ func TestAPageInAChatKeepsThingsUntilItsLoadedAgain(t *testing.T) {
 	p.untilTrue(`says(0) === "2,2,2" && says(1) === "2,2,2"`, "keeping one more in each")
 	const line = "What this page saves is gone once it's loaded again here. In a browser of its own it stays."
 	p.untilTrue(`document.querySelectorAll(".preview-keeps").length === 1`, "saying how long that lasts")
-	if got := p.eval(`document.querySelector(".preview-keeps").textContent`); got != line {
+	if got := p.eval(`document.querySelector("#messages .code .preview + .preview-keeps").textContent`); got != line {
 		t.Errorf("it says %q", got)
 	}
 	p.eval(`told.clear(); for (const b of document.querySelectorAll('#messages [data-code-act="reload"]')) b.click(); 1`)
@@ -339,6 +339,9 @@ func TestAPageInAChatKeepsThingsUntilItsLoadedAgain(t *testing.T) {
 	time.Sleep(700 * time.Millisecond)
 	if n := p.eval(`document.querySelectorAll(".preview-keeps").length`); n != "1" {
 		t.Errorf("it's said %s times", n)
+	}
+	if got := p.eval(`const n = document.querySelector(".preview-keeps"), b = n.closest(".code"), seen = () => getComputedStyle(n).display; const was = seen(); b.classList.remove("previewing"); const code = seen(); b.classList.add("previewing"); [was, code, seen()].join()`); got != "block,none,block" {
+		t.Errorf("it shows with the page, and not with its code: %s", got)
 	}
 	links := p.eval(`[...document.querySelectorAll("#messages .preview-bar a[href*='/preview/']")].map((a) => a.href).join(" ")`)
 	if errs := p.errors(); errs != "" {
