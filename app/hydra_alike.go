@@ -462,7 +462,10 @@ func (h *alikeRun) work(l *hydraLead) hydraEnd {
 	}
 	read = strings.TrimSpace(h.r.p.straysWords(strays) + " " + read)
 	amiss, says := h.amiss(end), fmt.Sprintf("All %s %s are done", fmtNum(len(h.r.p.things)), h.r.p.many)
-	if n := mendedOf(h.sent); n > 0 {
+	h.mu.Lock()
+	n := mendedOf(h.sent)
+	h.mu.Unlock()
+	if n > 0 {
 		says += fmt.Sprintf(", %s of them after a program had sent them back", fmtNum(n))
 	}
 	says += ". " + h.r.p.held
@@ -621,8 +624,8 @@ func (h *alikeRun) went(g *pileGo, got map[int]pileAnswer, why string) func() {
 	if st == nil { // it broke off before anything was asked
 		return func() {}
 	}
-	for i, mended := range st.sent { // only here, where its answers are taken: another computer may have been at the same part, and was called off
-		if _, ok := got[i]; ok {
+	for i, mended := range st.sent { // only those that the reply has from it: another computer may have been at the same part
+		if a, ok := h.r.got[i]; ok && a.text == got[i].text {
 			h.sent[i] = mended
 		}
 	}

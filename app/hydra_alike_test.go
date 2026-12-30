@@ -1523,25 +1523,41 @@ func TestTheFirstPartIsAskedForOnce(t *testing.T) {
 	}
 }
 
-// Two computers may be at the same part. What counts is what became of the answers that were taken, not of those that the other one was
-// still at when it was called off.
+// Two computers may be at the same part. What counts is what became of the answers that the reply has, not of those that the other one
+// was still at when it was called off, or that came second.
 func TestWhatTheOtherComputerWasAtDoesntCount(t *testing.T) {
 	a, _ := toolsApp(t, newToolsOllama(t))
 	p := potPile(t, potAsk, potMails, nil, ChatNotes{})
-	h := &alikeRun{l: &hydraLead{app: a}, r: &pileRun{p: p}, at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
 	part := &pilePart{all: []int{0, 1, 2, 3}}
-	taken, other := &pileGo{part: part, things: part.all, ctx: t.Context()}, &pileGo{part: part, things: part.all, ctx: t.Context()}
-	for _, g := range []*pileGo{taken, other} {
-		h.asks(g, []ChatMessage{{Content: "Do these."}, {Content: "1 to 4"}})
+	begun := func() (h *alikeRun, one, two *pileGo) {
+		h = &alikeRun{l: &hydraLead{app: a}, r: &pileRun{p: p, got: map[int]pileAnswer{}}, at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
+		one, two = &pileGo{part: part, things: part.all, ctx: t.Context()}, &pileGo{part: part, things: part.all, ctx: t.Context()}
+		for _, g := range []*pileGo{one, two} {
+			h.asks(g, []ChatMessage{{Content: "Do these."}, {Content: "1 to 4"}})
+		}
+		return h, one, two
 	}
-	at, late := h.back(taken, []int{1, 3}, nil), h.back(other, []int{1, 2}, nil)
+	h, one, two := begun()
+	at, late := h.back(one, []int{1, 3}, nil), h.back(two, []int{1, 2}, nil)
 	h.cameBack(at, []int{3})
-	h.went(taken, map[int]pileAnswer{0: {text: "a"}, 1: {text: "b"}, 2: {text: "c"}, 3: {text: "d"}}, "")()
+	h.r.got = map[int]pileAnswer{0: {text: "a"}, 1: {text: "b"}, 2: {text: "c"}, 3: {text: "d"}}
+	h.went(one, h.r.got, "")()
 	h.cameBack(late, []int{1, 2})
 	if n := mendedOf(h.sent); n != 1 {
 		t.Errorf("%d are mended: %v", n, h.sent)
 	}
 	h.went(&pileGo{part: part}, nil, "it broke off before it asked anything")()
+
+	h, one, two = begun() // the second one's come is what was left, and its own second mail stayed wrong
+	h.cameBack(h.back(one, []int{1}, nil), nil)
+	h.r.got = map[int]pileAnswer{0: {text: "a"}, 1: {text: "right"}}
+	h.went(one, map[int]pileAnswer{0: {text: "a"}, 1: {text: "right"}}, "")()
+	h.cameBack(h.back(two, []int{1, 3}, nil), []int{1})
+	h.r.got[2], h.r.got[3] = pileAnswer{text: "c"}, pileAnswer{text: "right, too"}
+	h.went(two, map[int]pileAnswer{1: {text: "wrong"}, 2: {text: "c"}, 3: {text: "right, too"}}, "")()
+	if n := mendedOf(h.sent); n != 2 {
+		t.Errorf("%d are mended: %v", n, h.sent)
+	}
 }
 
 // Answers that stay as they were aren't mended, though their rule has been let go for that and nobody is told of it any more.

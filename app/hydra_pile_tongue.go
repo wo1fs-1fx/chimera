@@ -171,7 +171,7 @@ func (p *pile) thingsTongues() (any bool) {
 }
 
 // chatTongues is what holds in a chat where the request itself says nothing of a language. What was said before goes to every part as
-// well, and with some German and French mails in it 10 of 72 answers to English ones were in those (Dec 30 2026). So an answer goes back
+// well, and with some German and French mails in it 17 of 120 answers to English ones were in those (Dec 30 2026). So an answer goes back
 // that strays into a language which stands near it, in another of the things or earlier in the chat, and which neither its own thing
 // nor the person has used. One that stands nowhere near was meant ("a card in each guest's mother tongue"), whatever words asked for
 // it. And there's no such rule where the person has asked for a language or a translation, unless it was "in the language of the mail"
@@ -419,7 +419,7 @@ func withoutQuotes(said, of string) string {
 }
 
 // writeIn parts what the model is to do from what's wrong. Told only that, it wrote the answer in the same language again, 6 times of
-// 8, and with this in the right one, 50 times of 51 (Dec 30 2026). The person is told only what's wrong (onlyWhy).
+// 8, and with this in the right one, 66 times of 67 (Dec 30 2026). The person is told only what's wrong (onlyWhy).
 const writeIn = ". Write it in "
 
 // inTongue is a language as a model is told of it: "a language with Greek letters" is the mail's.
