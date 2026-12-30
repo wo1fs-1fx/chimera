@@ -137,15 +137,15 @@ func TestATextThatsTooLongForEveryPart(t *testing.T) {
 // Stop keeps what was there: the right answers of a part whose third was being put right, and those that a computer had written
 // when it was stopped in the middle of the next.
 func TestStopKeepsWhatThereWas(t *testing.T) {
-	for _, how := range []string{"the step", "the run", "the run, while it writes"} {
+	for _, how := range []string{"the step", "the run", "the run, while it writes", "the run, once one of two is right"} {
 		_, a, by := pileNet(t, "Studio", "Laptop")
 		pileSecond = time.Hour // nobody does it over beside it
 		never := make(chan struct{})
 		t.Cleanup(func() { close(never) })
-		writes := how == "the run, while it writes"
+		writes, second := how == "the run, while it writes", how == "the run, once one of two is right"
 		for _, o := range by {
 			o.waits = func(q pileAsked) chan struct{} {
-				if q.kind == "back" || writes && q.kind == "part" && slices.Contains(q.things, 5) {
+				if q.kind == "back" && (!second || !slices.Contains(q.things, 5)) || writes && q.kind == "part" && slices.Contains(q.things, 5) {
 					return never
 				}
 				return nil
@@ -157,8 +157,14 @@ func TestStopKeepsWhatThereWas(t *testing.T) {
 				return ""
 			}
 			o.says = func(q pileAsked) string {
-				if !writes && q.kind == "part" && slices.Contains(q.things, 5) { // one word is wrong in the 5th
-					return mailsOf(q.things, `"mail": 5, "order": "A-005", "case": "return"`, `"mail": 5, "order": "A-005", "case": "refund"`)
+				wrong := []string{`"mail": 5, "order": "A-005", "case": "return"`, `"mail": 5, "order": "A-005", "case": "refund"`, `"mail": 6, "order": "A-006", "case": "return"`, `"mail": 6, "order": "A-006", "case": "refund"`}
+				switch {
+				case second && q.kind == "part" && slices.Contains(q.things, 5): // in the 6th as well
+					return mailsOf(q.things, wrong...)
+				case second && q.kind == "back" && slices.Contains(q.things, 5): // and there it stays so
+					return mailsOf(q.things, wrong[2:]...)
+				case !writes && q.kind == "part" && slices.Contains(q.things, 5): // one word is wrong in the 5th
+					return mailsOf(q.things, wrong[:2]...)
 				}
 				return ""
 			}
@@ -169,7 +175,7 @@ func TestStopKeepsWhatThereWas(t *testing.T) {
 			s, _ := a.sessions.Get(gen.sessionID)
 			done := 0
 			for _, st := range longRunOf(s).Steps {
-				if st.Turns == 2 || writes && st.Title == "Mails 4 to 6" {
+				if st.Turns == 2 && !second || st.Turns == 3 || writes && st.Title == "Mails 4 to 6" {
 					chat = st.Chat
 				} else if st.Says != "" {
 					done++
@@ -203,6 +209,8 @@ func TestStopKeepsWhatThereWas(t *testing.T) {
 		}
 		if m := s.Messages[1]; !slices.Equal(theMails(t, m.Content), want) || m.Note != note || r.Says != says {
 			t.Errorf("Stop for %s: the reply has the mails %v, under it stands %q, and the block says %q", how, theMails(t, m.Content), m.Note, r.Says)
+		} else if second && !strings.Contains(m.Content, `"mail": 5, "order": "A-005", "case": "return"`) {
+			t.Errorf("Stop for %s: what was put right is gone:\n%s", how, m.Content)
 		}
 	}
 }
