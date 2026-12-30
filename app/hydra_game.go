@@ -208,14 +208,14 @@ func (g *gameWork) close() {
 func (g *gameWork) run() hydraEnd {
 	l := g.l
 	if g.old != nil {
-		if g.want = moreWant(g.goal, g.old.plan, g.rate(), l.req.Better); g.want.nothing() {
+		if g.want = moreWant(readAsks(g.goal, true), g.old.plan, g.rate(), l.req.Better); g.want.nothing() {
 			return hydraEnd{Why: "There's no room in the game for more of that: it has all there can be."}
 		}
 		if !g.moves { // what's new goes where the game is
 			_ = l.app.changeRun(l.run, func(r *LongRun, _ *SessionMessage) error { r.Folder = g.old.from; return nil })
 		}
 	} else {
-		g.want = firstWant(g.goal, g.rate(), l.req.Better)
+		g.want = firstWant(readAsks(g.goal, false), g.rate(), l.req.Better)
 	}
 	if why := g.opensNow(); why != "" {
 		return hydraEnd{Why: why}

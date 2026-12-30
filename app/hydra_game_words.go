@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -460,12 +461,19 @@ func gameFormOf(parts []string, more bool) string {
 func gamePlanAsk(goal, before string, banned []string, want gameWant, way string) string {
 	there := want.worlds.of("world with a look and a mood of its own", "worlds one after another, each with a look and a mood of its own")
 	switch want.bosses {
-	case "last", "one":
-		there += ", a boss at the end of the last one"
-	case "each":
+	case "":
+	case gameBossesEach, gameBossesNew:
 		there += ", a boss at the end of each"
+	case gameBossesSome:
+		there += ", " + exactly(want.some).of("boss", "bosses") + ", each at the end of another world and one of them at the end of the last"
+	default:
+		there += ", a boss at the end of the last one"
 	}
-	there += ", " + want.monsters.of("monster", "monsters") + ", " + want.weapons.of("weapon", "weapons")
+	there += ", " + want.monsters.of("monster", "monsters")
+	if want.own > 0 {
+		there += fmt.Sprintf(" (at least %s for each world)", numberWord(want.own))
+	}
+	there += ", " + want.weapons.of("weapon", "weapons")
 	if want.pickups.most > 0 {
 		there += ", " + want.pickups.of("thing to pick up", "things to pick up")
 	}
@@ -495,7 +503,11 @@ func gameMoreAsk(first, goal string, old *gamePlan, banned []string, want gameWa
 		need = append(need, want.worlds.of("new world after the last one", "new worlds after the last one"))
 	}
 	if want.monsters.most > 0 {
-		need = append(need, want.monsters.of("new monster", "new monsters"))
+		s := want.monsters.of("new monster", "new monsters")
+		if want.own > 0 {
+			s += fmt.Sprintf(" (at least %s for each %sworld)", numberWord(want.own), map[bool]string{true: "new "}[want.worlds.most > 0])
+		}
+		need = append(need, s)
 	}
 	if want.weapons.most > 0 {
 		need = append(need, want.weapons.of("new weapon", "new weapons"))
@@ -507,29 +519,34 @@ func gameMoreAsk(first, goal string, old *gamePlan, banned []string, want gameWa
 	for _, w := range old.bare() {
 		bare = append(bare, w.Name)
 	}
-	if old.Boss != nil && !old.deep() || len(bare) == 0 || want.bosses != "each" { // the last one has its boss, or only yours get one
-		if want.bosses == "last" {
-			bare = nil
-		}
-	}
 	mine := "your new world"
 	if want.worlds.most > 1 {
 		mine = "each of your new worlds"
 	}
+	those := strings.Join(bare, ", ")
 	switch {
-	case want.bosses == "one":
-		need = append(need, "one boss (for one of these worlds: "+strings.Join(bare, ", ")+")")
-	case want.bosses == "last" && want.worlds.most > 1:
+	case want.bosses == gameBossesOne:
+		need = append(need, "one boss (for one of these worlds: "+those+")")
+	case want.bosses == gameBossesLast && want.worlds.most > 1:
 		need = append(need, "one boss (for your last new world)")
-	case want.bosses == "last":
+	case want.bosses == gameBossesLast:
 		need = append(need, "one boss (for your new world)")
-	case want.bosses == "each" && want.worlds.most == 0:
-		need = append(need, exactly(len(bare)).of("boss", "bosses")+" (exactly one for each of these worlds: "+strings.Join(bare, ", ")+")")
-	case want.bosses == "each" && len(bare) == 0:
-		need = append(need, "bosses (exactly one for "+mine+")")
-	case want.bosses == "each":
+	case want.bosses == gameBossesSome && want.worlds.most == 0:
+		need = append(need, exactly(want.some).of("boss", "bosses")+" (each for another of these worlds: "+those+")")
+	case want.bosses == gameBossesSome:
+		n := exactly(want.some).of("boss", "bosses")
+		if want.some > want.worlds.most && len(bare) > 0 {
+			need = append(need, n+" (one for "+mine+", and each other one for another of these worlds: "+those+")")
+		} else {
+			need = append(need, n+" (each for another of your new worlds, and one of them for the last)")
+		}
+	case want.bosses == gameBossesEach && want.worlds.most == 0:
+		need = append(need, exactly(len(bare)).of("boss", "bosses")+" (exactly one for each of these worlds: "+those+")")
+	case want.bosses == gameBossesNew, want.bosses == gameBossesEach && len(bare) == 0:
+		need = append(need, want.worlds.of("boss", "bosses")+" (exactly one for "+mine+")")
+	case want.bosses == gameBossesEach:
 		n := gameSpan{want.worlds.least + len(bare), want.worlds.most + len(bare)}
-		need = append(need, n.of("boss", "bosses")+" (exactly one for each of these worlds: "+strings.Join(bare, ", ")+", and one for "+mine+")")
+		need = append(need, n.of("boss", "bosses")+" (exactly one for each of these worlds: "+those+", and one for "+mine+")")
 	}
 	switch {
 	case want.shop:
@@ -579,13 +596,13 @@ func gameRules(want gameWant, old *gamePlan) string {
 	if want.bosses != "" {
 		attacks := gameQuoted(gameWordsOf(gameBossAttacks))
 		switch {
-		case want.bosses == "each":
-			last := "the last world"
+		case want.bosses == gameBossesEach || want.bosses == gameBossesNew || want.bosses == gameBossesSome:
+			last, others := "the last world", "the others are smaller, each in the spirit of its world."
 			if old != nil && want.worlds.most > 0 {
 				last = "your last world"
 			}
-			add(`"attacks" of a boss are two or three of: %s. The boss of %s is the greatest of all and ends the game; the others are smaller, each in the spirit of its world.`, attacks, last)
-		case want.bosses == "last" && old != nil:
+			add(`"attacks" of a boss are two or three of: %s. The boss of %s is the greatest of all and ends the game; %s`, attacks, last, others)
+		case want.bosses == gameBossesLast && old != nil:
 			add(`"attacks" of the boss are two or three of: %s. It is the greatest of all and ends the game.`, attacks)
 		default:
 			add(`"attacks" of the boss are two or three of: %s.`, attacks)
@@ -606,7 +623,11 @@ func gameRules(want gameWant, old *gamePlan) string {
 	if want.monsters.most > 0 {
 		n := want.monsters.least
 		lives := ""
-		switch least := perWorld(n, want.worlds.most); {
+		switch least := cmp.Or(want.own, perWorld(n, want.worlds.most)); {
+		case want.own > 0 && old == nil:
+			lives = fmt.Sprintf("Every world has at least %s of its own. ", exactly(want.own).of("monster", "monsters"))
+		case want.own > 0 && want.worlds.most == 0:
+			lives = fmt.Sprintf("Every world that is there gets at least %s of them. ", numberWord(want.own))
 		case old == nil && n >= 3*want.worlds.most:
 			lives = "Every world has at least three monsters of its own. "
 		case old == nil && want.worlds.most > 1:

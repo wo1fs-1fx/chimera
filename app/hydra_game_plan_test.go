@@ -8,52 +8,15 @@ import (
 	"testing"
 )
 
-// What a message says about how much there's to be.
-func TestHowMuchAMessageAsksFor(t *testing.T) {
-	for say, want := range map[string]string{
-		"A pixel game with four worlds and twelve monsters":                                          "worlds 4, monsters 12",
-		"four more worlds, a boss at the end of each, and a shop":                                    "worlds 4, bosses 1, each, shop",
-		"Make it with 3 different snowy worlds, a dozen monsters, six cool new weapons and 2 bosses": "worlds 3, monsters 12, weapons 6, bosses 2",
-		"hey can you create a game that is like that one? It should have detailed pixel art":         "",
-		"a game with monsters": "monsters -1",
-		"a lot of monsters, a few different worlds and one of the weapons is a net":                                               "worlds -1, monsters -1",
-		"a 16 bit world with a big scary boss at the end":                                                                         "bosses 1",
-		"Lots of different sea creatures, a few different places on the way, things to pick up and a giant boss at the end":       "worlds -1, monsters -1, pickups -1, bosses 1",
-		"more worlds after these, a smaller boss at the end of each world, and something to spend what I collect on between them": "worlds -1, bosses 1, each, shop",
-		"another two worlds without a boss":                                                                                       "worlds 2, bosses 0",
-		"every level has its own boss":                                                                                            "each",
-		"make the monsters quicker and add weapons, and two dozen new enemies":                                                    "monsters 24, weapons -1",
-		"five different kinds of monsters, a couple of worlds, a new weapon":                                                      "worlds 2, monsters 5, weapons -1",
-		"three worlds without a shop, I don't want to spend long on it":                                                           "worlds 3",
-		"coins, and a shop to spend them in":                                                                                      "shop",
-		"I want upgrades I can buy":                                                                                               "wares -1, shop",
-		"Make it deeper":                                                                                                          "",
-	} {
-		a := readAsks(say)
-		var out []string
-		for _, x := range gameNouns {
-			if n, ok := a.n[x.what]; ok {
-				out = append(out, fmt.Sprint(x.what, " ", n))
-			}
-		}
-		if a.each {
-			out = append(out, "each")
-		}
-		if a.shop {
-			out = append(out, "shop")
-		}
-		if got := strings.Join(out, ", "); got != want {
-			t.Errorf("%q\n  gave %q\n  not  %q", say, got, want)
-		}
-	}
-}
-
 // How large a game is goes by what the message says, and by the computers there are where it doesn't.
 func TestHowLargeAGameIs(t *testing.T) {
 	says := func(w gameWant) string {
 		s := fmt.Sprintf("%s worlds, %s monsters, %s weapons, %s to pick up", w.worlds.words(), w.monsters.words(), w.weapons.words(), w.pickups.words())
+		if w.own > 0 {
+			s += fmt.Sprintf(", %d in each world", w.own)
+		}
 		if w.bosses != "" {
-			s += ", boss " + w.bosses
+			s += ", boss " + strings.TrimSuffix(fmt.Sprint(w.bosses, " ", w.some), " 0")
 		}
 		if w.shop {
 			s += ", a shop with " + w.wares.words()
@@ -76,31 +39,45 @@ func TestHowLargeAGameIs(t *testing.T) {
 		{"four worlds, twelve monsters", 12, false, "four worlds, twelve monsters, two weapons, two to pick up, boss last"},
 		{"four worlds and a boss for each world, with a shop", 100, false, "four worlds, ten to twelve monsters, five weapons, three or four to pick up, boss each, a shop with six to eight"},
 		{"four worlds and no boss", 100, false, "four worlds, ten to twelve monsters, five weapons, three or four to pick up"},
+		// what's said of each world is so for each
+		{"three worlds, each with four monsters and a boss", 12, false, "three worlds, twelve monsters, two weapons, two to pick up, 4 in each world, boss each"},
+		{"Every world gets its own boss, three monsters and a weapon. Four worlds, please.", 12, false, "four worlds, twelve monsters, four weapons, two to pick up, 3 in each world, boss each"},
+		{"a boss at the end of every world", 45, false, "three worlds, seven or eight monsters, three or four weapons, three to pick up, boss each"},
+		{"four worlds, each with a boss, twelve monsters and five weapons", 12, false, "four worlds, twelve monsters, five weapons, two to pick up, boss each"},
+		{"four worlds, twelve monsters and two bosses", 12, false, "four worlds, twelve monsters, two weapons, two to pick up, boss some 2"},
 	} {
-		if got := says(firstWant(x.say, x.rate, x.better)); got != x.want {
+		if got := says(firstWant(readAsks(x.say, false), x.rate, x.better)); got != x.want {
 			t.Errorf("%q at %v:\n  %s\n  not %s", x.say, x.rate, got, x.want)
 		}
 	}
-	if w := firstWant("a game with twenty worlds", 240, false); w.worlds.most != gameWorldsMost || len(w.less) != 1 || w.less[0] != "twenty worlds" {
+	if w := firstWant(readAsks("a game with twenty worlds", false), 240, false); w.worlds.most != gameWorldsMost || len(w.less) != 1 || w.less[0] != "twenty worlds" {
 		t.Errorf("twenty worlds: %+v", w)
 	}
 	old := standGame(t, gameWant{worlds: exactly(2), monsters: exactly(4), weapons: exactly(2), pickups: exactly(2), bosses: "last"}, nil)
 	for say, want := range map[string]string{
-		"four more worlds, a boss at the end of each, and a shop": "four worlds, ten to twelve monsters, no weapons, no to pick up, boss each, a shop with six to eight",
-		"make it much deeper":                       "four worlds, ten to twelve monsters, four or five weapons, no to pick up, boss each, a shop with six to eight",
-		"one more world":                            "one worlds, three monsters, no weapons, no to pick up, boss last",
-		"six more monsters and three weapons":       "no worlds, six monsters, three weapons, no to pick up",
-		"add a shop":                                "no worlds, no monsters, no weapons, no to pick up, a shop with six to eight",
-		"a boss for the first world":                "no worlds, no monsters, no weapons, no to pick up, boss one",
-		"a boss at the end of every world, please.": "no worlds, no monsters, no weapons, no to pick up, boss each",
+		"four more worlds, a boss at the end of each, and a shop":                                       "four worlds, ten to twelve monsters, no weapons, no to pick up, boss new, a shop with six to eight",
+		"Add two more worlds after these, each with its own monsters and a boss at its end, and a shop": "two worlds, five or six monsters, no weapons, no to pick up, 2 in each world, boss new, a shop with six to eight",
+		"Two new levels. Every world gets its own boss, three monsters and a weapon.":                   "two worlds, six monsters, two weapons, no to pick up, 3 in each world, boss each",
+		"three more monsters for every world":                                                           "no worlds, six monsters, no weapons, no to pick up, 3 in each world",
+		"three more worlds with bosses":                                                                 "three worlds, seven to nine monsters, no weapons, no to pick up, boss new",
+		"three more worlds and two bosses":                                                              "three worlds, seven to nine monsters, no weapons, no to pick up, boss some 2",
+		"make it much deeper":                                                                           "four worlds, ten to twelve monsters, four or five weapons, no to pick up, boss each, a shop with six to eight",
+		"one more world":                                                                                "one worlds, three monsters, no weapons, no to pick up, boss last",
+		"six more monsters and three weapons":                                                           "no worlds, six monsters, three weapons, no to pick up",
+		"add a shop":                                                                                    "no worlds, no monsters, no weapons, no to pick up, a shop with six to eight",
+		"a boss for the first world":                                                                    "no worlds, no monsters, no weapons, no to pick up, boss one",
+		"a boss at the end of every world, please.":                                                     "no worlds, no monsters, no weapons, no to pick up, boss each",
 	} {
-		if got := says(moreWant(say, old, 240, false)); got != want {
+		if got := says(moreWant(readAsks(say, true), old, 240, false)); got != want {
 			t.Errorf("%q:\n  %s\n  not %s", say, got, want)
 		}
 	}
 	// nothing that's there already, and no more than the shop has room for
 	full := standGame(t, gameWant{worlds: exactly(2), monsters: exactly(4), weapons: exactly(2), wares: exactly(6), bosses: "each", shop: true}, nil)
-	if w := moreWant("a shop, a boss for each world and ten things to buy", full, 240, false); w.shop || w.bosses != "" || w.wares.most != 2 {
+	if w := moreWant(readAsks("five more bosses", true), old, 240, false); w.bosses != gameBossesEach || len(w.notes) != 1 || w.notes[0] != "You asked for five bosses: a world has one at its end, so there's room for one." {
+		t.Errorf("more bosses than worlds: %+v", w)
+	}
+	if w := moreWant(readAsks("a shop, a boss for each world and ten things to buy", true), full, 240, false); w.shop || w.bosses != "" || w.wares.most != 2 {
 		t.Errorf("a game with all that: %+v", w)
 	}
 }

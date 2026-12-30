@@ -1,0 +1,60 @@
+package main
+
+import "testing"
+
+// What messages ask for, in many wordings: how many in all, and how many for each world. The second is the one of Dec 29 2026
+// that got one boss for two worlds.
+func TestWhatMessagesAskFor(t *testing.T) {
+	for _, x := range []struct {
+		more      bool // for a game that's there
+		say, want string
+	}{
+		{false, "Make a big pixel art game about a small robot in a frozen world: four worlds, twelve monsters, five weapons to find and a boss at the end. The pixel art should be really detailed.", "worlds 4; monsters 12; weapons 5; bosses 1"},
+		{true, "Add two more worlds after these, one deep under the ice and one high in the clouds, each with its own monsters and a boss at its end, and a shop between the worlds where I can buy things for what I collect.", "worlds 2; each: monsters -1, bosses 1; shop"},
+		{true, "four more worlds, a boss at the end of each, and a shop", "worlds 4; each: bosses 1; shop"},
+		{true, "more worlds after these, a smaller boss at the end of each world, and something to spend what I collect on between them", "worlds -1; every world: bosses 1; shop"},
+		{true, "Two new levels please. Every world gets its own boss, three monsters and a weapon.", "worlds 2; every world: monsters 3, weapons 1, bosses 1"},
+		{false, "A pixel game with three worlds, every one with four enemies and a boss.", "worlds 3; each: monsters 4, bosses 1"},
+		{false, "I want a 2D pixel platformer: 5 levels, 3 enemies per level, 1 boss per level and 6 weapons in total", "worlds 5; weapons 6; every world: monsters 3, bosses 1"},
+		{false, "two worlds with three monsters and a boss each", "worlds 2; each: monsters 3, bosses 1"},
+		{false, "four worlds, each with a different look, ten monsters and a boss at the end", "worlds 4; monsters 10; bosses 1"},
+		{false, "four worlds, each with a boss, twelve monsters, five weapons and a shop", "worlds 4; monsters 12; weapons 5; each: bosses 1; shop"},
+		{false, "In every world there should be three monsters, and at the end a boss.", "bosses 1; every world: monsters 3"},
+		{false, "three worlds with four monsters in every world and one boss at the end", "worlds 3; bosses 1; every world: monsters 4"},
+		{true, "Put a boss at the end of all six worlds.", "every world: bosses 1"},
+		{true, "Three more worlds, all of them with a boss, and two weapons in each one.", "worlds 3; each: weapons 2, bosses 1"},
+		{true, "one more weapon in each of the new worlds, and harder monsters", "monsters -1; each: weapons 1"},
+		{true, "I love it! Add a world in a volcano with three new monsters and its own boss", "worlds 1; monsters 3; bosses 1"},
+		{true, "two more worlds, both ending with a boss fight", "worlds 2; each: bosses 1"},
+		{true, "another two worlds without a boss", "worlds 2; bosses 0"},
+		{true, "a boss for the first world and a bigger boss for the second", "bosses 2"},
+		{true, "Every boss should have two attacks more, and add a boss for each of the four worlds", "every world: bosses 1"},
+		{false, "Make it with 3 different snowy worlds, a dozen monsters, six cool new weapons and 2 bosses", "worlds 3; monsters 12; weapons 6; bosses 2"},
+		{false, "Worlds: 4\nMonsters: 12\nWeapons: 5\nBosses: one per world", "worlds 4; monsters 12; weapons 5; every world: bosses 1"},
+		{false, "four worlds and eight monsters, each monster with an attack of its own, and four bosses, one for each world", "worlds 4; monsters 8; every world: bosses 1"},
+		{false, "three ice monsters and two fire monsters in two worlds", "worlds 2; monsters 5"},
+		{false, "five different kinds of monsters, a couple of worlds, a new weapon every few seconds", "worlds 2; monsters 5; weapons 1"},
+		{false, "a knight with a sword and a gun runs through a dark land and fights a dragon", ""},
+		{false, "a lot of monsters, a few different worlds and one of the weapons is a net", "worlds -1; monsters -1"},
+		{false, "a 16 bit world with a big scary boss at the end", "bosses 1"},
+		{false, "Lots of different sea creatures, a few different places on the way, things to pick up and a giant boss at the end", "worlds -1; monsters -1; pickups -1; bosses 1"},
+		{true, "make the monsters quicker and add weapons, and two dozen new enemies", "monsters 24; weapons -1"},
+		{false, "three worlds without a shop, I don't want to spend long on it", "worlds 3"},
+		{true, "I want upgrades I can buy", "wares -1; shop"},
+		{true, "Make it deeper", ""},
+		{false, "hey can you create a game that is like that one? It should have detailed pixel art", ""},
+		// and in other languages
+		{false, "Mach mir ein großes Pixelspiel mit vier Welten, jede mit einem eigenen Boss und drei Monstern, und einem Laden dazwischen.", "worlds 4; each: monsters 3, bosses 1; shop"},
+		{true, "Noch zwei Welten, am Ende jeder Welt ein Endgegner, und fünf neue Gegner", "worlds 2; monsters 5; every world: bosses 1"},
+		{true, "Zwei neue Level mit je drei Monstern und einer neuen Waffe", "worlds 2; each: monsters 3, weapons 1"},
+		{true, "Ajoute deux mondes, chacun avec ses propres monstres et un boss à la fin", "worlds 2; each: monsters -1, bosses 1"},
+		{false, "un jeu en pixel art avec trois mondes, douze monstres et un boss à la fin de chaque monde", "worlds 3; monsters 12; every world: bosses 1"},
+		{true, "Añade dos mundos más, cada uno con su propio jefe y tres monstruos", "worlds 2; each: monsters 3, bosses 1"},
+		{false, "Un juego de píxeles con cuatro mundos, diez enemigos, cinco armas y un jefe al final de cada mundo", "worlds 4; monsters 10; weapons 5; every world: bosses 1"},
+		{true, "Altri due mondi, ognuno con tre mostri e un boss, e un negozio", "worlds 2; each: monsters 3, bosses 1; shop"},
+	} {
+		if got := readAsks(x.say, x.more).inWords(); got != x.want {
+			t.Errorf("%q\n  gave %q\n  not  %q", x.say, got, x.want)
+		}
+	}
+}
