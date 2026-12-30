@@ -4,16 +4,17 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.6.0** | not yet | One switch, **Hydra**: Chimera looks at each message first, and what's better shared out goes to all your computers: a set of texts, a pile of mails, a big table from the web, a pixel game that grows. Everything else comes from one computer, as before |
-| **1.5.6** | with 1.6.0 | A painting in layers comes without boxes around its things, also when the picture tool painted a whole scene |
-| **1.5.5** | with 1.6.0 | A computer writes several replies at once where it can hold them, on a Mac a model can build in Blender, in one of its own behind a fence or in the one you have open (there on Windows too), and `/parallax` makes a painting in layers that a slow camera moves through |
-| **1.5.4** | with 1.6.0 | The files of long runs' steps are all in one folder, not in hundreds beside your chats' |
-| **1.5.3** | with 1.6.0 | Bringing its result to a run from before 1.5.2 no longer holds up every chat, and a finished run's small marks are always there |
-| **1.5.2** | with 1.6.0 | What a long run made shows under its block: a finished scene plays right there; and how many 3D models and pictures a model may have made goes by your computers, with nothing to set |
-| **1.5.1** | with 1.6.0 | A long run is one block: numbered steps, their prompts, and each prompt's whole log; every computer has its own 8-bit mark that turns into what it's doing; and a single picture is painted by another of your computers where one can |
-| **1.5.0** | with 1.6.0 | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
-| **1.4.9** | with 1.6.0 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
-| **1.4.8** | with 1.6.0 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
+| **1.6.1** | not yet | An answer in the wrong language comes back in the right one, and a small model picked for a chat no longer keeps computers out of big jobs |
+| **1.6.0** | with 1.6.1 | One switch, **Hydra**: Chimera looks at each message first, and what's better shared out goes to all your computers: a set of texts, a pile of mails, a big table from the web, a pixel game that grows. Everything else comes from one computer, as before |
+| **1.5.6** | with 1.6.1 | A painting in layers comes without boxes around its things, also when the picture tool painted a whole scene |
+| **1.5.5** | with 1.6.1 | A computer writes several replies at once where it can hold them, on a Mac a model can build in Blender, in one of its own behind a fence or in the one you have open (there on Windows too), and `/parallax` makes a painting in layers that a slow camera moves through |
+| **1.5.4** | with 1.6.1 | The files of long runs' steps are all in one folder, not in hundreds beside your chats' |
+| **1.5.3** | with 1.6.1 | Bringing its result to a run from before 1.5.2 no longer holds up every chat, and a finished run's small marks are always there |
+| **1.5.2** | with 1.6.1 | What a long run made shows under its block: a finished scene plays right there; and how many 3D models and pictures a model may have made goes by your computers, with nothing to set |
+| **1.5.1** | with 1.6.1 | A long run is one block: numbered steps, their prompts, and each prompt's whole log; every computer has its own 8-bit mark that turns into what it's doing; and a single picture is painted by another of your computers where one can |
+| **1.5.0** | with 1.6.1 | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
+| **1.4.9** | with 1.6.1 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
+| **1.4.8** | with 1.6.1 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
 | **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
 | **1.4.6** | with 1.4.7 | Your own programs go first between many short jobs too, and on Windows |
 | **1.4.5** | with 1.4.7 | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
@@ -47,6 +48,14 @@ Newest first. Dates are given where the project's history records them. Every re
 **Coming from 1.3.7?** Everything from 1.4.0 on is new to you. The numbers from 1.4.0 to 1.4.6 ran only on our own computers, and what's in them came out with 1.4.7. Most of it is in [1.4.0](#140-diagrams-looks-and-scenes-full-of-things), [1.4.2](#142-two-tabs-over-a-page) and [1.4.3](#143-your-own-programs-go-first).
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.6.1: the right language, and everybody at work
+
+- **An answer in the wrong language comes back in the right one.** In a chat that already held German and French mails, 4 of 24 English ones were answered in German or French. A program had noticed and sent them back, but the model wrote the same again, and they went out as mended. Now the model is told which language to write in. In our tries that worked 11 times out of 12, where it had been 2 out of 8.
+- **That's looked at even when you didn't mention a language.** An answer may be in the language of its mail or in yours. When you name a language or ask for a translation, in the message, earlier in the chat or in your notes, that holds, and what you said last counts.
+- **"Mended" now means mended.** An answer that comes back no better isn't counted as such, and one that's still in the wrong language is named under the reply.
+- **A small model picked for a chat no longer keeps computers out of big jobs.** Whoever had that model was left out of a table or a game, even with a big one beside it. With a pile of mails it was the other way round: the small one was asked first. Now each computer works with its biggest then.
+- **A mail's question stands once** above its answer, not twice.
 
 ### 1.6.0: one switch for all your computers
 

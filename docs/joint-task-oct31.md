@@ -1,21 +1,21 @@
-_Development notes from the first long task across three test computers and the fixes to the long-task loop that followed (October 31 to November 1, 2026), kept for reference. FX3, also called the Studio, is a Mac Studio with an M3 Ultra; FX2 is an M4 Max laptop; FX4 is a Windows PC with an RTX 3080 Ti. They aren't user documentation: start with the [user guide](guide.md)._
+_Development notes from the first long task across three test computers and the fixes to the long-task loop that followed (October 31 to November 1, 2026), kept for reference. The Studio is a Mac Studio with an M3 Ultra, the MacBook an M4 Max laptop, and the gaming PC a Windows PC with an RTX 3080 Ti. They aren't user documentation: start with the [user guide](guide.md)._
 
 # The first long task across three computers (Oct 31, 2026)
 
 One real looping long task, started from the Studio with "Keep going until done": a Blender tabletop scene with a table,
-mug, lamp, lights and camera. All three computers ran Chimera 0.7.0: FX3 (the Studio), FX2 (M4 Max) and FX4 (3080 Ti,
+mug, lamp, lights and camera. All three computers ran Chimera 0.7.0: the Studio (M3 Ultra), the MacBook (M4 Max) and the gaming PC (3080 Ti,
 Windows). Task `b7c2326f0d4b`, session `e67e7ffd2d58`. Two independent audits read the raw events and the code. Every
 round's script, the hub samples and the event stream are in `~/chimera-tools/joint-task-20261031/`, because the stored
 session keeps only the last round.
 
 ## What worked
 
-- 32 minutes, 5 of 6 rounds, 23 worker steps: 11 on FX3, 8 on FX2, 4 on FX4. All 34 hub jobs finished: nothing failed,
+- 32 minutes, 5 of 6 rounds, 23 worker steps: 11 on the Studio, 8 on the MacBook, 4 on the gaming PC. All 34 hub jobs finished: nothing failed,
   retried, requeued or moved.
 - Windows and an Ollama as old as 0.17.0 both worked as lenders, and `done_reason` travelled through the hub from Windows.
 - `hydra:1.0` made all 5 plans, valid first time, in 6-13 s at 111-121 tok/s.
 - The result check gave a real verdict in about 1 s each round, and every outcome reproduced with `chimera --check-result`.
-- Credits balance exactly: FX_M3 -78.05, FX2 +48.25, FX3080ti +29.80.
+- Credits balance exactly: the Studio's owner -78.05, the MacBook's +48.25, the gaming PC's +29.80.
 - The final reply said plainly that the script still crashes.
 
 ## What it didn't do
@@ -44,15 +44,15 @@ and 4.
    the worker contract's joining with no model (`docs/hydra-worker-plan.md`).
 3. **The task delivers the last round, not the best one.** Nothing compares rounds, and the session keeps only the last.
 4. **Routing is nearly all size** (worker steps fixed, see Routing below; chats still work this way). `hub.go:1005` is size x 10 + loaded x 30 - eta, with eta assuming 500 tokens. So
-   `deepseek-r1:70b` at 15 tok/s took 69% of the run's wall time for 21% of its tokens, while FX2 sat at 75 tok/s, and
+   `deepseek-r1:70b` at 15 tok/s took 69% of the run's wall time for 21% of its tokens, while the MacBook sat at 75 tok/s, and
    round 3's whole chain ran there with both other computers idle. The audit estimates about 19 minutes instead of 32 with
    a faster model, on the same tokens. Whether the output would be as good isn't measured.
 5. **The combine's budget cut a whole script.** `60000 / len(steps)` (`hydra.go:577`) gave round 4's six steps 10,000
    characters each, and cut a 16,052-character worker script that passed with one line removed. Cut only when the total
    is over the limit, longest first.
-6. **A worker cut off at its window counts as done and is paid.** Round 4 s3 (FX4) spent all 8,192 tokens thinking, returned
+6. **A worker cut off at its window counts as done and is paid.** Round 4 s3 (the gaming PC) spent all 8,192 tokens thinking, returned
    nothing, and was charged 8.90 credits. Treat a `length` stop with empty text or an open code block as a failed attempt.
-7. **Thinking eats the 8K window.** FX4's `qwen3.5:9b` spent about 92% of 26,231 tokens on hidden thinking. This confirms that
+7. **Thinking eats the 8K window.** The gaming PC's `qwen3.5:9b` spent about 92% of 26,231 tokens on hidden thinking. This confirms that
    worker steps need room for their thinking, or thinking turned off.
 8. **An unsure crash reaches nobody.** IndexError isn't in the check's failing list, and an unsure run's error isn't passed
    on, so round 1's one-character fix was lost. Add it to the list and pass unsure errors into the next critique, which is
@@ -119,7 +119,7 @@ wrong: all of last 1's and last 2's repairs kept 97-100% of the lines, and both 
 task used all 6 rounds and ended unsure, in 14 minutes.
 
 Rerun 0's asking test instance lent itself (`auto_help`), so it ran on the Studio alone; the others had that off. Rerun 2's work
-landed on FX3 by routing, not by choice. Rerun 4 was meant to be on the final build, but the old test instance was still
+landed on the Studio by routing, not by choice. Rerun 4 was meant to be on the final build, but the old test instance was still
 running, the new one quit with "already running", and the run used the older one. Its data is real and is labelled as such
 above.
 
@@ -196,10 +196,10 @@ the repair rules, not Chimera itself.
 
 | Run | Goal | Time | Rounds | Repairs | Computers | Script runs? | What the camera sees |
 |---|---|---|---|---|---|---|---|
-| Names 1 | Tabletop | 6 min 48 s | 1 | 3 | FX2, FX3, FX4 | No: saves to `/`, and the reply says so | |
-| Names 2 | Island | 24 min 5 s | 2 | 9 | FX2, FX3, FX4 | Yes | Parts of its 3 objects, one the default cube |
-| Names 3 | Tabletop | 9 min 54 s | 1 | 6 | FX3 only | Yes | None of the 6 objects |
-| Names 4 | Island | 5 min 31 s | 1 | 2 | FX2, FX3, FX4 | Yes | None of the 8 objects |
+| Names 1 | Tabletop | 6 min 48 s | 1 | 3 | All three | No: saves to `/`, and the reply says so | |
+| Names 2 | Island | 24 min 5 s | 2 | 9 | All three | Yes | Parts of its 3 objects, one the default cube |
+| Names 3 | Tabletop | 9 min 54 s | 1 | 6 | The Studio only | Yes | None of the 6 objects |
+| Names 4 | Island | 5 min 31 s | 1 | 2 | All three | Yes | None of the 8 objects |
 
 So 3 of 4 ran, and with the 0 of 2 before the names and the repair limit that's better, though four runs can't prove a rate.
 Names 2 spent 8 repairs on three lines: the model kept trying `NoiseTexture` attributes with the list in front of it, because
@@ -264,16 +264,16 @@ differs from End's only in that line.
 
 ## Routing (Oct 31, same day)
 
-A real long task after the scene check ran all three steps on the Studio's deepseek-r1:70b (294 s of its 342 s), with FX2 and FX4
+A real long task after the scene check ran all three steps on the Studio's deepseek-r1:70b (294 s of its 342 s), with the MacBook and the gaming PC
 idle. Size won every step. The 203 real steps say size is the wrong thing to go by:
 
 | Computer and model | Steps | Median time | Tokens/s | Median tokens | Median characters |
 |---|---|---|---|---|---|
-| FX2 gpt-oss:20b | 79 | 22 s | 73.7 | 1,389 | 2,041 |
-| FX3 deepseek-r1:70b | 83 | 104 s | 15 | 1,251 | 2,308 |
-| FX4 qwen3.5:9b | 40 | 131 s | 52 | 6,853 | 932 |
+| MacBook, gpt-oss:20b | 79 | 22 s | 73.7 | 1,389 | 2,041 |
+| Studio, deepseek-r1:70b | 83 | 104 s | 15 | 1,251 | 2,308 |
+| Gaming PC, qwen3.5:9b | 40 | 131 s | 52 | 6,853 | 932 |
 
-FX4's speed looks healthy, but most of its tokens are hidden thinking, so no speed figure a computer reports would have shown this.
+The gaming PC's speed looks healthy, but most of its tokens are hidden thinking, so no speed figure a computer reports would have shown this.
 
 **The rule** (`app/hub_workers.go`). Worker steps now send `prefer: "worker"` and the task's id. The hub learns the seconds a step
 really takes for each computer and model (`worker_secs` in `hub.json`), and a step goes to the lowest cost: those seconds, or a guess
@@ -289,8 +289,8 @@ better is free but not asking at that moment (it has usually just finished the s
 helper step does. Chats, the combine and the only step of a one-step plan keep the old scoring: they are the answer, not a piece
 of it. Nothing about the planner, reviewer or gate changed.
 
-**What it does on paper.** With no timings the live fleet comes out close, so steps spread: FX3 qwen3.8:27b 31 s, FX2 gpt-oss:20b
-34 s, FX4 qwen3.5:9b 32 s. With timings: FX2 22 s, FX3 31 s, FX4 131 s. A chain of 23 steps goes FX2 21, FX3 2, FX4 0, in 522 s of
+**What it does on paper.** With no timings the live fleet comes out close, so steps spread: the Studio's qwen3.8:27b 31 s, the MacBook's gpt-oss:20b
+34 s, the gaming PC's qwen3.5:9b 32 s. With timings: MacBook 22 s, Studio 31 s, gaming PC 131 s. A chain of 23 steps goes MacBook 21, Studio 2, gaming PC 0, in 522 s of
 step time. A round of side-by-side steps uses every free computer.
 
 **Review.** An independent review found five faults, fixed above: a timed tiny model beat an untimed proper one, a lone step
@@ -299,27 +299,27 @@ ignored load time. It also raised a much better computer losing a step while bet
 
 **Decided against, for now: holding a step for a busy computer.** A free slow computer takes a step even when a busy fast one would
 finish sooner. The reviewer's version compares real seconds and helped a simulation (148 to 133 s a plan, no-answers 6.8% to 3.9%),
-but it was 4% worse on one fleet, and FX3's samples there are another model's times scaled down. It's more rule on top of a rule
-that hasn't run on the real pool yet. If real tasks show FX4 holding up rounds, the patch is in the review's journal; turning thinking
+but it was 4% worse on one fleet, and the Studio's samples there are another model's times scaled down. It's more rule on top of a rule
+that hasn't run on the real pool yet. If real tasks show the gaming PC holding up rounds, the patch is in the review's journal; turning thinking
 off for worker steps may fix the cause instead, and would need an A/B.
 
 **Tested.** Go 95/95 (also `-race`), `hydra_test.py` 126/126, `run_it.py` 27/27, `heads_text_test.py` 16/16. Each fix was broken on
-purpose and a test failed for it, and so did unplugging the rule from Hydra (11.20b, end to end). Spreading moves test credits between FX_M3, FX2 and FX3080ti, since they are different owners. Chains aren't flattened: a chain still
+purpose and a test failed for it, and so did unplugging the rule from Hydra (11.20b, end to end). Spreading moves test credits between the three computers, since they have different owners. Chains aren't flattened: a chain still
 runs one step at a time, it just no longer runs them all on one computer.
 
-**On the real pool.** With the Studio restarted on this build (FX2 and FX4 not updated, since the rule lives on the hub and in the
+**On the real pool.** With the Studio restarted on this build (the MacBook and the gaming PC not updated, since the rule lives on the hub and in the
 asker) the same goal ran twice from the Studio's Chimera, one run after the other:
 
 | Run | Worker steps | Worker time | Whole task |
 |---|---|---|---|
-| Before routing | FX3 deepseek-r1:70b, three times | 294 s | 342 s, 1 round |
-| First, nothing timed | Round 1: FX3 54 s, FX4 189 s, FX2 52 s. 13 steps over 3 rounds: FX2 9, FX3 3, FX4 1 | 729 s | 859 s, 3 rounds |
-| Second, timed | FX2 26 s, FX3 48 s, FX2 25 s | 99 s | 178 s, 1 round |
+| Before routing | Studio, deepseek-r1:70b, three times | 294 s | 342 s, 1 round |
+| First, nothing timed | Round 1: Studio 54 s, gaming PC 189 s, MacBook 52 s. 13 steps over 3 rounds: MacBook 9, Studio 3, gaming PC 1 | 729 s | 859 s, 3 rounds |
+| Second, timed | MacBook 26 s, Studio 48 s, MacBook 25 s | 99 s | 178 s, 1 round |
 
-The first run's round 1 is the spread the rule predicts, and its 189 s on FX4 is what the hub learned from: FX4 got no step after that,
-and FX2 and FX3 did the rest. Timings after both runs: FX2 gpt-oss:20b 29 s, FX3 the 80B coder 43 s and qwen3.8:27b 53 s, FX4 qwen3.5:9b
+The first run's round 1 is the spread the rule predicts, and its 189 s on the gaming PC is what the hub learned from: it got no step after that,
+and the MacBook and the Studio did the rest. Timings after both runs: the MacBook's gpt-oss:20b 29 s, the Studio's 80B coder 43 s and qwen3.8:27b 53 s, the gaming PC's qwen3.5:9b
 189 s. No step failed, and all three computers stayed in the pool through the restart. A round of three or more steps side by side
-hasn't happened with timings known, so whether FX4 holds such a round up is still unmeasured. These are single runs, and a task's total
+hasn't happened with timings known, so whether the gaming PC holds such a round up is still unmeasured. These are single runs, and a task's total
 depends on how many rounds the loop takes.
 
 **What they made.** Routing moved the work; it didn't make the scripts better. Neither run's script finished, and both replies say so
@@ -380,9 +380,9 @@ faults on the way: a lamp out of shot, a pier out of shot, three default cubes. 
 word rules can't see. The cup's name is there and its box is in frame. **That's the limit of this approach:** two rounds of reviews have
 taken the rules about as far as they go. What's left needs something that can look at a render and say whether the cup is in it.
 
-**Side by side, measured at last.** Four of these tasks had rounds of three steps or more at once with timings known, the case Routing left open. FX4 took
+**Side by side, measured at last.** Four of these tasks had rounds of three steps or more at once with timings known, the case Routing left open. The gaming PC took
 a step in each and finished last every time, at 134 to 154 s, while the others were done at 40 to 93 s, so it added about 50 to 85 s to
-those rounds. No step failed. It doesn't change the left-out hold rule's case much either way: turning FX4's thinking off is still the
+those rounds. No step failed. It doesn't change the left-out hold rule's case much either way: turning the gaming PC's thinking off is still the
 thing to try first.
 
 ## The look (Nov 1)
@@ -445,16 +445,16 @@ doesn't learn to from that.
 
 **Still open.**
 - The look's catch rate on held-out scenes is 56%: on low-contrast pictures the model tends to confirm what the request named.
-- It only runs on a computer with qwen3.8, so a task started from FX4 or FX2 gets no look. The pool could lend one, but a worker on an older
+- It only runs on a computer with qwen3.8, so a task started from the gaming PC or the MacBook gets no look. The pool could lend one, but a worker on an older
   build would drop the picture and answer blind, so that needs a version bump first.
 - Two wrong names can take turns (`FFMPEG`, `H264`), which the same-fault rule doesn't see, and that spent 16 repairs in one earlier run.
 - The picture isn't shown on the task card, and the repair model doesn't see it.
 
-**From another computer (Nov 1, on 0.8.0).** With all three computers updated, the first long task started anywhere but the Studio ran from FX2:
+**From another computer (Nov 1, on 0.8.0).** With all three computers updated, the first long task started anywhere but the Studio ran from the MacBook:
 "a scene of basic shapes on a table with a basic sky background like the early 90s cgi renders". About 2 minutes 10 seconds, one round. It planned and
-reviewed on FX4's `hydra:1.0`, ran steps on FX3 and FX2, and combined and repaired on FX3. The check ran on FX2, in its own sandbox and Blender 5.2.2: three crashes,
-then the default cube, then a pass after 4 repairs, with no note. FX2 has no `qwen3.8`, so it skipped the look; run here afterwards, the look passes it too. The picture is a cube,
-sphere and cone on a flat square, recognisable and fittingly plain, but pale, with the sphere and cone half sunk into the table, which nothing checks. FX2's own steps were free, as they
+reviewed on the gaming PC's `hydra:1.0`, ran steps on the Studio and the MacBook, and combined and repaired on the Studio. The check ran on the MacBook, in its own sandbox and Blender 5.2.2: three crashes,
+then the default cube, then a pass after 4 repairs, with no note. The MacBook has no `qwen3.8`, so it skipped the look; run here afterwards, the look passes it too. The picture is a cube,
+sphere and cone on a flat square, recognisable and fittingly plain, but pale, with the sphere and cone half sunk into the table, which nothing checks. The MacBook's own steps were free, as they
 should be. Still unchecked: a long task started from Windows or Linux, and the look anywhere but the Studio.
 
 ## The harness, measured first (Nov 1)

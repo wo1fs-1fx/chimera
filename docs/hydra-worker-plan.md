@@ -297,9 +297,9 @@ The Studio's lend limit and the pool:
 Correction to one of the designs: on Oct 29 it was gpt-oss:120b's plan, not hydra:1.0's, that turned the Blender studio task into a code step plus a writing step. hydra:1.0 planned 3 Blender steps.
 
 Fleet, from hub.json:
-- FX3: M3 Ultra, 96 GB
-- FX1: M4 Pro, 24 GB
-- FX2: M4 Max, 36 GB
+- A Mac Studio: M3 Ultra, 96 GB
+- A MacBook Pro: M4 Pro, 24 GB
+- Another MacBook Pro: M4 Max, 36 GB
 - The 3080 Ti PC has not joined yet.
 
 Disk: 133 GiB free. helper-train v1 is 19 GB, v2 18 GB, v3 28 GB.
