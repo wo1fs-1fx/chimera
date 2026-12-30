@@ -217,7 +217,7 @@ func (p *pile) ownTitle(i int, text string) (title, marks, rest string) {
 		return "", "", text
 	case is == bare(name):
 		title = strings.Trim(line, "#*_: ")
-	case is == n || is == bare(call) || is == bare(p.call(i)) || name != "" && slices.Contains([]string{n + ". " + bare(name), n + ") " + bare(name), bare(call) + ": " + bare(name), bare(call) + " - " + bare(name)}, is):
+	case is == n && strings.Trim(line, "*_ ") != n || is == bare(call) || is == bare(p.call(i)) || name != "" && slices.Contains([]string{n + ". " + bare(name), n + ") " + bare(name), bare(call) + ": " + bare(name), bare(call) + " - " + bare(name)}, is):
 		title = firstOf(name, call)
 	default:
 		return "", "", text
@@ -225,12 +225,14 @@ func (p *pile) ownTitle(i int, text string) (title, marks, rest string) {
 	return title, line[:len(line)-len(strings.TrimLeft(line, "#*_ "))], rest
 }
 
-// saysNumber says whether an answer begins with its thing's number, as in a list: "17." or "[17]", and not "17.50 €".
+// saysNumber says whether an answer begins with its thing's number, as in a list: "17." or "[17]". "17.50 €", "9:00", "4.5 kg" and
+// "3. Oktober" are answers themselves, and so is "4." with nothing behind it.
 func (p *pile) saysNumber(i int, text string) bool {
 	line, n := strings.TrimLeft(text, "#>*_-\"' "), p.here(i)
-	return slices.ContainsFunc([]string{n + ".", n + ")", n + ":", "[" + n + "]", "(" + n + ")"}, func(s string) bool {
+	return !isDate(strings.SplitN(line, "\n", 2)[0]) && slices.ContainsFunc([]string{n + ".", n + ")", n + ":", "[" + n + "]", "(" + n + ")"}, func(s string) bool {
 		rest, is := strings.CutPrefix(line, s)
-		return is && (rest == "" || rest[0] < '0' || rest[0] > '9')
+		rest = strings.TrimLeft(rest, "*_")
+		return is && rest != "" && strings.TrimSpace(rest[:1]) == ""
 	})
 }
 

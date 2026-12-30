@@ -153,6 +153,47 @@ func TestAnIDInAnAnswerIsTheModels(t *testing.T) {
 	}
 }
 
+// A small number in the request's example may be a house's, or how many come: it's the thing's own only in the first field and with the
+// number of the first thing. Everybody lived at number 1, 2, 3, and the right houses were sent back as missing (Dec 29 2026).
+func TestAHousesNumberIsTheModels(t *testing.T) {
+	const ask = "Take each of these apart and give me JSON, each like this:\n"
+	address := `{"name": "Alex Berg", "street": "Main Street", "number": 7, "city": "Berlin"}`
+	lines := func(make string) string { return ofEach("\n", make) }
+	table := "| Name | Address |\n|---|---|\n" + lines("| NN | Mill Lane 2@, CC |")
+	for name, c := range map[string]struct{ example, list, field, number string }{
+		"a house's number":          {address, lines("NN, Mill Lane 2@, CC"), "number", ""},
+		"in a list with numbers":    {address, lines("@. NN, Mill Lane 2@, CC"), "number", ""},
+		"in a table":                {address, table, "number", ""},
+		"how many come":             {`{"name": "Alex", "number": 4}`, lines("NN and 2@ more"), "number", ""},
+		"how many of each":          {`{"item": "Mug", "n": 1}`, lines("2@ mugs for NN"), "n", ""},
+		"the first one's":           {`{"number": 1, "name": "Alex"}`, lines("@. NN"), "number", "number"},
+		"their place":               {`{"id": 1, "name": "Alex"}`, lines("NN from CC"), "id", "id"},
+		"what they are, unnumbered": {`{"name": "Alex", "line": 3}`, lines("@. NN"), "line", "line"},
+		"what the things are":       {`{"name": "Alex", "line": 3}`, lines("Line @: NN"), "line", "line"},
+		"the first of their orders": {`{"no": 4711, "name": "Alex"}`, "no,name\n" + lines("QQ,NN"), "no", "no"},
+		"another one's":             {`{"no": 4713, "name": "Alex"}`, "no,name\n" + lines("QQ,NN"), "no", ""},
+	} {
+		keys, _ := objectKeys(c.example)
+		p := madePile(t, ask+c.example+"\n\n"+c.list, `{"pile": true, "list": "A", "one": "line", "many": "lines", "form": "objects", "fields": ["`+strings.Join(keys, `", "`)+`"], "words": 9}`)
+		if p.number != c.number || len(p.things) != 14 {
+			t.Errorf("%s: the number of the %d is in %q, want %q", name, len(p.things), p.number, c.number)
+		}
+		if c.number != "" {
+			continue
+		}
+		// What a model writes there stays, and nothing goes back.
+		part, reply := []int{3, 4, 5}, ""
+		for _, i := range part {
+			o := strings.NewReplacer(`"`+c.field+`": `, fmt.Sprintf(`"#": %s, "%s": 9`, p.label(i), c.field)).Replace(c.example)
+			reply += o + ",\n"
+		}
+		got := p.read("["+strings.TrimSuffix(reply, ",\n")+"]", part, false)
+		if _, said := p.faults(part, got, &ruleWatch{}); len(said) > 0 || !strings.Contains(got[4].text, `"`+c.field+`": 9`) || strings.Contains(pileMessages(p, part)[1].Content, `"`+c.field+`" is its number`) {
+			t.Errorf("%s: the fifth is %q, and back goes %q", name, got[4].text, said)
+		}
+	}
+}
+
 // What an object goes by stays as it was, unless it's empty, may be what the job is about, or the request speaks of it.
 func TestAnObjectKeepsWhatItGoesBy(t *testing.T) {
 	for _, c := range []struct{ name, ask, one, reply, want string }{

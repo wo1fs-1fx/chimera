@@ -143,6 +143,18 @@ func TestOnlyAClearYesMakesAPile(t *testing.T) {
 	}
 }
 
+// The list that a model names is taken, also where the rules above it speak of the product in nearly every line. Another one is only when
+// its things are called so, "Mail 17", and those of the one it named aren't.
+func TestTheListAModelNamesIsTaken(t *testing.T) {
+	rules := "- Name the product in the first sentence\n- Say who the product is for\n- No product is cheap, it's good value\n- Never compare a product with another shop's\n- End with why the product lasts\n- Give the product's weight if it's known\n- Two sentences for each product\n- Write product names in small letters\n"
+	products := "\nThe products:\n" + ofEach("\n", "@. Tent from CC")
+	for list, first := range map[string]string{"B": "1. Tent from Bonn", "A": "- Name the product in the first sentence"} {
+		if p := madePile(t, "Write a text for each product.\n\nHow to write:\n"+rules+products, strings.Replace(saysText("product"), `"A"`, `"`+list+`"`, 1)); p.things[0].text != first {
+			t.Errorf("a model named list %s, and it takes %d things: %q …", list, len(p.things), p.things[0].text)
+		}
+	}
+}
+
 // Words at the end of a list's last thing that are meant for all of them go to every part.
 func TestWhatIsMeantForAllGoesToEveryPart(t *testing.T) {
 	goal := "Answer these reviews.\n\n" + lots(1, 9, "Review @:\nI liked it.\n\nNot the box, though.\n\n") + "Review 10:\nIt broke.\n\nAnswer every one of them in French."
@@ -750,6 +762,30 @@ func TestAnOpenBlockEndsWithItsAnswer(t *testing.T) {
 	}
 	if got = p.read("```\n[[1]]\nOne.\n\n[[2]]\nTwo.\n```", []int{0, 1}, false); got[0].text != "One." || got[1].text != "Two." { // all in one block
 		t.Errorf("%q, %q", got[0].text, got[1].text)
+	}
+}
+
+// An answer that is its thing's number, or begins with it, isn't taken for that: 4 as the result of the fourth problem, "9:00" for the ninth
+// shop, "3. Oktober" for the third day. Only the explanation was left of the fourth.
+func TestAResultThatIsItsNumber(t *testing.T) {
+	p := madePile(t, "Solve each of these. The result first, and how you got it below.\n\n"+lots(1, 12, "@. A box holds 3 jars, and some more. How many?\n"), saysText("problem"))
+	results := []int{9, 5, 7, 4, 11, 8, 2, 6, 3, 1, 12, 10}
+	for _, form := range []string{"**%d**\n\nThree and the others make that.", "%d\n\nThree and the others make that."} {
+		got := map[int]pileAnswer{}
+		for i, n := range results {
+			got[i] = p.textAnswer(fmt.Sprintf(form, n))
+		}
+		if text := p.join(got); !strings.Contains(text, "\n\n"+fmt.Sprintf(form, 4)) || strings.Count(text, "Three and the others") != 12 {
+			t.Errorf("the fourth one's result is 4, and the reply has\n%s", text)
+		}
+	}
+	shops := madePile(t, "When does each of these open?\n\n"+lots(1, 12, "@. The shop @\n"), saysText("shop"))
+	got := map[int]pileAnswer{}
+	for i, s := range strings.Split("9:00,9:30,3. Oktober,4.5 h,5. At five,6:30,[7] at seven,8.,9:00,10:00,12:00,**12.** at noon", ",") {
+		got[i] = pileAnswer{text: s}
+	}
+	if want := "1. 9:00\n2. 9:30\n3. 3. Oktober\n4. 4.5 h\n5. At five\n6. 6:30\n[7] at seven\n8. 8.\n9. 9:00\n10. 10:00\n11. 12:00\n**12.** at noon"; shops.join(got) != want {
+		t.Errorf("short ones are\n%s\nwant\n%s", shops.join(got), want)
 	}
 }
 

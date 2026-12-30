@@ -42,6 +42,7 @@ type textList struct {
 
 	Numbered bool // the things have their numbers in the text, and N is that
 	unsure   bool // lists within a list, numbered alike, from here to there: which number is whose can't be told
+	within   bool // lines below one of a list's things, where the others are a line each (looseLine), or a line between two of them
 }
 
 // textItem is one of them, where it stands.
@@ -83,7 +84,7 @@ var (
 	// do: the spaces before it, a heading's marks, other marks, words, the number, marks, and what comes after.
 	pileNumberRe = regexp.MustCompile(`^( {0,3})(#{1,6}[ \t]+)?([^\p{L}\p{N}\s|]{0,6})[ \t]?((?:\p{L}[\p{L}'’]*[ .] ?){0,3}?)#?(\d{1,4})([^\p{L}\p{N}\s|]{0,6})(?:[ \t]+|$)(.*)$`)
 	pileLabelRe  = regexp.MustCompile(`^ {0,3}(?:\*\*|__)?(\p{L}[\p{L}'’ -]{0,24}?)(?:\*\*|__)?:(?:\*\*|__)?(?:[ \t]+(.*))?$`)
-	pointRe      = regexp.MustCompile(`^( {0,3})([-*•·▪◦‣–—+]) +(\S.*)$`)
+	pointRe      = regexp.MustCompile(`^( {0,3})([-*•·▪◦‣–—+])[ \t]+(\S.*)$`)
 	tableCutRe   = regexp.MustCompile(`^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$`)
 )
 
@@ -124,14 +125,21 @@ func listsIn(s string) []textList {
 	var found, unsure []textList
 	add := func(lists []textList) {
 		for _, l := range lists {
+			if !l.unsure {
+				if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(s, l) || l.torn(s) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
+					continue
+				}
+				if from, late, parted := l.late(lines); late && parted {
+					continue
+				} else if late {
+					l = textList{Items: []textItem{{From: lines[from].from, To: l.to()}}, unsure: true}
+				}
+			}
 			if l.unsure {
 				unsure = append(unsure, l)
 				for i, line := range lines {
 					held[i] = held[i] || l.from() <= line.from && line.from < l.to() && !pileHeadingRe.MatchString(line.s)
 				}
-				continue
-			}
-			if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(s, l) || l.torn(s) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
 				continue
 			}
 			found = append(found, l)
@@ -144,7 +152,9 @@ func listsIn(s string) []textList {
 	add(objectLists(s, pileLeast))
 	add(slices.DeleteFunc(numberLists(lines, pileLeast), func(l textList) bool { return l.ofPoints(lines) }))
 	add(headingLists(lines, held, pileLeast))
-	if l, ok := labelList(lines); ok && equalThings(s, l) && !slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) && f.from() < l.from() }) {
+	points := pointLists(lines, held, pileLeast)
+	if l, ok := labelList(lines); ok && (l.unsure || equalThings(s, l)) && !slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) && f.from() < l.from() }) &&
+		!slices.ContainsFunc(points, func(p textList) bool { return p.hasIn(l) }) {
 		found = slices.DeleteFunc(found, func(f textList) bool { return f.crosses(l) }) // one within it has taken the line that begins the next of them
 		add([]textList{l})
 	}
@@ -172,6 +182,20 @@ func (l textList) isFrameOf(other textList) bool {
 		(l.Kind == "headings" || l.Items[len(l.Items)-1].From <= other.from())
 }
 
+// hasIn says whether another list only stands within its things, from the first on: the "Price:" below each point.
+func (l textList) hasIn(other textList) bool {
+	if other.from() < l.from() {
+		return false
+	}
+	n := 0
+	for _, it := range other.Items {
+		if slices.ContainsFunc(l.Items, func(a textItem) bool { return a.From < it.From && it.From < a.To }) {
+			n++
+		}
+	}
+	return 4*n >= 3*len(other.Items)
+}
+
 func sameList(a, b textList) bool {
 	return a.from() == b.from() && a.to() == b.to() && a.Kind == b.Kind
 }
@@ -193,6 +217,112 @@ func equalThings(s string, l textList) bool {
 	return 2*len(texts) > len(l.Items) && (all < 2000 || float64(most) <= pileShare*float64(all))
 }
 
+// late says whether a list's things begin too late: what stands above the first of them is no order but the beginning of that thing,
+// so that each has the next one's beginning at its end. "Tent" above "Price: 10", "Jazz night" above "March 3, 7 pm", a quote above
+// "- who said it", a mail above its "Order 4711". An order is told from that by how it ends, since the lines above the others are all
+// of a kind. Where it may be either it's late as well: whatever a model says of a list, nobody goes over where it's cut. from is the
+// line that the first of them begins on, and parted that each is a paragraph, so that plainLists finds them.
+func (l textList) late(lines []textLine) (from int, late, parted bool) {
+	made, n := strings.Split(l.looks, "\x00"), len(l.Items)
+	if l.Kind != "numbers" && l.Kind != "labels" && l.Kind != "points" || l.Kind == "numbers" && made[1] != "0" {
+		return 0, false, false
+	}
+	at, dates := make([]int, 0, n), 0
+	for i := 0; i < len(lines) && len(at) < n; i++ {
+		if lines[i].to < l.Items[len(at)].From {
+			continue
+		}
+		if at = append(at, i); isDate(lines[i].s) {
+			dates++
+		}
+	}
+	first, err := strconv.Atoi(l.Items[0].ID)
+	counted := l.Kind == "numbers" && err == nil && first <= 1 && 2*dates < n // "Mail 1", "Mail 2": those are the things
+	if counted && made[3] == "" {                                             // and "1." always begins one
+		return 0, false, false
+	}
+	// What stands above each, the last line with something on it, and how many lines and paragraphs each has.
+	up, long, parts := make([]int, n), make([]int, n), make([]int, n)
+	for k := range n {
+		up[k] = at[k] - 1
+		for up[k] >= 0 && (lines[up[k]].blank() || partingLine(lines[up[k]].s) || mailMarkRe.MatchString(lines[up[k]].s)) {
+			up[k]--
+		}
+		for i := at[k]; i < len(lines) && lines[i].from < l.Items[k].To; i++ {
+			if lines[i].blank() || partingLine(lines[i].s) {
+				continue
+			}
+			if long[k]++; i == at[k] || lines[i-1].blank() || partingLine(lines[i-1].s) {
+				parts[k]++
+			}
+		}
+	}
+	if up[0] < 0 || lines[up[0]].fence != lines[at[0]].fence || pileHeadingRe.MatchString(lines[up[0]].s) {
+		return 0, false, false
+	}
+	title := func(i int) bool { // a line that can be a name
+		s := strings.TrimLeft(lines[i].s, "*_\"'“„«( ")
+		r, _ := utf8.DecodeRuneInString(s)
+		return endsLike(s) == 0 && len(strings.Fields(s)) < 9 && !unicode.IsLower(r) && !pointRe.MatchString(lines[i].s) && !pileLabelRe.MatchString(lines[i].s)
+	}
+	others := func(is func(k int) bool) (m int) { // how many of the others are so, each with what stands above the next one
+		for k := range n - 1 {
+			if is(k) {
+				m++
+			}
+		}
+		return m
+	}
+	last, right := n-1, others(func(k int) bool { return up[k+1] == at[k+1]-1 }) // right below a line
+	alike := 4*others(func(k int) bool { return endsLike(lines[up[k+1]].s) == endsLike(lines[up[0]].s) }) >= last
+	more := others(func(k int) bool { return parts[k] > parts[last] }) == last // each has a paragraph that the last one hasn't
+	with, named := others(func(k int) bool { return long[k] > 1 }), others(func(k int) bool { return long[k] > 1 && title(up[k+1]) })
+	names := title(up[0]) && lines[up[0]].from > 0 && !counted // what may be a name stands above the first as well, and it isn't all that does
+	either := !counted && !isOrder(lines[up[0]].s)             // nothing says that the line above the first is what's to be done
+	for from = up[0]; from > 0 && !lines[from-1].blank() && !partingLine(lines[from-1].s) && lines[from-1].fence == lines[from].fence; from-- {
+	}
+	switch below := up[0] == at[0]-1; {
+	case below && 4*right >= 3*last && 4*others(func(k int) bool { return parts[k] > 1 }) >= 3*last:
+		sure := more || names && 4*named >= 3*last
+		return from, alike && (more || either), sure && others(func(k int) bool { return parts[k] == 2 && long[k] < pileLeast }) == last
+	case below && 4*right >= 3*last: // no empty line anywhere, or towns with some points below each
+		longer := others(func(k int) bool { return long[k] > long[last] }) == last
+		return from, alike && (longer || either && with == last) || names && with > 1 && with == named, false
+	case !below && 4*right <= last: // a name is a paragraph by itself
+		two := others(func(k int) bool { return parts[k] == 2 }) == last
+		return from, title(up[0]) && (more || two && !counted) && others(func(k int) bool { return parts[k] > 1 && title(up[k+1]) && lines[up[k+1]-1].blank() }) == last, false
+	}
+	return 0, false, false
+}
+
+// endsLike is how a line ends: like a sentence, with a colon, or like a name (0).
+func endsLike(line string) rune {
+	switch s := strings.TrimRight(line, "*_\"'”“’») "); {
+	case strings.HasSuffix(s, ":"):
+		return ':'
+	case strings.HasSuffix(s, ".") || strings.HasSuffix(s, "!") || strings.HasSuffix(s, "?") || strings.HasSuffix(s, "…"):
+		return '.'
+	}
+	return 0
+}
+
+// isDate is whether the number that a line begins with is a day's: "March 3, 7 pm", "4. März", "Posted on May 1", "3 de mayo".
+func isDate(line string) bool {
+	m := pileNumberRe.FindStringSubmatch(line)
+	if m == nil {
+		return false
+	}
+	before, after := strings.Fields(m[4]), strings.Fields(m[7])
+	if len(after) > 1 && (after[0] == "de" || after[0] == "of") {
+		after = after[1:]
+	}
+	month := func(w string) bool {
+		w = strings.ToLower(strings.Trim(w, ".,;:"))
+		return monthOf(w) > 0 || w == "mär" || w == "okt" || w == "dez"
+	}
+	return len(before) > 0 && month(before[len(before)-1]) || len(after) > 0 && month(after[0])
+}
+
 // ---------- things with numbers, and headings ----------
 
 // numberRun is a run of numbers that goes up, as far as it has got.
@@ -202,6 +332,7 @@ type numberRun struct {
 	key       string
 	apart     int      // how many of its lines stand after an empty one, the first left out
 	word      string   // of numbers with nothing around them: the word after the first, "March"
+	dates     bool     // its first is a day of a month
 	mixed     bool     // and it isn't the same after all of them
 	lost      bool     // some of its lines can't be told from pieces of a text
 	around    bool     // it went on after others like it, which stand within one of its things
@@ -250,7 +381,7 @@ func numberLists(lines []textLine, least int) []textList {
 		if m[6] == "" && m[4] == "" && muchRe.MatchString(m[7]) {
 			continue // "- 250 g butter"
 		}
-		x := numberLine{line: i, level: len(strings.TrimSpace(m[2])), worded: m[4] != "" || m[2] != ""}
+		x := numberLine{line: i, level: len(strings.TrimSpace(m[2])), worded: m[4] != "" || m[2] != "", date: isDate(l.s)}
 		x.n, _ = strconv.Atoi(m[5])
 		x.bare = m[2] == "" && m[3] == "" && m[4] == "" && m[6] == "" && m[7] != "" && !startsWithMark(m[7]) && !strings.Contains(l.s, m[5]+"\t") // "5 apples": only one after the other
 		x.apart = i == 0 || lines[i-1].blank()
@@ -272,7 +403,7 @@ func numberLists(lines []textLine, least int) []textList {
 		at := len(st) - 1
 		for ; at >= 0 && st[at].next != n; at-- {
 		}
-		if top := len(st) - 1; at < 0 && !bare && n > 1 && top >= 0 && (n > st[top].next && n <= st[top].next+pileGap || n == st[top].next-1 && len(st[top].ns) > 2) {
+		if top := len(st) - 1; at < 0 && !bare && n > 1 && top >= 0 && (n > st[top].next && n <= st[top].next+pileGap && !x.strange(st[top]) || n == st[top].next-1 && len(st[top].ns) > 2) {
 			at = top // a number is missing, or there twice
 		} else if at < 0 && n > 1 && top == 0 && n > st[0].next && x.jumps(all, alike[key], st[0]) {
 			at = 0
@@ -292,12 +423,12 @@ func numberLists(lines []textLine, least int) []textList {
 			r.mixed = r.mixed || x.next != r.word
 			open[key] = st[:at+1]
 		case n <= 1 || len(st) == 0 && !bare:
-			r := &numberRun{lines: []int{i}, ns: []int{n}, next: n + 1, key: key, word: x.next}
+			r := &numberRun{lines: []int{i}, ns: []int{n}, next: n + 1, key: key, word: x.next, dates: x.date}
 			runs, open[key] = append(runs, r), append(st, r)
 		default:
 			l := leftLine{k: k, in: topRun(st)}
 			if l.in != nil {
-				l.far, l.unlike = n > l.in.next, x.apart != l.in.mostApart()
+				l.far, l.unlike = n > l.in.next, x.apart != l.in.mostApart() || x.strange(l.in)
 			}
 			left = append(left, l)
 		}
@@ -309,10 +440,16 @@ func numberLists(lines []textLine, least int) []textList {
 		if len(r.lines) < least {
 			continue
 		}
+		r.fill(lines)
 		end, last := len(lines), r.lines[len(r.lines)-1] // or where a list goes on in which this one stands: "2. The texts: 1. …" and then "3."
 		for _, o := range runs {
 			if k, _ := slices.BinarySearch(o.lines, last+1); o.lines[0] < r.lines[0] && k < len(o.lines) {
 				end = min(end, o.lines[k])
+			}
+		}
+		for _, o := range runs { // or at the heading of the next one right below it: "Mains:" and 1 again
+			if i := o.lines[0] - 1; o.key == r.key && i > last && headsOthers(lines[i].s) {
+				end = min(end, i)
 			}
 		}
 		l := textList{Kind: "numbers", looks: r.key, Items: thingsAt(lines[:end], r.lines, kind[r.key])}
@@ -322,8 +459,12 @@ func numberLists(lines []textLine, least int) []textList {
 		}
 		up := slices.IsSortedFunc(r.ns, func(a, b int) int { return a - b }) && len(slices.Compact(slices.Clone(r.ns))) == len(r.ns)
 		for k := range l.Items {
-			m := pileNumberRe.FindStringSubmatch(lines[r.lines[k]].s)
-			l.Items[k].Name, l.Items[k].ID = strings.TrimSpace(strings.TrimSpace(m[4])+" "+m[5]), m[5]
+			if m := pileNumberRe.FindStringSubmatch(lines[r.lines[k]].s); m != nil {
+				l.Items[k].Name, l.Items[k].ID = strings.TrimSpace(strings.TrimSpace(m[4])+" "+m[5]), m[5]
+			} else { // "7.Why"
+				l.Items[k].ID = strconv.Itoa(r.ns[k])
+				l.Items[k].Name = l.Items[k].ID
+			}
 			if up {
 				l.Items[k].N, l.Numbered = r.ns[k], true
 			}
@@ -342,12 +483,19 @@ type numberLine struct {
 	bare           bool
 	worded         bool // "Room 201", or a heading: it's no line of a text
 	apart          bool // it stands after an empty line
+	date           bool // it's a day of a month
+}
+
+// strange is whether a number above the one that's due, 15 after 6, is none that jumps but a piece of the sixth thing: "15. March
+// is too late for me", on a line of its own.
+func (x numberLine) strange(r *numberRun) bool {
+	return !x.worded && (x.date && !r.dates || len(r.ns) > 2 && x.apart != r.mostApart())
 }
 
 // jumps says whether a list goes on with this line though its number is far from the one that's due: when the number that's due
 // doesn't come any more (alike is the lines of its make), and the line looks like those before it.
 func (x numberLine) jumps(all []numberLine, alike []int, r *numberRun) bool {
-	if len(r.ns) < 3 && !x.worded || x.bare && (r.mixed || x.next != r.word) {
+	if len(r.ns) < 3 && !x.worded || x.bare && (r.mixed || x.next != r.word) || x.strange(r) {
 		return false
 	}
 	for _, at := range alike[x.nth+1 : min(len(alike), x.nth+1+pileFar)] {
@@ -360,6 +508,38 @@ func (x numberLine) jumps(all []numberLine, alike []int, r *numberRun) bool {
 
 // mostApart is whether most things of a list stand after an empty line, the first left out: the request stands before that.
 func (r *numberRun) mostApart() bool { return 2*r.apart > len(r.lines)-1 }
+
+// otherNumberRe is a number at the beginning of a line with any word before it and any mark behind it: "SMS 6:", "7)", "7.Why".
+var otherNumberRe = regexp.MustCompile(`^ {0,3}(#{0,6})[ \t]*[^\p{L}\p{N}\s|#]{0,6}((?:\p{L}[\p{L}'’]*[ .] ?){0,3}?)#?(\d{1,4})[.:)\]*](?:[^\d]|$)`)
+
+// fill takes in the things whose numbers are missing in the list since they're made a little otherwise: the "SMS 6" between the mails 5
+// and 7, "7)" or "7.Why" between "6." and "8.". They stand where they should, as the others do. The sixth point in a mail is none.
+func (r *numberRun) fill(lines []textLine) {
+	apart, made := r.mostApart(), strings.Split(r.key, "\x00")
+	for k := 0; k+1 < len(r.ns); k++ {
+		if r.ns[k+1] <= r.ns[k]+1 {
+			continue
+		}
+		for i := r.lines[k] + 1; i < r.lines[k+1]; i++ {
+			m := otherNumberRe.FindStringSubmatch(lines[i].s)
+			if m == nil || lines[i].fence != lines[r.lines[k]].fence || lines[i-1].blank() != apart || strconv.Itoa(len(m[1])) != made[1] || (m[2] == "") != (made[3] == "") {
+				continue
+			}
+			if n, _ := strconv.Atoi(m[3]); n == r.ns[k]+1 {
+				r.lines, r.ns = slices.Insert(r.lines, k+1, i), slices.Insert(r.ns, k+1, n)
+				break
+			}
+		}
+	}
+}
+
+// headsOthers is whether a line may be the heading of those after it: a few words with a colon behind them, or in bold.
+func headsOthers(line string) bool {
+	line = strings.TrimSpace(line)
+	first, _ := utf8.DecodeRuneInString(line)
+	bold := len(line) > 4 && strings.HasPrefix(line, "**") && strings.HasSuffix(line, "**")
+	return len(strings.Fields(line)) < 7 && !unicode.IsLower(first) && (bold || strings.HasSuffix(strings.TrimRight(line, "*_ "), ":"))
+}
 
 // topRun is the innermost of the lists under way.
 func topRun(st []*numberRun) *numberRun {
@@ -558,9 +738,7 @@ func rowLists(s string, lines []textLine, least int) []textList {
 		for k, it := range l.Items {
 			cells[k] = rowCells(s[it.From:it.To])
 		}
-		if n := len(cells) - 1; n > 0 && addsUp(cells[n]) { // "Total" is no customer
-			l.Items, cells = l.Items[:n], cells[:n]
-		}
+		l.Items, cells = onlyThings(l.Items, cells) // "Total" is no customer
 		l.giveIDs(head, cells)
 		out = append(out, l.namedOnce())
 		i = j - 1
@@ -748,7 +926,7 @@ func objectName(s string) string {
 // is: the first of those that come about as often as any. Each begins after an empty line, or all have the same words in
 // the same order.
 func labelList(lines []textLine) (l textList, ok bool) {
-	at, order := map[string][]int{}, map[string][]string{} // by label: its lines, and the labels between one and the next
+	at, on := map[string][]int{}, make([]string, len(lines)) // the lines of each label, and the label of each line
 	var labels []string
 	for i, l := range lines {
 		m := pileLabelRe.FindStringSubmatch(l.s)
@@ -761,12 +939,7 @@ func labelList(lines []textLine) (l textList, ok bool) {
 				return textList{}, false // no labels, then
 			}
 		}
-		at[label], order[label] = append(at[label], i), append(order[label], "")
-		for _, o := range labels {
-			if k := len(order[o]) - 1; o != label {
-				order[o][k] += label + "\n"
-			}
-		}
+		at[label], on[i] = append(at[label], i), label
 	}
 	most := 0
 	for _, a := range at {
@@ -777,16 +950,27 @@ func labelList(lines []textLine) (l textList, ok bool) {
 		if len(a) < pileLeast || 5*len(a) < 4*most {
 			continue
 		}
+		quoted, sure := quotedMails(lines, a)
+		a = slices.DeleteFunc(slices.Clone(a), func(i int) bool { return quoted[i] })
 		apart := 0
 		for _, i := range a {
 			if i == 0 || lines[i-1].blank() || partingLine(lines[i-1].s) {
 				apart++
 			}
 		}
-		if apart < len(a)-1 && len(slices.Compact(slices.Clone(order[label][:len(a)-1]))) > 1 {
+		var order []string // the labels between one and the next
+		for k := range len(a) - 1 {
+			order = append(order, strings.Join(slices.DeleteFunc(slices.Clone(on[a[k]+1:a[k+1]]), func(w string) bool { return w == "" }), "\n"))
+		}
+		if apart < len(a)-1 && len(slices.Compact(order)) > 1 {
 			return l, false
 		}
 		l = textList{Kind: "labels", Items: thingsAt(lines, a, 0)}
+		if two, whole := twoInOne(lines, on, a); two && whole && sure {
+			return textList{}, false // plainLists has each of them as a paragraph
+		} else if two || !sure || len(a) < pileLeast {
+			return textList{Items: []textItem{{From: l.from(), To: l.to()}}, unsure: true}, true
+		}
 		for k, i := range a {
 			l.Items[k].Name = strings.TrimSpace(pileLabelRe.FindStringSubmatch(lines[i].s)[2])
 			l.Items[k].ID = ownID(l.Items[k].Name)
@@ -800,6 +984,107 @@ func labelList(lines []textLine) (l textList, ok bool) {
 		return l, true
 	}
 	return l, false
+}
+
+// twoInOne is whether one of the things that begin on those lines holds another whose first field is empty: after an empty line stands a
+// label that most of the others have once, and this one has it before that, too. "Name:" of an entry without its "Company:". on is the label
+// of each line, and whole that nearly all things are a paragraph.
+func twoInOne(lines []textLine, on []string, at []int) (two, whole bool) {
+	once, again, parted := map[string]int{}, map[string]bool{}, 0
+	for k, i := range at {
+		end := len(lines)
+		if k+1 < len(at) {
+			end = at[k+1]
+		}
+		times, blank := map[string]int{}, false
+		for j := i + 1; j < end; j++ {
+			times[on[j]]++
+			again[on[j]] = again[on[j]] || times[on[j]] > 1 && lines[j-1].blank()
+			blank = blank || lines[j-1].blank() && !lines[j].blank()
+		}
+		for label, n := range times {
+			if n == 1 {
+				once[label]++
+			}
+		}
+		if blank {
+			parted++
+		}
+	}
+	for label, is := range again {
+		two = two || is && label != "" && 5*once[label] >= 3*len(at)
+	}
+	return two, 4*parted < len(at)
+}
+
+var (
+	// mailMarkRe is what a mail program writes above a mail that it quotes or sends on: "-----Original Message-----".
+	mailMarkRe = regexp.MustCompile(`^\s*-{2,} ?\p{L}[\p{L} ]*-{2,}\s*$`)
+	addressRe  = regexp.MustCompile(`[^\s<>"'(),;:]+@[^\s<>"'(),;:]+`)
+	// subjectWords is what a mail program calls what a mail is about.
+	subjectWords = []string{"subject", "betreff", "objet", "sujet", "asunto", "oggetto", "onderwerp", "assunto"}
+)
+
+// quotedMails is which of the mails that begin on those lines stand in the one above them, as what that one answers. They're below a mail
+// program's mark, "-----Original Message-----" or a line of underscores, or go the other way than that one: from whom it went to, to whom it
+// came from. sure is false where it may be the next mail of the same person. In a conversation each goes the other way, and none is quoted.
+func quotedMails(lines []textLine, at []int) (in map[int]bool, sure bool) {
+	head := func(i int) map[string]string { // the lines at its top, "To:" and the like, with what they say; none of a trip from here to there
+		says, is := map[string]string{}, false
+		for ; i < len(lines); i++ {
+			m := pileLabelRe.FindStringSubmatch(lines[i].s)
+			if m == nil || says[strings.ToLower(m[1])] != "" { // or the next one's begins right below
+				break
+			}
+			says[strings.ToLower(m[1])], is = m[2], is || slices.Contains(subjectWords, strings.ToLower(m[1]))
+		}
+		if !is {
+			return nil
+		}
+		return says
+	}
+	marked := func(i int) bool {
+		up := i - 1
+		for up >= 0 && lines[up].blank() {
+			up--
+		}
+		return up >= 0 && (mailMarkRe.MatchString(lines[up].s) || partingLine(lines[up].s) && strings.HasPrefix(strings.TrimSpace(lines[up].s), "_") && head(i) != nil)
+	}
+	in = map[int]bool{}
+	if !marked(at[0]) {
+		for _, i := range at {
+			if marked(i) {
+				in[i] = true
+			}
+		}
+	}
+	if len(in) > 0 {
+		return in, true
+	}
+	who := func(a, b string) bool { // the same person: by the address, or by the name where one has none
+		x, y := strings.ToLower(addressRe.FindString(a)), strings.ToLower(addressRe.FindString(b))
+		if x != "" && y != "" {
+			return x == y
+		}
+		a, b = plainWords(addressRe.ReplaceAllString(a, "")), plainWords(addressRe.ReplaceAllString(b, ""))
+		return a != "" && a == b
+	}
+	from := strings.ToLower(pileLabelRe.FindStringSubmatch(lines[at[0]].s)[1])
+	was, chain := head(at[0]), false
+	for k, i := range at[1:] {
+		now, turned := head(i), false
+		for to, x := range now {
+			turned = turned || to != from && was[to] != "" && who(was[to], now[from]) && who(x, was[from])
+		}
+		if was = now; turned {
+			chain = chain || in[at[k]] // ours, and then theirs: what that one answers, or their next one
+			in[i] = true
+		}
+	}
+	if len(in) == len(at)-1 {
+		return nil, true
+	}
+	return in, !chain
 }
 
 // ---------- points, lines and paragraphs ----------
@@ -860,7 +1145,7 @@ func plainLists(lines []textLine, held []bool) []textList {
 
 func plainIn(lines []textLine) []textList {
 	var blocks [][]textLine // what stands between two empty lines
-	rules, start := 0, 0
+	rules, start, often := "", 0, map[string]int{}
 	for i := 0; i <= len(lines); i++ {
 		if i < len(lines) && !lines[i].blank() && !partingLine(lines[i].s) {
 			continue
@@ -869,14 +1154,21 @@ func plainIn(lines []textLine) []textList {
 			blocks = append(blocks, lines[start:i])
 		}
 		if i < len(lines) && partingLine(lines[i].s) {
-			rules++
+			rule := strings.TrimSpace(lines[i].s)
+			if often[rule]++; often[rule] > often[rules] {
+				rules = rule
+			}
 		}
 		start = i + 1
 	}
-	if rules >= pileLeast-1 { // lines of dashes part them, whatever each holds
+	parting := func(l textLine) bool { return rules != "" && strings.TrimSpace(l.s) == rules }
+	if often[rules] >= pileLeast-1 { // lines of dashes part them, whatever each holds, also another such line
+		if underlines(lines, parting) {
+			return nil
+		}
 		blocks, start = nil, 0
 		for i := 0; i <= len(lines); i++ {
-			if i < len(lines) && !partingLine(lines[i].s) {
+			if i < len(lines) && !parting(lines[i]) {
 				continue
 			}
 			if b := withoutBlank(lines[start:i]); len(b) > 0 && (len(blocks) > 0 || start > 0 || !strings.HasSuffix(b[len(b)-1].s, ":")) {
@@ -889,7 +1181,11 @@ func plainIn(lines []textLine) []textList {
 			for _, b := range blocks[1:last] {
 				most = max(most, len(paragraphsOf(b)))
 			}
-			if n := len(first) - most; n > 0 {
+			n := len(first) - most
+			if b := blocks[0]; n < 1 && len(first) > 1 && b[0].from == 0 && orderRe.MatchString(b[0].s) { // one of the others is longer
+				n = 1
+			}
+			if n > 0 {
 				blocks[0] = blocks[0][first[n]:]
 			}
 			if len(end) > most {
@@ -906,49 +1202,188 @@ func plainIn(lines []textLine) []textList {
 		l := textList{Kind: "lines"}
 		var head []string
 		cells, first := cellsOfLines(b)
+		if isChat(b) || cells == nil && inTurns(b) {
+			continue
+		}
 		if first >= 0 { // what stands above the columns' names is a title
 			l.Head, head = b[first].s, cells[first]
 			b, cells = b[first+1:], cells[first+1:]
 		}
-		if n := len(cells) - 1; n > 0 && addsUp(cells[n]) {
-			b, cells = b[:n], cells[:n]
+		heads := 0 // "Tuesday:" among the names
+		for _, x := range b {
+			if headsOthers(x.s) {
+				heads++
+			}
 		}
 		for _, x := range b {
-			l.Items = append(l.Items, textItem{From: x.from, To: x.to, N: len(l.Items) + 1, Name: strings.TrimSpace(x.s)})
+			if cells != nil || !headsOthers(x.s) || 3*heads > len(b) {
+				l.Items = append(l.Items, textItem{From: x.from, To: x.to, N: len(l.Items) + 1, Name: strings.TrimSpace(x.s)})
+			}
 		}
 		if cells != nil {
+			l.Items, cells = onlyThings(l.Items, cells)
 			l.giveIDs(head, cells)
 		}
 		out = append(out, l.namedOnce())
 	}
 	if len(out) == 0 && len(blocks) >= pileLeast {
-		if last := blocks[0][len(blocks[0])-1].s; strings.HasSuffix(last, ":") {
-			blocks = blocks[1:]
-		}
-		if !piecesOfTexts(blocks) {
+		if blocks = belowOrder(blocks); len(blocks) >= pileLeast && !piecesOfTexts(blocks) {
 			out = append(out, listOfBlocks("paragraphs", blocks))
 		}
 	}
 	return out
 }
 
+// underlines is whether the lines of dashes in a text stand below its titles and not between its things: each right below a line that's a
+// paragraph by itself after others, or one that the last thing has no like of. Parted there, each text would have the next one's title.
+func underlines(lines []textLine, parting func(textLine) bool) bool {
+	below, alone, n := 0, 0, 0
+	var long []int // how many lines stand above each line of dashes, up to the one before
+	for i, l := range lines {
+		if !parting(l) {
+			if !l.blank() {
+				n++
+			}
+			continue
+		}
+		if i > 0 && !lines[i-1].blank() && !parting(lines[i-1]) && endsLike(lines[i-1].s) == 0 && len(strings.Fields(lines[i-1].s)) < 9 {
+			if below++; i > 1 && lines[i-2].blank() && (n > 1 || len(long) == 0) {
+				alone++
+			}
+		}
+		long, n = append(long, n), 0
+	}
+	return n > 0 && (4*alone >= 3*len(long) || 4*below >= 3*len(long) && !slices.ContainsFunc(long[1:], func(m int) bool { return m <= n }))
+}
+
+// orderRe is how somebody speaks of all things of a list, or of each: "Reply to each of these".
+var orderRe = regexp.MustCompile(`(?i)\b(?:each|every|these|those|them|the following|jede[mnrs]?|diese[mnrs]?|alle[mnrs]?|folgende[mnrs]?|chaque|ces|tous|toutes|cada|estos|estas|todos|todas|ogni|quest[ei]|tutt[ei]|elke?|deze)\b`)
+
+// belowOrder leaves out what stands before the first of some paragraphs in the same place, "Translate these:", also right above it with no
+// empty line between. Where it can't be told where the order ends and the first thing begins, there are none: whoever does the others
+// wouldn't know what to do, and nobody would do the first.
+func belowOrder(blocks [][]textLine) [][]textLine {
+	colon := func(b []textLine) int { // of its first three lines the last one with a colon behind it
+		for i := min(2, len(b)-1); i >= 0; i-- {
+			if strings.HasSuffix(b[i].s, ":") {
+				return i
+			}
+		}
+		return -1
+	}
+	with := 0
+	for _, b := range blocks {
+		if colon(b) >= 0 {
+			with++
+		}
+	}
+	for k := min(2, len(blocks)-1); k >= 0 && 4*with < len(blocks)+4; k-- { // else the things have such lines themselves
+		i := colon(blocks[k])
+		if i < 0 || k > 0 && !orderRe.MatchString(blocks[k][i].s) {
+			continue
+		}
+		if rest := blocks[k][i+1:]; len(rest) == 0 {
+			return blocks[k+1:]
+		} else if blocks[k][0].from == 0 || orderRe.MatchString(blocks[k][i].s) {
+			return append([][]textLine{rest}, blocks[k+1:]...)
+		}
+	}
+	if first := blocks[0]; first[0].from == 0 && orderRe.MatchString(first[0].s) && slices.ContainsFunc(first[1:], func(l textLine) bool { return !orderRe.MatchString(l.s) && !wishBeginsRe.MatchString(l.s) }) {
+		return nil
+	}
+	return blocks
+}
+
 // piecesOfTexts says whether paragraphs are pieces of longer texts and not a thing each: beside those with a sentence or
 // more are many of a word or three that no sentence ends with, like the "Hello," and the "Best, Mia" of mails that were
-// pasted one after the other. Where one ends and the next begins no program can tell.
+// pasted one after the other, or that end with a comma, "Dear Sir or Madam,". Where one ends and the next begins no program can tell.
+// Nor can it where they take turns.
 func piecesOfTexts(blocks [][]textLine) bool {
-	var words []int
+	var words, kinds []int
 	few := 0
 	for _, b := range blocks {
-		n := 0
+		n, last := 0, b[len(b)-1].s
 		for _, l := range b {
 			n += len(strings.Fields(l.s))
 		}
-		if words = append(words, n); n <= 3 && !strings.ContainsAny(b[len(b)-1].s[len(b[len(b)-1].s)-1:], ".!?)") {
+		if words = append(words, n); n <= 3 && !strings.ContainsAny(last[len(last)-1:], ".!?)") || strings.HasSuffix(last, ",") {
 			few++
 		}
+		kinds = append(kinds, shapeOf(b))
 	}
 	slices.Sort(words)
-	return 8*few >= len(blocks) && words[len(words)*3/4] >= 8
+	return 8*few >= len(blocks) && words[len(words)*3/4] >= 8 || takeTurns(kinds)
+}
+
+// inTurns is whether lines are pieces of things that have several of them, with no empty line between: a dish and its price, a name and
+// what they said.
+func inTurns(b []textLine) bool {
+	var kinds []int
+	for _, l := range b {
+		kinds = append(kinds, shapeOf([]textLine{l}))
+	}
+	return takeTurns(kinds)
+}
+
+var (
+	// sentRe is the first line of a chat's message with the time before it, "[03.03.26, 09:10:00] Mia: Hello", and saidRe the one above it: "Mia
+	// Berg  9:41 AM".
+	sentRe = regexp.MustCompile(`^\[?\d{1,4}[./-]\d{1,2}[./-]\d{1,4},? \d{1,2}[:.]\d{2}|^\[\d{1,2}[:.]\d{2}`)
+	saidRe = regexp.MustCompile(`(?i)^\p{L}.{0,60}\s\[?\d{1,2}:\d{2}(?: ?[ap]m)?\]?$`)
+)
+
+// isChat is whether lines are a chat in which some messages have several of them.
+func isChat(b []textLine) bool {
+	sent, said, alone := 0, 0, false
+	for i, l := range b {
+		if sentRe.MatchString(l.s) {
+			sent++
+		} else if saidRe.MatchString(l.s) {
+			said++
+			alone = alone || i+1 == len(b) || saidRe.MatchString(b[i+1].s) // an appointment has nothing below it
+		}
+	}
+	return 4*sent >= len(b) && len(b)-sent > 2 || 4*said >= len(b) && said > 3 && !alone
+}
+
+// shapeOf is what a line or a paragraph looks like: a text (0), a title, a title in bold or with a colon, or a number, like a price.
+func shapeOf(b []textLine) int {
+	n, last := 0, b[len(b)-1].s
+	for _, l := range b {
+		n += len(strings.Fields(l.s))
+	}
+	switch first := strings.TrimLeft(b[0].s, "([€$£* "); {
+	case n > 16 || endsLike(last) == '.':
+		return 0
+	case first != "" && first[0] >= '0' && first[0] <= '9':
+		return 3
+	case headsOthers(last):
+		return 2
+	}
+	return 1
+}
+
+// takeTurns is whether every second, third or fourth is of a kind that hardly any of those between is of. The first may be the order, and
+// the last a wish: they count for nothing.
+func takeTurns(kinds []int) bool {
+	kinds = kinds[1:max(1, len(kinds)-1)]
+	for d := 2; d < 5 && 4*d <= len(kinds)+1; d++ {
+		for at := range d {
+			here, all, n := map[int]int{}, map[int]int{}, 0
+			for k, kind := range kinds {
+				if all[kind]++; k%d == at {
+					here[kind]++
+					n++
+				}
+			}
+			for kind, often := range here {
+				if 8*often >= 7*n && 8*(all[kind]-often) <= len(kinds)-n {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // paragraphsOf is where the paragraphs of some lines begin.
@@ -979,10 +1414,15 @@ func withoutBlank(b []textLine) []textLine {
 	return b
 }
 
-// afterColon leaves out the lines that say what the others are for.
+// afterColon leaves out the lines that say what the others are for: one with a colon behind it, and whole sentences above that. Where many
+// of them have a colon, like the labels of a form, all are things.
 func afterColon(b []textLine) []textLine {
+	with := func(l textLine) bool { return strings.HasSuffix(l.s, ":") }
 	for i := min(2, len(b)-1); i >= 0; i-- {
-		if strings.HasSuffix(b[i].s, ":") {
+		if with(b[i]) && !slices.ContainsFunc(b[:i], func(l textLine) bool { return endsLike(l.s) == 0 }) {
+			if more := slices.DeleteFunc(slices.Clone(b[i+1:]), func(l textLine) bool { return !with(l) }); 4*len(more) > len(b)-i-1 {
+				return b
+			}
 			return b[i+1:]
 		}
 	}

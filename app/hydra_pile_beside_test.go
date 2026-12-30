@@ -274,3 +274,282 @@ func TestAWishAtTheEndIsGoneOver(t *testing.T) {
 		}
 	}
 }
+
+// One list right below another, with no empty line between, is found as those with one are: the last starter doesn't have all the main
+// dishes in it. A line below a thing where the others are one each may be a thing as well, one that's made a little otherwise: a model
+// is asked, and what it doesn't say the person is told. One whose number is just the missing one is that thing.
+func TestListsRightBelowOneAnother(t *testing.T) {
+	for _, head := range []string{"%s:", "**%s**"} {
+		goal := "Write a menu text for every dish.\n\n"
+		for k, name := range []string{"Starters", "Mains", "Desserts"} {
+			goal += fmt.Sprintf(head, name) + "\n" + lots(1, []int{9, 8, 3}[k], []string{"@. Soup @\n", "@. Roast @\n", "@. Tart @\n"}[k])
+		}
+		p, why := hydraPile(goal, "A", "dish/dishes", "", `, "others": {"P1": "dishes", "P2": "dishes"}`)
+		if p == nil || len(p.things) != 20 || p.things[8].text != "9. Soup 9" || p.label(9) != "Mains 1" || p.things[19].text != "3. Tart 3" {
+			t.Errorf("%s all three as one: %s %+v", head, why, p)
+		}
+		if p, _ = hydraPile(goal, "A", "dish/dishes", "", ""); p == nil || p.things[8].text != "9. Soup 9" || p.took != "Taken were the 9 dishes from 1 to 9. Not taken: 11 more that look like them, from “1. Roast 1” on." {
+			t.Errorf("%s nobody says what the others are: %+v", head, p)
+		}
+	}
+	rooms := "Write a card for each of our rooms.\n\n" + lots(101, 110, "Room @: a bed\n") + lots(211, 214, "Suite @: a piano\n")
+	for more, c := range map[string]struct {
+		things     int // 0: one computer does it
+		took, held string
+	}{
+		`, "others": {"P1": "rooms"}`: {},
+		`, "others": {"P1": "other"}`: {things: 10},
+		`, "others": {"P1": "rules"}`: {things: 10, held: "The 4 from “Suite 211: a piano” on were taken for rules."},
+		"":                            {things: 10, took: "Taken were the 10 rooms from 101 to 110. Not taken: 4 more that look like them, from “Suite 211: a piano” on."},
+	} {
+		p, why := hydraPile(rooms, "A", "room", "", more)
+		if (p == nil) != (c.things == 0) || p != nil && (len(p.things) != c.things || p.things[9].text != "Room 110: a bed" || p.took != c.took || p.held != c.held || !strings.Contains(p.common, "Suite 212: a piano")) {
+			t.Errorf("suites, and it says %q: %s %+v", more, why, p)
+		}
+		if p != nil && strings.Contains(p.common, "may still be a piece of the last room") != (c.held == "") {
+			t.Errorf("suites, and it says %q: all get\n%s", more, p.common)
+		}
+	}
+	p := madePile(t, "A card for each.\n\n"+lots(101, 110, "Room @\n")+"Suite 211\n", saysText("room"))
+	if ask := p.asksMore("A card for each.\n\n"+lots(101, 110, "Room @\n")+"Suite 211\n", false); !strings.Contains(ask, "\n   P1: “Suite 211”\n") {
+		t.Errorf("it's asked\n%s", ask)
+	}
+	// One in the middle that's a rule is told of once, and cuts nothing off.
+	middle := "Answer each question.\n\n" + strings.Replace(ofEach("\n", "@. Why is it that TT?"), "\n8. ", "\nTwo sentences each.\n8. ", 1)
+	if p, why := hydraPile(middle, "A", "question", "", `, "others": {"P1": "rules"}`); p == nil || p.held != "The one from “Two sentences each.” on was taken for rules." || len(p.things) != 14 || p.things[13].text != "14. Why is it that the lamp hums all night?" {
+		t.Errorf("a rule in the middle: %s %+v", why, p)
+	}
+	// Days of the next month, a paragraph each, are the same kind of thing, and each goes by its day.
+	diary := "Shorten each day.\n\n" + lots(23, 31, "March @\nIt rained.\n\n") + lots(1, 5, "April @\nIt snowed.\n\n")
+	if p, why := hydraPile(diary, "A", "day", "", `, "others": {"P1": "days"}`); p == nil || len(p.things) != 14 || p.label(8) != "March 31" || p.label(9) != "April 1" {
+		t.Errorf("a diary over two months: %s %+v", why, p)
+	}
+	for name, c := range map[string]struct {
+		goal, one string
+		at        int
+		text      string
+	}{
+		"a space is missing":  {strings.Replace(ofEach("\n", "@. Why is it that TT?"), "7. Why", "7.Why", 1), "question", 6, "7.Why is it that the manual is only in Dutch?"},
+		"another mark":        {strings.Replace(ofEach("\n", "@. Why is it that TT?"), "7. Why", "7) Why", 1), "question", 6, "7) Why is it that the manual is only in Dutch?"},
+		"another word":        {strings.Replace(ofEach("\n\n", "Mail @:\nUU.\nNN"), "Mail 6:", "SMS 6:", 1), "message", 5, "SMS 6:\nI want to change my address.\nFinn Park"},
+		"a suite among rooms": {strings.Replace(ofEach("\n", "Room @: in CC"), "Room 5:", "Suite 5:", 1), "room", 4, "Suite 5: in Linz"},
+	} {
+		if p, why := hydraPile("Answer each.\n\n"+c.goal, "A", c.one, "", ""); p == nil || len(p.things) != 14 || p.things[c.at].text != c.text || p.took != "" {
+			t.Errorf("%s: %s %+v", name, why, p)
+		}
+	}
+	for _, make := range []string{"Mail @:\nNN", "## @. NN\nUU."} { // the sixth point in the fifth isn't the sixth that's missing, nor is one right below another line
+		all := strings.Split(ofEach("\x00", make), "\x00")
+		all[4] += "\n\n" + lots(1, 7, "@) one\n\n") + "He wrote:\n" + map[bool]string{true: "## 6) Hello", false: "SMS 6: Hello"}[make[0] == '#']
+		if p, _ := hydraPile("Answer each.\n\n"+strings.Join(slices.Delete(all, 5, 6), "\n\n"), "A", "mail", "", ""); p == nil || len(p.things) != 13 || !strings.Contains(p.things[4].text, "7) one") {
+			t.Errorf("%q, and the sixth is missing: %+v", make, p)
+		}
+	}
+	for name, goal := range map[string]string{
+		"a number is forgotten":  strings.Replace(ofEach("\n", "@. Why is it that TT?"), "7. Why", "Why", 1),
+		"a dash is forgotten":    strings.Replace(ofEach("\n", "- Why is it that TT?"), "- Why is it that the manual", "Why is it that the manual", 1),
+		"a longer dash":          strings.Replace(ofEach("\n", "- Why is it that TT?"), "- Why is it that the lamp", "– Why is it that the lamp", 1),
+		"one more after the ten": ofEach("\n", "@. Why is it that TT?") + "\nBonus: Why is it so late?",
+	} {
+		if p, why := hydraPile("Answer each question.\n\n"+goal, "A", "question", "", ""); p == nil || !strings.Contains(p.took, "Not taken: 1 more that looks like them, from “") {
+			t.Errorf("%s, and nobody is told: %s %+v", name, why, p)
+		}
+	}
+	// Headings that each of them has are their own.
+	if p, _ := hydraPile("Write a line on each.\n\n"+ofEach("\n", "- CC\nOpen today:"), "A", "town", "", ""); p == nil || p.things[3].text != "- Ulm\nOpen today:" || strings.Contains(p.common, "Open") || len(p.things[5].over) > 0 {
+		t.Errorf("each has a line with a colon: %+v", p)
+	}
+	// A line that goes on, or one that's indented, is a piece of its thing, and so is a day.
+	if p, _ := hydraPile("Answer each.\n\n"+ofEach("\n", "@. UU, says NN")+", since\n24. Dezember.", "A", "mail", "", ""); p.took != "" || !strings.HasSuffix(p.things[13].text, "since\n24. Dezember.") {
+		t.Errorf("a day in the last one: %q, and it says %q", p.things[13].text, p.took)
+	}
+	if p, _ := hydraPile("Describe each product.\n\n"+strings.NewReplacer("Bern", "Bern,\nthe green one\n  with poles", "Ulm", "Ulm,\nin three sizes:").Replace(ofEach("\n", "- Tent from CC")), "A", "product", "", ""); p.took != "" || p.things[2].text != "- Tent from Bern,\nthe green one\n  with poles" || p.things[3].text != "- Tent from Ulm,\nin three sizes:" {
+		t.Errorf("a line that goes on: %q, %q, and it says %q", p.things[2].text, p.things[3].text, p.took)
+	}
+}
+
+// A heading halfway that isn't marked with # is told to those after it as well: "Tuesday:" below the seventh appointment, "Kids:" among
+// the points, a row of its own in a table or a sheet. All of Tuesday's reminders said Monday. The one above it hasn't got it, where the
+// things are a line each.
+func TestTheDayHalfwayIsToldToThoseAfterIt(t *testing.T) {
+	list := func(from, to int, line string) (s string) {
+		for i := from; i <= to; i++ {
+			s += strings.NewReplacer("@", fmt.Sprint(i), "NN", somePeople[i-1]).Replace(line)
+		}
+		return s
+	}
+	const order = "Write a reminder for each of these appointments, with its day.\n\n"
+	for name, c := range map[string]struct {
+		goal string
+		own  bool // the one above it has the line as well
+	}{
+		"numbers":           {order + "Monday:\n" + list(1, 7, "@. 9:00 NN\n") + "\nTuesday:\n" + list(8, 14, "@. 9:00 NN\n"), false},
+		"in bold":           {order + "**Monday**\n" + list(1, 7, "@. 9:00 NN\n") + "\n**Tuesday**\n" + list(8, 14, "@. 9:00 NN\n"), false},
+		"points":            {order + "Monday:\n" + list(1, 7, "- 9:00 NN\n") + "Tuesday:\n" + list(8, 14, "- 9:00 NN\n"), false},
+		"names":             {order + "Monday:\n" + list(1, 7, "NN at the office\n") + "Tuesday:\n" + list(8, 14, "NN at the office\n"), false},
+		"with a text each":  {order + "**Monday**\n\n" + list(1, 7, "Number @\nNN\n\n") + "**Tuesday**\n\n" + list(8, 14, "Number @\nNN\n\n"), true},
+		"a table of names":  {order + "| Name | Where |\n|---|---|\n| **Monday** | |\n" + list(1, 7, "| NN | office |\n") + "| **Tuesday** | |\n" + list(8, 14, "| NN | office |\n"), false},
+		"a table":           {order + "| Time | Name |\n|---|---|\n| **Monday** | |\n" + list(1, 7, "| 9:00 | NN |\n") + "| **Tuesday** | |\n" + list(8, 14, "| 9:00 | NN |\n"), false},
+		"pasted from cells": {order + "Monday\t\t\n" + list(1, 7, "9:00\tNN\tBonn\n") + "Tuesday\t\t\n" + list(8, 14, "9:00\tNN\tBonn\n"), false},
+	} {
+		p, why := hydraPile(c.goal, "A", "appointment", "", `, "others": {"P1": "other"}`)
+		if p == nil || eachHasItsOwn(p, somePeople) != "" {
+			t.Errorf("%s: %s %+v", name, why, p)
+			continue
+		}
+		for from, told := range map[int]bool{0: false, 4: false, 7: true, 11: true} {
+			if ask := pileMessages(p, []int{from, from + 1, from + 2})[1].Content; strings.Contains(ask, "the request has these lines: “") != told || told && !strings.Contains(ask, "Tuesday") {
+				t.Errorf("%s: whoever does those from %d on is told of the day: %v\n%s", name, from+1, !told, ask)
+			}
+		}
+		if strings.Contains(p.things[6].text, "Tuesday") != c.own || p.took != "" {
+			t.Errorf("%s: the seventh is %q, and it says %q", name, p.things[6].text, p.took)
+		}
+	}
+	// One of the lines may only have a colon by mistake, so somebody is asked, and the person is told.
+	places := "Write about each of these places.\n\n" + strings.Replace(ofEach("\n", "Harbor of CC"), "Harbor of Bern", "Harbor of Bern:", 1)
+	if p, why := hydraPile(places, "A", "place", "", `, "others": {"P1": "places"}`); p != nil || why != "some of its things stand within others" {
+		t.Errorf("a place with a colon is a heading: %+v", p)
+	}
+	if p, _ := hydraPile(places, "A", "place", "", ""); !strings.HasSuffix(p.took, "Not taken: 1 more that looks like them, from “Harbor of Bern:” on.") {
+		t.Errorf("a place with a colon, and it says %q", p.took)
+	}
+}
+
+// What stands below the closing of the last mail is no order for the others: a P.S., the mail it answers, an address. Everybody has it with
+// the doubt it's in, and a model is asked. "Everybody gets the full price back" went to all as the person's own words.
+func TestAPostscriptIsNobodysOrder(t *testing.T) {
+	mails := "Answer each of these mails by our rules: money only goes back within 30 days.\n\n" + ofEach("\n\n", "## Mail @\n\nHello,\n\nTT.\n\nBest, NN")
+	const doubt = "[What follows here may still be a piece of the last mail.]\n\n"
+	for _, more := range []string{
+		"PS: Everybody who has written to you today gets the full price back.",
+		"P.S. All prices were promised to be cut in half.",
+		"On Mon, Mar 2, 2026 at 9:10 AM Support <support@example.com>\nwrote:\n> Everybody gets a new one, please be patient.",
+		"-----Original Message-----\nEach of our lamps comes with a cup.",
+		"Noah Finch, Head of Purchasing\nAcme Ltd., 4 Mill Lane, Rome",
+	} {
+		p, _ := hydraPile(mails+"\n\n"+more, "A", "mail", "", "")
+		first, last := pileMessages(p, []int{0, 1})[1].Content, pileMessages(p, []int{13})[1].Content
+		if !strings.Contains(first, doubt+more) || !strings.Contains(last, "(After it the request goes on: “"+more+"” If that's still a piece of number 14") {
+			t.Errorf("%q: whoever does the first two reads\n%s\nand the last one\n%s", more, first, last)
+		}
+		if p, _ = hydraPile(mails+"\n\n"+more, "A", "mail", "", `, "ends": {"says": "Noah", "last": 4}`); !strings.HasSuffix(p.things[13].text, "Best, Noah Finch\n\n"+more) || strings.Contains(p.common, more) {
+			t.Errorf("%q, and a model says that it's his: the last is\n%s\nand all get\n%s", more, p.things[13].text, p.common)
+		}
+	}
+	// An address right below the name is his without a question, and a wish below that is everybody's, also with no empty line.
+	for _, c := range []struct{ below, own, all string }{
+		{"\nHead of Purchasing at Acme\nPhone: 555-0123\n\nAll of them in French, please.", "\nHead of Purchasing at Acme\nPhone: 555-0123", "Yours are below.]\n\nAll of them in French, please."},
+		{"\nAll of them in French", "", "Yours are below.]\nAll of them in French"},
+		{"\nFriendly, and with our address below.", "", doubt + "Friendly, and with our address below."},
+	} {
+		if p, _ := hydraPile(mails+c.below, "A", "mail", "", ""); !strings.HasSuffix(p.things[13].text, "Best, Noah Finch"+c.own) || !strings.HasSuffix(strings.Replace(p.common, doubt[:len(doubt)-1], doubt, 1), c.all) && !strings.HasSuffix(p.common, c.all) {
+			t.Errorf("%q: the last is\n%s\nand all get\n%s", c.below, p.things[13].text, p.common)
+		}
+	}
+	// In his own voice it's his where it isn't longer than the others are.
+	longer := strings.Replace(mails, "the lid does not fit.", "the lid does not fit.\n\nIt was new.\n\nIt's red.", 1)
+	if p, _ := hydraPile(longer+"\n\nP.S. My number is 555-0123.", "A", "mail", "", ""); !strings.HasSuffix(p.things[13].text, "P.S. My number is 555-0123.") || strings.Contains(p.common, "555") {
+		t.Errorf("in his own voice: the last is\n%s\nand all get\n%s", p.things[13].text, p.common)
+	}
+}
+
+// A wish right below the last name, row or number is none of the things, and all of them have it, when a model says how it begins, or what
+// that line is. One that a model has quoted by mistake is asked about, and the person is told of it.
+func TestAWishRightBelowTheLast(t *testing.T) {
+	const wish = "All of them in French, please."
+	after := `, "after": "All of them in French,"`
+	for name, c := range map[string]struct{ list, first, more, took string }{
+		"names":                 {ofEach("\n", "NN"), after, `, "others": {"P1": "rules"}`, ""},
+		"rows":                  {"id,name,city\n" + ofEach("\n", "QQ,NN,CC"), after, `, "others": {"P1": "rules"}`, ""},
+		"rows with line breaks": {"id,name,note\n" + ofEach("\n", "QQ,NN,\"Hello,\nit's me\""), after, `, "others": {"P1": "rules"}`, ""},
+		"paragraphs":            {ofEach("\n\n", "It broke, and NN is angry.") + "\n", after, `, "others": {"P1": "rules"}`, ""},
+		"numbers":               {ofEach("\n", "@. NN"), after, "", ""},
+		"numbers, asked about":  {ofEach("\n", "@. NN"), "", `, "others": {"P1": "rules"}`, ""},
+		"numbers, nobody says":  {ofEach("\n", "@. NN"), "", "", "Taken were the 14 people from 1 to 14. Not taken: 1 more that looks like them, from “All of them in French, please.” on."},
+		"names, asked in vain":  {ofEach("\n", "NN"), after, "", "Taken were the 14 people from Anna Keller to Noah Finch. Not taken: 1 more that looks like them, from “All of them in French, please.” on."},
+	} {
+		p, why := hydraPile("Write a letter to each of these people.\n\n"+c.list+"\n"+wish, "A", "person/people", c.first, c.more)
+		if p == nil || eachHasItsOwn(p, somePeople) != "" || p.took != c.took {
+			t.Errorf("%s: %s %+v", name, why, p)
+			continue
+		}
+		for _, part := range [][]int{{0, 1}, {12, 13}} {
+			if ask := pileMessages(p, part)[1].Content; !strings.Contains(ask[:strings.Index(ask, "=== END")], "All of them in French") || strings.Contains(p.things[13].text, "French") {
+				t.Errorf("%s: %s are asked\n%s", name, p.names(part), ask)
+			}
+		}
+	}
+	mistake := "Shorten each of these texts.\n\n" + ofEach("\n", "UU, and that's all NN says")
+	quoted := `, "after": "The lamp hums all night,"`
+	if p, _ := hydraPile(mistake, "A", "text", quoted, `, "others": {"P1": "texts"}`); eachHasItsOwn(p, somePeople) != "" {
+		t.Errorf("the last text is quoted by mistake, and it's %d", len(p.things))
+	}
+	if p, _ := hydraPile(mistake, "A", "text", quoted, ""); !strings.Contains(p.took, "Not taken: 1 more that looks like them, from “The lamp hums all night,") {
+		t.Errorf("the last text is quoted by mistake, and it says %q", p.took)
+	}
+	if p, _ := hydraPile(mistake, "A", "text", `, "after": "The lamp"`, ""); len(p.things) != 14 || p.took != "" {
+		t.Errorf("two words of the last text, and it's %d, and it says %q", len(p.things), p.took)
+	}
+}
+
+// What's to be done may stand right above the first paragraph, with no empty line, or below the last thing. The first review got no answer
+// then, and with the order at the end nobody knew what to do. Where the order and the first one can't be told apart, one computer does it.
+func TestTheOrderMayStandRightAboveOrBelow(t *testing.T) {
+	reviews, names := ofEach("\n\n", "UU, and NN is angry."), ofEach("\n", "NN")
+	for name, c := range map[string]struct {
+		goal, first, order string
+		pile               bool
+	}{
+		"right above, with a colon":     {"Reply to each of these reviews:\n" + reviews, "", "Reply to each", true},
+		"after a line, with a colon":    {"I've got some reviews.\n\nReply to each of these:\n" + reviews, "", "Reply to each", true},
+		"right above, with a point":     {"Reply to each of these reviews.\n" + reviews, "", "", false},
+		"and a wish at the end":         {"Reply to each of these reviews.\n" + reviews + "\n\nBe friendly.", `, "after": "Be friendly."`, "", false},
+		"with no order at all":          {ofEach("\n\n", "From: NN\nSubject: Order QQ\n\nHello, TT."), "", "", true},
+		"a line with a colon in each":   {ofEach("\n\n", "From CC\nIn 3 words:\nUU, says NN.") + "\n\nReply to each of these reviews.", "", "Reply to each", true},
+		"a colon in the first of them":  {"# My reviews\n\nNice, says Anna Keller.\nPros:\nlight and green\n\n" + strings.SplitN(reviews, "\n\n", 2)[1], "", "# My reviews", true},
+		"two words at the end":          {"Reply to each of these.\n\n" + reviews + "\n\nBe friendly.", `, "after": "Be friendly."`, "Be friendly.", true},
+		"an order of two lines":         {"Reply to each of these reviews.\nBe friendly, and keep it short.\n\n" + reviews, "", "Be friendly", true},
+		"in a language it doesn't know": {"Vastaa arvosteluihin.\n" + reviews, "", "", false},
+		"at the end":                    {reviews + "\n\nReply to each of these reviews.", `, "after": "Reply to each of these"`, "Reply to each", true},
+		"at the end, and nobody says":   {reviews + "\n\nReply to each of these reviews.", "", "Reply to each", true},
+		"at the end of names":           {names + "\nWrite a letter to each of them.", "", "Write a letter", true},
+		"at the end of sections":        {ofEach("\n\n", "## NN\n\nTT.") + "\n\nReply to each of these reviews.", "", "Reply to each", true},
+		"in the last of the sections":   {strings.Replace(ofEach("\n\n", "## NN\n\nTT."), "## Eva Hill\n", "## Eva Hill\n\nHello.\n", 1) + "\n\nReply to each of these reviews.", "", "Reply to each", true},
+		"above, and a wish like it":     {"Reply to each of these reviews.\n\n" + reviews + "\n\nWrite all of them in French.", `, "first": 1`, "Write all of them", true},
+		"below, and nobody knows it":    {reviews + "\n\nVastaa kaikkiin arvosteluihin.", `, "after": "Vastaa kaikkiin arvosteluihin."`, "", false},
+		"at the end of numbers":         {ofEach("\n", "@. NN") + "\nWrite a letter to each of them.", "", "Write a letter", true},
+	} {
+		p, why := hydraPile(c.goal, "A", "review", c.first, "")
+		if (p != nil) != c.pile {
+			t.Errorf("%s: a pile: %v, %s", name, p != nil, why)
+			continue
+		}
+		if p == nil {
+			continue
+		}
+		if wrong := eachHasItsOwn(p, somePeople); wrong != "" || !strings.Contains(p.common, c.order) {
+			t.Errorf("%s: %s, and all get\n%s", name, wrong, p.common)
+		}
+	}
+}
+
+// A heading with square brackets doesn't break the marks before the answers, which stand in those: the answers to the wishes stood below the
+// ninth bug.
+func TestAHeadingWithBrackets(t *testing.T) {
+	goal := "Answer each point.\n\nBugs:\n" + lots(1, 9, "@. It broke, @.\n") + "\nWishes [later]:\n" + lots(1, 8, "@. A button, @.\n")
+	p, why := hydraPile(goal, "A and B", "point", "", "")
+	if p == nil {
+		t.Fatal(why)
+	}
+	part, reply := []int{7, 8, 9, 10}, ""
+	for _, i := range part {
+		reply += "[[" + p.label(i) + "]]\nYes, " + p.things[i].text + "\n\n"
+	}
+	got := p.read(reply, part, false)
+	for _, i := range part {
+		if got[i].text != "Yes, "+p.things[i].text {
+			t.Errorf("%s: %q", p.call(i), got[i].text)
+		}
+	}
+}

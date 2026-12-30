@@ -99,19 +99,23 @@ var columnWords = func() map[string]bool {
 }()
 
 // namesColumns is whether a row says what the columns of the others are: each cell is a word or a few without a number or a mark
-// of a sentence. By its words alone it's one when at least half of them are what columns are called.
+// of a sentence. By its words alone it's one when the first and more than half of them are what columns are called: "David Reed,
+// Customer Support" is a colleague.
 func namesColumns(row []string) (may, byWords bool) {
-	known := 0
-	for _, c := range row {
+	known, first := 0, false
+	for i, c := range row {
 		if strings.ContainsAny(c, "0123456789!?\n") || len(strings.Fields(c)) > 4 || utf8.RuneCountInString(c) > 40 {
 			return false, false
 		}
 		words := strings.FieldsFunc(strings.ToLower(c), func(r rune) bool { return !unicode.IsLetter(r) && r != '-' && r != '#' })
-		if c == "#" || slices.ContainsFunc(words, func(w string) bool { return columnWords[w] }) {
+		is := c == "#" || slices.ContainsFunc(words, func(w string) bool { return columnWords[w] })
+		if is {
 			known++
 		}
+		first = first || is && known == 1 && filled(row[:i]) == 0
 	}
-	return filled(row) > 0, 2*known >= max(len(row), 1) && known > 0
+	n := filled(row)
+	return n > 0, first && 2*known > n
 }
 
 // rowsHead says how many of some rows are a title above the others, and whether the next one names the columns. One of several
@@ -134,7 +138,7 @@ func rowsHead(rows [][]string) (titles int, head bool) {
 		if filled(rows[k]) == 0 {
 			continue
 		}
-		if n++; names(k) {
+		if n++; names(k) && !slices.Equal(rows[k], rows[titles]) { // the same once more is an export put together of two
 			like++
 		}
 		if strings.ContainsAny(strings.Join(rows[k], ""), "0123456789") {
@@ -144,10 +148,10 @@ func rowsHead(rows [][]string) (titles int, head bool) {
 	if titles >= len(rows) || n == 0 {
 		return 0, false
 	}
-	if may, _ := namesColumns(rows[titles]); 2*like < n && names(titles) || may && w > 1 && filled(rows[titles]) == len(rows[titles]) && 2*digits >= n {
+	if may, _ := namesColumns(rows[titles]); like == 0 && names(titles) || may && w > 1 && filled(rows[titles]) == len(rows[titles]) && 2*digits >= n {
 		return titles, true
 	}
-	for k := titles + 1; k < min(titles+4, len(rows)) && 4*like < n; k++ { // "Reviews, Dec 2026" above "id,text"
+	for k := titles + 1; k < min(titles+4, len(rows)) && 4*like < n && !names(titles); k++ { // "Reviews, Dec 2026" above "id,text"
 		if names(k) {
 			return k, true
 		}
@@ -162,6 +166,46 @@ var addsUpRe = regexp.MustCompile(`(?i)^[^\p{L}]*(?:(?:sub)?totals?|sums?|summe|
 func addsUp(row []string) bool {
 	at := slices.IndexFunc(row, func(c string) bool { return c != "" })
 	return at >= 0 && len(row) > 1 && addsUpRe.MatchString(row[at])
+}
+
+// onlyThings leaves out the rows that are none of the things, wherever they stand: one that adds up others, and one with a single cell
+// that's in bold, or without a number where all others begin with one, like "Germany" above its customers, "Monday" above the hours or
+// "As of Dec 29" below the sum. They stay in the request. A row with only a name may be somebody without a phone.
+func onlyThings(items []textItem, cells [][]string) ([]textItem, [][]string) {
+	w, _ := rowWidth(cells)
+	single := func(row []string) string {
+		if w < 2 || filled(row) != 1 {
+			return ""
+		}
+		return row[slices.IndexFunc(row, func(c string) bool { return c != "" })]
+	}
+	var rest [][]string
+	for _, row := range cells {
+		if single(row) == "" && !addsUp(row) {
+			rest = append(rest, row)
+		}
+	}
+	most := 3*len(rest) >= 2*len(cells)
+	numbered, whole, digits := idColumn(nil, rest) == 0, true, true
+	for _, row := range rest {
+		_, is := ownInt(ownID(row[0]))
+		whole, digits = whole && is, digits && strings.ContainsAny(row[0], "0123456789")
+	}
+	var kept [][]string
+	out := items[:0:0]
+	for k, row := range cells {
+		one := single(row)
+		first, _ := utf8.DecodeRuneInString(one)
+		_, is := ownInt(ownID(one))
+		head := most && one != "" && !unicode.IsLower(first) && endsLike(one) != '.' && // else a text goes on there
+			(strings.HasPrefix(one, "**") && strings.HasSuffix(one, "**") || numbered && (ownID(one) == "" || whole && !is) || digits && !strings.ContainsAny(one, "0123456789"))
+		if len(rest) > 0 && (head || addsUp(row)) {
+			continue
+		}
+		items[k].N = len(out) + 1
+		out, kept = append(out, items[k]), append(kept, row)
+	}
+	return out, kept
 }
 
 // longCells is a CSV as a table in Markdown where a line of it isn't a row: cells have line breaks, a title stands above the

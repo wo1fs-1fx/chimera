@@ -106,6 +106,7 @@ type pile struct {
 	// What can be counted otherwise (hydra_pile_beside.go).
 	lists  []textList // where the things stand in the request
 	beside []textList // what stands beside them and looks like them
+	within []textList // lines below some of them that may be things as well (textList.within)
 	ends   []textItem // the last thing and what follows it by paragraphs, where only whoever reads them can say which are its own
 	took   string     // what's to be said of what was taken: "Not taken: 3 more that look like them"
 	held   string     // and of what a model holds for something else: "The 4 from … on were taken for rules."
@@ -489,18 +490,40 @@ func pileFrom(earlier, goal string, taken []textList, says pileSays, end thingEn
 	if p.made {
 		p.common, p.asked, p.commas = earlier+goal, goal, withCommas(goal)
 	} else {
-		if slices.ContainsFunc(taken, func(l textList) bool { return !l.alike(taken[0]) }) {
+		if slices.ContainsFunc(taken, func(l textList) bool { return !l.alike(taken[0]) && !l.nearly(taken[0]) }) {
 			return nil, "its things stand in lists of different kinds"
 		}
-		cut := slices.Clone(taken)
-		cut[0] = cut[0].without(earlier, goal, says.First)
+		cut, last := slices.Clone(taken), 0
+		for k, l := range cut {
+			if l.to() > cut[last].to() {
+				last = k
+			}
+		}
+		if says.First < 2 && len(cut) == 1 && strings.TrimSpace(earlier+goal[:cut[0].from()]+goal[cut[0].to():]) == "" {
+			var why string
+			if says.First, says.After, why = cut[0].withOrder(goal, says.After); why != "" {
+				return nil, why
+			}
+		}
+		var left []textList
+		cut[last], left = cut[last].withoutEnd(goal, says.After)
+		cut[0] = cut[0].without(says.First)
 		p.takeThings(earlier, goal, together(goal, cut), says.After, end)
 		for i := range p.things {
 			p.things[i].ai = speaksToAI(p.things[i].text)
 		}
 		p.beside = slices.DeleteFunc(listsBeside(goal, taken[0]), func(l textList) bool { return slices.ContainsFunc(taken, l.touches) })
+		p.beside = slices.SortedFunc(slices.Values(slices.Concat(p.beside, left, p.within)), func(a, b textList) int { return a.from() - b.from() })
 		p.took = p.tookWords(goal, p.beside)
 		p.with = func(more []textList, end thingEnd) (*pile, string) {
+			says := says
+			more = slices.DeleteFunc(slices.Clone(more), func(l textList) bool { // the last one of the list is a thing after all
+				is := len(left) > 0 && l.from() == left[0].from()
+				if is {
+					says.After = ""
+				}
+				return is
+			})
 			return pileFrom(earlier, goal, append(slices.Clone(taken), more...), says, end)
 		}
 	}
@@ -543,11 +566,11 @@ func (s pileSays) which(lists int) (at int, made bool) {
 	return -1, lists == 0
 }
 
-// callsThem says whether a list's things have that word in their names: "Mail 17".
+// callsThem says whether a list's things are called by that word: "Mail 17", and not "Name the mail's order first".
 func (l textList) callsThem(one string) bool {
 	n := 0
 	for _, it := range l.Items {
-		if containsWord(alikeText(it.Name), alikeText(one)) {
+		if strings.HasPrefix(alikeText(it.Name)+" ", alikeText(one)+" ") {
 			n++
 		}
 	}
@@ -571,6 +594,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 	items := slices.Clone(l.Items)
 	last := &items[len(items)-1]
 	whole := endBefore(goal, *last, after)
+	aLine := l.lineEach(goal)
 	switch signed, sure := signedOff(goal, items); {
 	case end.at > last.From:
 		last.To = end.at
@@ -581,6 +605,17 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		last.To = whole
 	case sure: // "Best, Mia", as the others end
 		last.To = signed
+	case signed > 0: // and below that a P.S., or the mail it answers
+		if !ownVoice(goal[signed:max(signed, last.To)]) {
+			last.To = signed
+		}
+		p.ends, p.rest = lastParagraphs(goal, *last), middleOut(strings.TrimSpace(restOf(goal, *last)), 1000, 500)
+	case aLine:
+		if at := looseLine(goal[last.From:last.To]); at > 0 { // "All of them in French, please.", or one more of them
+			p.within = append(p.within, l.lines(goal, last.From+at, last.To))
+			p.rest = middleOut(strings.TrimSpace(goal[last.From+at:last.To]), 1000, 500)
+			last.To = last.From + at - 1
+		}
 	default:
 		if slices.ContainsFunc(items, func(it textItem) bool { return strings.Contains(goal[it.From:it.To], "\n") }) { // a line of its own ends with it
 			p.ends = lastParagraphs(goal, *last)
@@ -590,6 +625,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		}
 	}
 	p.head, p.tagged, p.inJSON = l.Head, !l.Numbered, l.Kind == "objects"
+	p.sortOut(goal, l, items, aLine)
 	ids := make([]string, len(items))
 	for k, it := range items {
 		th := pileThing{n: it.N, name: it.Name, under: it.Under, text: strings.TrimSpace(goal[it.From:it.To])}
@@ -653,7 +689,15 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 			over = overWith(over, pileOver{after: k, text: strings.TrimSpace(goal[it.Next:items[k+1].From])})
 		} else if between := goal[it.To:items[k+1].From]; strings.ContainsFunc(between, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) {
 			says("\n" + strings.TrimSpace(between) + "\n")
-			b.WriteString("[… and more of them]")
+			if it.In != items[k+1].In || l.Kind != "rows" && l.Kind != "lines" && !headsOthers(between) {
+				b.WriteString("[… and more of them]")
+			} else { // "Tuesday:"
+				fmt.Fprintf(&b, "[… and the last %d of them]", len(items)-k-1)
+				over = overWith(over, pileOver{after: k, text: strings.TrimSpace(between)})
+				if l.Kind == "lines" && l.Head == "" && headsOthers(between) { // or one of them that has a colon
+					p.within = append(p.within, l.lines(goal, it.To, items[k+1].From))
+				}
+			}
 		}
 		p.things[k+1].over = over
 	}
@@ -903,13 +947,16 @@ func (p *pile) takeForm(says pileSays, numbered bool) (why string) {
 // itsNumber is whether a field of the answers is for the thing's number, so that the program fills it in. The request has to
 // show it, with the number of one of them in its example, {"mail": 1, …}, or the things are called so, "Mail 17". A field that's
 // only called "id" or "number" may hold an order's own, 4711, or a phone's: that's the model's to write (Dec 29 2026: forty
-// orders came back with 1, 2, 3 for their ids, after a program had sent the right ones back).
+// orders came back with 1, 2, 3 for their ids, after a program had sent the right ones back). Or a house's, 7, or how many come: so it
+// has to be the example's first field, with the number of the first thing.
 func (p *pile) itsNumber(f pileField) bool {
 	one := strings.EqualFold(f.name, p.one)
 	switch {
 	case !one && !slices.Contains(numberFields, strings.ToLower(f.name)):
+	case f.kind == "number" && one:
+		return p.made || p.hasNumber(f.like) || p.called
 	case f.kind == "number":
-		return p.made || p.hasNumber(f.like) || one && p.called
+		return p.made || f.name == p.fields[0].name && saidMark(f.like) == p.label(0)
 	case f.kind == "" && p.form == pileObjects:
 		return p.made || one && p.called
 	}

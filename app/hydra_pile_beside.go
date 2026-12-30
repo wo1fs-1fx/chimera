@@ -51,12 +51,79 @@ func listsBeside(goal string, l textList) (out []textList) {
 		all = linesBeside(lines, l)
 	}
 	for _, o := range all {
-		if !o.unsure && o.alike(l) && !o.touches(l) && !slices.ContainsFunc(out, o.touches) {
+		if !o.unsure && (o.alike(l) || o.nearly(l)) && !o.touches(l) && !slices.ContainsFunc(out, o.touches) {
 			out = append(out, o)
 		}
 	}
 	slices.SortFunc(out, func(a, b textList) int { return a.from() - b.from() })
 	return out
+}
+
+// lineEach is whether nearly all things of a list with numbers or points are a single line.
+func (l textList) lineEach(goal string) bool {
+	n := 0
+	for _, it := range l.Items[:len(l.Items)-1] {
+		if !strings.Contains(goal[it.From:it.To], "\n") {
+			n++
+		}
+	}
+	return (l.Kind == "numbers" || l.Kind == "points") && n > 0 && 4*n >= 3*(len(l.Items)-1)
+}
+
+// looseLine is where the first line below a thing's own begins that may be no piece of it, 0 for none: it isn't indented, nor does it go
+// on in the middle of a sentence. "Suite 211" below the last of the rooms, a point that has lost its dash.
+func looseLine(text string) int {
+	lines := linesOfText(text)
+	for _, l := range lines[1:] {
+		r, _ := utf8.DecodeRuneInString(strings.TrimLeft(l.s, "(\"'“„«*_"))
+		if !l.blank() && !strings.HasPrefix(l.s, " ") && !strings.HasPrefix(l.s, "\t") && !unicode.IsLower(r) && (!isDate(l.s) || isDate(lines[0].s)) {
+			return l.from
+		}
+	}
+	return 0
+}
+
+// lines is the lines from here to there as things of a list, though they stand within one of its own or between two.
+func (l textList) lines(goal string, from, to int) textList {
+	out := textList{Kind: l.Kind, looks: l.looks, within: true}
+	for _, x := range linesOfText(goal[from:to]) {
+		if !x.blank() {
+			out.Items = append(out.Items, textItem{From: from + x.from, To: from + x.to, N: len(out.Items) + 1, Name: strings.TrimSpace(x.s)})
+		}
+	}
+	return out
+}
+
+// sortOut sees to what stands below a thing and may be none of its own. A line like "Tuesday:" may be a heading for those after it (Next),
+// unless many of them end like that. Where they're a line each it's no piece of the one above it, and any other line there may be a thing
+// that has lost its number or its dash: so a model is asked about it as about the lists beside this one.
+func (p *pile) sortOut(goal string, l textList, items []textItem, aLine bool) {
+	at := func(it textItem) int { // where the last line begins when it's a heading, 0 when it isn't
+		text := goal[it.From:it.To]
+		if i := strings.LastIndexByte(text, '\n') + 1; i > 0 && headsOthers(text[i:]) {
+			return i
+		}
+		return 0
+	}
+	last, heads := len(items)-1, 0
+	for _, it := range items[:last] {
+		if at(it) > 0 {
+			heads++
+		}
+	}
+	for k := range items[:last] {
+		it := &items[k]
+		switch i := at(*it); {
+		case i == 0 || it.Next > 0 || 3*heads > len(items):
+		case aLine:
+			it.To = it.From + len(strings.TrimRight(goal[it.From:it.From+i], " \t\r\n"))
+		default:
+			it.Next = it.From + i
+		}
+		if i := looseLine(goal[it.From:it.To]); aLine && i > 0 {
+			p.within = append(p.within, l.lines(goal, it.From+i, it.To))
+		}
+	}
 }
 
 // manyAlike is the longest of some lists with those of the same make.
@@ -73,18 +140,31 @@ func (l textList) alike(other textList) bool {
 	return l.Kind == other.Kind && l.looks == other.looks || l.point() != "" && l.point() == other.point()
 }
 
+// nearly is whether two lists with numbers differ only in the word before those: the days of March and of April, rooms and suites.
+func (l textList) nearly(other textList) bool {
+	a, b := strings.Split(l.looks, "\x00"), strings.Split(other.looks, "\x00") // indent, level, mark, word, mark, block
+	if l.Kind != "numbers" || other.Kind != "numbers" || len(a) != len(b) || a[3] == "" || b[3] == "" {
+		return false
+	}
+	a[3], b[3] = "", ""
+	return slices.Equal(a, b)
+}
+
 // point is the mark and the indent of a list of points, also where each has a number: "- Apple 1". "" for any other.
 func (l textList) point() string {
 	switch l.Kind {
 	case "points":
-		return l.looks
+		return dashes.Replace(l.looks)
 	case "numbers":
 		if at := strings.Split(l.looks, "\x00"); len(at) > 2 && at[1] == "0" && len([]rune(at[2])) == 1 && strings.Contains("-*•·▪◦‣–—+", at[2]) {
-			return strconv.Itoa(len(at[0])) + at[2]
+			return strconv.Itoa(len(at[0])) + dashes.Replace(at[2])
 		}
 	}
 	return ""
 }
+
+// dashes makes one of them all: a program that writes letters turns some of them into longer ones.
+var dashes = strings.NewReplacer("–", "-", "—", "-")
 
 // ofPoints is whether a numbered list is only some of the points of a longer one: "- Room 1" to "- Room 9", "- Kitchen", "- Cellar".
 // Taken by itself, its last thing would swallow what comes after it. Points that most of the things have are pieces of them, and
@@ -102,7 +182,7 @@ func (l textList) ofPoints(lines []textLine) bool {
 		if k == len(l.Items) || x.from <= l.Items[k].From {
 			continue
 		}
-		if m := pointRe.FindStringSubmatch(x.s); m != nil && strconv.Itoa(len(m[1]))+m[2] == l.point() {
+		if m := pointRe.FindStringSubmatch(x.s); m != nil && strconv.Itoa(len(m[1]))+dashes.Replace(m[2]) == l.point() {
 			with[k] = true
 		}
 	}
@@ -182,10 +262,13 @@ func headingOf(goal string, l textList) string {
 			}) {
 			return ""
 		}
-		return said
+		return brackets.Replace(said)
 	}
 	return ""
 }
+
+// brackets has a heading's in another make, since the marks before the answers stand in those: [[Bugs (urgent) 3]].
+var brackets = strings.NewReplacer("[", "(", "]", ")")
 
 // together is several lists as one, in the order they stand in, each with its heading.
 func together(goal string, lists []textList) textList {
@@ -232,7 +315,7 @@ func saidBeside(goal string, lists []textList) string {
 			return "“" + shortLine(line, 80) + "”"
 		}
 		fmt.Fprintf(&b, "\n   P%d: ", k+1)
-		if head := headingOf(goal, l); head != "" {
+		if head := headingOf(goal, l); head != "" && !l.within {
 			fmt.Fprintf(&b, "under “%s” ", head)
 		}
 		if len(l.Items) == 1 {
@@ -251,6 +334,9 @@ func (p *pile) heldFor(goal string, is map[int]string) {
 	var said []string
 	for _, l := range p.beside {
 		what := map[string]string{"rules": "rules", "example": "an example"}[is[l.from()]]
+		if l.within && what == "" && is[l.from()] != "" { // a piece of the thing it stands in
+			continue
+		}
 		if what == "" {
 			left = append(left, l)
 			continue
@@ -317,16 +403,61 @@ func (p *pile) saidNumber() (most int) {
 
 // ---------- what stands around the things ----------
 
-// without is a list without its first lines when they belong to the instructions: first is where its things begin, as a model
-// says. When the list is all there is, what's to be done with it stands at its beginning.
-func (l textList) without(earlier, goal string, first int) textList {
-	if first < 2 && earlier == "" && strings.TrimSpace(goal[:l.from()]+goal[l.to():]) == "" {
-		first = 2
-	}
+// without is a list without its first lines when they belong to the instructions: first is where its things begin, as a model says.
+func (l textList) without(first int) textList {
 	if (first == 2 || first == 3) && !l.Numbered { // one that has a number is a thing
 		l.Items = l.Items[first-1:]
 	}
 	return l
+}
+
+// asksRe is how somebody begins who wants something done.
+var asksRe = regexp.MustCompile(`(?i)^\W*(?:(?:please|bitte|now|then|and|und|jetzt) )*(?:do|reply|answer|respond|write|translate|summari[sz]e|sum|shorten|sort|tell|say|give|make|create|describe|explain|classify|rate|find|turn|put|check|correct|rewrite|rephrase|draft|(?:can|could|would|will) you|(?:i|we) (?:want|need)|i'd like|schreib\w*|antwort\w*|beantwort\w*|übersetz\w*|fass\w*|kürz\w*|erklär\w*|beschreib\w*|mach\w*|erstell\w*|sortier\w*|gib|sag\w*|formulier\w*|tradui\w*|répond\w*|écri\w*|résum\w*|traduc\w*|respond\w*|escrib\w*|resum\w*)(?:[^\p{L}]|$)`)
+
+// isOrder is whether somebody says there what's to be done with each of the things, "Reply to each of these".
+func isOrder(text string) bool { return orderRe.MatchString(text) && asksRe.MatchString(text) }
+
+// withOrder is where the things of a list begin that is all there is, and how what's meant for all begins at its end (after): what's to be
+// done with them stands in it as well. That's at its beginning, unless only the end says so. why says that nobody can tell it from the things.
+func (l textList) withOrder(goal, after string) (first int, end, why string) {
+	last := l.Items[len(l.Items)-1]
+	top, bottom := goal[l.from():l.Items[0].To], strings.TrimSpace(goal[endBefore(goal, last, after):last.To])
+	if opensWith(goal[last.From:last.To], after) {
+		bottom = goal[last.From:last.To]
+	} else if line := strings.TrimSpace(goal[strings.LastIndexByte(strings.TrimSpace(goal), '\n')+1:]); after == "" && isOrder(line) {
+		after, bottom = line, line
+	}
+	switch {
+	case isOrder(top):
+		return 2, after, ""
+	case l.Kind == "labels" || isOrder(bottom):
+		return 1, after, ""
+	case bottom != "" || l.Kind == "paragraphs" && strings.Contains(top, "\n"):
+		return 1, after, "it isn't clear where it says what's to be done"
+	}
+	return 2, after, ""
+}
+
+// opensWith is whether a text begins with some words, as a model gives them: three at least, or all of it.
+func opensWith(text, words string) bool {
+	said, want := plainWords(text), plainWords(words)
+	return want != "" && (said == want || strings.Count(want, " ") > 1 && strings.HasPrefix(said, want+" "))
+}
+
+// withoutEnd is a list without its last line or paragraph when that's what is meant for all of them, right below the names or after the last
+// review. after is how such words begin, as a model says; left is that one, unless it says what's to be done, so that somebody is asked
+// about it once more.
+func (l textList) withoutEnd(goal, after string) (_ textList, left []textList) {
+	n := len(l.Items) - 1
+	last := goal[l.Items[n].From:l.Items[n].To]
+	if n < pileLeast-1 || !opensWith(last, after) {
+		return l, nil
+	}
+	if !isOrder(last) {
+		left = []textList{{Kind: l.Kind, looks: l.looks, Items: []textItem{l.Items[n]}}}
+	}
+	l.Items = l.Items[:n:n]
+	return l, left
 }
 
 // restOf is what follows a request's last thing, as far as nothing shows that it's over: a heading does, and the end of the
@@ -380,19 +511,27 @@ type thingEnd struct {
 	unsure bool
 }
 
+// wishBegins is how such a line begins.
+const wishBegins = `^\W*(?:(?:and|also|but|und|aber|et|y) )?(?:don't|do not|be|use|sign|write|keep|make|give|say|send|translate|put|leave|add|start|begin|end|no|not|never|always|only|in|at most|max|with|without|avoid|stay|sei|seid|benutz\w*|schreib\w*|mach\w*|keine?|nicht|auf|höchstens)\b`
+
 var (
 	// ownVoiceRe is somebody who speaks for themselves, as whoever wrote a mail does.
 	ownVoiceRe = regexp.MustCompile(`\bI(?:'m|'ve|'d|'ll|’m|’ve|’d|’ll)?\b|(?i)\b(?:my|me|mine|myself|ich|mir|mich|mein(?:e|er|en|em|es)?|j'ai|je (?:suis|veux|voudrais|ne)|mon|mes|moi|yo|mis?|conmigo|mio|mia|miei|ik|mijn|mij|eu|meu|minha)\b`)
 	nameLineRe = regexp.MustCompile(`^\p{Lu}[\p{L}.'’-]+(?: \p{Lu}[\p{L}.'’-]*){0,2}$`)
 	// wishRe is something that somebody wants done or has in mind for all: "In French, please", "Don't promise a date".
-	wishRe = regexp.MustCompile(`(?i)\b(?:please|bitte|s'il (?:vous|te) plaît|por favor|per favore|graag)\b|\b(?:all|each|every(?:one|body)?|answers?|repl(?:y|ies)|alle[mnrs]?|jede[mnrs]?|antwort(?:en)?|tous|toutes|chaque|todos|todas|cada)\b|^\W*(?:(?:and|also|but|und|aber|et|y) )?(?:don't|do not|be|use|sign|write|keep|make|give|say|send|translate|put|leave|add|start|begin|end|no|not|never|always|only|in|at most|max|with|without|avoid|stay|sei|seid|benutz\w*|schreib\w*|mach\w*|keine?|nicht|auf|höchstens)\b`)
+	wishRe = regexp.MustCompile(`(?i)\b(?:please|bitte|s'il (?:vous|te) plaît|por favor|per favore|graag)\b|\b(?:all|each|every(?:one|body)?|answers?|repl(?:y|ies)|alle[mnrs]?|jede[mnrs]?|antwort(?:en)?|tous|toutes|chaque|todos|todas|cada)\b|` + wishBegins)
+	// wishBeginsRe is one by how it begins, or by its "please": "nobody answers the phone" isn't.
+	wishBeginsRe = regexp.MustCompile(`(?i)\b(?:please|bitte)\b|` + wishBegins)
 )
 
-// ownVoice is whether a paragraph is in the voice of whoever wrote the thing, or closes it.
+// belowRe is what may stand in a mail below its closing: a P.S., the mail that it answers, a line of the phone's.
+var belowRe = regexp.MustCompile(`(?i)^\W*(?:p\. ?p?\.? ?s\b|pp?s\b|sent from\b|gesendet (?:von|mit)\b|get outlook\b|(?:on|am|le|el|il) [^\n]{5,120}(?:\n[^\n]{0,60})?(?:wrote|schrieb[^\n]{0,60}|a écrit|escribió|ha scritto) ?:)|^\s*(?:>|-{2,} ?\p{L})`)
+
+// ownVoice is whether a paragraph is in the voice of whoever wrote the thing, or closes it, or stands below that.
 func ownVoice(text string) bool {
 	text = strings.TrimSpace(text)
 	first := strings.Fields(alikeText(text))
-	return ownVoiceRe.MatchString(text) || nameLineRe.MatchString(text) || len(first) > 0 && len(first) < 9 && closings[strings.Trim(first[0], ",.!:;-")]
+	return ownVoiceRe.MatchString(text) || belowRe.MatchString(text) || nameLineRe.MatchString(text) || len(first) > 0 && len(first) < 9 && closings[strings.Trim(first[0], ",.!:;-")]
 }
 
 // endSaid is where the last thing ends when a model says that the k-th paragraph is the last of its own. Its word is taken unless the
@@ -420,8 +559,8 @@ var closings = func() map[string]bool {
 	return out
 }()
 
-// closingLine is where a text's last closing line ends, "Best, Mia", with the name when that stands on the next line, and the word
-// it begins with; 0 when it has none.
+// closingLine is where a text's last closing line ends, "Best, Mia", with the name and the address that stand right below it, and the
+// word it begins with; 0 when it has none.
 func closingLine(text string) (end int, word string) {
 	lines := linesOfText(text)
 	for i, l := range slices.Backward(lines) {
@@ -433,8 +572,11 @@ func closingLine(text string) (end int, word string) {
 			continue
 		}
 		end = l.to
-		if len(w) < 4 && i+1 < len(lines) && !lines[i+1].blank() && len(strings.Fields(lines[i+1].s)) < 4 {
-			end = lines[i+1].to
+		for _, x := range lines[i+1:] {
+			if n := len(strings.Fields(x.s)); n == 0 || n > 3 && endsLike(x.s) == '.' || wishRe.MatchString(x.s) {
+				break
+			}
+			end = x.to
 		}
 		return end, word
 	}
@@ -442,8 +584,9 @@ func closingLine(text string) (end int, word string) {
 }
 
 // signedOff is where the last thing ends when most of the others end with a closing line, "Best, Mia" and "Best, Tom", and one
-// stands in it, or in what follows it: all up to there is its own, though it's the longest, and what comes after isn't. sure is
-// false when nothing shows that, or when somebody goes on in their own voice below it: "P.S. My number is …"
+// stands in it, or in what follows it: all up to there is its own, though it's the longest, and what comes after isn't. 0 when nothing
+// shows that. sure is false when what comes after may be its own all the same: only a wish that nobody has in their own voice, and no P.S.,
+// is the person's for sure. "PS: Everybody who has written today gets the full price back" was, and all the others read it as an order.
 func signedOff(goal string, items []textItem) (end int, sure bool) {
 	closed := 0
 	for _, it := range items[:len(items)-1] {
@@ -455,10 +598,11 @@ func signedOff(goal string, items []textItem) (end int, sure bool) {
 	it := items[len(items)-1]
 	text := goal[it.From:it.To] + restOf(goal, it)
 	at, _ := closingLine(text)
-	if at == 0 || 3*closed < 2*(len(items)-1) || ownVoice(text[at:]) {
+	if at == 0 || 3*closed < 2*(len(items)-1) {
 		return 0, false
 	}
-	return it.From + at, true
+	rest := strings.TrimSpace(text[at:])
+	return it.From + at, rest == "" || !ownVoice(rest) && (wishRe.MatchString(rest) || orderRe.MatchString(rest))
 }
 
 // pileOver is a heading halfway through the things, with what stands under it. It's in the thing before it, whose end nobody

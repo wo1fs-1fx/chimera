@@ -280,15 +280,23 @@ func (p *pile) tellApart() {
 }
 
 // numbersUnder has things go by their number and the heading they stand under, where the numbers begin again there: "Mains 3". A
-// list without a heading of its own has a letter for it.
+// list without a heading of its own has a letter for it, unless its word tells them apart: "March 31" and "April 1".
 func (p *pile) numbersUnder(items []textItem) {
+	named := map[string]bool{}
+	for _, it := range items {
+		if strings.ContainsFunc(it.Name, unicode.IsLetter) {
+			named[bareMark(it.Name)] = true
+		}
+	}
 	for k, it := range items {
 		th := &p.things[k]
 		th.own, th.name = it.ID, ""
 		if n, ok := ownInt(it.ID); ok {
 			th.n = n
 		}
-		if th.id = it.Under + " " + it.ID; it.Under == "" {
+		if th.id = it.Under + " " + it.ID; it.Under == "" && len(named) == len(items) {
+			th.id = it.Name
+		} else if it.Under == "" {
 			th.id = string(rune('A'+it.In%26)) + it.ID
 		}
 	}

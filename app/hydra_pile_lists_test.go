@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pileMails is a request like the one this was made for: rules with numbers, a table, notes on the form, and n mails.
@@ -344,4 +345,367 @@ func TestAListIsCutRightOrNotAtAll(t *testing.T) {
 	if right < 5700 || noted < 100 {
 		t.Errorf("%d are right, %d have none, %d are wrong, and in %d the last one's end was noted", right, none, len(wrong), noted)
 	}
+}
+
+// People, towns and what went wrong, for lists whose things are known.
+var (
+	somePeople  = strings.Split("Anna Keller,Ben Lund,Carla Moss,David Reed,Eva Hill,Finn Park,Greta Hahn,Hannes Wolf,Ida Berg,Jon Lake,Kim Wood,Leo Brandt,Mia Stone,Noah Finch", ",")
+	someTowns   = strings.Fields("Bonn Graz Bern Ulm Linz Kiel Porto Ghent Turku Split Lyon Tartu Oslo Rome")
+	someTrouble = strings.Split("the kettle leaks since day one;my parcel has not arrived;the lid does not fit;you charged me twice;the mug came broken;I want to change my address;the manual is only in Dutch;the blue one turned out to be green;I sent it back and got no money;the handle came off;I never ordered this;it smells of plastic;the box was empty;the lamp hums all night", ";")
+)
+
+// ofEach is a thing for each of them: in what's written N is a person's name, C a town and T what went wrong, @ its number and QQ one that jumps.
+func ofEach(sep, make string) string {
+	var all []string
+	for i, who := range somePeople {
+		all = append(all, strings.NewReplacer("@", fmt.Sprint(i+1), "QQ", fmt.Sprint(4711+2*i), "NN", who, "CC", someTowns[i], "TT", someTrouble[i], "UU", upperFirst(someTrouble[i])).Replace(make))
+	}
+	return strings.Join(all, sep)
+}
+
+// hydraPile is what Hydra makes of a message when its model says yes to a list, "A", and calls its things so, "dish/dishes". It sees whether
+// the first one is still the order. first and more are what else it says to its two questions. nil: one computer does all of it, and why.
+func hydraPile(goal, list, called, first, more string) (*pile, string) {
+	goal = rowsOnLines(goal)
+	lists := longestLists(listsIn(goal))
+	if len(lists) == 0 {
+		return nil, "no list"
+	}
+	one, many, ok := strings.Cut(called, "/")
+	if !ok {
+		many = one + "s"
+	}
+	if at, _ := (pileSays{List: list}).which(len(lists)); at >= 0 && !strings.Contains(first, `"first"`) && isTheOrder.MatchString(goal[lists[at].from():lists[at].Items[0].To]) {
+		first += `, "first": 2`
+	}
+	return alikeOf(taskReq{Goal: goal}, lists, false, func(q submitReq) (string, error) {
+		if len(q.Messages) == 2 {
+			return fmt.Sprintf(`{"pile": true, "list": %q, "one": %q, "many": %q, "form": "text", "words": 120%s}`, list, one, many, first), nil
+		}
+		return `{"checks": [], "needs": "nothing"` + more + `}`, nil
+	})
+}
+
+// isTheOrder is how the messages here say what's to be done.
+var isTheOrder = regexp.MustCompile(`^(?:Write|Answer|Reply|Shorten|Do|Describe|Translate)\b.*\b(?:each|every|these)\b`)
+
+// eachHasItsOwn says what's wrong with a pile of all fourteen: a thing without its own words, or with somebody else's.
+func eachHasItsOwn(p *pile, own []string) string {
+	if len(p.things) != len(own) {
+		return fmt.Sprintf("it's %d things, from %q to %q, and it says %q", len(p.things), p.things[0].text, p.things[len(p.things)-1].text, p.took)
+	}
+	for i, th := range p.things {
+		for k, w := range own {
+			if has := strings.Contains(th.text, w); has != (i == k) {
+				return fmt.Sprintf("the %d. has %q: %v, in %q", i+1, w, has, th.text)
+			}
+		}
+	}
+	return ""
+}
+
+// A name, a title or a text above the word or the number by which the things of a list are known is the beginning of the thing, and not
+// the end of the one before: "Tent" above "Price: 10", "Jazz night" above "March 3, 7 pm". Fourteen colleagues each got the welcome
+// text for the next one's job, and the run said that all were done (Dec 29 2026). Such a list is cut right, or one computer does it.
+// What stands right below an order, with no empty line anywhere, stays the list it was.
+func TestNoThingHasTheNextOnesName(t *testing.T) {
+	const order = "Write about 120 words for each of these.\n\n"
+	for name, c := range map[string]struct {
+		goal string
+		own  []string
+		pile bool // else one computer does it
+	}{
+		"people with their job below":            {order + ofEach("\n\n", "NN\nRole: r@\nCity: CC"), somePeople, true},
+		"right below the order":                  {"Write a text for each of these:\n" + ofEach("\n\n", "NN\nRole: r@\nCity: CC"), somePeople, true},
+		"and a wish at the end":                  {order + ofEach("\n\n", "NN\nRole: r@\nCity: CC") + "\n\nKeep it friendly.", somePeople, true},
+		"with no empty line":                     {order + ofEach("\n", "NN\nRole: r@\nCity: CC"), somePeople, false},
+		"with one below each name":               {order + ofEach("\n\n", "NN\n\nRole: r@\nCity: CC"), somePeople, false},
+		"and a wish below those":                 {order + ofEach("\n\n", "NN\n\nRole: r@\nCity: CC") + "\n\nKeep it friendly.", somePeople, false},
+		"tickets with their code above":          {order + ofEach("\n\n", "SUP-QQ\nName: NN\nProblem: TT"), somePeople, true},
+		"mails as a page shows them":             {order + ofEach("\n\n", "NN <n@@example.com>\nMon, Mar @, 2026 at 9:10 AM\nTo: support@example.com\n\nHi there,\n\nTT.\n\nThanks"), somePeople, false},
+		"mails with a customer's number":         {order + ofEach("\n\n", "Hello,\nTT.\nKind regards\nNN\nCustomer number: QQ"), somePeople, true},
+		"mails with their order's":               {order + ofEach("\n\n", "Hello,\nTT.\nThanks, NN\nOrder QQ"), somePeople, true},
+		"reviews with their stars below":         {order + ofEach("\n\n", "UU, and NN is angry.\nStars: @"), somePeople, true},
+		"and a wish that may be one more":        {order + ofEach("\n\n", "UU, and NN is angry.\nStars: @") + "\n\nBe friendly, please.", somePeople, false},
+		"evenings with their day below":          {order + ofEach("\n\n", "CC night\nMarch @, 7 pm\nTown hall"), someTowns, true},
+		"the same in German":                     {order + ofEach("\n\n", "Abend in CC\n@. März, 19 Uhr\nRathaus"), someTowns, true},
+		"quotes and who said it":                 {order + ofEach("\n", "UU.\n- NN"), somePeople, false},
+		"towns with points below them":           {order + ofEach("\n", "CC\n- the harbor\n- the hall of NN"), someTowns, false},
+		"points with their fields":               {order + ofEach("\n", "- NN\n  Role: r@\n  City: CC"), somePeople, true},
+		"points with fields, not indented":       {order + ofEach("\n", "- NN\nRole: r@\nCity: CC"), somePeople, true},
+		"titles that are underlined":             {order + ofEach("\n\n", "CC\n-----\nUU, and that's all there is to it."), someTowns, false},
+		"the order at the end":                   {ofEach("\n\n", "NN\nRole: r@\nCity: CC") + "\n\nWrite a text for each of these.", somePeople, false},
+		"numbers right below an order":           {"Shorten each of these.\n" + ofEach("\n", "@. UU, says NN.\n\nI've written twice."), somePeople, true},
+		"and the last one is the shortest":       {"Shorten each of these.\n" + strings.Replace(ofEach("\n", "@. UU, says NN,\nand that's all."), "Noah Finch,\nand that's all.", "Noah Finch.", 1), somePeople, true},
+		"mails with their number":                {"Answer each of these mails.\n" + ofEach("\n", "Mail @\nHello,\n\nTT.\n\nBest, NN"), somePeople, true},
+		"mails with a head":                      {"Answer each of these mails.\n" + ofEach("\n", "From: NN\nSubject: Order QQ\n\nHello,\n\nTT."), somePeople, true},
+		"orders, and what's wrong below":         {"Answer each.\n" + ofEach("\n", "Order QQ\nUU.\n\nBest, NN"), somePeople, true},
+		"questions with their answers":           {"Is each of these right?\n" + ofEach("\n", "Q: Who lives in CC?\nA: NN"), somePeople, true},
+		"texts parted by dashes, a title above":  {order + ofEach("\n-----\n", "CC\nUU."), someTowns, true},
+		"names parted by dashes below them":      {order + ofEach("\n---\n\n", "NN"), somePeople, true},
+		"dashes, and other ones within":          {order + strings.Replace(ofEach("\n\n---\n\n", "UU.\n\nNN"), "Eva Hill", "Eva Hill\n\n--------\nAcme Export", 1), somePeople, true},
+		"titles that are underlined, and a wish": {order + ofEach("\n\n", "CC\n-----\nUU, and that's all there is to it.") + "\n\nKeep it short.", someTowns, false},
+		"titles underlined, no empty line":       {order + ofEach("\n", "CC\n-----\nUU, and that's all."), someTowns, false},
+		"longer entries with a name above":       {order + ofEach("\n\n", "NN\nRole: r\nCity: c\nAge: 1\nPhone: 2\nRoom: 3\nFloor: 4\nDesk: 5"), somePeople, false},
+		// Nothing says that the line above the first is an order, and still it's right.
+		"numbers below some words":       {"My notes of today.\n" + ofEach("\n", "@. UU, says NN.\n\nI've written twice."), somePeople, true},
+		"numbered mails below some":      {"I've got some mails.\n" + ofEach("\n", "Mail @\nHello,\n\nTT.\n\nBest from NN."), somePeople, true},
+		"numbered questions below some":  {"Hello there.\n\nMy questions\n" + ofEach("\n", "Question @\nWhere is CC\nWho is NN"), somePeople, true},
+		"questions, and who asked them":  {"Hello there.\n\nMy questions\n\n" + ofEach("\n\n", "Question @\nWhere is CC?\n\nBy NN"), somePeople, true},
+		"a list in each of the mails":    {order + ofEach("\n", "@. Hello, it's NN.\nMy order:\n1) cup\n2) pan"), somePeople, true},
+		"numbers in headings below some": {"My orders, all of this week.\n" + ofEach("\n", "## Order QQ\nUU.\n\nBest from NN."), somePeople, true},
+		"mails below some":               {"Here are my mails.\n" + ofEach("\n", "From: NN\nSubject: Order QQ\n\nHello,\n\nTT.\n\nBest,\nC@"), somePeople, true},
+		"mails below a heading":          {"# My mails\n" + ofEach("\n", "From: NN\nSubject: Order QQ\n\nHello,\n\nTT.\n\nBest from C@"), somePeople, true},
+		"mails in a block":               {order + "```\n" + ofEach("\n", "From: NN\nSubject: Order QQ\n\nHello,\n\nTT.\n\nBest from C@") + "\n```", somePeople, true},
+	} {
+		after := ""
+		if strings.HasSuffix(c.goal, "Keep it friendly.") {
+			after = `, "after": "Keep it friendly."`
+		}
+		p, why := hydraPile(c.goal, "A", "thing", after, "")
+		if (p != nil) != c.pile {
+			t.Errorf("%s: a pile: %v, %s\n%s", name, p != nil, why, listsSaid(c.goal))
+			continue
+		}
+		if p == nil {
+			continue
+		}
+		if wrong := eachHasItsOwn(p, c.own); wrong != "" {
+			t.Errorf("%s: %s", name, wrong)
+		}
+	}
+}
+
+// A mail that stands below another one as what that answers is none of them, whether a mail program has put a mark above it, a line, or
+// nothing: then it goes the other way. In a conversation each is one of them, and so is each trip there and back. Fourteen mails with two
+// quoted ones were sixteen, and from the first of those on every answer stood under another customer's number.
+func TestAQuotedMailIsNoneOfThem(t *testing.T) {
+	const ours = "From: Support <support@example.com>\nSent: Friday, February 27, 2026 4:00 PM\nTo: NN <n@@example.com>\nSubject: Order QQ\n\nDear customer,\n\nyour parcel is on its way.\n\nYour team"
+	mail := "From: NN <n@@example.com>\nSent: Monday, March 2, 2026 9:10 AM\nTo: Support <support@example.com>\nSubject: RE: Order QQ\n\nHello,\n\nTT.\n\nBest regards,\nNN"
+	some := func(quoted string) string { // three of them have one below
+		var all []string
+		for i, s := range strings.Split(ofEach("\x00", mail+"\n\n"+quoted), "\x00") {
+			if i%5 != 2 {
+				s = s[:strings.Index(s, "Best regards,\n")+len("Best regards,\n")+len(somePeople[i])]
+			}
+			all = append(all, s)
+		}
+		return strings.Join(all, "\n\n")
+	}
+	german := strings.NewReplacer("From:", "Von:", "Sent:", "Gesendet:", "To:", "An:", "Subject:", "Betreff:")
+	for name, c := range map[string]struct {
+		mails string
+		n     int
+	}{
+		"below a mark":                   {some("-----Original Message-----\n" + ours), 14},
+		"below a German one":             {german.Replace(some("-----Ursprüngliche Nachricht-----\n" + ours)), 14},
+		"below a line":                   {some("________________________________\n" + ours), 14},
+		"with no line that says to whom": {some("-----Original Message-----\n" + strings.Replace(ours, "To: NN <n@@example.com>\n", "", 1)), 14},
+		"a word with a colon, twice":     {strings.Replace(ofEach("\n\n", mail), "the lid does not fit.", "the lid does not fit.\n\nNote: it's red.\n\nNote: it's old.", 1), 14},
+		"with nothing above":             {some(ours), 14},
+		"each has one":                   {ofEach("\n\n", mail+"\n\n"+ours), 14},
+		"sent on, with a mark on each":   {ofEach("\n\n", "---------- Forwarded message ---------\n"+mail), 14},
+		"a conversation of two":          {lots(1, 7, "From: Alex\nTo: Mia\nSubject: The tent\n\nIs it @?\n\nFrom: Mia\nTo: Alex\nSubject: The tent\n\nNo, not @.\n\n"), 14},
+		"there and back":                 {lots(1, 7, "From: Bonn\nTo: Graz\nDate: March @\n\nFrom: Graz\nTo: Bonn\nDate: April @\n\n"), 14},
+		"forms parted by lines":          {ofEach("\n________________\n", "Name: NN\nCity: CC"), 14},
+		"ours, and one more of theirs":   {some(ours + "\n\nFrom: NN <n@@example.com>\nTo: Support <support@example.com>\nSubject: And another thing\n\nWhere's my invoice?"), 0},
+	} {
+		p, _ := hydraPile("Answer each of these mails.\n\n"+c.mails, "A", "mail", "", "")
+		switch {
+		case p == nil || c.n == 0:
+			if (p == nil) != (c.n == 0) {
+				t.Errorf("%s: a pile: %v", name, p != nil)
+			}
+		case len(p.things) != c.n:
+			t.Errorf("%s: %d mails, the third to the fifth are\n%s\n---\n%s\n---\n%s", name, len(p.things), p.things[2].text, p.things[3].text, p.things[4].text)
+		case strings.Contains(c.mails, "Your team") && (!strings.Contains(p.things[2].text, "Your team") || !strings.Contains(p.things[3].text, somePeople[3])):
+			t.Errorf("%s: the third is\n%s\nand the fourth\n%s", name, p.things[2].text, p.things[3].text)
+		}
+	}
+	// An entry whose first field is empty isn't a piece of the one above it, either. Where empty lines stand within them nobody can cut them.
+	form := strings.Replace(ofEach("\n\n", "Company: CC Ltd.\nName: NN\nMessage: TT"), "\n\nCompany: Linz Ltd.\n", "\n\n", 1)
+	if p, why := hydraPile("Answer each of these entries.\n\n"+form, "A", "entry/entries", "", ""); p == nil || eachHasItsOwn(p, somePeople) != "" {
+		t.Errorf("an entry without its company: %s %+v", why, p)
+	}
+	if p, _ := hydraPile("Answer each of these entries.\n\n"+strings.ReplaceAll(form, "\nMessage: ", "\n\nMessage: "), "A", "entry/entries", "", ""); p != nil {
+		t.Errorf("an entry of two paragraphs without its company: it's %d, the fourth is\n%s", len(p.things), p.things[3].text)
+	}
+}
+
+// Mails and tickets that only empty lines part are no pile when their paragraphs are pieces of them: a greeting or a closing of more than
+// three words, a title above each text. Fourteen formal mails were forty-two, and nobody saw a mail's text together with its name. A day at
+// the beginning of a line is a piece of its mail, too, and so are the points below a point, as a word processor writes them.
+func TestPiecesOfMailsAreNoMails(t *testing.T) {
+	for name, c := range map[string]struct {
+		things string
+		n      int // 0: one computer does it
+	}{
+		"formal mails":              {ofEach("\n\n", "Dear Sir or Madam,\n\nTT, and I'd like to hear from you soon.\n\nKind regards,\nNN"), 0},
+		"formal mails, some longer": {strings.ReplaceAll(ofEach("\n\n", "Dear Sir or Madam,\n\nTT, and I'd like to hear from you soon.\n\nKind regards from @ of us,\nNN"), "from you soon.\n\nKind regards from 1", "from you soon.\n\nIt was a present, and it's a pity.\n\nKind regards from 1"), 0},
+		"formal mails in German":    {ofEach("\n\n", "Sehr geehrte Damen und Herren,\n\nmeine Bestellung QQ ist nicht angekommen, und am Telefon hat mir niemand geholfen.\n\nMit freundlichen Grüßen\nNN"), 0},
+		"tickets with a title":      {ofEach("\n\n", "Ticket 482QQ: TT\n\nI've written to you twice already, and nobody has answered me."), 0},
+		"with words around them":    {"Some more work, sorry for that.\n\n" + strings.Join(strings.Split(ofEach("\n\n", "Ticket 482QQ: TT\n\nI've written to you twice already, and nobody has answered me."), "\n\n")[:20], "\n\n") + "\n\nBe friendly to all of them, please.", 0},
+		"title, text and name":      {ofEach("\n\n", "Good value (@ stars)\n\nUU, and that's a pity.\n\nby NN"), 0},
+		"names in bold above":       {ofEach("\n\n", "**CC**\n\nLight, for @ people"), 0},
+		"a short mail each":         {ofEach("\n\n", "Hello,\nTT.\nThanks, NN"), 14},
+		"reviews that begin kindly": {ofEach("\n\n", "Best tent in CC, and I've had some.") + "\n\nLove it!\n\nThanks for the quick delivery\n\nBest wishes from CC to all of you", 17},
+		"a day in the sixth mail":   {strings.Replace(ofEach("\n\n", "@. Guten Tag, hier ist NN.\nBis bald."), "Finn Park.\n", "Finn Park. Bestellt habe ich am\n15. März, und nichts ist da.\n", 1), 14},
+		"a number in the sixth":     {strings.Replace(ofEach("\n\n", "@. Hello, this is NN.\nBye."), "Finn Park.\n", "Finn Park. I'd like to have number\n12. It's the best one.\n", 1), 14},
+		"a day in the last mail":    {ofEach("\n\n", "@. Guten Tag,\n\nhier ist NN.") + "\n\n24. Dezember ist mir zu spät.", 14},
+		"points with a tab":         {ofEach("\n", "•\tNN\no\tfrom CC\no\tmember @"), 14},
+	} {
+		p, why := hydraPile("Answer each of these in 120 words.\n\n"+c.things, "A", "mail", "", "")
+		if n := 0; p != nil || c.n > 0 {
+			if p != nil {
+				n = len(p.things)
+			}
+			if n != c.n {
+				t.Errorf("%s: %d things, want %d (%s)\n%s", name, n, c.n, why, listsSaid("Answer each of these in 120 words.\n\n"+c.things))
+			}
+		}
+	}
+}
+
+// Things of several lines with no empty line between are no pile of lines: a dish and its price below it, a name and a phone, a chat in which
+// some messages go on. Lines that only have a time or a price in them stay a thing each.
+func TestLinesThatTakeTurnsAreNoThings(t *testing.T) {
+	for name, c := range map[string]struct {
+		lines string
+		n     int
+	}{
+		"dishes and prices":       {ofEach("\n", "Soup from CC\n@,50 €"), 0},
+		"names and phones":        {ofEach("\n", "NN\n0151 23456QQ"), 0},
+		"names and what's wrong":  {ofEach("\n", "NN\nUU."), 0},
+		"a chat, some go on":      {ofEach("\n", "[0@.03.26, 09:10:00] NN: UU.") + "\nCan you help?\nIt's urgent.\nPlease.", 0},
+		"a chat with names above": {ofEach("\n", "NN  9:1@ AM\nUU."), 0},
+		"some of them go on":      {strings.ReplaceAll(ofEach("\n", "NN  9:1@ AM\nUU."), "e.\n", "e.\nCan you help?\n"), 0},
+		"a chat, a line each":     {ofEach("\n", "[0@.03.26, 09:10:00] NN: UU."), 14},
+		"dates with a time":       {ofEach("\n", "NN 9:30"), 14},
+		"a few with a time":       {"Dentist 9:30\nBuy bread\nCall Ida\nSwimming 18:00\nPay the rent\nMia 14:30\nWater the plants\nBank", 8},
+		"some dates with a time":  {"Dentist 9:30\nLunch with Tom 12:00\nBuy bread\nCall Ida\nSwimming 18:00\nLibrary 10:15\nPay the rent\nMia 14:30\nBank 9:00\nWater the plants", 10},
+	} {
+		n := 0
+		for _, l := range listsIn("Do this for each:\n\n" + c.lines) {
+			n = max(n, len(l.Items))
+		}
+		if n != c.n {
+			t.Errorf("%s: %d things, want %d\n%s", name, n, c.n, listsSaid("Do this for each:\n\n"+c.lines))
+		}
+	}
+}
+
+// A long file with many fields of which most stand there once is looked through in no time: the order of all of them was written down for each,
+// which took twenty seconds for 290 KB, twice, with nobody asked yet.
+func TestALongFileOfFieldsIsQuick(t *testing.T) {
+	var b strings.Builder
+	for i := range 150 {
+		fmt.Fprintf(&b, "Key %c%c: once\n", 'A'+i%26, 'a'+i/26)
+	}
+	for i := 0; b.Len() < 150<<10; i++ {
+		fmt.Fprintf(&b, "Size: %d\nColor: %d\n", i, i)
+	}
+	began := time.Now()
+	listsIn(b.String())
+	if d := time.Since(began); d > 2*time.Second {
+		t.Errorf("it took %s", d)
+	}
+}
+
+// However the things of a message are made, and wherever it says what's to be done, each has its own words and nobody else's, and whoever
+// does them has the order and the wish; or one computer does all of it. Three thousand messages put together by chance from what people
+// paste, whose things are known, and a model that says the right things. A thousand of them were wrong on Dec 29 2026.
+func TestEveryThingKeepsItsOwnWords(t *testing.T) {
+	makes := []struct{ sep, above, make string }{ // sep: what stands between two of them, "" for an empty line or none. w is a word of its own, @ its number, # one that jumps
+		{"", "", "@. Is it w w?"}, {"", "", "@. The w broke, and I want w.\nIt was new."}, {"", "", "Mail @\nHello,\nmy w broke.\nBest, W"}, {"", "", "Order #: a w and a w."},
+		{"", "", "From: W\nSubject: w\nMy w broke.\nBest, W"}, {"", "", "Name: W\nPrice: 3 €\nColor: w"}, {"", "", "- W w"}, {"", "", "- W w\n  it's w"}, {"\n", "", "- W w\n  Price: 3 €\n  Color: w"}, {"", "", "### W w\nIt sells w."},
+		{"", "", "W w\nPrice: 3 €\nColor: w"}, {"", "", "W night\nMarch @, 7 pm\nTown hall w"}, {"", "", "W w\nRooms: @\nIt's w."}, {"", "", "My w broke, and nobody answers w.\nStars: 4"},
+		{"", "", "Hello,\nmy w broke.\nThanks, W\nOrder #"}, {"", "", "A w is better than a w.\n- W W"}, {"", "", "W w\nMy w broke, and I want w."}, {"", "", "W w\n@,50 €"},
+		{"\n\n", "", "My w broke, and nobody answers the phone when I ask for w."}, {"\n\n", "", "Dear Sir or Madam,\n\nmy w broke, and I'd like to have w.\n\nKind regards,\nW"}, {"\n\n", "", "W w\n\nMy w broke, and I'd like to have w."},
+		{"\n\n", "", "From: W <w@example.com>\nTo: Support <support@example.com>\nSubject: w\n\nHello,\n\nmy w broke.\n\nBest regards,\nW"}, {"\n\n", "", "Ticket 48#: W w\n\nMy w broke, and I'd like to have w."},
+		{"\n", "", "W W"}, {"\n", "", "W W, Customer Support"}, {"\n", "", "W: my w broke, and w too"}, {"\n", "", "{\"name\": \"W\", \"text\": \"my w broke\"}"}, {"\n", "", "[03.03.26, 09:10:00] W: my w broke"},
+		{"\n", "Nr.;Name;Ort;Betrag\n", "#;W W;w;3,50"}, {"\n", "Name;Ort;Artikel\n", "W W;w;w"}, {"\n", "| Name | City |\n|---|---|\n", "| W W | w |"},
+	}
+	orders := []string{"Do it for each of these, about o1o.", "Reply to each of these o1o.", "Write a text for each of them o1o", "These need a o1o each:"}
+	wishes := []string{"", "", "All of them in French, please, o2o.", "Keep it short, o2o words are fine."}
+	r := rand.New(rand.NewPCG(29, 12))
+	words, placeholder, made := regexp.MustCompile(`(?i)\bw\d+x`), regexp.MustCompile(`\b[wW]\b`), 0
+	wordsOf := func(s string) string { return strings.ToLower(strings.Join(words.FindAllString(s, -1), " ")) }
+	right, none := 0, 0
+	var wrong []string
+	for range 3000 {
+		m, n := makes[r.IntN(len(makes))], 8+r.IntN(8)
+		var things []string
+		for k := range n {
+			things = append(things, placeholder.ReplaceAllStringFunc(strings.NewReplacer("@", fmt.Sprint(k+1), "#", fmt.Sprint(211+2*k)).Replace(m.make), func(w string) string {
+				made++
+				return w + fmt.Sprint(made) + "x"
+			}))
+		}
+		sep, order, wish, end := m.sep, orders[r.IntN(len(orders))], wishes[r.IntN(len(wishes))], ""
+		if sep == "" {
+			sep = []string{"\n\n", "\n\n", "\n"}[r.IntN(3)]
+		}
+		goal := m.above + strings.Join(things, sep)
+		switch r.IntN(5) {
+		case 0:
+			goal, end = goal+"\n\n"+order, order
+		case 1:
+			goal = order + "\n" + goal
+		case 2:
+			goal = "Hello, I have some work.\n\n" + order + "\n\n" + goal
+		default:
+			goal = order + "\n\n" + goal
+		}
+		if end == "" && wish != "" {
+			goal, end = goal+[]string{"\n\n", "\n\n", "\n"}[r.IntN(3)]+wish, wish
+		}
+		lists := listsIn(goal)
+		if len(lists) == 0 {
+			none++
+			continue
+		}
+		at := slices.IndexFunc(lists, func(l textList) bool {
+			return !slices.ContainsFunc(lists, func(o textList) bool { return len(o.Items) > len(l.Items) })
+		})
+		says, items := pileSays{Pile: true, List: string(rune('A' + at)), One: "zebra", Many: "zebras", Form: "text", First: 1}, lists[at].Items
+		for says.First < 3 && wordsOf(goal[items[says.First-1].From:items[says.First-1].To]) == "" {
+			says.First++
+		}
+		if end != "" && strings.Contains(goal[items[len(items)-1].From:items[len(items)-1].To], end) {
+			says.After = strings.Join(strings.Fields(end)[:5], " ")
+		}
+		p, _ := newPile("", goal, lists, 0, says)
+		if p == nil {
+			none++
+			continue
+		}
+		fault := ""
+		if len(p.things) != n {
+			fault = fmt.Sprintf("it's %d things for %d", len(p.things), n)
+		}
+		for k := range min(n, len(p.things)) {
+			if got, want := wordsOf(p.things[k].text), wordsOf(things[k]); got != want {
+				fault = firstOf(fault, fmt.Sprintf("the %d. has %q for %q", k+1, got, want))
+			}
+		}
+		for _, part := range p.cut(3) {
+			for _, w := range []string{"o1o", "o2o"} {
+				if strings.Contains(goal, w) && !strings.Contains(pileMessages(p, part)[1].Content, w) {
+					fault = firstOf(fault, w+" isn't told to "+p.names(part))
+				}
+			}
+		}
+		if fault != "" {
+			wrong = append(wrong, fault+" in\n"+goal)
+			continue
+		}
+		right++
+	}
+	if len(wrong) > 3 {
+		t.Errorf("%d are wrong, like the one where %s", len(wrong), strings.Join(wrong[:3], "\n\nand where "))
+	}
+	if right < 1900 {
+		t.Errorf("%d are right, and %d are left to one computer", right, none)
+	}
+	t.Logf("%d right, %d left to one computer, %d wrong", right, none, len(wrong))
 }

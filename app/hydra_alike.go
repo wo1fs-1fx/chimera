@@ -131,21 +131,28 @@ func (p *pile) asksMore(goal string, web bool) string {
 }
 
 // placed is the pile with what a model says of those: the others that it takes along, and where the last thing ends. The pile
-// itself when it said nothing that can be used; what was taken is told then (tookWords).
+// itself when it said nothing that can be used; what was taken is told then (tookWords). nil when some of its things stand within others:
+// where those end nobody can say.
 func (p *pile) placed(goal string, raw map[string]json.RawMessage) *pile {
-	var others []textList
+	var others, rules []textList
 	says, is := map[string]flexText{}, map[int]string{}
+	last, begins, end := 0, 0, thingEnd{}
+	for _, l := range p.lists {
+		last, begins = max(last, l.to()), max(begins, l.Items[len(l.Items)-1].From)
+	}
 	if _ = json.Unmarshal(raw["others"], &says); len(says) > 0 {
 		for k, l := range p.beside {
 			said := strings.TrimPrefix(alikeText(string(says[fmt.Sprintf("P%d", k+1)])), "more ")
-			if is[l.from()] = said; said == alikeText(p.many) || said == alikeText(p.one) {
+			switch is[l.from()] = said; {
+			case said == alikeText(p.many) || said == alikeText(p.one):
+				if l.within {
+					return nil
+				}
 				others = append(others, l)
+			case l.within && said == "rules" && l.from() > begins: // right below the last one, and said about all
+				end.at, rules = l.from()-1, append(rules, l)
 			}
 		}
-	}
-	last, end := 0, thingEnd{}
-	for _, l := range p.lists {
-		last = max(last, l.to())
 	}
 	var ends struct {
 		Last json.RawMessage `json:"last"`
@@ -158,11 +165,14 @@ func (p *pile) placed(goal string, raw map[string]json.RawMessage) *pile {
 		if err != nil || k < 1 || k > len(p.ends) { // as the finder has cut it
 			k = max(1, len(slices.DeleteFunc(slices.Clone(p.ends), func(it textItem) bool { return it.To > last })))
 		}
-		end = endSaid(goal, p.ends, k)
+		if err == nil || p.rest == "" { // else nobody has said whose they are, and that's what all are told
+			end = endSaid(goal, p.ends, k)
+		}
 	}
 	if len(others) > 0 || end.at > 0 {
 		if with, _ := p.with(others, end); with != nil {
 			p = with
+			p.beside = append(p.beside, rules...)
 		}
 	}
 	p.heldFor(goal, is)
@@ -285,7 +295,9 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	case "computer":
 		return nil, alikeByTools
 	}
-	p = p.placed(req.Goal, raw)
+	if p = p.placed(req.Goal, raw); p == nil {
+		return nil, "some of its things stand within others"
+	}
 	if says, ok := readPileSays(fmt.Sprintf(`{"pile": true, "checks": %s}`, raw["checks"])); ok {
 		if rules := append(pileRules(says.Rules, p.common, p.fields, p.number), p.tongueRules()...); len(rules) > len(p.rules) {
 			p.rules = rules
