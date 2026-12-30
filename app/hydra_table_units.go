@@ -436,6 +436,9 @@ func columnMeasure(s string) (u tableUnit, scale float64, per string) {
 	if got, ok := tableSigns[s]; ok {
 		return got, 1, ""
 	}
+	if h, ok := pieceSays(s, tableUnit{}, tableForm{lang: "en"}); ok && h.unit.known() && strings.ContainsAny(s, "$€£¥₹") { // US$bn, $/million tokens
+		return h.unit, h.times, h.per
+	}
 	for _, at := range perStartRe.FindAllStringIndex(s, -1) {
 		if by, for1, n := perAhead(s[at[0]:], false); n > 0 {
 			u, scale = plainMeasure(s[:at[0]])

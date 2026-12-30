@@ -100,8 +100,12 @@ func TestANumberIsNoName(t *testing.T) {
 	if got := holds(deep, lakes[1], lakes, "90 feet", "Long is 90 feet deep."); !strings.Contains(got, "speaks of Long Lake") {
 		t.Errorf("another lake's depth: %s", got)
 	}
-	if films := things("film", "1917", "Cedar"); !films[0].named("1917 came out in 2019.") { // it has no other name
+	films := things("film", "1917", "Cedar")
+	if !films[0].named("1917 came out in 2019.") { // it has no other name
 		t.Error("a film called 1917 isn't known by its name")
+	}
+	if got := holds(aColumn(tableYear, "Year", ""), films[1], films, "1917", "Year: 1917"); got != "1917" {
+		t.Errorf("the year of another film: %s", got)
 	}
 }
 

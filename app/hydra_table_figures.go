@@ -53,8 +53,8 @@ func formOfPage(tag, address string, lines []string) (f tableForm) {
 		f.region = end
 	}
 	n, all, m := map[string]int{}, 0, figureMarks{}
-	for _, l := range lines[:min(len(lines), 1200)] {
-		for _, w := range strings.Fields(strings.ToLower(l)) {
+	for i, l := range lines[:min(len(lines), 1200)] {
+		for _, w := range strings.Fields(strings.ToLower(map[bool]string{true: l}[i < 300])) {
 			all++
 			for lang, words := range langWords {
 				if strings.Contains(" "+words+" ", " "+w+" ") {
@@ -340,6 +340,7 @@ var (
 	betweenAnd   = withGaps(`(?i)^~?(?:and|und|et|y|e|och|og|en)~$`)
 	partsRe      = withGaps(`(?i)^(?:,?~?(?:and|und|et|y|e)~|,~|~)?$`)
 	boundRe      = withGaps(`(?i)(?:^|[^\p{L}])(less than|fewer than|under|below|up to|at most|more than|over|above|at least|weniger als|unter|bis zu|mehr als|über|mindestens|moins de|jusqu'à|plus de|au moins|menos de|hasta|más de|al menos|meno di|fino a|più di|almeno|<|>|≤|≥)~?$`)
+	lossRe       = withGaps(`(?:^|:~|\|~)[$€£¥]?\($`)
 	dashRe       = regexp.MustCompile(`^[.,][-–—]{1,2}`)           // 1.299,-
 	loneRe       = withGaps(`^~([mMbBkKtT])(?:[^\p{L}\d'’./-]|$)`) // "4.2 m visitors": meters, or millions?
 	timesOfRe    = withGaps(`^~?[x×]~?$`)
@@ -491,7 +492,11 @@ func standsAsFigure(s string, at, end int) bool {
 	case (before == ':' || before == '/') && two >= '0' && two <= '9':
 		return false
 	}
-	return end+1 >= len(s) || s[end] != ':' && s[end] != '/' || !figureDigit(s[end+1])
+	if end+1 >= len(s) || s[end] != ':' && s[end] != '/' || !figureDigit(s[end+1]) {
+		return true
+	}
+	by, _, _ := perAhead(s[end:], false) // $3.00/1M tokens
+	return s[end] == '/' && by.known()
 }
 
 // behind reads what stands around a figure's digits: its money, its exponent, its million, its unit. It gives where the
@@ -509,7 +514,7 @@ func (a *tableAmount) behind(s string, want tableUnit, f tableForm) int {
 		}); !ok && i > 0 {
 			u, ok = tableUnit{of: "another kind of money", times: 1}, true // letters nobody knows in front of a sign
 		}
-		if ok {
+		if ok && (!unsureSigns[sign] || u.of == want.of) { // PHP 8.4 is no money
 			a.unit, a.at = u, m[3]-len(sign)
 		}
 	}
@@ -606,6 +611,11 @@ func (a *tableAmount) behind(s string, want tableUnit, f tableForm) int {
 			if r, _ := utf8.DecodeRuneInString(w); r < 0x2e80 { // in Chinese and Japanese no space stands there
 				a.odd = w
 			}
+		}
+	}
+	if tableMoney[want.of] && strings.HasPrefix(s[a.end:], ")") && lossRe.MatchString(s[:a.at]) && a.n > 0 { // a loss, as accounts write it: (1,234)
+		if a.n = -a.n; a.other != nil {
+			a.other = &figureRead{-a.other.n, a.other.digits}
 		}
 	}
 	if a.unit.of == tokensCounted { // a count like any other, unless something is said per so many of them
@@ -820,6 +830,10 @@ func pieceSays(p string, want tableUnit, f tableForm) (h headSays, ok bool) {
 			} else if by := timesWord(w, f); by > 1 {
 				h.times, rest = h.times*by, strings.TrimPrefix(strings.TrimSpace(rest[len(w):]), ".")
 			}
+			continue
+		}
+		if s := strings.TrimLeft(rest, ",;: "); s != rest { // "US$, millions"
+			rest = s
 			continue
 		}
 		w := lettersRe.FindString(rest)

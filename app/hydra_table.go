@@ -14,10 +14,12 @@ import (
 // national parks of a country with size and year, open AI models with their license.
 //
 //	hydra_table_plan.go   what's in it: a model says which things its rows are and what each column holds, a program checks
+//	hydra_table_own.go    the things a message lists itself, and a long message made short
 //	hydra_table_find.go   what there is: names from the models, from lists on Wikipedia and the web, put together
 //	hydra_table_repos.go  and from Hugging Face and GitHub, where the rows are AI models or software
 //	hydra_table_rows.go   a row each: whoever is free reads one thing's pages, a second one what's missing, a third decides
-//	hydra_table_cells.go  what a program checks of every cell, hydra_table_units.go with its figures and what they measure
+//	hydra_table_cells.go  what a program checks of every cell: hydra_table_figures.go reads a page's figures, in whatever
+//	                      language it writes them, and hydra_table_units.go knows what they're measured in
 //	hydra_table_web.go    how the web is read: politely, hydra_table_lines.go a page as numbered lines
 //	hydra_table_says.go   the few sentences over it, hydra_table_out.go the page, the CSV and the reply
 //

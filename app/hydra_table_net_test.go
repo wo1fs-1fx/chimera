@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -99,6 +101,10 @@ func TestTheNetsUnderATable(t *testing.T) {
 
 // A page made to be too much: spans that reach everywhere, tables in tables, one endless line.
 func TestPagesThatCostTooMuch(t *testing.T) {
+	most := uint64(500) // MB
+	if info, ok := debug.ReadBuildInfo(); ok && slices.ContainsFunc(info.Settings, func(s debug.BuildSetting) bool { return s.Key == "-race" && s.Value == "true" }) {
+		most *= 10 // the race detector takes that much more
+	}
 	words := "<html><body><p>" + strings.Repeat("words ", 60) + "</p>"
 	for name, page := range map[string]string{
 		"spans":  words + "<table>" + strings.Repeat("<tr><td colspan=999 rowspan=999>a</td></tr>", 20000) + "</table>",
@@ -114,7 +120,7 @@ func TestPagesThatCostTooMuch(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 500 || len(pg.lines) > tableLinesMost {
+		if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > most || len(pg.lines) > tableLinesMost {
 			t.Errorf("%s: %d MB, %d lines", name, mb, len(pg.lines))
 		}
 	}

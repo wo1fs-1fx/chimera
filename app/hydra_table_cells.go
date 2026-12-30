@@ -324,7 +324,19 @@ func yearsIn(s string) (all []yearAt) {
 // checkNumber finds which of the figures in the words the value is, and gives it in the column's unit.
 func (c *tableColumn) checkNumber(value, words string, f tableForm) (h tableHeld, why string) {
 	h.at = -1
-	vs, ws := figuresOf(value, c.unit, tableForm{lang: f.lang, region: f.region}), figuresOf(words, c.unit, f)
+	ws := figuresOf(words, c.unit, f)
+	for _, lang := range []string{f.lang, "en"} { // a billion is said in the page's language or in English
+		if h, why = c.oneOf(value, words, ws, f, tableForm{lang: lang, region: f.region}); why == "" || lang == "en" {
+			break
+		}
+	}
+	return h, why
+}
+
+// oneOf finds which of a page's figures an answer in that form is.
+func (c *tableColumn) oneOf(value, words string, ws []tableAmount, f, answered tableForm) (h tableHeld, why string) {
+	h.at, ws = -1, slices.Clone(ws)
+	vs := figuresOf(value, c.unit, answered)
 	if len(vs) > 1 && vs[0].yearLike() && vs[1].at > vs[0].end { // "2025: 1,967,367"
 		vs = vs[1:]
 	}
@@ -1012,6 +1024,9 @@ func (t *tableThing) strays(words string, at int, all []*tableThing) string {
 			continue
 		}
 		for _, m := range o.marks {
+			if strings.IndexFunc(m, unicode.IsLetter) < 0 { // a film called 2012, and all others of that year
+				continue
+			}
 			if strings.Contains(line, " "+m+" ") && (!o.bare[m] || withCapital(words, m)) && !slices.ContainsFunc(t.marks, func(x string) bool { return strings.Contains(" "+x+" ", " "+m+" ") }) {
 				return o.name
 			}

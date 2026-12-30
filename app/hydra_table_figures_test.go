@@ -160,6 +160,9 @@ func TestFiguresOfTheWorld(t *testing.T) {
 		{en, number("Power", "W"), "15 W", "Wireless charging (15 W/12 W (Mini))", "15", ""},
 		{en, number("Version", ""), "10", "Harbor 10 Pro was the last one", "10", ""},
 		{en, area, "593.26 km²", "Its area is 593.26 km² (229 sq mi).", "593.26", ""},
+		{en, area, "10,000 m²", "Area: 10,000 m²", "0.01", ""},
+		{en, area, "593 km", "Length: 593 km", "", ""},
+		{en, number("Volume", "km³"), "12 km³", "Volume: 12 km³", "12", ""},
 		{en, year, "900,000 to 1.2 million", "It has 900,000 to 1.2 million visitors.", "900,000", "to 1,200,000"},
 		{en, kg, "50 to 80 lb", "Weight: 50 to 80 lb (23 to 36 kg)", "23", "to 36"},
 		{en, kg, "50 to 80 lb", "Weight: 50 to 80 lb", "22.7", "to 36.3"},
@@ -180,6 +183,19 @@ func TestFiguresOfTheWorld(t *testing.T) {
 		{en, number("Deaths", "deaths per 100,000 people"), "12.3", "It had 12.3 deaths per 100,000 people in 2020.", "12.3", "in 2020"},
 		{en, dollars, "$1,299", "MSRP$1,299", "1,299", ""},
 		{en, dollars, "$1,299", "Price: $1,299 CAD 1,749", "1,299", ""}, // the code is the next one's
+
+		{en, tokens, "$3.00", "Harbor Large: $3.00/1M tokens in, $15.00/1M tokens out", "3", ""},
+		{en, tokens, "$0.25", "Harbor Small: $0.25 / 1M input tokens", "0.25", ""},
+		{en, tokens, "$3", "Model: Harbor | Input ($/MTok): $3 | Output ($/MTok): $15", "3", ""},
+		{en, tokens, "$3.00", "Prices per 1M tokens | Model: Harbor | Input: $3.00", "3", ""},
+		{de, number("Umsatz", "Milliarden Euro"), "1.33 billion euros", "Der Umsatz lag bei 1,33 Milliarden Euro.", "1.33", ""}, // answered in English
+		{en, number("Version", ""), "8.4", "It needs PHP 8.4 or later", "8.4", ""},
+		{en, number("Profit", "million US dollars"), "-1,234", "Company: Acme | Net income (US$, millions): (1,234)", "-1,234", ""},
+		{en, number("Profit", "million US dollars"), "(1,234)", "Company: Acme | Net income (US$, millions): (1,234)", "-1,234", ""},
+		{en, number("Profit", "million US dollars"), "1,234", "Company: Acme | Net income (US$, millions): (1,234)", "", ""},
+		{en, number("Revenue", "US$bn"), "$5.3 billion", "Revenue: $5.3 billion (2024)", "5.3", "in 2024"},
+		{en, number("Income", "million euros"), "845", "Company: Acme | Sales (€ '000): 845,000", "", ""},
+		{en, number("Income", "million euros"), "845,000", "Company: Acme | Sales (€ '000): 845,000", "845", ""},
 
 		// what is no figure, or not that one
 		{en, minutes, "9:58", "Length: 9:58", "", ""},
