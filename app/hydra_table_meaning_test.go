@@ -280,3 +280,37 @@ func TestTwoNamesOfOneArentTwoRows(t *testing.T) {
 		t.Errorf("3 were asked for, and in the table are %s; left out %+v", thingNames(in), out)
 	}
 }
+
+// "Now the same for Asia." had all universities of Asia looked up: the eight stood in the message before it, and so did the columns.
+func TestTheSameForAnotherPlace(t *testing.T) {
+	first := "The eight oldest universities in Norland as a table: the year they were founded, and how many students they have. Only those with more than 5000 students."
+	plan := func(many string) string {
+		return `{"title": "Universities", "row": "Each row is one university in Harland.", "one": "university", "belongs": ["a university in Harland"], "out": [], "many": ` + many + `, "listed": [], "subject": "other",
+"columns": [{"name": "Founded", "asked": "year they were founded", "kind": "year", "unit": "", "counts": "the year", "look": ["founded"], "of": []}, {"name": "Students", "asked": "how many students they have", "kind": "number", "unit": "students", "counts": "all of them", "look": ["students"], "of": []}],
+"limits": [{"column": "Students", "least": "5000", "most": null, "asked": "more than 5000 students"}], "first": {"column": "Founded", "by": "least"}, "order": "Founded", "corners": ["old ones", "new ones"], "lists": ["List of universities"], "searches": ["oldest universities in Harland"]}`
+	}
+	for _, x := range []struct {
+		message, earlier, many string
+		want, limits           int
+		faults                 bool
+	}{
+		{"Now the same for Harland.", first, "8", 8, 1, false},
+		{"Now the twelve oldest of Harland.", first, "12", 12, 1, false},
+		{"Now the twelve oldest of Harland.", first, "8", 0, 1, false}, // the message says another number
+		{"Now the same for Harland.", "", "8", 0, 0, true},
+	} {
+		p, bad := readTablePlan(plan(x.many), x.message, x.earlier)
+		if p == nil {
+			t.Fatalf("%q: %v", x.message, bad)
+		}
+		if p.many != x.want || len(p.Limits) != x.limits || (len(bad) > 0) != x.faults {
+			t.Errorf("%q after %q: %d of them, %d limits, wrong with it: %q", x.message, x.earlier, p.many, len(p.Limits), bad)
+		}
+	}
+	if got := personBefore([]ChatMessage{{Role: "user", Content: "Hello"}, {Role: "user", Content: first}, {Role: "assistant", Content: "| 9 rows |"}}); got != first {
+		t.Errorf("before it was asked %q", got)
+	}
+	if got := personBefore(nil); got != "" {
+		t.Errorf("before the first message: %q", got)
+	}
+}

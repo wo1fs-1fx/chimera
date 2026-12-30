@@ -60,6 +60,7 @@ type hydraLead struct {
 	goal   string   // its words
 	before string   // the chat so far, in short, for the question how it's done ("" at its start)
 	lately string   // and with its last reply whole, for whoever plans and writes: "make them funnier" is about all of it
+	asked  string   // the person's message before this one, as they wrote it
 	title  string   // what the run is called, once somebody has said
 	filed  string   // its words with those of its file, where that holds a list (hydra_alike.go)
 	called []string // the skills the message calls by /name
@@ -158,7 +159,7 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, m hydraMessage) bo
 	l.called, l.noWeb, l.noNote = m.called, s.NoWeb, s.NoNotes
 	if n := len(s.Messages) - 2; n > 0 {
 		if h := buildHistory(s.Messages[:n]); len(h) > 0 {
-			l.before, l.lately = strings.TrimSuffix(contextBlock(h), "The task:\n"), lastWhole(h)
+			l.before, l.lately, l.asked = strings.TrimSuffix(contextBlock(h), "The task:\n"), lastWhole(h), personBefore(h)
 		}
 	}
 	way, why := l.pick(ctx, gen, s, m)
@@ -206,6 +207,16 @@ func lastWhole(h []ChatMessage) string {
 	}
 	b.WriteString("\n---\n")
 	return b.String()
+}
+
+// personBefore is what the person wrote last in a chat so far.
+func personBefore(h []ChatMessage) string {
+	for i := len(h) - 1; i >= 0; i-- {
+		if h[i].Role == "user" {
+			return shortMessage(h[i].Content, tableMessage)
+		}
+	}
+	return ""
 }
 
 func (a *App) newHydraLead(chat string, req chatReq, text string) *hydraLead {

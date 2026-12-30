@@ -39,6 +39,7 @@ type tablePlan struct {
 	Searches []string       `json:"searches"`
 
 	message string
+	earlier string          // the person's message before it in the chat: "now the same for Asia" takes its number, its columns and its limits from there
 	several map[string]bool // those of them that mean more than one: "parks"
 	firms   bool            // the rows are companies
 	apart   map[string]bool // names several things have, told apart by what stands behind them in brackets (tellApart)
@@ -155,7 +156,7 @@ func (l *hydraLead) tablePlannedBy(on hydraLane, words string) (kept *tablePlan,
 			}
 			return nil, err
 		}
-		p, bad := readTablePlan(said.Text, l.goal)
+		p, bad := readTablePlan(said.Text, l.goal, l.asked)
 		if p != nil && (kept == nil || len(bad) < least) {
 			kept, least = p, len(bad)
 		}
@@ -184,14 +185,15 @@ func answerTime(on hydraLane, tokens int) time.Duration {
 }
 
 // readTablePlan reads a plan and says what's wrong with it. nil: nothing can be made of it.
-func readTablePlan(answer, message string) (*tablePlan, []string) {
-	p := &tablePlan{message: message}
+func readTablePlan(answer, message string, before ...string) (*tablePlan, []string) {
+	earlier := strings.Join(before, "\n")
+	p := &tablePlan{message: message, earlier: earlier}
 	all := jsonObjects(answer)
 	for i := len(all) - 1; i >= 0; i-- { // one who thinks better of it writes it again, and the last counts
 		if readTableJSON(all[i], p) && len(p.Columns) > 0 {
 			break
 		}
-		*p = tablePlan{message: message}
+		*p = tablePlan{message: message, earlier: earlier}
 	}
 	if len(p.Columns) == 0 {
 		return nil, []string{"it can't be read as JSON"}
@@ -285,14 +287,23 @@ var (
 	tableSoftware  = regexp.MustCompile(`(?i)\b(?:software|programs?|apps?|librar(?:y|ies)|frameworks?|packages?|tools?|repos?(?:itor(?:y|ies))?|open[- ]?source|github|plug-?ins?|extensions?|editors?|databases?|browsers?|operating systems?|engines?)\b`)
 )
 
+// asks is all that a plan may go by: the message, and what the person had asked before it.
+func (p *tablePlan) asks() string {
+	if p.earlier == "" {
+		return p.message
+	}
+	return p.message + "\n" + p.earlier
+}
+
 // elidedRe is a short word that French and Italian write onto the next one: "l'année", "d'employés", "dell'azienda".
 var elidedRe = regexp.MustCompile(`(?i)\b(?:[cdjlmnst]|qu|un|dell|all|dall|nell|sull|quest)['’]`)
 
 // faults is what a program finds wrong with a plan as it came, each in words for whoever wrote it.
 func (p *tablePlan) faults() (bad []string) {
-	has := append(nameTokens(p.message), nameTokens(elidedRe.ReplaceAllString(p.message, " "))...)
+	asks := p.asks()
+	has := append(nameTokens(asks), nameTokens(elidedRe.ReplaceAllString(asks, " "))...)
 	inMessage := func(words string) bool {
-		if wordsStand(p.message, words) { // word for word, "l'année de fondation"
+		if wordsStand(asks, words) { // word for word, "l'année de fondation"
 			return true
 		}
 		ws, n := docTokens(words), 0
@@ -309,8 +320,8 @@ func (p *tablePlan) faults() (bad []string) {
 	if len(strings.Fields(p.Row)) < 4 {
 		bad = append(bad, `"row" isn't a sentence that says what each row is`)
 	}
-	for _, w := range strangeNames(p.Row, p.message) {
-		if squash := squashed(w); !strings.Contains(squashed(p.message), squash) {
+	for _, w := range strangeNames(p.Row, asks) {
+		if squash := squashed(w); !strings.Contains(squashed(asks), squash) {
 			bad = append(bad, fmt.Sprintf(`"row" speaks of %q, and the message doesn't: say it with what the message says`, w))
 		} else {
 			bad = append(bad, fmt.Sprintf(`"row" speaks of %q, which the message writes as separate words: that means something else. Take them as they stand there`, w))
@@ -390,7 +401,7 @@ func (p *tablePlan) faults() (bad []string) {
 			continue
 		}
 		for _, v := range []any{x.Least, x.Most} {
-			if s := limitSaid(v); s != "" && !p.Columns[at].saidIn(p.message, s) {
+			if s := limitSaid(v); s != "" && !p.Columns[at].saidIn(asks, s) {
 				bad = append(bad, fmt.Sprintf("the limit %s on %q isn't in the message: leave it out, or put what it stands for under \"belongs\"", s, x.Column))
 			}
 		}
@@ -405,7 +416,7 @@ func (p *tablePlan) limitDays() {
 			continue
 		}
 		s := firstOf(limitSaid(x.Least), limitSaid(x.Most))
-		if d := datesIn(s); len(d) == 0 || len(d[0]) < 7 || !strings.HasPrefix(s, d[0]) || !(&tableColumn{Kind: tableDate}).saidIn(p.message, s) {
+		if d := datesIn(s); len(d) == 0 || len(d[0]) < 7 || !strings.HasPrefix(s, d[0]) || !(&tableColumn{Kind: tableDate}).saidIn(p.asks(), s) {
 			continue
 		}
 		x.Column = firstOf(strings.TrimSpace(x.Column), "Date")
@@ -427,7 +438,7 @@ func (p *tablePlan) needed() map[string]bool {
 			continue
 		}
 		i := slices.IndexFunc(p.Columns, func(c *tableColumn) bool { return c != nil && squashed(c.Name) == squashed(x.Column) })
-		if i >= 0 && slices.ContainsFunc([]any{x.Least, x.Most}, func(v any) bool { s := limitSaid(v); return s != "" && p.Columns[i].saidIn(p.message, s) }) {
+		if i >= 0 && slices.ContainsFunc([]any{x.Least, x.Most}, func(v any) bool { s := limitSaid(v); return s != "" && p.Columns[i].saidIn(p.asks(), s) }) {
 			need[squashed(x.Column)] = true
 		}
 	}
@@ -567,7 +578,11 @@ func (p *tablePlan) tidy() {
 		}
 		p.Row = sentence(p.Row)
 	}
-	if n, err := p.Many.Int64(); err == nil && n > 0 && n <= 1000 && slices.Contains(countsIn(p.message), int(n)) {
+	counts := countsIn(p.message)
+	if len(counts) == 0 { // "now the same for Asia"
+		counts = countsIn(p.earlier)
+	}
+	if n, err := p.Many.Int64(); err == nil && n > 0 && n <= 1000 && slices.Contains(counts, int(n)) {
 		p.many = int(n)
 	}
 	p.One = line(articleRe.ReplaceAllString(strings.TrimSpace(p.One), ""), 40)
@@ -635,11 +650,11 @@ func (p *tablePlan) tidy() {
 		if x.col = column(x.Column); x.col < 0 || !measuredKind(cols[x.col].Kind) {
 			return true
 		}
-		if s := limitSaid(x.Least); cols[x.col].saidIn(p.message, s) {
-			x.least = cols[x.col].asSaid(s, x.Asked, p.message)
+		if s := limitSaid(x.Least); cols[x.col].saidIn(p.asks(), s) {
+			x.least = cols[x.col].asSaid(s, x.Asked, p.asks())
 		}
-		if s := limitSaid(x.Most); cols[x.col].saidIn(p.message, s) {
-			x.most = cols[x.col].asSaid(s, x.Asked, p.message)
+		if s := limitSaid(x.Most); cols[x.col].saidIn(p.asks(), s) {
+			x.most = cols[x.col].asSaid(s, x.Asked, p.asks())
 		}
 		return x.least == "" && x.most == ""
 	})
