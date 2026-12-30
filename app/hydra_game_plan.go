@@ -221,6 +221,9 @@ func (p *gamePlan) keys() (out []string) {
 	return append(out, "effects")
 }
 
+// names is whether it names a piece.
+func (p *gamePlan) names(key string) bool { return slices.Contains(p.keys(), key) }
+
 // without is the plan with only what there are pieces for. What one collects, the shop and what's in it have a plain
 // picture in the frame until theirs come.
 func (p *gamePlan) without(there func(key string) bool) *gamePlan {

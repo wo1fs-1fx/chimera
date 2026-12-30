@@ -41,9 +41,15 @@ func (a gameAsks) numbered() (n int) {
 }
 
 // gameMeant is the way for a pixel game when the message clearly means one, nil when somebody has to be asked. In a chat that
-// has one, more for it may be meant.
+// has one it may be more for it that's meant; only a clear change to what's in it is known here (hydra_game_change.go).
 func (l *hydraLead) gameMeant(s *Session) (*hydraWay, string) {
-	if len(gamesOfChat(s)) > 0 || !meansGame(l.goal) {
+	if len(gamesOfChat(s)) > 0 {
+		if g, err := readGame(gameOfChat(s, l.goal)); err == nil && changesGame(l.goal, g.plan) {
+			return hydraChangeGameWay(s), "It's a change to the game that's here, so only that is made anew."
+		}
+		return nil, ""
+	}
+	if !meansGame(l.goal) {
 		return nil, ""
 	}
 	for _, w := range l.hydraWays(s) {

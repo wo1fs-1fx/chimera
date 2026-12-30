@@ -189,6 +189,9 @@ func (g *gameWork) laid(best map[string]*gameMade) *gameLaid {
 	if g.old != nil || made > 0 { // as it is at this moment: somebody may be at it
 		if now, err := readGame(dir); err == nil {
 			for k, c := range now.pieces {
+				if g.asWas && best[k] != nil { // it's the one that's to be changed
+					continue
+				}
 				_, theirs := g.brought[path.Join(now.in, k+".js")]
 				if g.old != nil {
 					_, there := g.old.pieces[k]
@@ -208,7 +211,7 @@ func (g *gameWork) laid(best map[string]*gameMade) *gameLaid {
 		}
 	}
 	for k, m := range best {
-		if _, theirs := q.pieces[k]; !theirs {
+		if _, theirs := q.pieces[k]; !theirs && g.thePlan().names(k) { // (somebody may have taken it out of plan.js)
 			q.pieces[k] = gameCode{js: m.js}
 		}
 	}
@@ -232,6 +235,13 @@ func (g *gameWork) laid(best map[string]*gameMade) *gameLaid {
 		}
 		if _, ok := q.pieces["world-"+q.plan.Worlds[0].ID]; !ok {
 			return nil
+		}
+		return q
+	}
+	if g.asWas {
+		q.plan, q.redone = g.asChanged(q.plan, best), map[string]bool{}
+		for k := range best {
+			q.redone[k] = true
 		}
 		return q
 	}
@@ -479,8 +489,8 @@ func (g *gameWork) mend() {
 		}
 	}
 	var faulty []*gameMade
-	for _, m := range best {
-		if slices.ContainsFunc(m.faults, func(f gameFault) bool {
+	for k, m := range best {
+		if g.thePlan().names(k) && slices.ContainsFunc(m.faults, func(f gameFault) bool {
 			return f.line > 0 && f.key != "drowns" || f.key == "breaks" || strings.HasPrefix(f.key, "lacks")
 		}) && !g.blind.Load() {
 			faulty = append(faulty, m)
@@ -674,7 +684,7 @@ func (g *gameWork) reply(v *gameVersion, stopped bool) string {
 	if len(g.had) > 0 && len(g.theirs) == 0 {
 		say(" Something was wrong with it before, and was left as it is: %s.", strings.TrimSuffix(g.had[0], "."))
 	}
-	say("\n\n**Its files** are in this chat's folder. `index.html` is the game. Each thing has a file of its own%s, and `plan.js` and `tune.js` hold the names and how hard it is, so one thing can be changed by hand. With Hydra on, write here what else you want in it, like two more worlds, and it's built onto this one. To have something in it changed, switch on Let it use this computer (Session, Connectors) first.", g.example(p))
+	say("\n\n**Its files** are in this chat's folder. `index.html` is the game. Each thing has a file of its own%s, and `plan.js` and `tune.js` hold the names and how hard it is, so one thing can be changed by hand. With Hydra on, write here what else you want in it, like two more worlds, or what's to be different, like a red coat for the hero.", g.example(p))
 	return b.String()
 }
 
@@ -745,7 +755,7 @@ func (g *gameWork) triedOut(v *gameVersion) string {
 }
 
 // gameShut stands under a reply of a model that has no tools, in a chat with a game: it sees nothing of the game's files.
-const gameShut = "This model can't open the game's files. To have something in the game changed, switch on Let it use this computer (Session, Connectors); for more worlds, monsters or weapons, switch on Hydra. Then write that again."
+const gameShut = "This model can't open the game's files. To have something in the game changed, or more put into it, switch on Hydra, or Let it use this computer (Session, Connectors), and write that again."
 
 func gameMinutesWords(secs float64) string {
 	if n := int(secs/60 + .5); n > 1 {

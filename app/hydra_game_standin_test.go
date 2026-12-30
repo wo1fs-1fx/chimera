@@ -23,6 +23,8 @@ type gameStand struct {
 	asked []gameAsked
 	// wrong is the mistake in the nth answer (from 1) for a piece or a plan, "" for none.
 	wrong func(key string, n int) string
+	// wish is what it says is to be changed in a game that's there: one answer after another, the last one again.
+	wish []string
 	// counts is what it reads out of the message when it's asked for the numbers in it.
 	counts string
 	// before is called before each answer, for a test that holds one up. An error is what the answer ends with.
@@ -99,6 +101,26 @@ func (s *gameStand) answer(first, last string, n int) (key, reply string) {
 			return "names", `{"named": "", "maker": "", "names": [], "asks for": ` + firstOf(s.counts, "{}") + "}"
 		}
 		return "names", "Sure!\n```json\n{\"named\": \"Example Run\", \"maker\": \"Nobody\", \"names\": [\"Exampleman\", \"Corda Place A\",]}\n```"
+	case strings.Contains(first, "These are its parts, each with its key"):
+		if len(s.wish) == 0 {
+			return "which", `{"parts": [], "why not": "It's about nothing in it."}`
+		}
+		return "which", "```json\n" + s.wish[min(n, len(s.wish))-1] + "\n```"
+	case strings.Contains(first, "WHAT IS TO BE DIFFERENT ABOUT THIS PIECE"):
+		m := standMend.FindStringSubmatch(first)
+		if key = m[1]; m[2] != "" {
+			key += "-" + m[2]
+		}
+		_, js, _ := strings.Cut(first, "THE PIECE AS IT IS:\n```js\n")
+		js, _, _ = strings.Cut(js, "\n```")
+		switch mistake(key) {
+		case "same":
+		case "breaks":
+			js = strings.Replace(js, "draw(p, t) {", "draw(p, t) { p.nobody();", 1)
+		default: // everything red is blue
+			js = strings.NewReplacer("#d04a3a", "#2040e0", "'red'", "'blue'", "#f0c860", "#2040e0", "#e06a4a", "#2040e0", "#c080d8", "#2040e0").Replace(js)
+		}
+		return key, "Here it is:\n```js\n" + js + "\n```"
 	case strings.Contains(first, "You are the director"):
 		p := standPlan(first, mistake("plan"))
 		if m := standParts.FindStringSubmatch(last); m != nil {
@@ -440,6 +462,17 @@ var gameLanes = []hydraLane{{device: "a", name: "Mac Studio", model: "m", speed:
 // once it's over. do gets the run's lead as soon as it has begun.
 func gameAsksFor(t *testing.T, a *App, stand *gameStand, chat string, req chatReq, do func(l *hydraLead)) (*Session, *LongRun) {
 	t.Helper()
+	return gameAsksBy(t, a, stand, chat, req, func(s *Session) *hydraWay {
+		if chat == "" {
+			return hydraGameWay()
+		}
+		return hydraMoreGameWay(a, s)
+	}, do)
+}
+
+// gameAsksBy is gameAsksFor by a way of its own.
+func gameAsksBy(t *testing.T, a *App, stand *gameStand, chat string, req chatReq, by func(s *Session) *hydraWay, do func(l *hydraLead)) (*Session, *LongRun) {
+	t.Helper()
 	s := &Session{}
 	if chat == "" {
 		s = a.sessions.New()
@@ -452,11 +485,9 @@ func gameAsksFor(t *testing.T, a *App, stand *gameStand, chat string, req chatRe
 	l := a.newHydraLead(s.ID, req, req.Message)
 	l.lanes = func() []hydraLane { return gameLanes }
 	l.send = stand.send
-	way := hydraGameWay()
-	if chat != "" {
-		if way = hydraMoreGameWay(a, s); way == nil {
-			t.Fatal("it doesn't see that the chat has a game")
-		}
+	way := by(s)
+	if way == nil {
+		t.Fatal("it doesn't see that the chat has a game")
 	}
 	now := time.Now()
 	run := &LongRun{Hydra: true, Kind: "hydra-" + way.id, Title: way.name, State: "working", Began: now, Phases: way.phases(l)}

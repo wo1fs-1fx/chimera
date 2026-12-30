@@ -34,7 +34,7 @@ type hydraWay struct {
 // hydraWays are those a model may pick. A pile of things that are there already is known by its lists (alike).
 func (l *hydraLead) hydraWays(s *Session) []*hydraWay {
 	if worksOnFiles(s) { // only its own model can read them: but a game that Hydra made there may grow
-		return slices.DeleteFunc([]*hydraWay{hydraMoreGameWay(l.app, s)}, func(w *hydraWay) bool { return w == nil })
+		return slices.DeleteFunc([]*hydraWay{hydraMoreGameWay(l.app, s), hydraChangeGameWay(s)}, func(w *hydraWay) bool { return w == nil })
 	}
 	ways := []*hydraWay{hydraPiecesWay(), hydraTableWay(), hydraGameWay()}
 	if l.req.NoWeb || s.NoWeb || !l.app.webOn() {
@@ -44,7 +44,7 @@ func (l *hydraLead) hydraWays(s *Session) []*hydraWay {
 		ways = slices.DeleteFunc(ways, func(w *hydraWay) bool { return w.id == "pieces" })
 	}
 	if w := hydraMoreGameWay(l.app, s); w != nil {
-		ways = append(ways, w)
+		ways = append(ways, w, hydraChangeGameWay(s))
 	}
 	return ways
 }

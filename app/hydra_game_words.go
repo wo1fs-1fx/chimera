@@ -821,6 +821,9 @@ func gameJSONText(v any, prefix string) string {
 // contract is what a piece of this kind is made of, and what this one is to be.
 func (p *gamePlan) contract(key string) string {
 	kind, id := gamePieceOf(key)
+	if !p.names(key) { // somebody has taken it out of plan.js since
+		return ""
+	}
 	switch kind {
 	case "hero":
 		return fmt.Sprintf(gameHeroWords, p.Hero.Name, p.Hero.What)
@@ -925,6 +928,9 @@ func gameCall(kind, id string) string {
 // titleOf is a piece in the person's words, for its row in the run.
 func (p *gamePlan) titleOf(key string) string {
 	kind, id := gamePieceOf(key)
+	if !p.names(key) {
+		return "Something that isn't in the game any more"
+	}
 	switch kind {
 	case "hero":
 		return "The hero, " + p.Hero.Name
@@ -956,6 +962,9 @@ func (p *gamePlan) titleOf(key string) string {
 // whatOf is what a piece is to show, for a pick from pictures.
 func (p *gamePlan) whatOf(key string) string {
 	kind, id := gamePieceOf(key)
+	if !p.names(key) {
+		return ""
+	}
 	switch kind {
 	case "hero":
 		return p.Hero.What

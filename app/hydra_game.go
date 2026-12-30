@@ -133,19 +133,28 @@ func (l *hydraLead) aGame() hydraEnd {
 func (l *hydraLead) moreGame() hydraEnd {
 	g := newGameWork(l)
 	defer g.close()
+	if why := g.goesOn(); why != "" {
+		return hydraEnd{Why: why}
+	}
+	return g.run()
+}
+
+// goesOn reads the game the message is about, as it is in its folder now. Why there's none to go on with, or "".
+func (g *gameWork) goesOn() (why string) {
+	l := g.l
 	s, err := l.app.sessions.Get(l.run)
 	if err != nil {
-		return hydraEnd{Why: "The chat is gone."}
+		return "The chat is gone."
 	}
 	dir := gameOfChat(s, l.goal)
 	if dir == "" {
-		return hydraEnd{Why: "There's no game in this chat's folder any more."}
+		return "There's no game in this chat's folder any more."
 	}
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
 	}
 	if g.old, err = readGame(dir); err != nil {
-		return hydraEnd{Why: "The game as it is now can't be read: " + err.Error() + ". Nothing was added, and nothing of it was changed."}
+		return "The game as it is now can't be read: " + err.Error() + ". Nothing was added, and nothing of it was changed."
 	}
 	g.was, g.page = seeFolder(dir), g.old.index
 	for name, v := range numbersOf(gameJSON(g.old.tune.js()), g.was.worlds) {
@@ -161,7 +170,7 @@ func (l *hydraLead) moreGame() hydraEnd {
 	g.first = messageBefore(s, dir)
 	home, err := filepath.EvalSymlinks(s.Folder)
 	g.moves = s.Folder == "" || err != nil || !insideRoot(home, dir)
-	return g.run()
+	return ""
 }
 
 // messageBefore is the message a game was made for.
@@ -222,8 +231,15 @@ type gameWork struct {
 	hand    map[string]any    // the numbers somebody set, and those the game had
 	kept    []string          // the copies of what was there before, and of which files one can't tell from the new ones what was in them
 	redone  []string
-	unread  []string    // and which couldn't be read at all while versions were made
-	nofile  []string    // the pieces of the game that's there whose files are gone
+	unread  []string // and which couldn't be read at all while versions were made
+	nofile  []string // the pieces of the game that's there whose files are gone
+
+	asWas   bool        // nothing is added: what's made takes the place of what's there (hydra_game_change.go)
+	wish    *gameWish   // what is to be different
+	told    []string    // what became of each change, for the reply
+	replans bool        // whether the plan is another one by itself: a name, something taken out,
+	changes []string    // the pieces that were changed,
+	tuned   []string    // and the numbers
 	had     []string    // what's wrong with the game that's there, as it is now
 	theirs  []gameBroke // what breaks in it that isn't ours
 }
@@ -485,7 +501,11 @@ func (g *gameWork) makePlan() error {
 		case right >= need:
 			stop()
 		case right == 1:
-			l.phase("plan", 0, fmt.Sprintf("One of %s plans is there: %s. The best one is taken", numberWord(n), planSays(d.plan, nil)))
+			rest := "The others get a moment more, and the best one is taken"
+			if n == 2 {
+				rest = "The other one gets a moment more, and the better one is taken"
+			}
+			l.phase("plan", 0, fmt.Sprintf("One of %s plans is there: %s. %s", numberWord(n), planSays(d.plan, nil), rest))
 			grace := time.Duration(gameGrace * float64(time.Since(began)))
 			if l.req.Better {
 				grace *= 3

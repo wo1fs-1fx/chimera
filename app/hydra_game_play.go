@@ -164,41 +164,50 @@ var gameLevels, gameFights, gameWholes = 24, 18, 12
 // of the game it was before (nil: it's new). It ends by until with what it has.
 func (g *gameLaid) played(ctx context.Context, tabs int, until time.Time) (*gamePlayed, error) {
 	began, p := time.Now(), g.plan
+	var out *gamePlayed
+	err := g.robot(ctx, tabs, until, func(r *gameRobot) error {
+		t := r.tune
+		out = &gamePlayed{tune: t}
+		for _, w := range p.Worlds {
+			out.counts = append(out.counts, g.hand == nil || p.newIn(w.ID))
+		}
+		for _, step := range []func(*gamePlayed) error{r.weapons, r.outlines, r.income, r.levels, r.whole, r.rest} {
+			if err := step(out); err != nil {
+				return err
+			}
+		}
+		for i, h := range t.hard {
+			if !t.hand["hard:"+p.Worlds[i].ID] {
+				t.hard[i] = round2(min(1.9, max(.35, h)))
+			}
+		}
+		out.eased, out.secs = r.eased, time.Since(began).Seconds()
+		return nil
+	})
+	return out, err
+}
+
+// robot opens a joined game in some tabs, and has a robot do something with it there.
+func (g *gameLaid) robot(ctx context.Context, tabs int, until time.Time, do func(r *gameRobot) error) error {
 	dir, err := os.MkdirTemp("", "chimera-game-*")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer os.RemoveAll(dir)
-	n := len(p.Worlds)
 	t := g.begins()
-	if err := g.with(p, t).write(ctx, dir, true); err != nil {
-		return nil, err
+	if err := g.with(g.plan, t).write(ctx, dir, true); err != nil {
+		return err
 	}
 	crew, err := crewIn(ctx, dir, tabs)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer crew.close()
-	r := &gameRobot{plan: p, tune: t, crew: crew, until: until, kits: make([]map[string]int, n)}
+	r := &gameRobot{plan: g.plan, redone: g.redone, tune: t, crew: crew, until: until, kits: make([]map[string]int, len(g.plan.Worlds))}
 	for i := range r.kits {
 		r.kits[i] = map[string]int{}
 	}
-	out := &gamePlayed{tune: t}
-	for _, w := range p.Worlds {
-		out.counts = append(out.counts, g.hand == nil || p.newIn(w.ID))
-	}
-	for _, step := range []func(*gamePlayed) error{r.weapons, r.outlines, r.income, r.levels, r.whole, r.rest} {
-		if err := step(out); err != nil {
-			return out, err
-		}
-	}
-	for i, h := range t.hard {
-		if !t.hand["hard:"+p.Worlds[i].ID] {
-			t.hard[i] = round2(min(1.9, max(.35, h)))
-		}
-	}
-	out.eased, out.secs = r.eased, time.Since(began).Seconds()
-	return out, nil
+	return do(r)
 }
 
 // begins is the numbers it's played with first: those it had, and what somebody has set (hydra_game_hands.go), as they are.
@@ -218,10 +227,11 @@ func (g *gameLaid) begins() *gameTune {
 
 // gameRobot sets the numbers of one game.
 type gameRobot struct {
-	plan  *gamePlan
-	crew  *gameCrew
-	until time.Time
-	kits  []map[string]int // what somebody has bought who comes to each world
+	plan   *gamePlan
+	redone map[string]bool // the pieces that were changed
+	crew   *gameCrew
+	until  time.Time
+	kits   []map[string]int // what somebody has bought who comes to each world
 
 	mu    sync.Mutex // tune is changed from several tabs
 	tune  *gameTune
@@ -280,11 +290,11 @@ func (r *gameRobot) outlines(*gamePlayed) error {
 	}
 	var pairs []pair
 	for _, w := range r.plan.Worlds {
-		if w.isNew {
+		if w.isNew || r.redone["hero"] || r.redone["world-"+w.ID] {
 			pairs = append(pairs, pair{"hero", "hero", w.ID, 45})
 		}
 		for _, m := range r.plan.Monsters {
-			if slices.Contains(m.Worlds, w.ID) && (w.isNew || m.isNew) {
+			if slices.Contains(m.Worlds, w.ID) && (w.isNew || m.isNew || r.redone["monster-"+m.ID] || r.redone["world-"+w.ID]) {
 				pairs = append(pairs, pair{"monster-" + m.ID, m.ID, w.ID, 40})
 			}
 		}

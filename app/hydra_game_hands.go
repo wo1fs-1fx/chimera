@@ -565,6 +565,9 @@ func (g *gameWork) keepsBefore(folder string, files map[string][]byte) {
 
 // loses is whether a file has something that isn't in the one that takes its place: a comment, another order.
 func (g *gameWork) loses(name string, now []byte) bool {
+	if g.asWas && slices.Contains(g.changes, strings.TrimSuffix(path.Base(name), ".js")) { // that was asked for
+		return false
+	}
 	switch name {
 	case "plan.js":
 		raw := gameWindowed(now, "window.PLAN")

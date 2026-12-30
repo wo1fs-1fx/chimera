@@ -48,6 +48,7 @@ type gameLaid struct {
 	kit    map[string][]byte // what somebody changed in the kit, by its file
 	index  []byte            // the page as it was found (nil: there's none yet)
 	from   string            // the folder it was found in: what else lies there goes along to a try
+	redone map[string]bool   // the pieces that were changed: whether one sees them has to be looked at again
 	had    map[string]bool   // the pieces the page has had already: one whose line somebody took out of it stays out
 	hand   map[string]any    // the numbers a robot leaves alone: what the game had, and what somebody has set (numbersOf)
 }

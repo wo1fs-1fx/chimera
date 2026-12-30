@@ -1,0 +1,799 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// A change to something that's in a pixel game already (hydra_game.go): "make the hero red", "the crab should be slower",
+// "that boss is too hard". One computer that has to find its way through the folder for it often couldn't even open it. Here
+// one of them says which pieces that is and what's to be different about each. Every piece goes to a computer by itself,
+// with its own code and what's wanted of it, and is tried like a new one, held against how it was before. How hard and how
+// quick something is are numbers: a program changes them, and has the robot play until it shows. A name and what's to be
+// taken out are only in the plan. The game is then joined, played and opened as with any version, and the files as they
+// were are kept beside it.
+
+func hydraChangeGameWay(s *Session) *hydraWay {
+	if len(gamesOfChat(s)) == 0 {
+		return nil
+	}
+	return &hydraWay{id: "change", name: "A change to the game",
+		when: `to change something that's in the pixel game that's here in this chat already: how the hero, a monster, a boss, a weapon or a world looks, moves, shoots or sounds, how hard or how fast it is, or what it's called. Not to put something new into it, for a question about it, or for another game`,
+		phases: func(*hydraLead) []RunPhase {
+			return []RunPhase{{ID: "plan", Name: "What it's about"}, {ID: "pieces", Name: "The changes"}, {ID: "play", Name: "Played through"}}
+		},
+		work: (*hydraLead).changeGame}
+}
+
+// ---------- known without a question ----------
+
+var (
+	gameChangeRe    = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:make|makes|change|changes|turn|give|let|paint|recolou?r|rename|call|remove|delete|replace|take|put|slow|speed|fix|should|shouldn't|must|needs?|could|too|slower|faster|quicker|harder|easier|bigger|larger|smaller|darker|brighter|louder|quieter|stronger|weaker|instead|rather|mach|mache|ändere?|gib|färbe?|soll|sollte|sollten|muss|zu|langsamer|schneller|schwerer|leichter|größer|kleiner|heller|dunkler|statt|lieber|nimm|rends?|fais|change[rz]?|devrait|trop|plus|moins|haz|cambia|debería|demasiado|más|menos|rendi|cambia|dovrebbe|troppo|più|meno)(?:$|[^\pL])`)
+	gameChangeNotRe = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:add|adds|adding|another|new|extra|additional|one more|two more|three more|more (?:worlds?|levels?|monsters?|enemies|weapons?|bosses|things|of)|füge|hinzu|neue[rsn]?|noch (?:ein|zwei|drei|mehr)\w*|weitere[rsn]?|ajoute[rz]?|nouve(?:au|lle)s?|encore|añade|agrega|nuev[oa]s?|aggiungi|nuov[oiae]|undo|back to|again)(?:$|[^\pL])`)
+	// all of it: "make the game harder", "it's too fast"
+	gameChangeAllRe = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:game|it|it's|its|spiel|es|jeu|juego|gioco)(?: (?:is|be|should|ist|goes|runs|a|bit|little|much|far|way|too|even|still|zu|viel|etwas|ein|bisschen|est|trop|es|demasiado|è|troppo|più|más|plus))* (?:hard|easy|difficult|fast|slow|quick|harder|easier|faster|slower|quicker|schwer|leicht|schnell|langsam|schwerer|leichter|schneller|langsamer|difficile|facile|rapide|lent|difícil|fácil|rápido|lento|veloce)(?:$|[^\pL])`)
+	gameChangeAskRe = regexp.MustCompile(`(?i)^\W*(?:how|what|why|which|when|where|who|is|are|was|were|do|does|did|has|have|wie|was|warum|welche[rs]?|wann|wo|wer|ist|sind|comment|pourquoi|cómo|por qué|come|perché)\b|\?\s*$`)
+	gameChangeOfRe  = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:the|this|that|these|those|my|his|her|its|their|all|every|first|second|third|last|final|end|der|die|das|den|dem|diese[rsnm]?|alle|erste[rsnm]?|zweite[rsnm]?|letzte[rsnm]?|le|la|les|ce|cette|ces|el|los|las|este|esta|il|lo|i|gli) (?:\pL+ ){0,2}?(?:hero|player|character|monsters?|enem(?:y|ies)|boss(?:es)?|weapons?|guns?|worlds?|levels?|sky|ground|music|sounds?|shop|coins?|hearts?|held(?:en)?|figur|gegner|monstern?|endgegner|waffen?|welt(?:en)?|musik|himmel|boden|laden|héros|monstres?|ennemis?|armes?|mondes?|musique|héroe|enemigos?|monstruos?|jefes?|armas?|mundos?|música|eroe|mostri|nemici|armi|mondi|musica)(?:$|[^\pL])`)
+)
+
+// changesGame is whether a message clearly wants something changed that's in this game: it speaks of one of its things, by its
+// name or by what it is, and says what's to be different.
+func changesGame(message string, p *gamePlan) bool {
+	if len(message) > 400 || p == nil || !gameChangeRe.MatchString(message) || gameChangeNotRe.MatchString(message) || gameChangeAskRe.MatchString(message) {
+		return false
+	}
+	return gameChangeOfRe.MatchString(message) || gameChangeAllRe.MatchString(message) || namesThing(message, p)
+}
+
+// namesThing is whether a message has the name of one of the game's things, or a word of one that says who it is.
+func namesThing(message string, p *gamePlan) bool {
+	said := " " + strings.Join(strings.FieldsFunc(plainLetters.Replace(strings.ToLower(message)), func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') }), " ") + " "
+	for _, k := range p.keys() {
+		_, id := gamePieceOf(k)
+		if k == "hero" {
+			id = p.Hero.ID
+		}
+		name := strings.ReplaceAll(id, "-", " ")
+		if len(name) > 2 && strings.Contains(said, " "+name+" ") {
+			return true
+		}
+		for _, w := range strings.Fields(name) {
+			if len(w) > 3 && !slices.Contains([]string{"with", "from", "that", "this", "over", "under", "game", "boss", "place", "back", "down", "last"}, w) && strings.Contains(said, " "+w+" ") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ---------- which pieces, and what about them ----------
+
+const gameWhichWords = `There is a pixel art game: the hero runs to the right by himself, jumps and shoots. The person who plays it says: "%s"
+
+These are its parts, each with its key:
+%s
+
+Say what has to be different so that the person gets that, and nothing else. There are four lists, and each may be empty:
+- "parts": what a part looks like, how it moves, shoots, hits or sounds. Give the key and, in one or two plain sentences, what is to be different about it. Name only parts the message is about. When it says "all monsters" or "the whole game", name each of them.
+- "numbers": how hard or how quick something is. "of" is the key of a world, a monster, a boss or a weapon, or "game" for all of it, and "make it" is one of: easier, harder, slower, quicker, stronger, weaker. Whoever is only to be easier, harder, slower or quicker stands here and not under "parts". For the hero's hearts "of" is "hearts" and "make it" is the number.
+- "names": a part that is to have another name: its key and the new name.
+- "out": the keys of what is to be taken out of the game.
+If the message is about nothing that is in the game, or can't be done by changing these parts, all four lists are empty and "why not" says why in one short sentence.
+
+Answer with this JSON and nothing else:
+{"parts": [{"key": "…", "different": "…"}], "numbers": [{"of": "…", "make it": "…"}], "names": [{"key": "…", "name": "…"}], "out": ["…"], "why not": ""}`
+
+const gameChangeWords = `This is a piece of a pixel art game that a ready frame joins with others. It works. The person who plays the game wants something about it changed.
+
+HOW SUCH A PIECE IS MADE:
+%s
+
+THE PIECE AS IT IS:
+` + "```" + `js
+%s
+` + "```" + `
+
+THE PERSON SAID: "%s"
+
+WHAT IS TO BE DIFFERENT ABOUT THIS PIECE: %s
+
+Change exactly that, so that anybody sees it at the first glance, and keep everything else as it is, line for line. Send the whole piece again as one code block, and nothing after it.`
+
+// gameWish is what's to be different, as somebody read it out of the message and a program held it against the game.
+type gameWish struct {
+	parts   []gamePartWish
+	numbers []gameNumberWish
+	names   map[string]string // by their keys
+	out     []string
+	whyNot  string
+}
+
+type gamePartWish struct{ key, different string }
+
+type gameNumberWish struct{ of, make string }
+
+func (w *gameWish) nothing() bool {
+	return len(w.parts)+len(w.numbers)+len(w.names)+len(w.out) == 0
+}
+
+var gameNumberWays = []string{"easier", "harder", "slower", "quicker", "stronger", "weaker"}
+
+const gamePartsMost = 12 // of the pieces that are changed for one message
+
+// gameMaps is the entries of a list, 40 at most.
+func gameMaps(v any) (out []map[string]any) {
+	for _, x := range gameList(v) {
+		if m, ok := x.(map[string]any); ok && len(out) < 40 {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// readGameWish holds an answer against the game: what isn't in it is a fault.
+func readGameWish(raw map[string]any, g *gameLaid) (w *gameWish, faults []string) {
+	w = &gameWish{names: map[string]string{}, whyNot: gameText(raw["why not"], 200)}
+	p := g.plan
+	has := func(key string) bool { _, ok := g.pieces[key]; return ok && p.names(key) }
+	bad := func(format string, args ...any) { faults = append(faults, "- "+fmt.Sprintf(format, args...)) }
+	for _, m := range gameMaps(raw["parts"]) {
+		key, what := gameText(m["key"], 80), gameText(m["different"], 500)
+		switch {
+		case !has(key):
+			bad(`"%s" is none of the keys.`, key)
+		case what == "":
+			bad(`"different" of "%s" is empty.`, key)
+		case slices.ContainsFunc(w.parts, func(x gamePartWish) bool { return x.key == key }):
+		case len(w.parts) < gamePartsMost:
+			w.parts = append(w.parts, gamePartWish{key, what})
+		}
+	}
+	for _, m := range gameMaps(raw["numbers"]) {
+		of, how := gameText(m["of"], 80), strings.ToLower(gameText(m["make it"], 40))
+		kind, _ := gamePieceOf(of)
+		switch {
+		case of == "hearts":
+			n, ok := gameNumber(m["make it"])
+			if !ok {
+				if n, ok = gameNumber(strings.TrimSpace(strings.TrimSuffix(how, "hearts"))); !ok {
+					bad(`"make it" of "hearts" has to be a number.`)
+					continue
+				}
+			}
+			w.numbers = append(w.numbers, gameNumberWish{of, fmt.Sprint(clampInt(int(n), 1, 12))})
+		case of != "game" && (!p.names(of) || !slices.Contains([]string{"world", "monster", "boss", "weapon"}, kind)):
+			bad(`"of": "%s" is no key of a world, a monster, a boss or a weapon, and not "game" or "hearts".`, of)
+		case !slices.Contains(gameNumberWays, how):
+			bad(`"make it" of "%s" is "%s": it has to be one of %s.`, of, how, strings.Join(gameNumberWays, ", "))
+		default:
+			w.numbers = append(w.numbers, gameNumberWish{of, how})
+		}
+	}
+	for _, m := range gameMaps(raw["names"]) {
+		key, name := gameText(m["key"], 80), gameText(m["name"], 40)
+		s, drawn := gameDrawn(name)
+		switch {
+		case !p.names(key):
+			bad(`"%s" is none of the keys.`, key)
+		case !drawn || s == "":
+			bad(`The name "%s" can't be drawn: the game has only the letters A to Z.`, name)
+		default:
+			w.names[key] = s
+		}
+	}
+	for _, v := range gameList(raw["out"]) {
+		key := gameText(v, 80)
+		if kind, _ := gamePieceOf(key); !p.names(key) || slices.Contains([]string{"hero", "effects", "music", "coin"}, kind) {
+			bad(`"%s" can't be taken out: it's none of the keys of a world, a monster, a weapon, a boss, a thing to pick up or to buy.`, key)
+		} else if !slices.Contains(w.out, key) {
+			w.out = append(w.out, key)
+		}
+	}
+	w.parts = slices.DeleteFunc(w.parts, func(x gamePartWish) bool { return slices.Contains(w.out, x.key) })
+	return w, faults
+}
+
+// listed is the game's parts for whoever is to say which of them is meant.
+func (g *gameLaid) listed() string {
+	p := g.plan
+	var out []string
+	for _, k := range p.keys() {
+		if _, ok := g.pieces[k]; !ok {
+			continue
+		}
+		kind, id := gamePieceOf(k)
+		s := "- " + k + ": " + p.titleOf(k)
+		if what := p.whatOf(k); what != "" {
+			s += ". " + gameCutAt(what, 170)
+		}
+		switch kind {
+		case "world":
+			s += fmt.Sprintf(" (world number %d)", worldRank(p, id)+1)
+		case "monster":
+			m := p.monster(id)
+			var in []string
+			for _, w := range m.Worlds {
+				in = append(in, p.worldName(w))
+			}
+			s += fmt.Sprintf(" (%s, %s; lives in %s)", m.Moves, m.Attacks, andList(in))
+		case "boss":
+			s += " (at the end of " + p.worldName(p.bossOf(id).World) + ")"
+		case "weapon":
+			s += " (" + p.weapon(id).Shoots + ")"
+		case "pickup":
+			s += " (" + p.pickup(id).Does + ")"
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, "\n")
+}
+
+// ---------- the way ----------
+
+func (l *hydraLead) changeGame() hydraEnd {
+	g := newGameWork(l)
+	defer g.close()
+	if why := g.goesOn(); why != "" {
+		return hydraEnd{Why: why}
+	}
+	return g.change()
+}
+
+func (g *gameWork) change() hydraEnd {
+	l := g.l
+	if !g.moves {
+		_ = l.app.changeRun(l.run, func(r *LongRun, _ *SessionMessage) error { r.Folder = g.old.from; return nil })
+	}
+	if why := g.cannotWrite(); why != "" {
+		return hydraEnd{Why: why}
+	}
+	if why := g.opensNow(); why != "" {
+		return hydraEnd{Why: why}
+	}
+	g.plan, g.asWas = g.old.plan.clone(), true
+	l.named(g.plan.Title + ", changed")
+	l.phase("plan", 0, "It's looked up which parts of the game that is")
+	wish := g.whichParts()
+	l.phaseOver("plan")
+	switch {
+	case l.stopped():
+		return g.changed(nil)
+	case wish == nil:
+		return hydraEnd{Text: "The game stays as it was: it didn't get clear which part of it you mean. Say it by its name, as in \"make " + g.old.plan.Hero.Name + "'s coat red\".", Says: "Nothing was changed"}
+	case wish.nothing():
+		return hydraEnd{Text: "The game stays as it was: " + strings.TrimSuffix(firstOf(lowerFirst(wish.whyNot), "nothing in it is what that's about"), ".") + ".", Says: "Nothing was changed"}
+	}
+	g.wish = wish
+	g.renamed(wish)
+	g.changeParts(wish)
+	if !l.stopped() {
+		l.phase("play", 0, "")
+		g.changeNumbers(wish)
+		if g.altered() {
+			g.join(2, "The changed game")
+		}
+		l.phaseOver("play")
+	}
+	return g.changed(wish)
+}
+
+// whichParts asks which parts of the game a message is about, and what's to be different about them. nil when nobody could say.
+func (g *gameWork) whichParts() *gameWish {
+	q := fmt.Sprintf(gameWhichWords, g.goal, g.old.listed())
+	job := hydraJob[*gameWish]{Key: "which", Fit: g.quick, Do: func(ctx context.Context, on hydraLane) (*gameWish, error) {
+		p := hydraPrompt{Phase: "plan", Title: "Which parts that is", Doing: "thinking", Words: q, Most: g.most(on, 1500)}
+		said, err := g.l.send(ctx, on, p)
+		for k := 0; err == nil; k++ {
+			raw := gameJSON(said.Text)
+			var w *gameWish
+			faults := []string{"- " + gameNoJSON()[0].text}
+			if raw != nil {
+				w, faults = readGameWish(raw, g.old)
+			}
+			if len(faults) == 0 || k == 2 && w != nil && !w.nothing() { // what's right of it counts
+				g.l.says(said.Chat, w.says(g.old.plan))
+				return w, nil
+			}
+			if k == 2 {
+				break
+			}
+			g.l.says(said.Chat, "sent back")
+			p.Chat, p.Words = said.Chat, "A program read your answer. What it found:\n"+strings.Join(faults[:min(8, len(faults))], "\n")+"\n\nSend the whole JSON again with that put right."
+			said, err = g.l.send(ctx, on, p)
+		}
+		return nil, firstError(err, errors.New("it can't be read"))
+	}}
+	return hydraShare(g.l, hydraPool{Tries: 2, Until: gameUntil(2*g.longest(3000), 2*time.Minute, 10*time.Minute)}, []hydraJob[*gameWish]{job})["which"]
+}
+
+// says is what the answer comes to, for its row.
+func (w *gameWish) says(p *gamePlan) string {
+	var out []string
+	for _, x := range w.parts {
+		out = append(out, p.titleOf(x.key))
+	}
+	for _, x := range w.numbers {
+		if x.of == "hearts" {
+			out = append(out, x.make+" hearts")
+		} else if x.of == "game" {
+			out = append(out, "all of it "+x.make)
+		} else {
+			out = append(out, p.titleOf(x.of)+" "+x.make)
+		}
+	}
+	for k := range w.names {
+		out = append(out, p.titleOf(k)+": another name")
+	}
+	for _, k := range w.out {
+		out = append(out, p.titleOf(k)+": taken out")
+	}
+	if len(out) == 0 {
+		return "nothing in the game"
+	}
+	slices.Sort(out)
+	return strings.Join(out, ", ")
+}
+
+// renamed does what's only in the plan: other names, and what's taken out, as long as there's a game without it.
+func (g *gameWork) renamed(w *gameWish) {
+	p := g.plan
+	for _, k := range w.out {
+		worlds, monsters, weapons, _, _ := p.counts(false)
+		kind, id := gamePieceOf(k)
+		switch {
+		case kind == "world" && worlds < 2, kind == "monster" && monsters < 2, kind == "weapon" && weapons < 2:
+			g.told = append(g.told, p.titleOf(k)+" is still there: without it there would be no game.")
+			continue
+		case kind == "world":
+			p.Worlds = slices.DeleteFunc(p.Worlds, func(x *gameWorld) bool { return x.ID == id })
+			p.Bosses = slices.DeleteFunc(p.Bosses, func(x *gameBoss) bool { return x.World == id })
+			for _, m := range p.Monsters {
+				if m.Worlds = slices.DeleteFunc(m.Worlds, func(w string) bool { return w == id }); len(m.Worlds) == 0 {
+					m.Worlds = []string{p.Worlds[0].ID}
+				}
+			}
+		case kind == "monster":
+			p.Monsters = slices.DeleteFunc(p.Monsters, func(x *gameMonster) bool { return x.ID == id })
+		case kind == "weapon":
+			p.Weapons = slices.DeleteFunc(p.Weapons, func(x *gameWeapon) bool { return x.ID == id })
+		case kind == "pickup":
+			p.Pickups = slices.DeleteFunc(p.Pickups, func(x *gamePickup) bool { return x.ID == id })
+		case kind == "ware":
+			p.Wares = slices.DeleteFunc(p.Wares, func(x *gameWare) bool { return x.ID == id })
+		case kind == "boss":
+			if p.deep() {
+				p.Bosses = slices.DeleteFunc(p.Bosses, func(x *gameBoss) bool { return x.ID == id })
+			} else {
+				p.Boss = nil
+			}
+		case kind == "shop":
+			p.Shop, p.Wares = nil, nil
+		}
+		g.told, g.replans = append(g.told, g.old.plan.titleOf(k)+" is out of the game."), true
+	}
+	if p.deep() {
+		p.sortBosses()
+	}
+	for k, name := range w.names {
+		n := p.nameOf(k)
+		if n == nil || n.Name == name {
+			continue
+		}
+		g.told, g.replans = append(g.told, n.Name+" is called "+name+" now."), true
+		n.Name = name
+	}
+	slices.Sort(g.told)
+}
+
+// nameOf is where a piece has its name, nil for one that has none.
+func (p *gamePlan) nameOf(key string) *gameNamed {
+	kind, id := gamePieceOf(key)
+	switch {
+	case !p.names(key):
+	case kind == "hero":
+		return &p.Hero.gameNamed
+	case kind == "world":
+		return &p.world(id).gameNamed
+	case kind == "monster":
+		return &p.monster(id).gameNamed
+	case kind == "weapon":
+		return &p.weapon(id).gameNamed
+	case kind == "pickup":
+		return &p.pickup(id).gameNamed
+	case kind == "boss":
+		return &p.bossOf(id).gameNamed
+	case kind == "ware":
+		return &p.ware(id).gameNamed
+	case kind == "shop":
+		return &p.Shop.gameNamed
+	case kind == "coin":
+		return &p.Money.gameNamed
+	}
+	return nil
+}
+
+// altered is whether there's anything to put into the chat.
+func (g *gameWork) altered() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.changes)+len(g.tuned) > 0 || g.replans
+}
+
+// ---------- a piece ----------
+
+// gameAsPlanned are the faults of a piece that isn't as the plan has it, or that's dark. What somebody wants different may be
+// just that, and who's hard to see gets a light line around by the frame.
+var gameAsPlanned = []string{"moves", "attacks", "shoots", "sample", "drowns", "dark"}
+
+// codeIn is the code in a piece's file, without the line Hydra puts around it (gamePieceFile). One that somebody wrote by
+// themselves is all of it.
+func codeIn(file []byte) string {
+	s := string(file)
+	if m := gameAround.FindStringSubmatch(s); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	return strings.TrimSpace(s)
+}
+
+var gameAround = regexp.MustCompile(`(?s)^/\*.*?\*/ \(\(setTimeout\) => \{ (.*)\n\}\)\(FRAME\.soon\);\s*$`)
+
+func (g *gameWork) changeParts(w *gameWish) {
+	if len(w.parts) == 0 {
+		return
+	}
+	g.l.phase("pieces", len(w.parts), "")
+	defer g.l.phaseOver("pieces")
+	until := gameUntil(4*g.longest(9000), 5*time.Minute, time.Hour)
+	var jobs []hydraJob[*gameMade]
+	for _, x := range w.parts {
+		kind, _ := gamePieceOf(x.key)
+		jobs = append(jobs, hydraJob[*gameMade]{Key: x.key,
+			Fit:  func(on hydraLane) bool { return kind != "world" && kind != "boss" && kind != "hero" || g.quick(on) },
+			Done: g.keep,
+			Do:   func(ctx context.Context, on hydraLane) (*gameMade, error) { return g.changedPiece(ctx, on, x, until) }})
+	}
+	got := hydraShare(g.l, hydraPool{Tries: 2, Until: until}, jobs)
+	for _, x := range w.parts {
+		if got[x.key] != nil {
+			g.changes = append(g.changes, x.key)
+		}
+	}
+}
+
+// asChanged is the plan with what's different now about the pieces that were changed: whoever adds more later knows it.
+func (g *gameWork) asChanged(p *gamePlan, best map[string]*gameMade) *gamePlan {
+	if g.wish == nil {
+		return p
+	}
+	p = p.clone()
+	for _, x := range g.wish.parts {
+		if n := p.nameOf(x.key); n != nil && best[x.key] != nil {
+			n.What = gameCutAt(strings.TrimSuffix(n.What, ".")+". "+upperFirst(x.different), 600)
+		}
+	}
+	return p
+}
+
+// changedPiece has one piece changed. It's tried as it was too: what was wrong with it before isn't the change's fault.
+func (g *gameWork) changedPiece(ctx context.Context, on hydraLane, x gamePartWish, until time.Time) (*gameMade, error) {
+	kind, id := gamePieceOf(x.key)
+	old := codeIn(g.old.pieces[x.key].file)
+	general := func(r gameTried) gameTried {
+		r.faults = slices.DeleteFunc(slices.Clone(r.faults), func(f gameFault) bool {
+			first, _, _ := strings.Cut(f.key, " ")
+			return slices.Contains(gameAsPlanned, first)
+		})
+		return r
+	}
+	was := general(g.tried(ctx, gameJob{x.key, 0}, old, 0).gameTried)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	how := g.old.plan.contract(x.key)
+	if kind != "music" && kind != "effects" {
+		how = gameShapes + "\n\n" + how
+	}
+	if id != "" {
+		how += fmt.Sprintf("\nThe id in the first line stays %q.", id)
+	}
+	title := g.old.plan.titleOf(x.key)
+	look := 2
+	if kind == "music" || kind == "effects" {
+		look = 0
+	}
+	q := hydraPrompt{Phase: "pieces", Title: title, Doing: "writing", Words: fmt.Sprintf(gameChangeWords, how, old, g.goal, x.different), Most: g.most(on, 4000)}
+	said, err := g.l.send(ctx, on, q)
+	var best *gameMade // what can be used, with the fewest faults it didn't have before
+	fewest := 0
+	for k := 0; err == nil; k++ {
+		m := g.tried(ctx, gameJob{x.key, 1}, gameCodeOf(said.Text), look)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		m.gameTried = general(m.gameTried)
+		if strings.Join(strings.Fields(m.js), " ") == strings.Join(strings.Fields(old), " ") {
+			m.faults = append(m.faults, gameFault{key: "same", text: "It is the same as before, word for word: nothing about it was changed."})
+		}
+		had := faultKeys(was.faults)
+		fresh := slices.DeleteFunc(slices.Clone(m.faults), func(f gameFault) bool { return slices.Contains(had, f.key) })
+		if (usable(m.gameTried) || !usable(was)) && !slices.ContainsFunc(fresh, func(f gameFault) bool { return f.key == "same" || slices.Contains(gameFatal, f.key) }) && (best == nil || len(fresh) < fewest) {
+			best, fewest = m, len(fresh)
+		}
+		if best != nil {
+			g.l.says(said.Chat, map[bool]string{true: "changed, and works", false: "changed, " + best.says(k)}[fewest == 0])
+		} else {
+			g.l.says(said.Chat, m.says(k))
+		}
+		if len(fresh) == 0 || k == 3 || best != nil && k == 2 || time.Until(until) < 40*time.Second {
+			break
+		}
+		q.Chat, q.Words = said.Chat, fmt.Sprintf(gameBack, faultLines(fresh, 6))
+		said, err = g.l.send(ctx, on, q)
+	}
+	if best != nil {
+		if best.at != "" {
+			g.shows(said.Chat, title, best.at)
+		}
+		return best, nil
+	}
+	return nil, firstError(err, errors.New("it isn't as it should be"))
+}
+
+// ---------- how hard, and how quick ----------
+
+// changeNumbers changes what's only a number, and has the robot play until it shows: of so many tries one more in seven gets
+// past, or one less.
+func (g *gameWork) changeNumbers(w *gameWish) {
+	if len(w.numbers) == 0 {
+		return
+	}
+	p, tune := g.thePlan(), g.old.begins()
+	raw := func(name string, v any) { g.hand[name], g.tuned = v, append(g.tuned, name) }
+	var worlds, bosses []int
+	harder := map[int]bool{}
+	for _, x := range w.numbers {
+		kind, id := gamePieceOf(x.of)
+		more := x.make == "harder" || x.make == "quicker" || x.make == "stronger"
+		title := strings.TrimPrefix(g.old.plan.titleOf(x.of), "The weapon ")
+		switch {
+		case x.of == "hearts":
+			n, _ := gameNumber(x.make)
+			raw("hearts", n)
+			g.told = append(g.told, fmt.Sprintf("The hero begins with %s now.", countOf(int(n), "heart", "hearts")))
+		case x.of == "game" && (x.make == "slower" || x.make == "quicker"):
+			was, _ := gameNumber(tune.values()["speed"])
+			raw("speed", math.Round(min(max(was*map[bool]float64{true: 1.2, false: .82}[more], 60), 220)))
+			g.told = append(g.told, "The game goes "+map[bool]string{true: "faster", false: "slower"}[more]+" now.")
+		case kind == "monster" && (x.make == "slower" || x.make == "quicker"):
+			was := tune.slow[id]
+			if was == 0 {
+				was = 1
+			}
+			raw("slow:"+id, round2(min(max(was*map[bool]float64{true: 1.4, false: .65}[more], .2), 3)))
+			g.told = append(g.told, title+" is "+x.make+" now.")
+		case kind == "monster": // stronger or weaker: how quick it is, and with it how often it hits
+			was := tune.slow[id]
+			if was == 0 {
+				was = 1
+			}
+			raw("slow:"+id, round2(min(max(was*map[bool]float64{true: 1.25, false: .75}[more], .2), 3)))
+			g.told = append(g.told, title+" is "+x.make+" now.")
+		case kind == "weapon":
+			was := tune.power[id]
+			if was == 0 {
+				was = 1
+			}
+			raw("power:"+id, math.Round(min(max(was*map[bool]float64{true: 1.45, false: .65}[more], .05), 20)*1000)/1000)
+			g.told = append(g.told, title+" is "+map[bool]string{true: "stronger", false: "weaker"}[more]+" now.")
+		case kind == "boss":
+			if i := g.bossAt(id); i >= 0 {
+				bosses, harder[-1-i] = append(bosses, i), more
+			}
+		case kind == "world":
+			if i := worldRank(p, id); i >= 0 && i < len(p.Worlds) {
+				worlds, harder[i] = append(worlds, i), more
+			}
+		case x.of == "game":
+			for i := range p.Worlds {
+				worlds, harder[i] = append(worlds, i), more
+				if g.bossOfWorld(i) != nil {
+					bosses, harder[-1-i] = append(bosses, i), more
+				}
+			}
+		}
+	}
+	if len(worlds)+len(bosses) > 0 {
+		g.playNumbers(worlds, bosses, harder)
+	}
+}
+
+// bossOfWorld is the boss at the end of the world with that number, nil for none.
+func (g *gameWork) bossOfWorld(i int) *gameBoss {
+	p := g.thePlan()
+	for _, b := range p.allBosses() {
+		if b.World == p.Worlds[i].ID || b.World == "" && i == len(p.Worlds)-1 {
+			return b
+		}
+	}
+	return nil
+}
+
+func (g *gameWork) bossAt(id string) int {
+	for i := range g.thePlan().Worlds {
+		if b := g.bossOfWorld(i); b != nil && b.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// playNumbers makes worlds and bosses easier or harder until the robot feels it.
+func (g *gameWork) playNumbers(worlds, bosses []int, harder map[int]bool) {
+	p := g.thePlan()
+	laid := *g.old
+	laid.plan, laid.hand = p, g.hand
+	step := func(more bool) float64 { return map[bool]float64{true: 1.18, false: .82}[more] }
+	set := func(i int, boss bool, t *gameTune, share string) {
+		w := p.Worlds[i]
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if boss {
+			b := g.bossOfWorld(i)
+			g.hand["boss:"+b.ID] = map[string]any{"hp": t.boss[b.ID].HP, "ease": t.boss[b.ID].Ease}
+			g.tuned = append(g.tuned, "boss:"+b.ID)
+			g.told = append(g.told, fmt.Sprintf("%s is %s now%s.", b.Name, map[bool]string{true: "harder", false: "easier"}[harder[-1-i]], share))
+			return
+		}
+		g.hand["hard:"+w.ID] = t.hard[i]
+		g.tuned = append(g.tuned, "hard:"+w.ID)
+		g.told = append(g.told, fmt.Sprintf("%s is %s now%s.", w.Name, map[bool]string{true: "harder", false: "easier"}[harder[i]], share))
+	}
+	more := func(t *gameTune, i int, boss, more bool) {
+		k := step(more)
+		if boss {
+			b := g.bossOfWorld(i)
+			q, ok := t.boss[b.ID]
+			if !ok {
+				q = gameBossTune{HP: 34, Ease: 1}
+			}
+			t.boss[b.ID] = gameBossTune{HP: math.Round(min(max(q.HP*k, 5), 900)), Ease: round2(min(max(q.Ease*(1+(k-1)/2), .3), 2.2))}
+			return
+		}
+		t.hard[i] = round2(min(max(t.hard[i]*k, .2), 4))
+	}
+	blind := func() { // nobody can play here: two steps
+		t := laid.begins()
+		for _, i := range worlds {
+			more(t, i, false, harder[i])
+			more(t, i, false, harder[i])
+			set(i, false, t, "")
+		}
+		for _, i := range bosses {
+			more(t, i, true, harder[-1-i])
+			more(t, i, true, harder[-1-i])
+			set(i, true, t, "")
+		}
+	}
+	if g.blind.Load() {
+		blind()
+		return
+	}
+	err := laid.robot(g.l.ctx, gameChromes, time.Now().Add(80*time.Second), func(r *gameRobot) error {
+		if err := r.income(nil); err != nil { // what somebody has bought who comes there
+			return err
+		}
+		var mu sync.Mutex
+		type one struct {
+			i    int
+			boss bool
+		}
+		var all []one
+		for _, i := range worlds {
+			all = append(all, one{i, false})
+		}
+		for _, i := range bosses {
+			all = append(all, one{i, true})
+		}
+		return r.crew.each(len(all), func(t *gameTab, k int) error {
+			x := all[k]
+			up := harder[x.i]
+			if x.boss {
+				up = harder[-1-x.i]
+			}
+			measure := func() (float64, error) {
+				if x.boss {
+					var m fightPlayed
+					err := t.ask(r.with(nil)+fmt.Sprintf("TRY.bossfight(%d, %d, %s, 1)", x.i, gameFights, jsArg(r.kits[x.i])), gamePlayTime, &m)
+					return m.Won / float64(gameFights), err
+				}
+				var m levelPlayed
+				err := t.ask(r.with(nil)+fmt.Sprintf("TRY.level(%d, %d, 0, %s)", x.i, gameLevels, jsArg(r.kits[x.i])), gamePlayTime, &m)
+				return m.Past / max(m.Of, 1), err
+			}
+			first, err := measure()
+			if err != nil {
+				return err
+			}
+			now := first
+			for n := 1; n <= 8; n++ {
+				r.mu.Lock()
+				more(r.tune, x.i, x.boss, up)
+				r.mu.Unlock()
+				if now, err = measure(); err != nil {
+					return err
+				}
+				if n >= 2 && (up && (now <= first-.14 || now < .55) || !up && (now >= max(first+.14, .7) || now > .97)) || r.late() {
+					break
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			share := fmt.Sprintf(": of 100 tries a program with a person's hands gets past in %.0f, and before it did in %.0f", 100*now, 100*first)
+			if math.Abs(now-first) < .02 {
+				share = ""
+			}
+			set(x.i, x.boss, r.tune, share)
+			return nil
+		})
+	})
+	if err != nil && g.l.ctx.Err() == nil {
+		log.Printf("hydra: the robot couldn't try how hard it is: %v", err)
+		blind()
+	}
+}
+
+// ---------- the end ----------
+
+// changed is the reply: what's different now, as far as it's in the game that's shown.
+func (g *gameWork) changed(w *gameWish) hydraEnd {
+	v := g.shown
+	if v == nil {
+		why := firstOf(g.last, "no change came that works in it")
+		if g.l.stopped() {
+			why = "it was stopped before anything was changed"
+		}
+		return hydraEnd{Text: "The game stays as it was: " + strings.TrimSuffix(why, ".") + ". Nothing in its folder was changed.", Says: "Nothing was changed"}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "**%s** is changed.\n", v.plan.Title)
+	var changes, told []string
+	for _, x := range w.parts {
+		title := g.old.plan.titleOf(x.key)
+		if c := v.pieces[x.key]; c.js == "" || !slices.Contains(g.changes, x.key) {
+			told = append(told, title+" is as it was: no change to it came that works.")
+			continue
+		}
+		told, changes = append(told, title+": "+sentence(lowerFirst(x.different))), append(changes, x.key)
+	}
+	for _, s := range append(told, g.told...) {
+		b.WriteString("\n- " + sentence(upperFirst(s)))
+	}
+	b.WriteString("\n\nEverything else in it is as it was.")
+	if s := g.keptWords(); s != "" {
+		b.WriteString(s)
+	}
+	b.WriteString("\n\n" + g.triedOut(v))
+	if n := len(changes); n > 0 {
+		var files []string
+		for _, k := range changes[:min(n, 4)] {
+			files = append(files, "`"+path.Join(g.old.in, k+".js")+"`")
+		}
+		s := fmt.Sprintf("\n\n%s %s new.", andList(files), map[bool]string{true: "is", false: "are"}[len(files) == 1])
+		if len(g.kept) > 0 {
+			s += fmt.Sprintf(" As %s before, %s in `%s/%s`: put it back, and load the page again, if you liked that better.", map[bool]string{true: "it was", false: "they were"}[n == 1], map[bool]string{true: "it's", false: "they're"}[n == 1], gameBefore, g.kept[len(g.kept)-1])
+		}
+		b.WriteString(s)
+	}
+	return hydraEnd{Text: b.String(), Says: shortLine("What was to change: "+w.says(g.old.plan), 200)}
+}
