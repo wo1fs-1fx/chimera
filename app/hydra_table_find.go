@@ -1365,17 +1365,24 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 		arts = map[string]*wikiArticle{}
 	}
 	// What those are called that are sure to be of the kind tells of the others: a skyscraper is a building where many of them are one.
-	called := map[string]int{}
+	called, share := map[string]int{}, map[string][]string{} // and what all of them have beside it has to be there too: a football player is no chess player
 	for t, ns := range ask {
 		for i := len(ns) - 1; i >= 0; i-- {
 			if a := arts[ns[i]]; a != nil && a.Props.Disambiguation == nil && !a.ToSection && t.short == "" && (slices.Contains(t.leadTo(), ns[i]) || p.kin(a)) {
-				called[headNoun(a.Description)]++
+				noun, says := headNoun(a.Description), nameTokens(a.Description)
+				if called[noun]++; called[noun] == 1 {
+					share[noun] = slices.DeleteFunc(slices.Clone(says), func(w string) bool { return len(w) < 3 || docStop[w] })
+				}
+				share[noun] = slices.DeleteFunc(share[noun], func(w string) bool { return !slices.Contains(says, w) })
 				break
 			}
 		}
 	}
 	delete(called, "")
-	kin := func(a *wikiArticle) bool { return p.kin(a) || called[headNoun(a.Description)] > 2 }
+	kin := func(a *wikiArticle) bool {
+		noun, says := headNoun(a.Description), nameTokens(a.Description)
+		return p.kin(a) || called[noun] > 2 && !slices.ContainsFunc(share[noun], func(w string) bool { return !slices.Contains(says, w) })
+	}
 	for t, ns := range ask {
 		for i := len(ns) - 1; i >= 0; i-- { // the fuller name first
 			a := arts[ns[i]]

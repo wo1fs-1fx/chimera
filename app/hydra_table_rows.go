@@ -691,7 +691,13 @@ A line for each and nothing else, in this form, here for songs that came out in 
 
 Some are new, so not knowing one is no reason for BREAKS. How large, long, old or well known one is doesn't matter here.`
 
-var fitRe = regexp.MustCompile(`(?m)^\W*(\d{1,2})\W+(.*?)\W*\b(MEETS|BREAKS|UNKNOWN)\b\W*$`)
+// tableFitForm is for whoever argued about each and was cut off before the last.
+const tableFitForm = `Give the words alone now, a line for each from number %d on: its number and MEETS, BREAKS or UNKNOWN. No reasons.`
+
+var (
+	fitRe    = regexp.MustCompile(`(?m)^\W*(\d{1,2})[\s.:)|\]–—-]+(.*?)\b(MEETS|BREAKS|UNKNOWN)\b\W*$`)
+	fitWhyRe = regexp.MustCompile(`(?m)^\W*(\d{1,2})[\s.:)|\]–—-]+(?:(.*?)[–—:|>→-]\s*)?\b(MEETS|BREAKS|UNKNOWN)\b\s*(?:\((.*)\)\W*|[:;,–—-]+(.*))$`) // with the reason behind it
+)
 
 const tableFitEach = 20 // things in one part
 
@@ -717,7 +723,7 @@ func (r *tableRun) suited(things []*tableThing) []*tableThing {
 		}
 	}
 	tableShare(r.l, hydraPool{Until: r.until(.5), Tries: 2}, r.fitJobs(from))
-	out := r.unsuited(from)
+	out := r.unsuited(from, false)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, t := range out {
@@ -740,8 +746,9 @@ func (r *tableRun) fitJobs(things []*tableThing) (jobs []hydraJob[tableTold]) {
 	}
 	things = slices.DeleteFunc(slices.Clone(things), func(t *tableThing) bool { return r.fits[t] != nil })
 	r.mu.Unlock()
-	when := slices.DeleteFunc(slices.Clone(r.p.Belongs), func(s string) bool { return len(r.p.Limits) > 0 && hasDigit(s) }) // those a program holds against the pages' own figures
-	if len(r.p.Belongs) == 0 && r.p.One != "" {
+	// What a program holds against the pages' own figures is no question of what somebody remembers.
+	when := slices.DeleteFunc(slices.Clone(r.p.Belongs), func(s string) bool { return len(r.p.Limits) > 0 && hasDigit(s) || r.p.byFigures(s) })
+	if r.p.One != "" && len(when) == 0 && len(r.p.Limits) == 0 { // nothing's said of it, or only which come first
 		when = []string{"is one " + r.p.One}
 	}
 	if r.own || len(when) == 0 {
@@ -753,7 +760,11 @@ func (r *tableRun) fitJobs(things []*tableThing) (jobs []hydraJob[tableTold]) {
 		part := things[from:min(from+tableFitEach, len(things))]
 		var b strings.Builder
 		for k, t := range part {
-			fmt.Fprintf(&b, "%d. %s\n", k+1, r.brief(t, 200))
+			says := r.brief(t, 200)
+			if r.p.rank >= 0 && len(t.facts) > 0 { // the figure alone doesn't say where it is
+				says = strings.Join(slices.DeleteFunc([]string{t.name, t.what, cutAtWord(t.facts[0].text, 300)}, func(s string) bool { return s == "" }), " | ")
+			}
+			fmt.Fprintf(&b, "%d. %s\n", k+1, says)
 		}
 		words := fmt.Sprintf(tableFitWords, bare.frameFor(tableAsked), strings.TrimSpace(b.String()), strings.Join(when, "; "))
 		for v := range clampInt(len(r.l.lanes())+1, 2, 3) {
@@ -764,14 +775,28 @@ func (r *tableRun) fitJobs(things []*tableThing) (jobs []hydraJob[tableTold]) {
 				if err != nil {
 					return told, err
 				}
-				seen, breaks := map[int]bool{}, 0
-				r.mu.Lock()
-				for _, m := range fitRe.FindAllStringSubmatch(strings.ReplaceAll(said.Text, "**", ""), -1) {
-					n, _ := strconv.Atoi(m[1])
-					if n < 1 || n > len(part) || seen[n] {
-						continue
+				seen, breaks := map[int][]string{}, 0
+				read := func(text string) {
+					text = strings.ReplaceAll(text, "**", "")
+					for _, m := range append(fitRe.FindAllStringSubmatch(text, -1), fitWhyRe.FindAllStringSubmatch(text, -1)...) {
+						if n, _ := strconv.Atoi(m[1]); n >= 1 && n <= len(part) && seen[n] == nil {
+							seen[n] = m
+						}
 					}
-					seen[n] = true
+				}
+				read(said.Text)
+				if said.Msg.Cut && len(seen) < len(part) {
+					n := 1
+					for seen[n] != nil {
+						n++
+					}
+					rest := 40 + 10*(len(part)-n+1)
+					if again, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Chat: said.Chat, Most: answerTime(on, rest), Tokens: rest, Words: fmt.Sprintf(tableFitForm, n)}); err == nil {
+						read(again.Text)
+					}
+				}
+				r.mu.Lock()
+				for n, m := range seen {
 					t := part[n-1]
 					f := r.fits[t]
 					if f == nil {
@@ -781,7 +806,9 @@ func (r *tableRun) fitJobs(things []*tableThing) (jobs []hydraJob[tableTold]) {
 					if f.all++; m[3] == "BREAKS" {
 						breaks++
 						f.breaks++
-						f.why = firstOf(f.why, t.without(m[2]))
+						for _, says := range append([]string{m[2]}, m[4:]...) {
+							f.why = firstOf(f.why, t.without(says))
+						}
 					}
 				}
 				r.mu.Unlock()
@@ -793,21 +820,45 @@ func (r *tableRun) fitJobs(things []*tableThing) (jobs []hydraJob[tableTold]) {
 	return jobs
 }
 
+// byFigures is whether a sentence on what belongs speaks of which come first or of a limit: "larger than any other by the area", "has more than a
+// thousand employees". The pages' figures decide that. One that lets more in stays.
+func (p *tablePlan) byFigures(says string) bool {
+	if letsInRe.MatchString(says) {
+		return false
+	}
+	rest := strings.Join(slices.DeleteFunc(nameTokens(says), func(w string) bool { return p.kind[w] }), " ") // a column's words may have "river length"
+	for k, c := range p.Columns {
+		if (k == p.rank || slices.ContainsFunc(p.Limits, func(x *tableLimit) bool { return x.col == k })) && c.about(rest) {
+			return true
+		}
+	}
+	return p.rank >= 0 && firstsRe.MatchString(says)
+}
+
+var (
+	letsInRe = regexp.MustCompile(`(?i)\b(?:also|even|partly|counts?|auch|teilweise|aussi|también|anche)\b`)
+	firstsRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:(?:larg|bigg|long|high|tall|deep|great|old|new|earli|lat|small|short|low|heavi|fast|rich|busi|young)est|top|rank(?:s|ed|ing)?|than any other|(?:größ|höch|läng|tief|ält|jüng|klein|schwer|schnell|reich)e?s?te[nrms]?|(?:plus|más|più) (?:grand|haut|long|profond|ancien|alt|larg|viej|antigu|lung|antic)\pL*)(?:\PL|$)`)
+)
+
 // without is what somebody says of a thing, without its name in front.
 func (t *tableThing) without(says string) string {
-	says = strings.TrimSpace(says)
+	const marks = " .|:;,–—-→=>\"“”"
+	says = strings.Trim(says, marks)
 	for _, n := range append([]string{t.name}, t.names...) {
-		if len(says) > len(n) && strings.EqualFold(says[:len(n)], n) {
-			says = strings.TrimLeft(says[len(n):], " |:;,–—-")
+		if len(says) < len(n) || !strings.EqualFold(says[:len(n)], n) {
+			continue
+		}
+		if r, _ := utf8.DecodeRuneInString(says[len(n):]); !unicode.IsLetter(r) && !unicode.IsDigit(r) { // "Google's language" isn't Go
+			says = strings.TrimLeft(says[len(n):], marks)
 			break
 		}
 	}
-	return shortLine(strings.Trim(says, " .|"), 160)
+	return shortLine(says, 160)
 }
 
 // unsuited is what most of those who were asked say breaks a condition of the message. Where that's more than half of what models named with
 // the message in mind, or of all when they named hardly any, a condition was taken wrong, and it's left to those who read the pages.
-func (r *tableRun) unsuited(things []*tableThing) (out []*tableThing) {
+func (r *tableRun) unsuited(things []*tableThing, read bool) (out []*tableThing) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	meant, gone := 0, 0
@@ -817,7 +868,7 @@ func (r *tableRun) unsuited(things []*tableThing) (out []*tableThing) {
 			continue
 		}
 		breaks := f.breaks > 1 && 2*f.breaks > f.all
-		if breaks {
+		if breaks && (read || f.breaks == f.all) { // before its page was read all have to say so: else that decides (fitting)
 			out = append(out, t)
 		}
 		if t.meant() {
@@ -826,23 +877,30 @@ func (r *tableRun) unsuited(things []*tableThing) (out []*tableThing) {
 			}
 		}
 	}
-	if meant > 2 && 2*gone > meant || meant < 3 && 2*len(out) > len(things) {
+	if meant > 2 && 2*gone > meant || meant < 3 && 2*len(out) > len(things) && (!read || len(out) > tableFitEach) { // of a few their pages decide (fitting)
 		return nil
 	}
 	return out
 }
 
-// fitting is that for the rows: those that weren't asked about before are held against the message while pages are being read.
+// fitting is that for the rows: those that weren't asked about before are held against the message while pages are being read. Where somebody
+// has read a thing's page and took it all the same, another one decides by what the page says: these only had a line on it, and what they
+// remember.
 func (r *tableRun) fitting() {
-	out := r.unsuited(r.things)
+	out := r.unsuited(r.things, true)
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	for _, t := range out {
-		if t.belongs || t.whyNot == "" {
-			t.whyNot = r.fits[t].says()
+		why := r.fits[t].says()
+		delete(r.fits, t) // once
+		if t.read && t.belongs {
+			t.second, t.differ = &tableTold{why: why, by: t.first}, []int{-1}
+			continue
 		}
+		t.whyNot = firstOf(t.whyNot, why)
 		t.belongs, t.asks, t.differ = false, nil, nil
 	}
+	r.mu.Unlock()
+	r.third(r.until(.9))
 }
 
 // ---------- the rounds ----------
@@ -885,10 +943,7 @@ func (r *tableRun) readAll(things []*tableThing) {
 	go func() { defer beside.Done(); defer tableNet("version", nil); r.showing(reading) }()
 
 	var looking sync.WaitGroup
-	jobs := r.fitJobs(things)
-	r.mu.Lock()
-	r.steps += len(jobs)
-	r.mu.Unlock()
+	var jobs []hydraJob[tableTold]
 	for i, t := range things {
 		jobs = append(jobs, hydraJob[tableTold]{Key: fmt.Sprint(i),
 			Fit: func(hydraLane) bool { r.mu.Lock(); defer r.mu.Unlock(); return t.got },
@@ -902,7 +957,11 @@ func (r *tableRun) readAll(things []*tableThing) {
 				}
 			}})
 	}
-	tableShare(l, hydraPool{Until: until, Done: func(string) { r.tell(false) }}, jobs)
+	fits := r.fitJobs(things) // behind the rows: whoever has no page to read yet does them, and with little time the rows go first
+	r.mu.Lock()
+	r.steps += len(fits)
+	r.mu.Unlock()
+	tableShare(l, hydraPool{Until: until, Done: func(string) { r.tell(false) }}, append(jobs, fits...))
 	r.fitting()
 	r.mu.Lock()
 	r.through = ctx.Err() == nil
@@ -1177,7 +1236,7 @@ func (r *tableRun) decided(t *tableThing, d map[int]string) {
 			if was {
 				t.whyNot = t.second.why
 			}
-			t.differ = nil
+			t.differ, t.asks = nil, nil
 			return
 		}
 		if !was { // the first had turned it away: its cells are the second one's
