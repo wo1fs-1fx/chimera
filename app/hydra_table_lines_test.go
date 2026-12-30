@@ -36,7 +36,7 @@ func TestAPageAsLinesAndLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.Join(p.lines, "\n")
-	for _, want := range []string{"# Cameras of the harbor", "They weigh 1,250 g and cover 12 km2, or 4.5 × 10^6 m2.", "\nWeight: 440 g (0.97 lb)\n", "\nBody\n", "\nLens mount: Harbor X\n",
+	for _, want := range []string{"# Cameras of the harbor", "They weigh 1\u202f250 g and cover 12 km2, or 4.5 × 10^6 m2.", "\nWeight: 440 g (0.97 lb)\n", "\nBody\n", "\nLens mount: Harbor X\n",
 		"\nAcme\nAcme | Model: Harbor X1 † | Weight body: 400 g | Weight with battery: 440 g | Year: 2014\n", "Model: Harbor X2 | Weight body: 510 g | Year: 2014", "Model: Harbor X3 | Weight with battery: 600 g | Year: 2016",
 		"\nRank: 1 | Place: Bergen | Shops: 12\n", "\nAcme – maker of the first\n", "\nShutter: 1/4000 s\nand slower\nalone\n", "\nPrice $1,299\n", "\nInner: 5\n", "\nLaid out\n", "\nThe end is near."} {
 		if !strings.Contains("\n"+text, want) {
@@ -162,5 +162,38 @@ func TestWhatATableSearchesFor(t *testing.T) {
 		if got := w.searchFor(in); got != want {
 			t.Errorf("%q: %q, not %q", in, got, want)
 		}
+	}
+}
+
+// A box beside the text keeps its order: a cell with a long list in it is one line like any other, and what has no name of its
+// own, a map with all that's written on it, comes after the facts.
+func TestABoxWithALongListInIt(t *testing.T) {
+	var many, places []string
+	for i := range 40 {
+		many, places = append(many, fmt.Sprintf("<li>Harbor Service %d</li>", i)), append(places, fmt.Sprintf("<div>Place %d</div>", i))
+	}
+	page := "<html><body><h1>Acme</h1><table class=infobox><tr><td colspan=2>" + strings.Join(places, "") + "</td></tr><tr><th>Services</th><td><ul>" + strings.Join(many, "") + "</ul></td></tr><tr><th>Founded</th><td>July 5, 1994</td></tr><tr><th>Industry</th><td>Boats</td></tr><tr><th>Employees</th><td>614</td></tr></table><p>" + strings.Repeat("Acme makes boats. ", 30) + "</p></body></html>"
+	p, err := readTablePage(tableAnswer{url: "https://acme.example/", kind: "text/html", body: []byte(page)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.lines) < 6 || !strings.HasPrefix(p.lines[1], "Services: Harbor Service 0 Harbor Service 1") || len(p.lines[1]) > 300 || p.lines[2] != "Founded: July 5, 1994" || p.lines[4] != "Employees: 614" || p.lines[5] != "Place 0" {
+		t.Errorf("%q", p.lines[:min(len(p.lines), 8)])
+	}
+}
+
+// What one column has many lines of doesn't leave none for another.
+func TestEachColumnHasItsLines(t *testing.T) {
+	lines := []string{"# Acme"}
+	for i := range 60 {
+		lines = append(lines, fmt.Sprintf("Acme Service %d", i))
+	}
+	lines = append(lines, "Founded: July 5, 1994")
+	for i := range 60 {
+		lines = append(lines, fmt.Sprintf("Year: %d | Revenue: $%d million | Profit: $%d million | Employees: %d", 1995+i%30, 100+i, 10+i, 600+i))
+	}
+	cols := []*tableColumn{aColumn(tableNumber, "Revenue", "US dollars", "revenue"), aColumn(tableNumber, "Profit", "US dollars", "profit"), aColumn(tableNumber, "Employees", "", "employees"), aColumn(tableYear, "Founded", "", "founded")}
+	if got := passage(lines, cols, 1500, 16); !slices.Contains(got, "Founded: July 5, 1994") {
+		t.Errorf("%d lines, and none says when it was founded", len(got))
 	}
 }

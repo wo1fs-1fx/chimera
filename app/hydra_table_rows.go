@@ -38,10 +38,14 @@ type tableRun struct {
 	who     map[string]int // how many answers each computer gave
 	steps   int            // prompts the rows take, as far as that's known
 	through bool           // every thing had its turn
+	own     bool           // the message lists its rows itself: each of them has one
+	fetched chan struct{}  // closed when every thing's own pages have been looked for
 	told    time.Time      // when the block last heard how it goes
 
 	lanes   []hydraLane // who's there, as last looked
 	lanesAt time.Time
+
+	forms sync.Map // how each page writes its figures, by its address
 
 	shown tableShown // hydra_table_out.go
 }
@@ -49,8 +53,9 @@ type tableRun struct {
 // tableRead is how far a thing's row is.
 type tableRead struct {
 	pages   []*tablePage
-	got     bool // its pages are there, or none are
-	looking bool // more pages are being looked for
+	got     bool   // its pages are there, or none are
+	unread  string // why, where that's not because none was found
+	looking bool   // more pages are being looked for
 
 	read    bool   // somebody has read about it
 	first   string // which computer
@@ -61,7 +66,8 @@ type tableRead struct {
 	asks    []int // columns for a second reader
 	second  *tableTold
 
-	differ []int // columns two differ on, -1 for whether it belongs
+	differ []int  // columns two differ on, -1 for whether it belongs
+	sameAs string // the row it's the same as, under another name (twins)
 }
 
 // tableTold is what a reader said of a thing.
@@ -152,22 +158,30 @@ func (r *tableRun) fetch(ctx context.Context) {
 		wg.Add(1)
 		go func() {
 			defer func() { <-free; wg.Done() }()
-			pages := r.pagesFor(ctx, t)
+			defer tableNet("reading about a thing", nil) // it's read by what lists say of it then (below)
+			pages, went := r.pagesFor(ctx, t)
+			why := ""
+			if !went {
+				why = r.web.unlooked(ctx)
+			}
 			r.mu.Lock()
-			t.pages, t.got = pages, true
+			t.pages, t.got, t.unread = pages, true, why
 			r.mu.Unlock()
 		}()
 	}
 	wg.Wait()
 	r.mu.Lock()
 	for _, t := range r.things { // those there was no time for are read by what lists say of them
-		t.got = true
+		if !t.got {
+			t.got, t.unread = true, tableNoTime
+		}
 	}
 	r.mu.Unlock()
 }
 
-// pagesFor is a thing's own pages: its record, Wikipedia's article, where a list led, else what a search finds.
-func (r *tableRun) pagesFor(ctx context.Context, t *tableThing) (pages []*tablePage) {
+// pagesFor is a thing's own pages: its record, Wikipedia's article, where a list led, else what a search finds. went is
+// false when a search was needed and none went out.
+func (r *tableRun) pagesFor(ctx context.Context, t *tableThing) (pages []*tablePage, went bool) {
 	if t.repo != nil {
 		pages = r.web.repoPages(ctx, t.repo)
 	}
@@ -179,41 +193,63 @@ func (r *tableRun) pagesFor(ctx context.Context, t *tableThing) (pages []*tableP
 		if len(pages) > 1 || slices.ContainsFunc(t.facts, func(f tableLine) bool { return samePlace(f.url, link) }) {
 			continue
 		}
-		if p, err := r.web.read(ctx, link); err == nil && (link == t.article || p.speaksOf(t)) {
+		if p, err := r.web.read(ctx, link); err == nil && (link == t.article || p.speaksOf(t, r.things...)) {
 			pages = append(pages, p)
 		}
 	}
 	if len(pages) == 0 {
-		pages = r.searched(ctx, t, t.name+" "+r.p.One, nil)
+		return r.searched(ctx, t, t.name+" "+r.p.One, nil)
 	}
-	return pages
+	return pages, true
 }
 
 // speaksOf is whether a page is about a thing, or says something of it. One about a later version of it speaks of that,
-// whatever it says of the first.
-func (p *tablePage) speaksOf(t *tableThing) bool {
-	it, other := t.namedIn(siteTitle(p.title))
+// whatever it says of the first, and so does one about another of the table whose name is only longer.
+func (p *tablePage) speaksOf(t *tableThing, all ...*tableThing) bool {
+	title := siteTitle(p.title)
+	it, other := t.namedIn(title)
+	if it && t.longer(" "+strings.Join(nameTokens(title), " ")+" ", all) != nil {
+		return false
+	}
+	if !it && slices.ContainsFunc(all, func(o *tableThing) bool { return o != t && o.named(title) }) { // a page about its parent has the parent's figures
+		return false
+	}
 	return it || !other && slices.ContainsFunc(p.lines, t.named)
 }
 
-// searched is the pages a search finds that speak of a thing, two at most, none it has already.
-func (r *tableRun) searched(ctx context.Context, t *tableThing, q string, have []*tablePage) (pages []*tablePage) {
-	for i, x := range r.web.search(ctx, q) {
+// searched is the pages a search finds that speak of a thing, two at most, none it has already, and whether it went out.
+func (r *tableRun) searched(ctx context.Context, t *tableThing, q string, have []*tablePage) (pages []*tablePage, went bool) {
+	found, went := r.web.search(ctx, q)
+	for i, x := range found {
 		if len(pages) == 2 || i == 7 {
 			break
 		}
 		if !t.named(x.Title+" "+x.Content) || slices.ContainsFunc(have, func(p *tablePage) bool { return samePlace(p.url, x.URL) }) {
 			continue
 		}
-		if p, err := r.web.read(ctx, x.URL); err == nil && p.speaksOf(t) {
+		if p, err := r.web.read(ctx, x.URL); err == nil && p.speaksOf(t, r.things...) {
 			pages = append(pages, p)
 		}
 	}
-	return pages
+	return pages, went
 }
 
-// more looks for pages about what a thing's row still lacks.
+// more looks for pages about what a thing's row still lacks, once each thing's own have been looked for: only so many
+// searches go out for one table.
 func (r *tableRun) more(ctx context.Context, t *tableThing, cols []int) {
+	defer func() { // however it ends, whoever waits for them goes on
+		r.mu.Lock()
+		t.looking = false
+		r.mu.Unlock()
+	}()
+	defer tableNet("search for more", nil)
+	if r.fetched != nil {
+		select {
+		case <-r.fetched:
+		case <-ctx.Done():
+			return
+		}
+	}
 	r.mu.Lock()
 	have := slices.Clone(t.pages)
 	r.mu.Unlock()
@@ -221,10 +257,29 @@ func (r *tableRun) more(ctx context.Context, t *tableThing, cols []int) {
 	for _, k := range cols[:min(len(cols), 4)] {
 		q += " " + r.p.Columns[k].Name
 	}
-	pages := r.searched(ctx, t, q, have)
+	pages, _ := r.searched(ctx, t, q, have)
 	r.mu.Lock()
 	t.pages, t.looking = append(have, pages...), false
 	r.mu.Unlock()
+}
+
+// formOf is how the page at an address writes its figures, or as some of its words say it.
+func (r *tableRun) formOf(url, words string) tableForm {
+	if f, ok := r.forms.Load(url); ok {
+		return f.(tableForm)
+	}
+	return wordsForm(words)
+}
+
+// formsOf is that for all the pages some lines are from.
+func (r *tableRun) formsOf(lines []tableLine) map[string]tableForm {
+	out := map[string]tableForm{}
+	for _, l := range lines {
+		if f, ok := r.forms.Load(l.url); ok {
+			out[l.url] = f.(tableForm)
+		}
+	}
+	return out
 }
 
 // linesFor is what of a thing's pages goes to a reader: what lists say of it, then of each page its beginning and the lines
@@ -243,6 +298,7 @@ func (r *tableRun) linesFor(t *tableThing, cols []int, most int) (out []tableLin
 		want[i] = r.p.Columns[k]
 	}
 	for i, p := range pages {
+		r.forms.Store(p.url, p.form)
 		begin := 16 // lines from its beginning: what it's about, and the box beside it
 		if i > 0 {
 			begin = 4
@@ -278,6 +334,7 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 		put(i)
 	}
 	score := make([]float64, len(lines))
+	var best []int // the first lines for each column: what one of them has many of mustn't leave none for another
 	for _, c := range cols {
 		var is []int
 		for i, l := range lines {
@@ -286,6 +343,7 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 			}
 		}
 		weigh := math.Log(1 + float64(len(lines))/float64(len(is)+1))
+		own := map[int]float64{}
 		for _, i := range is {
 			s := weigh
 			if hasDigit(lines[i]) && slices.Contains([]string{tableNumber, tableYear, tableDate}, c.Kind) {
@@ -295,7 +353,21 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 				s *= 1.8
 			}
 			score[i] += s
+			own[i] = s
 		}
+		slices.SortStableFunc(is, func(a, b int) int { return cmp.Compare(own[b], own[a]) })
+		best = append(best, is[:min(len(is), 2)]...)
+	}
+	add := func(i int) {
+		if put(i) && i+1 < len(lines) && len(lines[i]) < 60 && strings.TrimRight(lines[i], ".!?") == lines[i] && !strings.Contains(lines[i], ":") {
+			put(i + 1) // it may only say what the next one is about, or the next two: "Height", "Architectural: 828 m", "Roof: 739 m"
+			if i+2 < len(lines) && len(lines[i+2]) < 160 && strings.Contains(lines[i+1], ": ") && strings.Contains(lines[i+2], ": ") {
+				put(i + 2)
+			}
+		}
+	}
+	for _, i := range best {
+		add(i)
 	}
 	order := make([]int, len(lines))
 	for i := range order {
@@ -306,12 +378,7 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 		if score[i] == 0 || left < 40 {
 			break
 		}
-		if put(i) && i+1 < len(lines) && len(lines[i]) < 60 && strings.TrimRight(lines[i], ".!?") == lines[i] && !strings.Contains(lines[i], ":") {
-			put(i + 1) // it may only say what the next one is about, or the next two: "Height", "Architectural: 828 m", "Roof: 739 m"
-			if i+2 < len(lines) && len(lines[i+2]) < 160 && strings.Contains(lines[i+1], ": ") && strings.Contains(lines[i+2], ": ") {
-				put(i + 2)
-			}
-		}
+		add(i)
 	}
 	for i, l := range lines {
 		if take[i] {
@@ -403,7 +470,9 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 	told = tableTold{cells: map[int]tableCell{}, doubts: map[int]string{}, by: on.device}
 	lines := r.linesFor(t, cols, most)
 	if len(lines) == 0 {
-		told.why = "no page about it was found"
+		r.mu.Lock()
+		told.why = firstOf(t.unread, tableNoPage)
+		r.mu.Unlock()
 		return told, nil
 	}
 	var want, form []string
@@ -413,11 +482,12 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 	}
 	long := 250 + 90*len(cols) // tokens
 	q := hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Most: answerTime(on, long), Tokens: long,
-		Words: fmt.Sprintf(tableRowWords, r.p.frame(), t.name, numberedLines(lines, r.titles(t)), r.p.later(), strings.Join(want, "\n"), strings.Join(form, "\n"))}
+		Words: fmt.Sprintf(tableRowWords, r.p.frameFor(tableAsked), t.name, numberedLines(lines, r.titles(t)), r.p.later()+map[bool]string{true: " The message lists it itself, so it does, unless the lines are about something else of that name."}[r.own], strings.Join(want, "\n"), strings.Join(form, "\n"))}
 	said, err := r.ask(ctx, on, q)
 	if err != nil {
 		return told, err
 	}
+	forms := r.formsOf(lines)
 	belongs, why, answers := readAnswers(said.Text, len(cols))
 	if belongs == nil && len(answers) == 0 || said.Msg.Cut && len(answers) < len(cols) && (belongs == nil || *belongs) { // it thought aloud, and never came to it
 		q.Chat, q.Words = said.Chat, tableRowForm
@@ -448,7 +518,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 				told.cells[k] = tableCell{Why: "The pages that were read don't say it."}
 				continue
 			}
-			cell, wrong, doubt := r.p.Columns[k].hold(x, lines, t, all)
+			cell, wrong, doubt := r.p.Columns[k].hold(x, lines, t, all, forms)
 			if wrong != "" {
 				bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), strings.TrimSuffix(wrong, "."))
 				told.cells[k] = tableCell{Why: "What was read for it didn't hold against the page."}
@@ -458,7 +528,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 			if doubt != "" {
 				told.doubts[k] = doubt
 			}
-			if _, says := r.p.Columns[k].newer(cell, lines); says != "" && only == nil { // once: it may have its reasons
+			if _, says := r.p.Columns[k].newer(cell, lines, forms); says != "" && only == nil { // once: it may have its reasons
 				bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), says)
 			}
 		}
@@ -535,9 +605,10 @@ func (r *tableRun) readAll(things []*tableThing) {
 	r.tell(true)
 	var beside sync.WaitGroup
 	beside.Add(2)
-	go func() { defer beside.Done(); r.fetch(ctx) }()
+	r.fetched = make(chan struct{})
+	go func() { defer beside.Done(); defer close(r.fetched); r.fetch(ctx) }()
 	reading := make(chan struct{})
-	go func() { defer beside.Done(); r.showing(reading) }()
+	go func() { defer beside.Done(); defer tableNet("version", nil); r.showing(reading) }()
 
 	var looking sync.WaitGroup
 	jobs := make([]hydraJob[tableTold], len(things))
@@ -554,7 +625,7 @@ func (r *tableRun) readAll(things []*tableThing) {
 				}
 			}}
 	}
-	hydraShare(l, hydraPool{Until: until, Done: func(string) { r.tell(false) }}, jobs)
+	tableShare(l, hydraPool{Until: until, Done: func(string) { r.tell(false) }}, jobs)
 	r.mu.Lock()
 	r.through = ctx.Err() == nil
 	r.mu.Unlock()
@@ -603,7 +674,7 @@ func (r *tableRun) firstRead(t *tableThing, told tableTold) (look []int) {
 	defer r.mu.Unlock()
 	t.read, t.first, t.belongs, t.whyNot = true, told.by, told.belongs, told.why
 	if len(told.cells) == 0 && !told.belongs {
-		if told.why != "no page about it was found" {
+		if !unread(told.why) {
 			t.asks = r.every() // one alone doesn't turn a thing away
 		}
 		return nil
@@ -696,7 +767,7 @@ func (r *tableRun) again(ctx context.Context, until time.Time, round int) {
 	r.mu.Unlock()
 	if len(jobs) > 0 {
 		r.tell(true)
-		hydraShare(r.l, hydraPool{Until: until, Tries: 2, Done: func(string) { r.tell(false) }}, jobs)
+		tableShare(r.l, hydraPool{Until: until, Tries: 2, Done: func(string) { r.tell(false) }}, jobs)
 	}
 }
 
@@ -706,7 +777,7 @@ func (r *tableRun) secondRead(t *tableThing, cols []int, told tableTold) {
 	defer r.mu.Unlock()
 	t.second = &told
 	if told.belongs != t.belongs {
-		if told.why == "no page about it was found" {
+		if unread(told.why) {
 			return
 		}
 		t.differ = append(t.differ, -1)
@@ -761,7 +832,7 @@ func (r *tableRun) third(until time.Time) {
 		return
 	}
 	r.tell(true)
-	got := hydraShare(r.l, hydraPool{Until: until, Tries: 2, Done: func(string) { r.tell(false) }}, jobs)
+	got := tableShare(r.l, hydraPool{Until: until, Tries: 2, Done: func(string) { r.tell(false) }}, jobs)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, t := range r.things {
@@ -804,7 +875,7 @@ func (r *tableRun) decide(ctx context.Context, on hydraLane, t *tableThing, diff
 		form = append(form, fmt.Sprintf("POINT %d: A", i+1))
 	}
 	said, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: t.name + ", two readings compared", Doing: "reading", Most: answerTime(on, 400), Tokens: 400,
-		Words: fmt.Sprintf(tableThirdWords, r.p.frame(), t.name, numberedLines(lines, r.titles(t)), strings.TrimSpace(points.String()), strings.Join(form, "\n"))})
+		Words: fmt.Sprintf(tableThirdWords, r.p.frameFor(tableAsked), t.name, numberedLines(lines, r.titles(t)), strings.TrimSpace(points.String()), strings.Join(form, "\n"))})
 	if err != nil {
 		return nil, err
 	}
@@ -868,24 +939,36 @@ func (r *tableRun) rows() (in []*tableThing, out []tableLeft) {
 	defer r.mu.Unlock()
 	left := func(t *tableThing, why string) { out = append(out, tableLeft{t.name, why, t.page()}) }
 	for _, t := range r.things {
+		empty := !slices.ContainsFunc(t.cells, func(c tableCell) bool { return !c.empty() })
 		switch {
+		case t.sameAs != "":
+			left(t, "it's the same as "+t.sameAs)
 		case !t.read:
 			switch {
 			case t.got && len(t.pages) == 0 && len(t.facts) == 0:
-				left(t, "no page about it was found")
+				left(t, firstOf(t.unread, tableNoPage))
 			case r.through:
 				left(t, "nobody gave an answer about it")
 			default:
-				left(t, "there was no time to read about it")
+				left(t, tableNoTime)
 			}
-		case slices.Contains(t.differ, -1), !t.belongs:
+		case r.own && empty && (t.whyNot == "" || t.whyNot == tableNoPage || !unread(t.whyNot)): // the message asked for this very one: it has its row, and that says why it's empty
+			why := "No page that was read says it."
+			switch {
+			case t.whyNot == tableNoPage:
+				why = "No page about it was found."
+			case !t.belongs && t.whyNot != "":
+				why = "What was read is about something else: " + t.whyNot
+			}
+			in = append(in, t.ownRow(len(r.p.Columns), why))
+		case slices.Contains(t.differ, -1) && !r.own, !t.belongs && (!r.own || empty):
 			left(t, firstOf(t.whyNot, "it doesn't belong"))
 		case r.beyond(t) != "":
 			left(t, r.beyond(t))
-		case !slices.ContainsFunc(t.cells, func(c tableCell) bool { return !c.empty() }):
+		case empty:
 			left(t, "its pages say nothing of what the table asks for")
 		default:
-			if o := r.double(t, in); o != nil {
+			if o := r.double(t, in); o != nil && !r.own {
 				left(t, "it's the same as "+o.name)
 				continue
 			}
@@ -905,6 +988,9 @@ func (r *tableRun) beyond(t *tableThing) string {
 			return fmt.Sprintf("no page that was read says it for %q, and the message sets a limit there (%s)", c.Name, firstOf(x.Asked, limitWords(x)))
 		}
 		against := func(limit string) int { // below it, at it, above it
+			if y := yearsIn(limit); c.Kind == tableYear && len(y) > 0 {
+				return cmp.Compare(cell.Num, float64(y[0].n))
+			}
 			if c.Kind == tableNumber {
 				if n, ok := c.limit(limit); ok {
 					return cmp.Compare(cell.Num, n)
@@ -935,7 +1021,7 @@ func (r *tableRun) oneColumn() {
 	p := r.p
 	for k := len(p.Columns) - 1; k > 0; k-- {
 		for i := range k {
-			if a, b := p.Columns[i], p.Columns[k]; a.Kind != tableNumber || b.Kind != tableNumber || a.Unit != b.Unit {
+			if a, b := p.Columns[i], p.Columns[k]; a.Kind != tableNumber || b.Kind != tableNumber || a.Unit != b.Unit || a.Asked != "" && b.Asked != "" { // where the message wants both, the few rows in which they differ are why
 				continue
 			}
 			both, alike := 0, 0
@@ -978,7 +1064,8 @@ func (r *tableRun) oneColumn() {
 	}
 }
 
-// double is the row a thing is the same as, under another name: all they both have is alike, down to the page.
+// double is the row a thing is the same as, under another name: all they both have is alike, down to the page. With three
+// alike the names needn't have a word in common: what one page says of itself isn't said of two.
 func (r *tableRun) double(t *tableThing, in []*tableThing) *tableThing {
 	for _, o := range in {
 		alike, both, telling := 0, 0, 0
@@ -994,7 +1081,7 @@ func (r *tableRun) double(t *tableThing, in []*tableThing) *tableThing {
 				}
 			}
 		}
-		if both >= 2 && alike == both && telling > 0 && r.p.mayBeOne(t, o) {
+		if alike == both && telling > 0 && (both >= 2 && r.p.mayBeOne(t, o) || both >= 3 && t.aside == o.aside && r.p.figures(t.name) == r.p.figures(o.name)) {
 			return o
 		}
 	}
@@ -1018,4 +1105,120 @@ func (r *tableRun) tell(now bool) {
 	}
 	r.mu.Unlock()
 	r.l.phase("rows", steps, fmt.Sprintf("%s %d of %d looked up, %s so far.", r.p.Row, read, all, countOf(len(in), "row", "rows")))
+}
+
+// ---------- one thing twice ----------
+
+const tableTwinsWords = `%s
+
+It's filled in, and in each of these pairs both rows say the same. So it may be one thing under two names, in two languages for instance, or two things that are only alike.
+%s
+
+Mark each pair by its number, a line for each and nothing else: "1: SAME" when both names mean one and the same thing, "1: TWO" when they don't, or when you aren't sure.`
+
+var twinRe = regexp.MustCompile(`(?im)^\W*(\d{1,2})\W+(SAME|TWO)\b`)
+
+const tableTwinsMost = 30 // pairs that are asked about
+
+// alikeRows is whether two rows say the same wherever both say something, with a figure in it that few others share.
+func (r *tableRun) alikeRows(a, b *tableThing) bool {
+	both, telling := 0, false
+	for k, c := range r.p.Columns {
+		x, y := a.cells[k], b.cells[k]
+		if x.empty() || y.empty() {
+			continue
+		}
+		both++
+		if c.Kind == tableNumber {
+			if math.Abs(x.Num-y.Num) > .05*max(math.Abs(x.Num), math.Abs(y.Num)) {
+				return false
+			}
+			telling = telling || len(strings.Trim(squashed(x.Value), "0")) > 2 || len(strings.Trim(squashed(y.Value), "0")) > 2
+		} else if !c.same(x, y) {
+			return false
+		}
+		telling = telling || c.Kind == tableDate && len(x.Value) > 7
+	}
+	return both > 1 && telling
+}
+
+// twins puts together what stands in the table twice: the Lower Elk Valley and the Unteres Elchtal. A program finds the rows
+// that say the same, and a model, who knows both names, says whether they mean one thing.
+func (r *tableRun) twins() {
+	if r.own || r.l.stopped() {
+		return
+	}
+	in, _ := r.rows()
+	var pairs [][2]*tableThing
+	var b strings.Builder
+	for i, t := range in {
+		for _, o := range in[:i] {
+			if len(pairs) == tableTwinsMost || t.aside != o.aside || r.p.figures(t.name) != r.p.figures(o.name) || !r.alikeRows(o, t) {
+				continue
+			}
+			pairs = append(pairs, [2]*tableThing{o, t})
+			fmt.Fprintf(&b, "%d. %s\n   %s\n", len(pairs), r.factRow(o), r.factRow(t))
+		}
+	}
+	if len(pairs) == 0 {
+		return
+	}
+	job := hydraJob[map[int]bool]{Key: "twins", Do: func(ctx context.Context, on hydraLane) (map[int]bool, error) {
+		said, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: "What stands in it twice", Doing: "reading", Most: answerTime(on, 300), Tokens: 300, Words: fmt.Sprintf(tableTwinsWords, r.p.frameFor(tableAsked), strings.TrimSpace(b.String()))})
+		if err != nil {
+			return nil, err
+		}
+		one := map[int]bool{}
+		for _, m := range twinRe.FindAllStringSubmatch(strings.ReplaceAll(said.Text, "**", ""), -1) {
+			n, _ := strconv.Atoi(m[1])
+			one[n] = strings.EqualFold(m[2], "SAME")
+		}
+		n := 0
+		for _, is := range one {
+			if is {
+				n++
+			}
+		}
+		r.l.says(said.Chat, fmt.Sprintf("%d of %s", n, countOf(len(pairs), "pair", "pairs")))
+		return one, nil
+	}}
+	one := tableShare(r.l, hydraPool{Until: time.Now().Add(tableSaysTime), Tries: 2}, []hydraJob[map[int]bool]{job})["twins"]
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, p := range pairs {
+		if !one[i+1] {
+			continue
+		}
+		var a, b *tableThing // as they are, not their copies
+		for _, t := range r.things {
+			if t.name == p[0].name && t.sameAs == "" {
+				a = t
+			} else if t.name == p[1].name && t.sameAs == "" {
+				b = t
+			}
+		}
+		if a == nil || b == nil {
+			continue
+		}
+		weigh := func(t *tableThing) (n int) { // the fuller row stays, else the one with the word the message has for it
+			for _, c := range t.cells {
+				if !c.empty() {
+					n += 3
+				}
+			}
+			if slices.ContainsFunc(nameTokens(strings.ReplaceAll(t.name, "-", " ")), func(w string) bool { return r.p.kind[w] }) {
+				n += 2
+			}
+			return n + min(len(t.by), 1)
+		}
+		if weigh(b) > weigh(a) {
+			a, b = b, a
+		}
+		for k := range a.cells {
+			if a.cells[k].empty() {
+				a.cells[k] = b.cells[k]
+			}
+		}
+		b.sameAs = a.name
+	}
 }

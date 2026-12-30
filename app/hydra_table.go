@@ -1,8 +1,12 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log"
 	"os"
+	"runtime/debug"
 	"time"
 )
 
@@ -10,10 +14,12 @@ import (
 // national parks of a country with size and year, open AI models with their license.
 //
 //	hydra_table_plan.go   what's in it: a model says which things its rows are and what each column holds, a program checks
+//	hydra_table_own.go    the things a message lists itself, and a long message made short
 //	hydra_table_find.go   what there is: names from the models, from lists on Wikipedia and the web, put together
 //	hydra_table_repos.go  and from Hugging Face and GitHub, where the rows are AI models or software
 //	hydra_table_rows.go   a row each: whoever is free reads one thing's pages, a second one what's missing, a third decides
-//	hydra_table_cells.go  what a program checks of every cell, hydra_table_units.go with its figures and what they measure
+//	hydra_table_cells.go  what a program checks of every cell: hydra_table_figures.go reads a page's figures, in whatever
+//	                      language it writes them, and hydra_table_units.go knows what they're measured in
 //	hydra_table_web.go    how the web is read: politely, hydra_table_lines.go a page as numbered lines
 //	hydra_table_says.go   the few sentences over it, hydra_table_out.go the page, the CSV and the reply
 //
@@ -40,7 +46,55 @@ func tableTime(places int, better bool) time.Duration {
 	return d
 }
 
-func (l *hydraLead) aTable() hydraEnd {
+// tableNet catches a panic in what reads the web's or a model's words: a page may hold what nobody thought of, and that
+// mustn't end Chimera with every other reply in it. What it was at has failed then, and the log says where.
+func tableNet(what string, err *error) {
+	x := recover()
+	if x == nil {
+		return
+	}
+	log.Printf("hydra: a table's %s broke off: %v\n%s", what, x, debug.Stack())
+	if err != nil {
+		*err = fmt.Errorf("%s broke off", what)
+	}
+}
+
+// tableShare is hydraShare with that net under every job.
+func tableShare[T any](l *hydraLead, how hydraPool, jobs []hydraJob[T]) map[string]T {
+	for i := range jobs {
+		do, done := jobs[i].Do, jobs[i].Done
+		jobs[i].Do = func(ctx context.Context, on hydraLane) (v T, err error) {
+			defer tableNet("step", &err)
+			return do(ctx, on)
+		}
+		if done != nil {
+			jobs[i].Done = func(v T) {
+				defer tableNet("step's end", nil)
+				done(v)
+			}
+		}
+	}
+	if done := how.Done; done != nil {
+		how.Done = func(key string) {
+			defer tableNet("step's end", nil)
+			done(key)
+		}
+	}
+	return hydraShare(l, how, jobs)
+}
+
+func (l *hydraLead) aTable() (end hydraEnd) {
+	var broke error
+	defer func() {
+		if broke != nil {
+			end = hydraEnd{Why: "Something in the table broke off, and Chimera's log says where. Send the message again to begin anew."}
+		}
+	}()
+	defer tableNet("run", &broke)
+	return l.table()
+}
+
+func (l *hydraLead) table() hydraEnd {
 	if !l.app.webOn() {
 		return hydraEnd{Why: "Web search is switched off in Settings, and a table like this is looked up on the web."}
 	}
@@ -51,7 +105,7 @@ func (l *hydraLead) aTable() hydraEnd {
 	l.named(p.Title)
 	r := l.newTable(p)
 	things, err := r.find()
-	if want := max(3, p.many/3); len(things) < want && !l.stopped() && time.Now().Before(r.until(.3)) {
+	if want := max(3, p.many/3); len(things) < want && !r.own && !errors.Is(err, errTableOffline) && !l.stopped() && time.Now().Before(r.until(.3)) {
 		// Hardly anything belongs in it: more likely than not the message was taken wrong.
 		log.Printf("hydra: only %d things for %q, so the plan is made once more", len(things), p.Row)
 		if again, bad := l.tablePlanned(tableTooFew(p, things)); bad == nil {
@@ -70,6 +124,7 @@ func (l *hydraLead) aTable() hydraEnd {
 	defer func() { _ = os.RemoveAll(r.shown.dir) }()
 	if !l.stopped() {
 		r.readAll(r.most(things))
+		r.twins()
 	}
 	l.phaseOver("rows")
 	return r.finish()
@@ -107,9 +162,9 @@ func (r *tableRun) most(things []*tableThing) []*tableThing {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.p.many == 0 {
-		for _, t := range things[n:] {
-			r.left = append(r.left, tableLeft{t.name, "there was no time to read about it", t.page()})
+	for i, t := range things[n:] {
+		if r.p.many == 0 || n+i < r.p.many { // else it's one more than were asked for
+			r.left = append(r.left, tableLeft{t.name, tableNoTime, t.page()})
 		}
 	}
 	return things[:n]
@@ -122,7 +177,14 @@ func (r *tableRun) finish() hydraEnd {
 	in, out := r.rows()
 	in = r.chosen(in, &out)
 	if len(in) == 0 {
-		return hydraEnd{Why: "There's no table: of " + countOf(len(r.things), "thing", "things") + " that were looked up none could be shown to belong in it."}
+		why := "of " + countOf(len(r.things), "thing", "things") + " that were looked up none could be shown to belong in it"
+		switch {
+		case !l.app.webOn():
+			why = "web search was switched off in Settings while it was being made"
+		case r.web.nobody():
+			why = errTableOffline.Error()
+		}
+		return hydraEnd{Why: "There's no table: " + why + "."}
 	}
 	var says []string
 	if !l.stopped() {

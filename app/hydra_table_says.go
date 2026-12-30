@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -55,8 +56,8 @@ func (r *tableRun) tableFacts(in []*tableThing) (facts []string) {
 		switch c.Kind {
 		case tableNumber, tableYear, tableDate:
 			slices.SortStableFunc(have, func(a, b *tableThing) int {
-				if c.Kind == tableNumber {
-					return map[bool]int{true: -1, false: 1}[a.cells[k].Num <= b.cells[k].Num]
+				if c.Kind != tableDate {
+					return cmp.Compare(a.cells[k].Num, b.cells[k].Num)
 				}
 				return strings.Compare(a.cells[k].Value, b.cells[k].Value)
 			})
@@ -132,7 +133,7 @@ func saidSentences(text string) (all []string) {
 		l = strings.TrimSpace(strings.ReplaceAll(nameMarkRe.ReplaceAllString(l, ""), "**", ""))
 		from := 0
 		put := func(to int) {
-			if s := strings.TrimSpace(l[from:to]); len(strings.Fields(s)) >= 3 {
+			if s := strings.TrimSpace(l[from:to]); len(strings.Fields(refsRe.ReplaceAllString(s, ""))) >= 4 { // else it's only a name
 				all = append(all, s)
 			}
 			from = to
@@ -170,9 +171,9 @@ func holdsSentence(s string, lines []string, facts int, message string, own ...s
 		from = append(from, lines[n-1])
 	}
 	src := strings.Join(from, "\n")
-	have := amountsOf(src, tableUnit{})
+	have := figuresOf(src, tableUnit{}, pointForm)
 	for _, a := range amountsOf(s, tableUnit{}) {
-		if !slices.ContainsFunc(have, func(b tableAmount) bool { return math.Abs(a.full()-b.full()) <= max(a.off(), b.off()) }) {
+		if !a.among(have) {
 			return a.text + " isn't in " + lineNames(on)
 		}
 	}
@@ -188,6 +189,22 @@ func holdsSentence(s string, lines []string, facts int, message string, own ...s
 		return fmt.Sprintf("%q needs one of the counted lines, 1 to %d", w, facts)
 	}
 	return ""
+}
+
+// saidAgain is whether a sentence only says once more what one before it did: two figures or more, and none of its own.
+func saidAgain(s string, before []string) bool {
+	mine := amountsOf(s, tableUnit{})
+	return slices.ContainsFunc(before, func(b string) bool {
+		theirs := amountsOf(b, tableUnit{})
+		return b == sentence(s) || len(mine) > 1 && !slices.ContainsFunc(mine, func(a tableAmount) bool { return !a.among(theirs) })
+	})
+}
+
+// among is whether a sentence's figure is one of those, in whatever form it's written: 4.410 in a German one is 4,410.
+func (a tableAmount) among(have []tableAmount) bool {
+	return slices.ContainsFunc(a.reads(), func(a tableAmount) bool {
+		return slices.ContainsFunc(have, func(b tableAmount) bool { return math.Abs(a.full()-b.full()) <= max(a.off(), b.off()) })
+	})
 }
 
 func lineNames(on []int) string {
@@ -222,8 +239,8 @@ func (r *tableRun) ownFigures(s string, in []*tableThing) string {
 			if c.empty() {
 				return false
 			}
-			for _, a := range amountsOf(c.Value, tableUnit{}) {
-				if slices.ContainsFunc(there, func(b tableAmount) bool { return math.Abs(a.full()-b.full()) <= b.off() }) {
+			for _, a := range figuresOf(c.Value, tableUnit{}, pointForm) {
+				if slices.ContainsFunc(there, func(b tableAmount) bool { return b.among([]tableAmount{a}) }) {
 					return true
 				}
 			}
@@ -305,13 +322,13 @@ func (r *tableRun) says(in []*tableThing) []string {
 		all = good
 		var out []string
 		for _, s := range all {
-			if s = strings.TrimSpace(refsRe.ReplaceAllString(s, "")); s != "" && !slices.Contains(out, s) {
+			if s = strings.TrimSpace(refsRe.ReplaceAllString(s, "")); s != "" && !saidAgain(s, out) {
 				out = append(out, sentence(strings.ReplaceAll(s, " .", ".")))
 			}
 		}
 		return out[:min(len(out), 4)], nil
 	}
-	return hydraShare(r.l, hydraPool{Until: time.Now().Add(tableSaysTime), Tries: 2}, []hydraJob[[]string]{job})["says"]
+	return tableShare(r.l, hydraPool{Until: time.Now().Add(tableSaysTime), Tries: 2}, []hydraJob[[]string]{job})["says"]
 }
 
 // tableSaysTime is how long the last few sentences may take.

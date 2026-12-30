@@ -165,4 +165,40 @@ func TestATablesPageInABrowser(t *testing.T) {
 		}
 		log.mu.Unlock()
 	}
+	// What a message lists itself stays in its order until somebody sorts it.
+	r := &tableRun{own: true, p: &tablePlan{One: "park", order: 0, rank: -1, Columns: []*tableColumn{aColumn(tableNumber, "Size", "km²")}}, n: map[string]int{}, who: map[string]int{}, began: time.Now()}
+	var in []*tableThing
+	for i, name := range []string{"Zebra Park", "Alder Park", "Moor Park"} {
+		x := aRow(name, aFigure(float64(10*i+5)))
+		x.place = i + 1
+		in = append([]*tableThing{x}, in...)
+	}
+	listed, err := r.page(in, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rig.show(ctx, listed, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	names := "return all('#body th').map((x) => x.innerText.trim()).join() + ', ' + one('#by').selectedOptions[0].text"
+	for _, x := range [][2]string{{names, "Zebra Park,Alder Park,Moor Park, In your order"}, {"one('#up').click(); " + names, "Moor Park,Alder Park,Zebra Park, In your order"}, {"one('#up').click(); put(one('#by'), -1); " + names, "Alder Park,Moor Park,Zebra Park, Sort by Park"}, {"put(one('#by'), -2); " + names, "Zebra Park,Alder Park,Moor Park, In your order"}} {
+		if got := js(x[0]); got != x[1] {
+			t.Errorf("%s\n got  %s\n want %s", x[0], got, x[1])
+		}
+	}
+}
+
+// A 0 is a figure like any other: without it the page would compare nothing with numbers, sort in a jumble, and leave those
+// rows out of "at most 5".
+func TestAZeroOnATablesPage(t *testing.T) {
+	r := &tableRun{p: &tablePlan{One: "team", order: 0, rank: -1, Columns: []*tableColumn{aColumn(tableNumber, "Titles", "titles")}}, n: map[string]int{}, who: map[string]int{}, began: time.Now()}
+	page, err := r.page([]*tableThing{aRow("Cedar", aFigure(5)), aRow("Elk", aFigure(0))}, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []string{`{"v":"5","n":5`, `{"v":"0","n":0`} {
+		if !strings.Contains(page, x) {
+			t.Errorf("not in the page's data: %s", x)
+		}
+	}
 }
