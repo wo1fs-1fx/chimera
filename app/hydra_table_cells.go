@@ -529,7 +529,7 @@ var (
 // battery is in it. Rows that look alike may differ there. What only gives the figure in another unit isn't that.
 func (c *tableColumn) sayMore(words string, at, end int, f tableForm) string {
 	fits := func(s string) string {
-		s = strings.TrimSpace(danglingRe.ReplaceAllString(cutAtWord(strings.TrimSpace(s), 60), ""))
+		s = strings.TrimRight(danglingRe.ReplaceAllString(cutAtWord(strings.TrimSpace(s), 60), ""), " ,;:")
 		if u, _ := columnUnit(s); u.known() && len(strings.Fields(s)) == 1 { // "(USD)"
 			return ""
 		}
@@ -561,6 +561,9 @@ func (c *tableColumn) sayMore(words string, at, end int, f tableForm) string {
 			first := strings.IndexByte(rest, ' ') + 1 // "incl." ends nothing
 			if m := withFigureEnd.FindStringIndex(rest[first:]); m != nil {
 				rest = rest[:first+m[0]]
+			}
+			if slices.ContainsFunc(figuresOf(rest, c.unit, f), func(a tableAmount) bool { return a.unit.of == c.unit.of && c.unit.known() }) { // "body 385 g with lens 638 g": that's said of the next one
+				break
 			}
 			if s := fits(rest); s != "" {
 				return s

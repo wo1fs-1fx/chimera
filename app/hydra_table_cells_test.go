@@ -430,6 +430,11 @@ func TestThePlanOfATable(t *testing.T) {
 	if p, bad = readTablePlan(since, parkMessage); len(bad) != 2 || len(p.Columns) != 2 { // the message says nothing of 1950
 		t.Errorf("%v: %+v", bad, p)
 	}
+	// Nor does it say what the table does.
+	q := &tablePlan{message: "the twenty largest makers with what they earn", Row: "Each row is one maker, and the table says what it earns, what it profits and when it was founded.", Columns: []*tableColumn{{Name: "Revenue"}}}
+	if q.tidy(); q.Row != "Each row is one maker." {
+		t.Errorf("what a row is: %q", q.Row)
+	}
 	// The message says "AI" and a row is a model, whatever somebody calls the subject.
 	for _, x := range []struct{ message, row, want string }{
 		{"twelve open AI models for programming", "Each row is one open AI model for programming.", "AI models"},

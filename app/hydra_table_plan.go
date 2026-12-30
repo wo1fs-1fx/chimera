@@ -271,7 +271,7 @@ func readTableJSON(answer string, into *tablePlan) bool {
 var (
 	tableOwnColumn = regexp.MustCompile(`(?i)^(?:name|names|title|link|links|page|web ?page|url|website|web ?site|source|sources|address of its page)$`)
 	listOnRe       = regexp.MustCompile(`(?i)^\s*(?:english )?wikipedia\s*[:\-–]\s*|\s*(?:\(wikipedia\)|(?:on|from|[-–]) wikipedia)\s*$`)
-	rowOfRe        = regexp.MustCompile(`(?i),[^,]*\b(?:its names?|the message|columns?|asks? (?:for|about)|asked (?:for|about))\b.*$`) // what a sentence about the rows says of the plan
+	rowOfRe        = regexp.MustCompile(`(?i),[^,]*\b(?:its names?|the message|the table|columns?|asks? (?:for|about)|asked (?:for|about))\b.*$`) // what a sentence about the rows says of the plan
 	rowOneRe       = regexp.MustCompile(`^(?:One|An?|A single) `)
 	exampleRe      = regexp.MustCompile(`(?i)[,;:]?\s*(?:e\.\s?g\.|for example|such as|like)\s.*$`)
 	articleRe      = regexp.MustCompile(`(?i)^(?:an?|the|one)\s+`)
