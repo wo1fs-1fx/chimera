@@ -1369,6 +1369,22 @@ func TestTheHubsChoiceForAPart(t *testing.T) {
 	}
 }
 
+// Beside a far bigger model elsewhere both of a computer's are small. The bigger one does the part there, unless it takes far longer.
+func TestTheBiggerOfTwoUnlessItsFarSlower(t *testing.T) {
+	h, _ := fleetHub(t)
+	chat := func(name string, size, toks float64) ModelInfo {
+		return ModelInfo{Name: name, ParamsB: size, Fits: "comfortable", TokS: toks, CtxMax: 32768, Caps: []string{"completion"}, Loaded: true}
+	}
+	h.st.Devices["fx3"].models = []ModelInfo{chat("huge:56b", 56, 36)}
+	d, st := h.st.Devices["fx2"], &hubStep{Prefer: "part", NeedCtx: 3000}
+	for speed, bigger := range map[float64]bool{30: true, 6: false} {
+		d.models = []ModelInfo{chat("little:9b", 9, 40), chat("mid:14b", 14, speed)}
+		if h.partScoreLocked(st, d, d.models[1]) > h.partScoreLocked(st, d, d.models[0]) != bigger {
+			t.Errorf("at %v tokens a second the bigger one does it: %v", speed, !bigger)
+		}
+	}
+}
+
 // The card draws a pile's record as Chimera writes it (testdata/web_pile_test.js, web/pile.js).
 func TestAPilesCard(t *testing.T) {
 	at := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)

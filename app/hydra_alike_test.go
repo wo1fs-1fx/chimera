@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -919,7 +920,14 @@ func TestATinyOneOfItsOwnDoesNoPart(t *testing.T) {
 			a.perf.Record(m, ChatStats{EvalCount: 100 * n, EvalDuration: 100e9})
 		}
 	}
-	hereUntil(t, "it's known what it lends", func() bool { signal1(a.node.beatNow); return len(a.node.lentModels()) == 1 })
+	known := func(what string, a *App) { // a model is listed before it's known what it can do
+		hereUntil(t, "it's known what "+what+" has", func() bool {
+			signal1(a.node.beatNow)
+			all := a.annotate(a.ollama.State().Models)
+			return len(a.node.lentModels()) == 1 && !slices.ContainsFunc(all, func(m ModelInfo) bool { return len(m.Caps) == 0 || m.CtxMax == 0 })
+		})
+	}
+	known("the Studio", a)
 	if m, ok := a.tasks.takeHere(submitReq{Prefer: "part", NeedCtx: 8000}, true); !ok || m.Name != "some:40b" {
 		t.Errorf("its bigger one isn't taken: %v %s", ok, m.Name)
 	}
@@ -932,9 +940,33 @@ func TestATinyOneOfItsOwnDoesNoPart(t *testing.T) {
 			b.perf.Record(m, ChatStats{EvalCount: 100 * n, EvalDuration: 100e9})
 		}
 	}
-	hereUntil(t, "it's known what that one lends", func() bool { signal1(b.node.beatNow); return len(b.node.lentModels()) == 1 })
+	known("the Tower", b)
 	if m, ok := b.tasks.takeHere(submitReq{Prefer: "part", NeedCtx: 8000}, true); ok {
 		t.Errorf("a part is done by %s", m.Name)
+	}
+	// A part that the big one has no window for is the tiny one's after all.
+	o := newPileOllama(t, hereModel("huge:56b", "56B", 35), hereModel("tiny:4b", "4B", 3)).srv
+	small := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/show" {
+			if b, _ := io.ReadAll(r.Body); strings.Contains(string(b), "huge") {
+				io.WriteString(w, `{"capabilities":["completion"],"model_info":{"qwen3.context_length":4096}}`)
+				return
+			}
+		}
+		o.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(small.Close)
+	c := hereJoin(t, h, srv.URL, "u", "Attic", &hereOllama{srv: small}, 0)
+	c.updateConfig(func(c *Config) { c.Unshared = []string{"tiny:4b"} })
+	known("the Attic", c)
+	if big := c.node.lentModels()[0]; big.CtxMax != 4096 {
+		t.Fatalf("the big one's window: %+v", big)
+	}
+	a.node.Disconnect("now")
+	b.node.Disconnect("now")
+	hereUntil(t, "the other two don't lend", func() bool { signal1(c.node.beatNow); return len(c.node.othersModels()) == 0 })
+	if m, ok := c.tasks.takeHere(submitReq{Prefer: "part", NeedCtx: 8000}, true); !ok || m.Name != "tiny:4b" {
+		t.Errorf("nobody does a part that the big one has no window for: %v %s", ok, m.Name)
 	}
 }
 

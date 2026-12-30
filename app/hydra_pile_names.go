@@ -516,9 +516,9 @@ func (p *pile) places(said []string, things []int) map[int]int {
 	return out
 }
 
-// byMark is that by what the things go by. One that a part doesn't have is nobody's, and of two that say the same the first counts. A
-// number alone will do where only one of the part's things has it, "7" for "007" or "Mains 7"; of several with the same all have to be
-// there, in their order.
+// byMark is that by what the things go by. One that a part doesn't have is nobody's, and of two that say the same the first counts, or
+// the last (readBack). A number alone will do where only one of the part's things has it, "7" for "007" or "Mains 7"; of several with
+// the same all have to be there, in their order.
 func (p *pile) byMark(said []string, things []int) map[int]int {
 	out, taken := map[int]int{}, map[int]bool{}
 	by, same := map[string]int{}, map[string][]int{} // by what they go by, and by their numbers and codes as they stand in the text
@@ -528,8 +528,11 @@ func (p *pile) byMark(said []string, things []int) map[int]int {
 		same[own] = append(same[own], i)
 	}
 	asked := map[string][]int{}
-	for k, s := range said {
-		s = bareMark(s)
+	for k := range said {
+		if p.last {
+			k = len(said) - 1 - k
+		}
+		s := bareMark(said[k])
 		i, ok := by[s]
 		if !ok {
 			i, ok = by[p.withoutOne(s)]
@@ -545,6 +548,8 @@ func (p *pile) byMark(said []string, things []int) map[int]int {
 		left := slices.DeleteFunc(slices.Clone(same[n]), func(i int) bool { return taken[i] })
 		if len(left) == 0 || len(left) > 1 && len(ks) != len(left) {
 			continue
+		} else if len(left) > 1 {
+			slices.Sort(ks)
 		}
 		for j, i := range left {
 			out[ks[j]] = i

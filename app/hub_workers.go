@@ -119,12 +119,13 @@ func (h *Hub) workerScoreLocked(st *hubStep, d *hubDevice, m ModelInfo) float64 
 func (h *Hub) partScoreLocked(st *hubStep, d *hubDevice, m ModelInfo) float64 {
 	secs := h.workerCostLocked(st, d, m)
 	if m.ParamsB < partSmall*h.largestLocked(st) {
-		secs += workerUnproven
+		small := workerUnproven
 		if slices.ContainsFunc(d.models, func(o ModelInfo) bool {
-			return o.ParamsB > m.ParamsB && o.ForChat() && d.usable(o) && modelOK(o, st) && autoPick(o)
+			return o.ParamsB > m.ParamsB && o.ForChat() && d.usable(o) && modelOK(o, st) && autoPick(o) && h.workerCostLocked(st, d, o) < 3*secs
 		}) {
-			secs += workerUnproven // a bigger one of the same computer's, though that's small as well
+			small += workerUnproven // a bigger one of the same computer's, though that's small as well, unless it's far slower there
 		}
+		secs += small
 	}
 	return -slowedBy(secs, h.elsewhereLocked(d))
 }

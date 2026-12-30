@@ -149,6 +149,20 @@ func (p *pile) read(reply string, things []int, cut bool) (got map[int]pileAnswe
 	return got
 }
 
+// readBack takes the answers out of what came back. Told that its answer is in German, a model wrote that one once more, and the English
+// one right below it under the same number (Dec 30 2026). So where there are two the later counts, if it keeps more of the rules.
+func (p *pile) readBack(reply string, things []int, cut bool) map[int]pileAnswer {
+	q := *p
+	q.last = true
+	got := p.read(reply, things, cut)
+	for i, a := range q.read(reply, things, cut) {
+		if was, had := got[i]; !had || !better(was, a, true, p) {
+			got[i] = a
+		}
+	}
+	return got
+}
+
 // ---------- texts ----------
 
 func (p *pile) readTexts(reply string, things []int, cut bool) map[int]pileAnswer {
@@ -624,22 +638,26 @@ func withThousands(s string) string {
 // about languages: a program is sure of these, and four answers in the wrong one had gone out as mended (Dec 30 2026).
 type ruleWatch struct {
 	tried, broke, stood, mended []int // by the rule's place
-	// tongues is what the answers to things in each language came in, where that will do (pileRule.Stray).
-	tongues map[string]map[string]int
+	// tongues is what languages the answers to the things in each came in, as far as both are clear (pileRule.Stray).
+	tongues map[tongueKey]map[string]int
 }
+
+// tongueKey is one text of the answers, "it" or a field's name, to the things in a language: a note for the person is in theirs, and the
+// reply beside it in the mail's.
+type tongueKey struct{ what, of string }
 
 func (w *ruleWatch) ready(p *pile) {
 	if w.tried == nil {
 		n := len(p.rules)
-		w.tried, w.broke, w.stood, w.mended, w.tongues = make([]int, n), make([]int, n), make([]int, n), make([]int, n), map[string]map[string]int{}
+		w.tried, w.broke, w.stood, w.mended, w.tongues = make([]int, n), make([]int, n), make([]int, n), make([]int, n), map[tongueKey]map[string]int{}
 	}
 }
 
 // now is what counts at this moment, for later.
 func (w *ruleWatch) now() *ruleWatch {
-	n := &ruleWatch{slices.Clone(w.tried), slices.Clone(w.broke), slices.Clone(w.stood), slices.Clone(w.mended), map[string]map[string]int{}}
-	for of, in := range w.tongues {
-		n.tongues[of] = maps.Clone(in)
+	n := &ruleWatch{slices.Clone(w.tried), slices.Clone(w.broke), slices.Clone(w.stood), slices.Clone(w.mended), map[tongueKey]map[string]int{}}
+	for k, in := range w.tongues {
+		n.tongues[k] = maps.Clone(in)
 	}
 	return n
 }
@@ -652,29 +670,65 @@ func (w *ruleWatch) saw(p *pile, answers map[int]pileAnswer) {
 			w.tried[k]++
 			if r.breaks(p, a) != "" {
 				w.broke[k]++
-			} else if in := r.tongueOf(p, a); r.Stray && in != "" {
-				if w.tongues[a.tongue] == nil {
-					w.tongues[a.tongue] = map[string]int{}
+			}
+			if !r.Stray {
+				continue
+			}
+			for _, t := range r.tonguesIn(p, a) {
+				k := tongueKey{t[0], a.tongue}
+				if w.tongues[k] == nil {
+					w.tongues[k] = map[string]int{}
 				}
-				w.tongues[a.tongue][in]++
+				w.tongues[k][t[1]]++
 			}
 		}
 	}
 }
 
 // slip is whether an answer that has strayed into another language did so by itself: another one to a thing in that language is in one
-// that will do. When none is there may be a reason that isn't seen here, and the reply only says so (unaskedLocked).
-func (w *ruleWatch) slip(r pileRule, a pileAnswer) bool {
-	return w.tried == nil || !r.Stray || len(w.tongues[a.tongue]) > 0
+// that will do. When none is, or when it's the language of all, there may be a reason that isn't seen here.
+func (w *ruleWatch) slip(p *pile, r pileRule, a pileAnswer) bool {
+	if w.tried == nil || !r.Stray {
+		return true
+	}
+	what, is, _ := r.tongueOf(p, a)
+	return !w.wanted(what, is) && w.right(p, what, a.tongue) != ""
 }
 
-// writes is the language an answer that went astray is to be written in: its thing's, or where none is in that, what the others are in.
-func (w *ruleWatch) writes(a pileAnswer) string {
-	in := w.tongues[a.tongue]
-	if len(in) == 0 || in[a.tongue] > 0 {
-		return a.tongue
+// right is what most answers to things in a language are in, of what will do. Where it's even, it's that language itself.
+func (w *ruleWatch) right(p *pile, what, of string) (is string) {
+	in := w.tongues[tongueKey{what, of}]
+	for _, t := range slices.Sorted(maps.Keys(in)) {
+		if (t == of || !p.stray[t]) && (in[t] > in[is] || in[t] == in[is] && t == of) {
+			is = t
+		}
 	}
-	return slices.MaxFunc(slices.Sorted(maps.Keys(in)), func(x, y string) int { return in[x] - in[y] })
+	return is
+}
+
+// wanted is whether a language is the one that everybody is answered in: most answers to things in others are, in two of those at
+// least. German and French reviews are summed up in English for somebody who reads that, whatever words said so.
+func (w *ruleWatch) wanted(what, is string) bool {
+	n, all, its := 0, 0, 0
+	for k, in := range w.tongues {
+		if k.what != what || k.of == is {
+			continue
+		}
+		of := 0
+		for _, c := range in {
+			of += c
+		}
+		if all, its = all+of, its+in[is]; 2*in[is] > of {
+			n++
+		}
+	}
+	return n > 1 && 2*its > all
+}
+
+// writes is the language an answer that went astray is to be written in: its thing's, or what the others are in.
+func (w *ruleWatch) writes(p *pile, r pileRule, a pileAnswer) string {
+	what, _, _ := r.tongueOf(p, a)
+	return firstOf(w.right(p, what, a.tongue), a.tongue)
 }
 
 // cameBack takes in what became of an answer that went back.
@@ -717,9 +771,9 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 		default:
 			why = append(slices.Clone(a.broken), a.lacks...)
 			for k, r := range p.rules {
-				if b := r.breaks(p, a); b != "" && w.holds(p, k) && w.slip(r, a) {
+				if b := r.breaks(p, a); b != "" && w.holds(p, k) && w.slip(p, r, a) {
 					if r.Tongue || r.Stray {
-						b += writeIn + p.inTongue(w.writes(a))
+						b += writeIn + p.inTongue(w.writes(p, r, a))
 					}
 					why = append(why, b)
 				}

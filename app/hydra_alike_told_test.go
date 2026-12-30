@@ -199,10 +199,13 @@ func TestStopKeepsWhatThereWas(t *testing.T) {
 			t.Fatal(err)
 		}
 		s, r := hydraDone(t, a, gen.sessionID)
-		want, note, says := upTo(18), "", "Stopped: 18 of the 18 mails are here."
+		breaks := func(n int) string {
+			return fmt.Sprintf(`Mail %d still breaks a rule: "case" is "refund", and it has to be one of return, lost, question.`, n)
+		}
+		want, note, says := upTo(18), "", "Stopped: 18 of the 18 mails are here. "+breaks(map[bool]int{true: 6, false: 5}[second])
 		switch how {
 		case "the step":
-			note = `Mail 5 still breaks a rule: "case" is "refund", and it has to be one of return, lost, question.`
+			note = breaks(5)
 			says = note
 		case "the run, while it writes":
 			want, says = slices.DeleteFunc(want, func(n int) bool { return n == 6 }), "Stopped: 17 of the 18 mails are here."

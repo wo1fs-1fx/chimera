@@ -452,7 +452,7 @@ func (r *pileRun) work(ctx context.Context) {
 
 // again asks once more, when all is done, for the answers that have strayed into another language and never went back for it. While they
 // came nobody could know that, since theirs were the first: a whole part in German, of 24 in English (Dec 30 2026). What there is of
-// them stays, should nothing better come (takeSpare). Not for any other rule: some aren't the request's ("free", since returns are).
+// them stays until something better comes (endGo). Not for any other rule: some aren't the request's ("free", since returns are).
 func (r *pileRun) again() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -465,10 +465,8 @@ func (r *pileRun) again() bool {
 		var bad []int
 		for _, i := range part.all {
 			a, ok := r.got[i]
-			if ok && !r.told[i] && slices.ContainsFunc(r.p.rules, func(u pileRule) bool { return u.Stray && u.breaks(r.p, a) != "" && r.watch.slip(u, a) }) {
+			if ok && !r.told[i] && slices.ContainsFunc(r.p.rules, func(u pileRule) bool { return u.Stray && u.breaks(r.p, a) != "" && r.watch.slip(r.p, u, a) }) {
 				bad = append(bad, i)
-				r.sparesLocked(map[int]pileAnswer{i: a})
-				delete(r.got, i)
 			}
 		}
 		if len(bad) > 0 {
@@ -818,7 +816,7 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 			r.shown().cameBack(at, bad)
 			return got
 		}
-		taken, fresh := false, r.p.read(again, bad, ev.DoneReason == "length")
+		taken, fresh := false, r.p.readBack(again, bad, ev.DoneReason == "length")
 		r.lasted(ev, fresh)
 		r.tryOut(g.ctx, fresh)
 		for i, a := range fresh {
@@ -899,20 +897,28 @@ func (r *pileRun) keep() {
 func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 	part := g.part
 	r.mu.Lock()
+	wanted := slices.Contains(part.goes, g) // or the part was done by somebody else, and may have been begun anew since
 	part.goes = slices.DeleteFunc(part.goes, func(o *pileGo) bool { return o == g })
 	r.sparesLocked(got)
-	if r.shut || part.over || ev.Type != "done" && g.ctx.Err() != nil { // it was called off
+	if r.shut || part.over || !wanted || ev.Type != "done" && g.ctx.Err() != nil { // it was called off
 		r.mu.Unlock()
 		return
 	}
 	came := 0
 	for i, a := range got {
-		if _, had := r.got[i]; !had && a.whole() {
+		was, had := r.got[i]
+		if had && r.anew && !better(was, a, true, r.p) || !had && a.whole() { // asked for once more it has to be better
 			r.got[i] = a
 			came++
 		}
 	}
-	part.left = slices.DeleteFunc(part.left, func(i int) bool { _, ok := r.got[i]; return ok })
+	part.left = slices.DeleteFunc(part.left, func(i int) bool {
+		a, ok := r.got[i]
+		if r.anew { // it has one all the time, and this is about another
+			a, ok = got[i]
+		}
+		return ok && a.whole()
+	})
 	why := ""
 	if len(part.left) > 0 {
 		if why = r.p.partTitle(part.left) + " came back without an answer."; ev.Type == "error" {

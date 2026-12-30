@@ -131,6 +131,7 @@ type pile struct {
 	tagged  bool            // the things' texts don't say their numbers, so a part's are written before them
 	called  bool            // their numbers come with what they are: "Mail 17", not "17."
 	byPlace bool            // their numbers are only their places: the person's list has none
+	last    bool            // of two answers to one thing the later counts (readBack)
 	each    float64         // parts for each computer, when it's more than pilePartsEach
 
 	ids map[string]bool // what those go by that have more than a number (hydra_pile_names.go)

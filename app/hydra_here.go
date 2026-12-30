@@ -377,7 +377,7 @@ func (t *TaskManager) takeHere(req submitReq, waits bool) (ModelInfo, bool) {
 	m, ok := a.ownModel(req.NeedCtx+taskThinkRoom, req.NeedCaps)
 	if ok && req.Prefer == "part" { // a tiny one would be the quickest, and write most of a pile
 		for _, l := range append(a.node.lentModels(), a.node.othersModels()...) {
-			if l.ForChat() && autoPick(l) && tooSmallBeside(m.ParamsB, l.ParamsB) {
+			if l.ForChat() && autoPick(l) && l.CtxMax >= req.NeedCtx && tooSmallBeside(m.ParamsB, l.ParamsB) {
 				return ModelInfo{}, false
 			}
 		}

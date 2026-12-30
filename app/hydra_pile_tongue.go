@@ -27,10 +27,10 @@ var tongueWords = func() map[string][]string {
 	for tongue, words := range map[string]string{
 		"English":    `the and you your is are was were have has had this that these with for not but can could will would what when how my we our it they them there from please thanks thank of to be been do does did i me if just still an or so which who why about because should don a any also some there as at by on in out up s no`,
 		"German":     `der die das und ist nicht ich sie wir ein eine einen einem einer mit für auf den dem des von zu zum zur es haben habe hat sind wird werden wurde kann können noch aber auch bei im am uns unser ihre ihr ihnen ihren bitte danke vielen dank schon nach seit wenn oder wie mein meine meinen gerne gern hallo guten mich mir dass sich als nur kein keine was diese dieser da du in um an er so also war will man wo`,
-		"French":     `de en à son sa ses leur le la les des une un est et je vous nous ne pas que qui dans pour avec sur mon ma mes votre vos notre nos ce cette ces il elle ils sont mais du au aux été merci bonjour plus très j c d l qu n s ai avez avons peut puis être fait bien si ou où comme par a y se mis ci non me te cet leurs tout tous toute toutes chaque autre autres déjà sans sous entre après avant aussi dont lors afin ici peu soit sera serait doit`,
-		"Spanish":    `el la los las un una es y que de en no mi mis por para con se lo le su sus pero está están estoy hola gracias muy más al del puedo puede pueden ha he hay como cuando nos me qué si sí usted ustedes son fue tiene tengo este esta nuestro nuestra buenos días a o te e bien u has estos estas ese esa eso donde porque también solo sólo entre desde hasta sin sobre todo todos toda todas cada otro otra ya sea ser quiere quieres tu tus aquí ahora así nada algo tan hace hacer tener`,
-		"Italian":    `il lo la gli le un una è e che di in non mi per con si del della dei delle sono ma ho ha hanno grazie ciao più anche come questo questa nostro nostra vostro vostra vi ci al alla nel nella buongiorno può posso stato essere se da ed io l su s a i o quando c ai ne te d dal dalla dai dalle nei nelle negli allo agli alle dello degli questi queste quello quella solo tutto tutti tutte ogni altro altra già dove perché senza dopo prima fare avere viene vengono`,
-		"Portuguese": `o a os as um uma é e que de em não para com se do da dos das no na nos nas mas mais obrigado obrigada olá por seu sua está você vocês meu minha foi são ao pelo pela como quando muito tem ter já bom dia nosso nossa isso ou este esta à lo la los las s ele ela eles elas seus suas deste desta neste nesta também só até entre sobre sem cada outro outra ser há onde porque todos todas tudo aqui agora assim nada fazer sido esse essa pelos pelas`,
+		"French":     `de en à son sa ses leur le la les des une un est et je vous nous ne pas que qui dans pour avec sur mon ma mes votre vos notre nos ce cette ces il elle ils sont mais du au aux été merci bonjour plus très j c d l qu n s ai avez avons peut puis être fait bien si ou où comme par a y se mis ci non me te cet leurs tout tous toute toutes chaque autre autres déjà sans sous entre après avant aussi dont lors afin ici peu soit sera serait doit tu toi ton on`,
+		"Spanish":    `el la los las un una es y que de en no mi mis por para con se lo le su sus pero está están estoy hola gracias muy más al del puedo puede pueden ha he hay como cuando nos me qué si sí usted ustedes son fue tiene tengo este esta nuestro nuestra buenos días a o te e bien u has estos estas ese esa eso donde porque también solo sólo entre desde hasta sin sobre todo todos toda todas cada otro otra ya sea ser quiere quieres tu tus aquí ahora así nada algo tan hace hacer tener dos ni`,
+		"Italian":    `il lo la gli le un una è e che di in non mi per con si del della dei delle sono ma ho ha hanno grazie ciao più anche come questo questa nostro nostra vostro vostra vi ci al alla nel nella buongiorno può posso stato essere se da ed io l su s a i o quando c ai ne te d dal dalla dai dalle nei nelle negli allo agli alle dello degli questi queste quello quella solo tutto tutti tutte ogni altro altra già dove perché senza dopo prima fare avere viene vengono tu`,
+		"Portuguese": `o a os as um uma é e que de em não para com se do da dos das no na nos nas mas mais obrigado obrigada olá por seu sua está você vocês meu minha foi são ao pelo pela como quando muito tem ter já bom dia nosso nossa isso ou este esta à lo la los las s ele ela eles elas seus suas deste desta neste nesta também só até entre sobre sem cada outro outra ser há onde porque todos todas tudo aqui agora assim nada fazer sido esse essa pelos pelas tu`,
 		"Dutch":      `de het een en is niet ik je u wij we van voor met op zijn heeft heb hebben maar ook bij naar dat dit er kan kunnen bedankt hallo graag nog wordt worden mijn uw ons onze als te aan om uit goed geen wel hoe wat dank in of die al was wie los s`,
 	} {
 		for _, w := range strings.Fields(words) {
@@ -122,19 +122,41 @@ func tongueIn(text string, most bool) string {
 	return best
 }
 
-// wantsItsTongue is whether words want that. "All in the same language" is a wish for one.
+// wantsItsTongue is whether words want that. "All in the same language" is a wish for one, and "not in the language of the mail" for
+// another.
 func wantsItsTongue(s string) bool {
-	said := alikeText(s)
-	return itsTongueRe.MatchString(oneTongueRe.ReplaceAllString(said, " "))
+	return itsTongueRe.MatchString(noItsTongueRe.ReplaceAllString(alikeText(s), " "))
 }
 
-var oneTongueRe = regexp.MustCompile(`(?:^|[^\p{L}])(?:all|all of them|everything|everybody|alles?|alle in|tou[ts]|todos?|tutt[oi]) (?:in|dans|en|nella) (?:the |one |a |der |la |el |una? )?(?:same|single|one|gleichen|(?:der)?selben|même|mism[oa]|stessa) (?:language|sprache|langue|idioma|lengua|lingua)`)
+var noItsTongueRe = regexp.MustCompile(`(?:^|[^\p{L}])(?:(?:all|all of them|everything|everybody|alles?|alle in|tou[ts]|todos?|tutt[oi]) (?:in|dans|en|nella) (?:the |one |a |der |la |el |una? )?(?:same|single|one|gleichen|(?:der)?selben|même|mism[oa]|stessa) (?:language|sprache|langue|idioma|lengua|lingua)` +
+	`|(?:not|never|nicht|nie|pas|instead of|statt|anstatt|non|não|niet) (?:just |only |always |more |nur |immer |mehr )?(?:in|dans|en|nella|no|na) (?:\p{L}+ ){0,3}(?:language|sprache|langue|idioma|lengua|lingua|língua|taal))`)
 
-// tongueRules is that rule, where the request itself has it: for the text of an answer that it's said of, the longest where that isn't
-// clear. Each thing then knows its language. One that the request names besides will do as well: "but the French ones in English".
+// ofPeople is whether that wish is about what people speak, and the things are notes on them: "a card for each guest in their own
+// language". Where the things are mails it's what those are written in, "in the customer's language" as well.
+func (p *pile) ofPeople() bool {
+	return ofPeopleRe.MatchString(alikeText(p.asked)) && !writtenRe.MatchString(p.one)
+}
+
+var ofPeopleRe = regexp.MustCompile(`\bin (?:their|his|her|your) (?:own )?language\b|\bin (?:the |each |every )?\p{L}+['’]s (?:own )?language\b|\bin (?:ihrer|seiner|deren) (?:eigenen )?sprache\b|\bdans (?:leur|sa) langue\b|\ben su (?:propio )?idioma\b|\bnella (?:loro|sua) lingua\b|\bin (?:hun|zijn|haar) eigen taal\b`)
+
+// writtenRe is what things are called that the people themselves have written.
+var writtenRe = regexp.MustCompile(`(?i)mail|message|ticket|review|comment|letter|question|[ei]nquir|feedback|\b(?:post|text)s?\b|nachricht|bewertung|rezension|kommentar|\bbriefe?\b|frage|avis|lettre|courriel|correo|mensaje|reseña|carta|pregunta|consulta|recension|messagg|domand|mensagem|avaliaç|pergunta|recensie|vraag`)
+
+// tongueRules is that rule, where the request itself has it: for the text of an answer that it's said of, else for any of them. Each
+// thing then knows its language. One that the request names besides will do as well: "but the French ones in English". There's none for
+// notes on people that are all in the person's own language: they say nothing of what those people speak.
 func (p *pile) tongueRules() []pileRule {
 	if p.made || !wantsItsTongue(p.asked) || !p.thingsTongues() {
 		return nil
+	}
+	if p.ofPeople() {
+		in, own := map[string]bool{}, askedTongues(p.asked)
+		for _, th := range p.things {
+			in[th.tongue] = true
+		}
+		if delete(in, ""); len(in) == 1 && (len(own) == 0 || own[slices.Collect(maps.Keys(in))[0]]) {
+			return nil
+		}
 	}
 	p.spoken = namedTongues(p.asked)
 	r := pileRule{Tongue: true}
@@ -153,22 +175,85 @@ func (p *pile) tongueRules() []pileRule {
 				}
 			}
 		}
+		if r.Field == "" { // "Answer each in the language of the mail", and the field is called reply
+			for _, f := range p.fields {
+				if replyFieldRe.MatchString(f.name) {
+					r.Field = f.name
+					break
+				}
+			}
+		}
 	}
 	return []pileRule{r}
 }
 
+var replyFieldRe = regexp.MustCompile(`(?i)^(?:the_?)?(?:repl(?:y|ies)|answers?|responses?|antwort(?:en)?|réponses?|respuestas?|rispost[ae]|respostas?|antwoord(?:en)?)$`)
+
 // thingsTongues has each thing know its language, and says whether any is clear.
 func (p *pile) thingsTongues() (any bool) {
 	for i := range p.things {
-		text := p.things[i].text
-		if p.inJSON { // "created_at", "from" and "is_open" are nobody's words
-			text = quotedKeyRe.ReplaceAllString(text, " ")
-		}
-		p.things[i].tongue = tongueOf(text)
+		p.things[i].tongue = thingTongue(p.things[i].text)
 		any = any || p.things[i].tongue != ""
 	}
 	return any
 }
+
+// thingTongue is the language of a thing's own words: of the longest text in a row or an object, whose other fields are somebody
+// else's ("created_at", "in Bearbeitung"). A footer or an older mail below a mail may be longer than that and in another one, so the
+// first line that says anything has to fit.
+func thingTongue(text string) string {
+	if longest := longestField(text); longest != "" {
+		text = longest
+	}
+	is := tongueOf(text)
+	if is == "" {
+		return ""
+	}
+	for _, l := range strings.Split(text, "\n") {
+		words, hits, most := tongueSplit(l), map[string]int{}, 0
+		if len(words) < 3 { // "Hallo Lena,"
+			continue
+		}
+		for _, w := range words {
+			for _, t := range tongueWords[w] {
+				hits[t]++
+				most = max(most, hits[t])
+			}
+		}
+		if most > hits[is] {
+			return ""
+		} else if most > 0 {
+			break
+		}
+	}
+	return is
+}
+
+// longestField is the longest text in an object or a table's row, "" for anything else.
+func longestField(text string) (longest string) {
+	var fields []string
+	switch text = strings.TrimSpace(text); {
+	case strings.HasPrefix(text, "{"):
+		for _, m := range fieldTextRe.FindAllStringSubmatch(text, -1) {
+			fields = append(fields, strings.NewReplacer(`\n`, "\n", `\"`, `"`).Replace(m[1]))
+		}
+	case !strings.Contains(text, "\n"):
+		for _, mark := range []string{"|", "\t", ";"} {
+			if strings.Count(text, mark) > 1 {
+				fields = strings.Split(text, mark)
+				break
+			}
+		}
+	}
+	for _, f := range fields {
+		if len(f) > len(longest) {
+			longest = f
+		}
+	}
+	return longest
+}
+
+var fieldTextRe = regexp.MustCompile(`:\s*"((?:[^"\\]|\\.)*)"`)
 
 // chatTongues is what holds in a chat where the request itself says nothing of a language. What was said before goes to every part as
 // well, and with some German and French mails in it 17 of 120 answers to English ones were in those (Dec 30 2026). So an answer goes back
@@ -177,7 +262,7 @@ func (p *pile) thingsTongues() (any bool) {
 // it. And there's no such rule where the person has asked for a language or a translation, unless it was "in the language of the mail"
 // since. Whoever spoke of it last is right: the request, their messages before it, their notes.
 func (p *pile) chatTongues(before []SessionMessage, notes ChatNotes) {
-	if p.made || p.form == pileCode || slices.ContainsFunc(p.rules, func(r pileRule) bool { return r.Tongue }) {
+	if p.made || p.form == pileCode || slices.ContainsFunc(p.rules, func(r pileRule) bool { return r.Tongue }) || wantsItsTongue(p.asked) && p.ofPeople() {
 		return
 	}
 	said, near := []string{p.asked}, map[string]bool{} // the person's own words, the newest first
@@ -201,32 +286,44 @@ func (p *pile) chatTongues(before []SessionMessage, notes ChatNotes) {
 	if !p.thingsTongues() || slices.ContainsFunc(p.fields, func(f pileField) bool { return tongueField(f.name) }) {
 		return
 	}
-	for i := range p.things {
-		th := &p.things[i]
-		if near[th.tongue] = true; asksTongue(th.text) || len(namedTongues(th.text)) > 0 { // "Do you have it in German, too?" may well be answered in that
-			th.tongue = ""
+	for _, th := range p.things {
+		near[th.tongue] = true
+	}
+	theirs := askedTongues(p.asked) // the languages they use
+	for k, s := range said[1:] {
+		l := lineWithWords(s) // below it may stand mails that others have written, too few for a list
+		if at := strings.IndexByte(l, ':'); k == len(said)-2 {
+			maps.Copy(theirs, tonguesOf(s))
+		} else if at > 0 && at < 80 { // "Answer this mail: Hallo, kann ich …"
+			maps.Copy(theirs, askedTongues(l[:at]))
+		} else if t := tongueOf(l); t != "" {
+			theirs[t] = true
 		}
+	}
+	if len(theirs) == 0 {
+		return
 	}
 	for k, s := range said {
-		for t := range tonguesOf(s) {
-			delete(near, t)
-		}
 		if k <= since {
-			for t := range namedTongues(s) {
-				delete(near, t)
-			}
+			maps.Copy(theirs, namedTongues(s))
 		}
 	}
-	if len(tonguesOf(p.asked)) == 0 { // "Answer these.": any that has one of its words
-		for _, w := range tongueSplit(p.asked) {
-			for _, t := range tongueWords[w] {
-				delete(near, t)
-			}
-		}
+	for t := range theirs {
+		delete(near, t)
 	}
 	if delete(near, ""); len(near) > 0 {
 		p.stray, p.rules = near, append(slices.Clone(p.rules), pileRule{Stray: true})
 	}
+}
+
+// lineWithWords is the first line of a text that has words in it.
+func lineWithWords(s string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if len(tongueSplit(l)) > 0 {
+			return l
+		}
+	}
+	return ""
 }
 
 // withoutPile is a message without the longest list in it: the mails of a pile before, which others have written. "Do you have the
@@ -255,6 +352,46 @@ func tonguesOf(s string) map[string]bool {
 // webAddressRe is addresses, whose "com" and "de" are nobody's words.
 var webAddressRe = regexp.MustCompile(`(?:https?://|www\.)\S+|\S+@\S+`)
 
+// askedTongues is the languages that a request is written in. A short one has few everyday words, so those count as well that requests
+// are made of. It's more than one where that's even ("Responde a cada cliente"), and none where nothing is known: "Svara vänligt."
+func askedTongues(s string) map[string]bool {
+	if out := tonguesOf(s); len(out) > 0 {
+		return out
+	}
+	hits, most := map[string]int{}, 0
+	for _, w := range tongueSplit(s) {
+		for tongue, words := range askingWords {
+			if slices.Contains(words, w) || slices.Contains(tongueWords[w], tongue) {
+				hits[tongue]++
+				most = max(most, hits[tongue])
+			}
+		}
+	}
+	out := map[string]bool{}
+	for tongue, n := range hits {
+		if n == most {
+			out[tongue] = true
+		}
+	}
+	return out
+}
+
+var askingWords = func() map[string][]string {
+	out := map[string][]string{}
+	for tongue, words := range map[string]string{
+		"English":    `each every these those them all here next same answer reply respond write rewrite shorten sort sum up summarize summarise short shorter one two three line lines sentence sentences word words per briefly friendly politely kindly mail mails email emails review reviews ticket tickets message messages text texts product products customer customers now again more`,
+		"German":     `jede jeden jeder jedes jedem diese dieser diesen alle hier nächsten nächste gleiche gleichen antworte beantworte beantworten schreibe schreib kürze sortiere fasse zusammen zusammenfassen kurz kürzer satz sätze sätzen zeile zeilen wort wörter pro je jeweils freundlich höflich nachricht nachrichten bewertung bewertungen kunde kunden text texte produkt produkte jetzt nochmal`,
+		"French":     `chaque chacun chacune tous toutes voici suivants même mêmes réponds répondez répondre écris écrivez rédige rédigez raccourcis trie résume résumez résumer court courte phrase phrases ligne lignes mot mots brièvement poliment gentiment avis message messages texte textes produit produits client clients maintenant encore`,
+		"Spanish":    `cada todos todas siguientes mismo misma responde contesta contestar responder escribe escribir acorta ordena resume resumir breve corta frase frases línea líneas palabra palabras brevemente amable amablemente correo correos reseña reseñas mensaje mensajes texto textos producto productos cliente clientes ahora`,
+		"Italian":    `ogni ognuno ognuna ciascun ciascuna tutti tutte ecco seguenti stesso stessa rispondi rispondere scrivi scrivere accorcia ordina riassumi riassumere breve frase frasi riga righe parola parole brevemente gentilmente recensione recensioni messaggio messaggi testo testi prodotto prodotti cliente clienti adesso ora`,
+		"Portuguese": `cada todos todas seguintes mesmo mesma responda responde responder escreva escrever encurte ordene resuma resumir breve curta frase frases linha linhas palavra palavras brevemente gentilmente avaliação avaliações mensagem mensagens texto textos produto produtos cliente clientes agora`,
+		"Dutch":      `elke elk ieder iedere alle volgende zelfde beantwoord antwoord schrijf kort korte korter sorteer vat samen samenvatten zin zinnen regel regels woord woorden per vriendelijk beleefd bericht berichten recensie recensies tekst teksten product producten klant klanten nu`,
+	} {
+		out[tongue] = strings.Fields(words)
+	}
+	return out
+}()
+
 func tongueSplit(s string) []string {
 	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) })
 }
@@ -262,9 +399,15 @@ func tongueSplit(s string) []string {
 // asksTongue is whether words ask for a language: "in German", "German only", "into DE and FR", a translation, "in both languages".
 // "In the language of the mail" is no more than what holds anyway, and "in simple language" isn't about one.
 func asksTongue(s string) bool {
-	said := styleTongueRe.ReplaceAllString(itsTongueRe.ReplaceAllString(alikeText(s), " "), " ")
-	return tongueAskedRe.MatchString(said) || tongueCodeRe.MatchString(s)
+	said := meaningRe.ReplaceAllString(alikeText(s), " ")
+	if !noItsTongueRe.MatchString(said) {
+		said = itsTongueRe.ReplaceAllString(said, " ")
+	}
+	return tongueAskedRe.MatchString(styleTongueRe.ReplaceAllString(said, " ")) || tongueCodeRe.MatchString(s)
 }
+
+// meaningRe is a question what something means or how it's said, which is no wish for the answers of a pile.
+var meaningRe = regexp.MustCompile(`(?:what does|what do|what is|what's|how do (?:you|i|we)|how would|was heißt|was heisst|was bedeutet|wie sagt man|wie heißt|que veut dire|que signifie|comment (?:dit-on|dire)|qué (?:significa|quiere decir)|cómo se dice|cosa significa|che significa|come si dice|o que significa|como se diz|wat betekent|hoe zeg je)[^?\n]{0,200}\??`)
 
 // namedTongues is the languages that words name, whatever for: "I speak German and English". An answer in one of them may be wanted.
 func namedTongues(s string) map[string]bool {
@@ -343,14 +486,11 @@ var (
 
 // otherTongue says of an answer that it's in another language than its thing, "" when nobody can be sure of that, or that will do.
 func (r pileRule) otherTongue(p *pile, a pileAnswer) string {
-	if a.tongue == "" {
+	what, is, wrong := r.tongueOf(p, a)
+	if !wrong {
 		return ""
 	}
-	_, what := r.saidIn(p, a)
-	is, one := r.tongueOf(p, a), firstOf(p.one, "thing")
-	if is == "" || is == a.tongue || r.Tongue && p.spoken[is] || r.Stray && !p.stray[is] {
-		return ""
-	}
+	one := firstOf(p.one, "thing")
 	why := "the request wants it in the " + one + "'s own language"
 	if r.Stray {
 		why = "nobody asked for " + is
@@ -358,19 +498,53 @@ func (r pileRule) otherTongue(p *pile, a pileAnswer) string {
 	return what + " is in " + is + ", and the " + one + " is in " + a.tongue + ": " + why
 }
 
-// saidIn is the text of an answer that such a rule is about, and what a model is told it's called.
-func (r pileRule) saidIn(p *pile, a pileAnswer) (said, what string) {
-	if len(p.fields) == 0 {
-		return a.text, "it"
-	}
-	for _, f := range p.fields {
-		if s := valueWords(a.fields[f.name]); r.Field == f.name || r.Field == "" && len(s) > len(said) {
-			if said, what = s, `"`+f.name+`"`; r.Field != "" {
-				break
+// tongueOf is the language of an answer that's held against its thing's, "" when one of the two isn't clear, and whether it's a wrong
+// one. Of an answer with several texts, like a reply and a note for the person, it's the first that has strayed; and where a request
+// doesn't say which is to be in the thing's language, one that is will do. A language that the thing asks for or names is never wrong:
+// "Could you please answer in German?"
+func (r pileRule) tongueOf(p *pile, a pileAnswer) (what, is string, wrong bool) {
+	var names map[string]bool
+	for _, t := range r.tonguesIn(p, a) {
+		in := t[1]
+		if in == a.tongue && r.Tongue {
+			return t[0], in, false
+		}
+		if in != a.tongue && !wrong && (r.Tongue && !p.spoken[in] || r.Stray && p.stray[in]) {
+			if names == nil {
+				names = namedTongues(a.of)
+			}
+			if !names[in] {
+				what, is, wrong = t[0], in, true
+				continue
 			}
 		}
+		if is == "" {
+			what, is = t[0], in
+		}
 	}
-	return said, what
+	return what, is, wrong
+}
+
+// tonguesIn is the texts of an answer that such a rule is about, each by what a model is told it's called, and with its language, as far
+// as that and its thing's are clear.
+func (r pileRule) tonguesIn(p *pile, a pileAnswer) (out [][2]string) {
+	if a.tongue == "" {
+		return nil
+	}
+	put := func(what, text string) {
+		if in := tongueIn(withoutQuotes(text, a.of), true); in != "" {
+			out = append(out, [2]string{what, in})
+		}
+	}
+	if len(p.fields) == 0 {
+		put("it", a.text)
+	}
+	for _, f := range p.fields {
+		if r.Field == f.name || r.Field == "" && (f.kind == "" || f.kind == "words") {
+			put(`"`+f.name+`"`, valueWords(a.fields[f.name]))
+		}
+	}
+	return out
 }
 
 // unaskedLocked says of answers in a language that nobody asked for that they are, where nothing went back for it (ruleWatch.slip).
@@ -383,9 +557,9 @@ func (r *pileRun) unaskedLocked() string {
 			continue
 		}
 		for _, u := range r.p.rules {
-			if u.Stray && u.breaks(r.p, a) != "" && !r.watch.slip(u, a) {
+			if what, is, wrong := u.tongueOf(r.p, a); u.Stray && wrong && !r.watch.slip(r.p, u, a) && !r.watch.wanted(what, is) {
 				at = append(at, i)
-				in[u.tongueOf(r.p, a)] = true
+				in[is] = true
 			}
 		}
 	}
@@ -397,15 +571,6 @@ func (r *pileRun) unaskedLocked() string {
 		return "The answer to " + r.p.one + " " + r.p.here(at[0]) + " is in " + langs + ", and nobody asked for that."
 	}
 	return fmt.Sprintf("The answers to %s %s are in %s, and nobody asked for that: %s.", fmtNum(len(at)), r.p.many, langs, r.p.which(at))
-}
-
-// tongueOf is the language of an answer that's held against its thing's, "" when one of the two isn't clear.
-func (r pileRule) tongueOf(p *pile, a pileAnswer) string {
-	if a.tongue == "" {
-		return ""
-	}
-	said, _ := r.saidIn(p, a)
-	return tongueIn(withoutQuotes(said, a.of), true)
 }
 
 // withoutQuotes is an answer without the lines that stand in its thing. A German one with the mail's own question above it would be in
