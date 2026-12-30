@@ -249,7 +249,7 @@ var listTitleRe = regexp.MustCompile(`(?i)\d|\b(?:largest|biggest|smallest|oldes
 // gather puts all forms of one thing together: Zion and Zion National Park, X-T1 and Harbor X-T1.
 func (p *tablePlan) gather(found []tableFound) (all []*tableThing) {
 	by := map[string]*tableThing{}
-	found = slices.Clone(found)
+	found = uncounted(slices.Clone(found))
 	for i := range found {
 		if found[i].name = withoutPictures(found[i].name); found[i].place == 0 { // of the message's own nothing is taken off: The Moor, 1984 and The Moor, 2021 are two
 			found[i].name = p.titleAlone(nameAlone(found[i].name))
@@ -277,6 +277,28 @@ func (p *tablePlan) gather(found []tableFound) (all []*tableThing) {
 		return t.aside == "" && (p.apart[k] || p.kinds[k]) && len(t.links)+len(t.facts) == 0 && t.repo == nil && t.place == 0
 	})
 	return p.shortForms(all)
+}
+
+var pageCountRe = regexp.MustCompile(`^(?:#|(?i:no|nr)\.?\s?)?(\d{1,3})(?:[.):]|\s+[–—-])\s+(\pL.*|\d.*\pL.*)$`)
+
+// uncounted takes off the numbers a page counts its things with: "3. University of Moor, Norland" stood beside the University of Moor. Only
+// where it does count, three of them or more: 1. FC Elk and the 2. Bundesliga have theirs in the name.
+func uncounted(found []tableFound) []tableFound {
+	counts := map[string]map[string]bool{}
+	for _, f := range found {
+		if m := pageCountRe.FindStringSubmatch(f.name); m != nil && f.place == 0 {
+			if counts[f.by] == nil {
+				counts[f.by] = map[string]bool{}
+			}
+			counts[f.by][m[1]] = true
+		}
+	}
+	for i, f := range found {
+		if m := pageCountRe.FindStringSubmatch(f.name); m != nil && f.place == 0 && len(counts[f.by]) > 2 {
+			found[i].name = m[2]
+		}
+	}
+	return found
 }
 
 func (t *tableThing) take(f tableFound) {

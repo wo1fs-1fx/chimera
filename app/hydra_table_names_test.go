@@ -482,3 +482,38 @@ func TestACodeIsNoName(t *testing.T) {
 		}
 	}
 }
+
+// "3. University of Salamanca, Spain" stood beside the University of Salamanca: the page counted them.
+func TestAPageThatCountsItsThings(t *testing.T) {
+	wikiKnows(t, map[string]string{"University of Elk": "University in Norland", "University of Fern": "University in Westland", "University of Moor": "University in Norland"}, nil)
+	l, _ := tableLead(t)
+	p := &tablePlan{message: "the oldest universities", Row: "Each row is one university.", One: "university", Columns: []*tableColumn{{Name: "Founded", Kind: tableYear}}}
+	p.tidy()
+	var found []tableFound
+	for i, n := range []string{"1. University of Elk, Norland", "2. University of Fern, Westland", "3. University of Moor, Norland"} {
+		found = append(found, tableFound{name: n, by: "list a", at: "https://a.example/", row: fmt.Sprint("a ", i)})
+	}
+	for _, n := range []string{"University of Elk", "University of Fern", "University of Moor"} {
+		found = append(found, tableFound{name: n, by: "model 0"})
+	}
+	if got := thingNames(l.newTable(p).known(p.gather(found))); got != "University of Elk, Norland; University of Fern, Westland; University of Moor, Norland" && got != "University of Elk; University of Fern; University of Moor" {
+		t.Errorf("they are %s", got)
+	}
+	for _, x := range []struct{ names, want string }{
+		{"1. FC Elk|1. FC Fern|1. FSV Moor|2. Bundesliga", "1. FC Elk|1. FC Fern|1. FSV Moor|2. Bundesliga"}, // two numbers, and none of them counts
+		{"#1 Elk|#2 Fern", "#1 Elk|#2 Fern"},
+		{"1) Elk|2) Fern|3) Moor", "Elk|Fern|Moor"}, {"1 – Elk|2 – Fern|3 – 3M", "Elk|Fern|3M"}, {"7 Wonders|8 Mile|9 Lives", "7 Wonders|8 Mile|9 Lives"},
+	} {
+		var in []tableFound
+		for _, n := range strings.Split(x.names, "|") {
+			in = append(in, tableFound{name: n, by: "list a"})
+		}
+		var got []string
+		for _, f := range uncounted(in) {
+			got = append(got, f.name)
+		}
+		if s := strings.Join(got, "|"); s != x.want {
+			t.Errorf("%s gives %s", x.names, s)
+		}
+	}
+}
