@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -133,8 +134,10 @@ type gameWork struct {
 	first string    // the one the game was made for, when there's more to add
 	old   *gameLaid // the game that's there; nil: it's a new one
 	moves bool      // the chat has got another folder since: all of the game goes there, and the old one stays as it is
-	want  gameWant
+	asks  gameAsks  // what the message asks for
+	want  gameWant  // and what the plan is to have
 	plan  *gamePlan
+	lacks []string    // what was asked for and isn't in the plan either
 	none  []string    // names that exist in other games
 	blind atomic.Bool // there's no Chrome to try anything in, or none that starts
 	dir   string      // pictures and versions, until it's over
@@ -209,14 +212,16 @@ func (g *gameWork) close() {
 func (g *gameWork) run() hydraEnd {
 	l := g.l
 	if g.old != nil {
-		if g.want = moreWant(readAsks(g.goal, true), g.old.plan, g.rate(), l.req.Better); g.want.nothing() {
+		g.asks = readAsks(g.goal, true)
+		if g.want = moreWant(g.asks, g.old.plan, g.rate(), l.req.Better); g.want.nothing() {
 			return hydraEnd{Why: "There's no room in the game for more of that: it has all there can be."}
 		}
 		if !g.moves { // what's new goes where the game is
 			_ = l.app.changeRun(l.run, func(r *LongRun, _ *SessionMessage) error { r.Folder = g.old.from; return nil })
 		}
 	} else {
-		g.want = firstWant(readAsks(g.goal, false), g.rate(), l.req.Better)
+		g.asks = readAsks(g.goal, false)
+		g.want = firstWant(g.asks, g.rate(), l.req.Better)
 	}
 	if why := g.opensNow(); why != "" {
 		return hydraEnd{Why: why}
@@ -358,7 +363,14 @@ type gameDraft struct {
 	plan   *gamePlan
 	faults []gameFault
 	raw    map[string]any
+	right  bool // nothing is wrong with it that matters
 }
+
+// How long the others may go on writing once one plan is right: this share of what that one took, within these bounds. A
+// third plan is seldom the best by so much that everybody should wait for it: on Dec 29 2026 it was four minutes.
+const gameGrace = .4
+
+var gameGraceLeast, gameGraceMost = 10 * time.Second, 45 * time.Second // vars for tests
 
 // makePlan has several plans made and the best one picked.
 func (g *gameWork) makePlan() error {
@@ -367,17 +379,44 @@ func (g *gameWork) makePlan() error {
 		return errors.New("no computer is there for it")
 	}
 	n := min(3, len(lanes))
-	l.phase("plan", 0, map[bool]string{true: "One plan is made", false: "Several plans are made, and the best one is taken"}[n == 1])
+	l.phase("plan", 0, map[bool]string{true: "The plan is being written", false: upperFirst(numberWord(n)) + " plans are being written, then the best one is taken"}[n == 1])
 	defer l.phaseOver("plan")
-	g.none = g.names()
-	if l.stopped() {
+	if g.names(); l.stopped() {
 		return l.ctx.Err()
 	}
 	ways := slices.Clone(gameWays)
 	rand.Shuffle(len(ways), func(i, j int) { ways[i], ways[j] = ways[j], ways[i] })
+	enough, stop := context.WithCancel(l.ctx)
+	defer stop()
 	var mu sync.Mutex
 	half := make([]*gameDraft, n) // the best of each so far: one that's nearly finished when the time is up counts too
 	who, began, failed := planners(lanes, n), time.Now(), make([]bool, n)
+	came := func(i int, d *gameDraft) {
+		mu.Lock()
+		defer mu.Unlock()
+		if half[i] != nil && (half[i].right && !d.right || half[i].right == d.right && len(d.faults) >= len(half[i].faults)) || enough.Err() != nil {
+			return
+		}
+		half[i] = d
+		right := 0
+		for _, x := range half {
+			if x != nil && x.right {
+				right++
+			}
+		}
+		switch need := map[bool]int{true: n, false: min(2, n)}[l.req.Better]; {
+		case !d.right:
+		case right >= need:
+			stop()
+		case right == 1:
+			l.phase("plan", 0, fmt.Sprintf("One of %s plans is there: %s. The best one is taken", numberWord(n), planSays(d.plan, nil)))
+			grace := time.Duration(gameGrace * float64(time.Since(began)))
+			if l.req.Better {
+				grace *= 3
+			}
+			time.AfterFunc(min(max(grace, gameGraceLeast), gameGraceMost), stop)
+		}
+	}
 	var jobs []hydraJob[bool]
 	for i := range n {
 		jobs = append(jobs, hydraJob[bool]{Key: fmt.Sprint(i),
@@ -388,14 +427,14 @@ func (g *gameWork) makePlan() error {
 				mu.Unlock()
 				return not || mine(on) || !slices.ContainsFunc(g.there(), mine) || time.Since(began) > g.longest(5000)
 			},
-			Do: func(ctx context.Context, on hydraLane) (bool, error) {
-				err := g.draft(ctx, on, i, ways[i%len(ways)], func(d *gameDraft) {
-					mu.Lock()
-					defer mu.Unlock()
-					if half[i] == nil || len(d.faults) < len(half[i].faults) {
-						half[i] = d
-					}
-				})
+			Do: func(job context.Context, on hydraLane) (bool, error) {
+				ctx, over := context.WithCancel(job)
+				defer over()
+				defer context.AfterFunc(enough, over)()
+				err := g.draft(ctx, on, i, ways[i%len(ways)], func(d *gameDraft) { came(i, d) })
+				if enough.Err() != nil {
+					return true, nil // there's enough to pick from
+				}
 				if err != nil {
 					mu.Lock()
 					failed[i] = true
@@ -405,12 +444,16 @@ func (g *gameWork) makePlan() error {
 			}})
 	}
 	hydraShare(l, hydraPool{Enough: .6, Late: 1.5, Until: gameUntil(3*g.longest(9000), 5*time.Minute, 40*time.Minute)}, jobs)
-	var drafts []*gameDraft
+	stop()
+	var drafts, right []*gameDraft
 	mu.Lock()
 	for _, d := range half {
 		if d != nil {
 			if p := d.plan.settled(g.want, d.faults); p != nil {
-				drafts = append(drafts, &gameDraft{plan: p, faults: d.faults})
+				d = &gameDraft{plan: p, faults: d.faults, right: d.right}
+				if drafts = append(drafts, d); d.right {
+					right = append(right, d)
+				}
 			}
 		}
 	}
@@ -418,10 +461,27 @@ func (g *gameWork) makePlan() error {
 	if l.stopped() {
 		return l.ctx.Err()
 	}
+	if len(right) > 0 { // one that a program had to mend is only taken when there's no other
+		drafts = right
+	}
 	if len(drafts) == 0 {
 		return errors.New("no plan came that a game can be made of")
 	}
+	if len(drafts) > 1 {
+		var names []string
+		for _, d := range drafts {
+			if s := d.plan.Title; g.old == nil && !slices.Contains(names, s) {
+				names = append(names, s)
+			}
+		}
+		says := upperFirst(numberWord(len(drafts))) + " plans are there and are compared"
+		if len(names) > 1 {
+			says += ": " + andList(names)
+		}
+		l.phase("plan", 0, says)
+	}
 	g.plan = g.vote(drafts)
+	g.lacks = g.plan.lacks(g.want, g.oldPlan())
 	l.phase("plan", 0, g.plan.newest())
 	return nil
 }
@@ -438,49 +498,73 @@ func planners(lanes []hydraLane, n int) (who []hydraLane) {
 	return list[:min(n, len(list))]
 }
 
+// gameHeard is what a model said about the message: what exists by the names in it, and, where a program couldn't read it,
+// how much it asks for.
+type gameHeard struct {
+	names []string
+	asks  gameAsks
+}
+
 // names asks what exists already by the name the message gives: a program can't know, and a plan is refused with one of them.
-func (g *gameWork) names() []string {
+// Of a message with numbers it couldn't read, in another language or in words of its own, it asks how many those are too.
+func (g *gameWork) names() {
 	n := min(2, len(g.there()))
-	var jobs []hydraJob[[]string]
+	var jobs []hydraJob[gameHeard]
 	ask := g.goal
 	if g.first != "" {
 		ask = g.first + "\n" + g.goal
 	}
-	ask = fmt.Sprintf(gameNamesWords, ask)
+	words := fmt.Sprintf(gameNamesWords, ask, "", "")
+	if g.asks.open {
+		words = fmt.Sprintf(gameNamesWords, ask, fmt.Sprintf(gameCountWords, map[bool]string{true: "The last line", false: "It"}[g.first != ""]), gameCountForm)
+	}
 	if g.old == nil && g.l.before != "" { // it may have been named earlier in the chat
-		ask = g.l.before + "\n" + ask
+		words = g.l.before + "\n" + words
 	}
 	for i := range n {
-		jobs = append(jobs, hydraJob[[]string]{Key: fmt.Sprint(i), Do: func(ctx context.Context, on hydraLane) ([]string, error) {
-			said, err := g.l.send(ctx, on, hydraPrompt{Phase: "plan", Title: "What there is by that name", Doing: "thinking", Words: ask, Most: 2 * time.Minute})
+		jobs = append(jobs, hydraJob[gameHeard]{Key: fmt.Sprint(i), Fit: g.quick, Do: func(ctx context.Context, on hydraLane) (h gameHeard, err error) {
+			said, err := g.l.send(ctx, on, hydraPrompt{Phase: "plan", Title: "What there is by that name", Doing: "thinking", Words: words, Most: 2 * time.Minute})
 			if err != nil {
-				return nil, err
+				return h, err
 			}
 			raw := gameJSON(said.Text)
 			if raw == nil {
-				return nil, errors.New("that can't be read")
+				return h, errors.New("that can't be read")
 			}
-			var out []string
 			for _, v := range append(gameList(raw["names"]), raw["named"]) {
 				if s := gameText(v, 60); len(s) > 2 && len(s) < 50 {
-					out = append(out, s)
+					h.names = append(h.names, s)
 				}
 			}
-			g.l.says(said.Chat, map[bool]string{true: "nothing", false: countOf(len(out), "name", "names")}[len(out) == 0])
-			return out, nil
+			h.asks = gameCountsOf(raw["asks for"])
+			g.l.says(said.Chat, map[bool]string{true: "nothing", false: countOf(len(h.names), "name", "names")}[len(h.names) == 0])
+			return h, nil
 		}})
 	}
 	var all []string
-	for _, l := range hydraShare(g.l, hydraPool{Tries: 1, Enough: .5, Late: 1, Until: gameUntil(g.longest(2500), 40*time.Second, 4*time.Minute)}, jobs) {
-		for _, s := range l {
+	var asks []gameAsks
+	for _, h := range hydraShare(g.l, hydraPool{Tries: 1, Enough: .5, Late: 1, Until: gameUntil(g.longest(2500), 40*time.Second, 4*time.Minute)}, jobs) {
+		for _, s := range h.names {
 			if !slices.Contains(all, s) {
 				all = append(all, s)
 			}
 		}
+		asks = append(asks, h.asks)
 	}
 	slices.Sort(all)
-	return all
+	g.none = all
+	if g.asks.open && g.asks.heard(asks) {
+		log.Printf("hydra: the message asks for %s", g.asks.inWords())
+		if g.old != nil {
+			g.want = moreWant(g.asks, g.old.plan, g.rate(), g.l.req.Better)
+		} else {
+			g.want = firstWant(g.asks, g.rate(), g.l.req.Better)
+		}
+	}
 }
+
+// quick is whether a lane isn't much slower than the quickest: for a short question it isn't worth waiting for one that is.
+func (g *gameWork) quick(on hydraLane) bool { return !g.slow(on) }
 
 // draft has one plan made, and only its faulty parts sent back. Each that's better than the one before is told.
 func (g *gameWork) draft(ctx context.Context, on hydraLane, i int, way string, better func(*gameDraft)) error {
@@ -493,37 +577,45 @@ func (g *gameWork) draft(ctx context.Context, on hydraLane, i int, way string, b
 	q := hydraPrompt{Phase: "plan", Title: "Plan " + string(rune('A'+i)), Doing: "thinking", Words: ask, Most: g.most(on, 4000)}
 	said, err := g.l.send(ctx, on, q)
 	var best *gameDraft
+	var parts []string // that were asked for again
 	for k := 0; ; k++ {
-		if raw := gameJSON(said.Text); raw != nil || best == nil {
-			if best != nil && raw != nil { // the parts that were asked for again, in the place of the old ones
-				whole := map[string]any{}
-				for part, v := range best.raw {
-					whole[part] = v
-				}
-				for part, v := range raw {
-					whole[part] = v
-				}
+		raw := gameJSONOf(said.Text, parts)
+		unread := raw == nil && best != nil // then its old faults are still the ones to mend
+		if !unread {
+			if best != nil { // the parts that were asked for again, in the place of the old ones
+				whole := maps.Clone(best.raw)
+				maps.Copy(whole, raw)
 				raw = whole
 			}
 			p, faults := readGamePlan(raw, g.want, g.oldPlan(), g.none)
-			if p != nil && (best == nil || len(faults) < len(best.faults)) {
-				best = &gameDraft{plan: p, faults: faults, raw: raw}
+			d := &gameDraft{plan: p, faults: faults, raw: raw}
+			d.right = p != nil && !slices.ContainsFunc(faults, func(f gameFault) bool { return !f.small || k == 0 }) // the small ones are sent back once
+			if p != nil && (best == nil || d.right && !best.right || len(faults) < len(best.faults)) {
+				if best != nil {
+					d.faults = stillSo(faults, best.faults)
+				}
+				best = d
 				better(best)
+			} else if best != nil {
+				best.faults = stillSo(best.faults, best.faults)
 			}
 			g.l.says(said.Chat, planSays(p, faults))
 		}
-		if best != nil && len(best.faults) == 0 || k == 3 || err != nil {
+		if best != nil && best.right || k == 3 || err != nil {
 			break
 		}
 		q.Chat, q.Words = said.Chat, fmt.Sprintf(gameWholeAgain, gameNoJSON()[0].text)
 		if best != nil {
-			var parts []string
+			parts = nil
 			for _, f := range best.faults {
 				if !slices.Contains(parts, f.part) {
 					parts = append(parts, f.part)
 				}
 			}
 			q.Words = fmt.Sprintf(gamePartsWords, faultLines(best.faults, 12), gameQuoted(parts))
+			if unread {
+				q.Words = gameUnread + q.Words
+			}
 		}
 		said, err = g.l.send(ctx, on, q)
 	}
@@ -535,6 +627,19 @@ func (g *gameWork) draft(ctx context.Context, on hydraLane, i int, way string, b
 	}
 	return err
 }
+
+// stillSo marks the faults that were there before: said the same way twice, they came back the same way too.
+func stillSo(now, before []gameFault) (out []gameFault) {
+	for _, f := range now {
+		if !strings.HasPrefix(f.text, gameStill) && slices.ContainsFunc(before, func(o gameFault) bool { return o.key == f.key }) {
+			f.text = gameStill + f.text
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+const gameStill = "Still so: "
 
 func (g *gameWork) oldPlan() *gamePlan {
 	if g.old == nil {
@@ -612,7 +717,7 @@ func (g *gameWork) vote(drafts []*gameDraft) *gamePlan {
 		}
 	}
 	more := g.old != nil
-	points := g.prefer("plan", pairs, nil, 90*time.Second, func(p gamePair, a, b int) hydraPrompt {
+	points := g.prefer("plan", pairs, g.quick, 90*time.Second, func(p gamePair, a, b int) hydraPrompt {
 		one, two := drafts[a].plan.toCompare(more), drafts[b].plan.toCompare(more)
 		words := fmt.Sprintf(gameVoteWords, g.goal, one, two)
 		if more {

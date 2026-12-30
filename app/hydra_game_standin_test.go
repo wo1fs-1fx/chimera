@@ -23,6 +23,8 @@ type gameStand struct {
 	asked []gameAsked
 	// wrong is the mistake in the nth answer (from 1) for a piece or a plan, "" for none.
 	wrong func(key string, n int) string
+	// counts is what it reads out of the message when it's asked for the numbers in it.
+	counts string
 	// before is called before each answer, for a test that holds one up. An error is what the answer ends with.
 	before func(ctx context.Context, on hydraLane, q hydraPrompt) error
 }
@@ -93,6 +95,9 @@ func (s *gameStand) answer(first, last string, n int) (key, reply string) {
 	}
 	switch {
 	case strings.Contains(first, "Here it's only about names"):
+		if strings.Contains(first, `"asks for"`) {
+			return "names", `{"named": "", "maker": "", "names": [], "asks for": ` + firstOf(s.counts, "{}") + "}"
+		}
 		return "names", "Sure!\n```json\n{\"named\": \"Example Run\", \"maker\": \"Nobody\", \"names\": [\"Exampleman\", \"Corda Place A\",]}\n```"
 	case strings.Contains(first, "You are the director"):
 		p := standPlan(first, mistake("plan"))
@@ -213,6 +218,9 @@ func standPlan(first, wrong string) map[string]any {
 	}
 	p["worlds"], p["monsters"], p["weapons"], p["pickups"], p["bosses"], p["wares"] = worlds, monsters, weapons, pickups, bosses, wares
 	p["money"], p["shop"] = map[string]any{"name": "bits", "what": "a small round bright thing"}, map[string]any{"name": "The Den", "what": "shelves and a lamp", "keeper": "a round figure with a hat"}
+	if wrong == "one boss" {
+		p["bosses"] = bosses[len(bosses)-1:]
+	}
 	if wrong == "faults" { // as real ones have them
 		monsters[0].(map[string]any)["moves"] = "teleports"
 		if len(monsters) > 2 {
@@ -418,10 +426,10 @@ func standCode(kind, id, text, wrong string) string {
 func gameApp(t *testing.T) *App {
 	t.Helper()
 	a, _ := toolsApp(t, newToolsOllama(t))
-	look, rests, levels, fights, wholes := hydraLook, hydraRests, gameLevels, gameFights, gameWholes
-	hydraLook, hydraRests, gameLevels, gameFights, gameWholes = 20*time.Millisecond, 20*time.Millisecond, 8, 6, 3
+	look, rests, levels, fights, wholes, grace := hydraLook, hydraRests, gameLevels, gameFights, gameWholes, gameGraceLeast
+	hydraLook, hydraRests, gameLevels, gameFights, gameWholes, gameGraceLeast = 20*time.Millisecond, 20*time.Millisecond, 8, 6, 3, 300*time.Millisecond
 	t.Cleanup(func() {
-		hydraLook, hydraRests, gameLevels, gameFights, gameWholes = look, rests, levels, fights, wholes
+		hydraLook, hydraRests, gameLevels, gameFights, gameWholes, gameGraceLeast = look, rests, levels, fights, wholes, grace
 	})
 	return a
 }

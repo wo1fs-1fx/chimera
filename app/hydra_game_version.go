@@ -591,6 +591,9 @@ func (g *gameWork) reply(v *gameVersion, stopped bool) string {
 	for _, x := range g.want.notes {
 		say(" %s", x)
 	}
+	if len(g.lacks) > 0 {
+		say(" No plan had all you asked for: %s less than that. Write that you want more of them, and they're added.", andList(g.lacks))
+	}
 	say("\n\n**How it's played:** the hero runs by himself. Space jumps, and once more in the air jumps higher; X shoots for as long as you hold it. With a mouse or a finger the left half of the picture jumps and the right half shoots. P is a pause, M turns the sound off. After a fall you can begin the same world again.")
 	if len(p.Wares) > 0 {
 		say(" Between two worlds the arrows and Space buy something, or a click or a tap.")

@@ -22,6 +22,7 @@ type gameAsks struct {
 	each map[string]int // and how many for each world, -1 for "its own monsters"
 	all  bool           // each world is every one, and not only those that are new
 	shop bool
+	open bool // there may be numbers in it that a program can't read: another language, or words of its own
 }
 
 func (a gameAsks) nothing() bool { return len(a.n) == 0 && len(a.each) == 0 && !a.shop }
@@ -391,6 +392,7 @@ func readAsks(message string, more bool) (a gameAsks) {
 			most, r.w = known, w
 		}
 	}
+	a.open = r.strange(most)
 	for i, w := range r.w {
 		if w.is == wishNoun && r.at(i+1).is != wishNoun { // the world of "world bosses" isn't one
 			t := r.count(i)
@@ -401,8 +403,9 @@ func readAsks(message string, more bool) (a gameAsks) {
 		r.lone()
 	}
 	for i := range r.w {
-		r.eachAt(i, &a)
+		r.eachAt(i, &a, more)
 	}
+	a.open = a.open || r.left()
 	var last *wishItem
 	row := 0 // how many more of the last kind stand in the row it ends: a dark world, a world of notes and a world of ice
 	for _, t := range r.items {
@@ -445,6 +448,78 @@ func (r *wishReader) counted(t *wishItem) bool {
 		}
 	}
 	return false
+}
+
+// strange is whether it's in a language the program doesn't know, by how many of its words it does.
+func (r *wishReader) strange(known int) bool {
+	words := 0
+	for _, w := range r.w {
+		if c, _ := utf8.DecodeRuneInString(w.word); !unicode.IsLetter(c) {
+			continue
+		}
+		if words++; slices.Contains([]string{"pixel", "art", "game", "boss", "bit", "shop", "level", "retro"}, w.word) { // people say that everywhere
+			words, known = words-1, known-map[bool]int{true: 1}[w.is != wishOther]
+		}
+	}
+	return words >= 3 && known*5 < words*2
+}
+
+// left is whether a number in digits was read by nobody, and may have been meant.
+func (r *wishReader) left() bool {
+	for i, w := range r.w {
+		if n, err := strconv.Atoi(w.word); err != nil || n < 2 || n > 60 || slices.ContainsFunc(r.items, func(t *wishItem) bool { return t.from <= i && i <= t.at+8 && t.n == n }) {
+			continue
+		}
+		if c := r.at(i + 1); c.is == wishBreak || slices.Contains([]string{"-", "fps", "frames", "px", "hp", "colors", "colours", "min", "%"}, c.word) || r.at(i-1).is == wishNoun || strings.HasPrefix(c.word, "bit") {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// gameCountsOf is what a model read out of a message (gameCountForm).
+func gameCountsOf(v any) gameAsks {
+	a := gameAsks{n: map[string]int{}, each: map[string]int{}}
+	m, _ := v.(map[string]any)
+	one, _ := m["in each world"].(map[string]any)
+	for _, what := range []string{"worlds", "monsters", "weapons", "bosses"} {
+		if n, ok := gameNumber(m[what]); ok && n >= 1 && n < 1000 {
+			a.n[what] = int(n)
+		}
+		if n, ok := gameNumber(one[what]); ok && n >= 1 && n < 100 && what != "worlds" {
+			a.each[what] = int(n)
+		}
+	}
+	return a
+}
+
+// heard takes the numbers that models read out of it, where the program found none and those who were asked agree. Whether
+// there's anything new.
+func (a *gameAsks) heard(said []gameAsks) (news bool) {
+	agreed := func(of func(gameAsks) map[string]int, what string) int {
+		n := 0
+		for i, s := range said {
+			if x := of(s)[what]; i > 0 && x != n {
+				return 0
+			} else {
+				n = x
+			}
+		}
+		return n
+	}
+	for _, what := range []string{"worlds", "monsters", "weapons", "bosses"} {
+		if a.n[what] > 0 || a.each[what] > 0 {
+			continue
+		}
+		if n := agreed(func(s gameAsks) map[string]int { return s.each }, what); n > 0 {
+			a.each[what], news = n, true
+			delete(a.n, what)
+		} else if n := agreed(func(s gameAsks) map[string]int { return s.n }, what); n > 0 {
+			a.n[what], news = n, true
+		}
+	}
+	return news
 }
 
 // lone finds the numbers that stand by themselves for what was named last: "I have three worlds. Add 4 more."
@@ -587,7 +662,7 @@ func (r *wishReader) count(at int) *wishItem {
 }
 
 // eachAt reads what's said of each world where such a word stands.
-func (r *wishReader) eachAt(e int, a *gameAsks) {
+func (r *wishReader) eachAt(e int, a *gameAsks, more bool) {
 	is := r.w[e].is
 	if is != wishEach && is != wishEvery && is != wishPer && is != wishAll || slices.Contains([]string{"not", "nicht", "pas", "non"}, r.at(e-1).word) {
 		return
@@ -602,6 +677,13 @@ func (r *wishReader) eachAt(e int, a *gameAsks) {
 			}
 			if w.what == "worlds" { // (else: each a boss, je drei Monster)
 				end, world = i, true
+				k := i - 1
+				for r.at(k).is == wishMore {
+					k--
+				}
+				if b := r.at(k); b.is == wishNumber && b.n > 1 && is != wishPer && (fresh || !more) { // a boss in all six levels
+					a.n["worlds"] = max(a.n["worlds"], b.n)
+				}
 			}
 			break
 		}
@@ -703,6 +785,9 @@ func (r *wishReader) after(e, end int, world, wide bool) (items []*wishItem) {
 			if i == end+1 || r.w[i-1].is == wishComma && len(items) == 1 && !r.itsAhead(i, true) { // a boss at the end of each, and ten monsters
 				return items
 			}
+			if wishNewClause[r.at(i+1).word] { // and I want six bosses
+				return items
+			}
 			and = true
 		case wishComma:
 			if len(items) == 0 && !wide && (i == end+1 || !has && !r.itsAhead(i, false)) {
@@ -721,6 +806,15 @@ func (r *wishReader) after(e, end int, world, wide bool) (items []*wishItem) {
 	}
 	return items
 }
+
+// wishNewClause is who begins another sentence behind an "and".
+var wishNewClause = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields("i we you it they there then ich wir du man es sie dann je on nous vous yo quiero queremos io voglio vorrei") {
+		m[w] = true
+	}
+	return m
+}()
 
 // itsAhead is whether the next part of the sentence goes on with what's each world's own: "its own monsters", and with far
 // also "a boss at its end".

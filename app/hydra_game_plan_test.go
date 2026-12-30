@@ -236,3 +236,65 @@ func TestThePlanForMore(t *testing.T) {
 		t.Errorf("%s", p.inWords())
 	}
 }
+
+// Asked for some parts of a plan again, many leave the braces around them away. On Dec 29 2026 that cost a quick computer's
+// plan three rounds in which nothing was read.
+func TestThePartsOfAPlanWithoutTheirBraces(t *testing.T) {
+	for answer, want := range map[string]string{
+		"```json\n\"monsters\": [{\"name\": \"a\"}, {\"name\": \"b\"},]\n```":                            "monsters 2",
+		"Here:\n\"monsters\": [{\"name\": \"a\"}],\n\"bosses\": [{\"name\": \"c\"}]\nDone.":              "bosses 1, monsters 1",
+		"[{\"name\": \"a\"}, {\"name\": \"b\"}]":                                                         "monsters 2 (alone)",
+		"{\"monsters\": [{\"name\": \"a\"}]}":                                                            "monsters 1",
+		"I can't do that.":                                                                               "",
+		"```json\n{\"name\": \"a\", \"moves\": \"walks\"},\n{\"name\": \"b\", \"moves\": \"hops\"}\n```": "",
+	} {
+		parts := []string{"monsters", "bosses"}
+		if strings.HasSuffix(want, " (alone)") {
+			parts, want = parts[:1], strings.TrimSuffix(want, " (alone)")
+		}
+		var got []string
+		v := gameJSONOf(answer, parts)
+		for _, p := range []string{"bosses", "monsters"} {
+			if n := len(gameList(v[p])); n > 0 {
+				got = append(got, fmt.Sprint(p, " ", n))
+			}
+		}
+		if s := strings.Join(got, ", "); s != want {
+			t.Errorf("%s\ngave %q, not %q", answer, s, want)
+		}
+	}
+}
+
+// The game draws A to Z. Russian and Greek names are written as they sound, others go back, and in no script are two names
+// one because neither has a letter for its file.
+func TestNamesInOtherScripts(t *testing.T) {
+	want := gameWant{worlds: exactly(3), monsters: exactly(7), weapons: exactly(3), pickups: exactly(2), bosses: "each"}
+	plan := func(names func(s string) string) (*gamePlan, []gameFault) {
+		b, _ := json.Marshal(standPlan(gamePlanAsk("Игра в стиле пиксель-арт", "", nil, want, ""), ""))
+		return readGamePlan(gameJSON(names(string(b))), want, nil, nil)
+	}
+	p, faults := plan(strings.NewReplacer("Alba Place A", "Ледяной город", "Alba Place B", "Красный лес", "Alba Place C", "Жаркое море", "Alba Beast", "Жук", "Alba Tool", "Лук", "Alba Giant", "Царь", "Alba Gift", "Чай", "Alba Run", "Бегущий огонь").Replace)
+	if len(faults) != 0 || len(p.Bosses) != 3 || p.Title != "Begushchiy ogon" || p.Worlds[0].Name != "Ledyanoy gorod" || p.Worlds[0].ID != "ledyanoy-gorod" || p.livingIn("krasnyy-les") < 3 {
+		t.Errorf("%+v\n%s", faults, p.inWords())
+	}
+	p, faults = plan(strings.NewReplacer("Alba Place A", "火の世界", "Alba Place B", "氷の城", "Alba Place C", "空の塔", "Alba Beast", "虫", "Alba Run", "炎の道").Replace)
+	if len(faults) != 11 || len(p.Bosses) != 3 || !slices.ContainsFunc(faults, func(f gameFault) bool {
+		return f.part == "worlds" && f.text == `The name "火の世界" can't be drawn: the game has only the letters A to Z. Write it with them, as it sounds.`
+	}) {
+		t.Errorf("%d: %+v", len(faults), faults)
+	}
+	if n := len(p.Worlds[1].ID); p.Worlds[0].ID == p.Worlds[1].ID || n == 0 || p.livingIn(p.Worlds[1].ID) < 3 {
+		t.Errorf("%s: %d", p.Worlds[1].ID, p.livingIn(p.Worlds[1].ID))
+	}
+	if p = p.settled(want, faults); p.Title != "The Run" || p.Worlds[2].Name != "World 3" || p.Monsters[6].Name != "Monster 7" && !strings.HasSuffix(p.Monsters[6].Name, "G") {
+		t.Errorf("%s", p.inWords())
+	}
+	if s := gamePlanAsk("Игра в стиле пиксель-арт", "", nil, want, ""); !strings.Contains(s, `the title and every "name" are written in Latin letters`) || strings.Contains(gamePlanAsk("Ein Spiel für Zoë", "", nil, want, ""), "Latin letters") {
+		t.Error("the order says nothing of the letters, or says it to everybody")
+	}
+	for from, to := range map[string]string{"Φωτιά": "Fotia", "Île Æther": "Île Aether", "Одеса": "Odesa", "Łódź": "Lódź", "Щука и Ёж": "Shchuka i Yozh"} {
+		if s, ok := gameDrawn(from); s != to || !ok {
+			t.Errorf("%s: %s", from, s)
+		}
+	}
+}

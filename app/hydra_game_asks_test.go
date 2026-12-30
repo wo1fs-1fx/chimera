@@ -65,6 +65,9 @@ func TestWhatMessagesAskFor(t *testing.T) {
 		{true, "So the game currently has 2 worlds and I want to expand. Three more, please, each with a boss.", "worlds 3; each: bosses 1"},
 		{true, "I need more levels. just add 5. new enemies in each, maybe 4 or 5 per world.", "worlds 5; every world: monsters 5"},
 		{true, "I want a dark world, a world made of music notes, and a world inside a computer. Each new world needs at least 4 enemies. One boss each.", "worlds 3; each: monsters 4, bosses 1"},
+		{true, "I have ONE world. I want at least 6 worlds. Each world needs around 10 enemy types and I want 6 bosses, one per world.", "worlds 6; every world: monsters 10, bosses 1"},
+		{true, "So the game currently has 2 worlds. Each of the 5 new worlds gets 3 monsters and a boss", "worlds 5; each: monsters 3, bosses 1"},
+		{false, "a pixel game with a boss in all six levels", "worlds 6; every world: bosses 1"},
 		// and in other languages
 		{false, "muss mal so ein pixel jump and shoot bauen, 5 levels, jedes level hat 10 feinde und 2 waffen, pro level ein boss, und shop", "worlds 5; every world: monsters 10, weapons 2, bosses 1; shop"},
 		{false, "Retro-Jump-And-Shoot, nur ein Level, aber da richtig viel los. 25 Monster, 3 Waffen, ein Mega-Boss am Ende.", "worlds 1; monsters 25; weapons 3; bosses 1"},

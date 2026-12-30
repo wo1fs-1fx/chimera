@@ -337,10 +337,22 @@ var gameSees = map[string]string{
 
 const gameNamesWords = `Somebody writes this: "%s"
 
-Don't do what it asks for: others do that. Here it's only about names. If the message names an existing game (or film, book, series) as the kind they like, write down the names in it that you know, 24 at most, the best known first: its title, its hero, its other characters and bosses, its weapons, its places. They're needed so that a new game repeats none of them. If it names nothing that exists, the list is empty.
+Don't do what it asks for: others do that. Here it's only about names. If the message names an existing game (or film, book, series) as the kind they like, write down the names in it that you know, 24 at most, the best known first: its title, its hero, its other characters and bosses, its weapons, its places. They're needed so that a new game repeats none of them. If it names nothing that exists, the list is empty.%s
 
 Answer with this JSON and nothing else:
-{"named": "the existing title or an empty string", "maker": "who made it, or an empty string", "names": ["…", "…"]}`
+{"named": "the existing title or an empty string", "maker": "who made it, or an empty string", "names": ["…", "…"]%s}`
+
+// gameCountWords go with it when the message has numbers a program couldn't read.
+const gameCountWords = `
+
+%s may also say how much there is to be of something. Put the numbers it says into "asks for", and 0 for whatever it gives no number for: don't guess. What it says of every world goes into "in each world", and then not into the numbers for all of them.`
+
+const gameCountForm = `, "asks for": {"worlds": 0, "monsters": 0, "weapons": 0, "bosses": 0, "in each world": {"monsters": 0, "weapons": 0, "bosses": 0}}`
+
+// gameUnread goes before the faults when an answer with the mended parts couldn't be read.
+const gameUnread = `Your last answer couldn't be read: it has to be one JSON object that begins with { and ends with }, with the parts in it. So this is still open.
+
+`
 
 const gamePlanWords = `Somebody asks for this: "%s"
 %s
@@ -489,7 +501,7 @@ func gamePlanAsk(goal, before string, banned []string, want gameWant, way string
 	if before != "" {
 		before = "\n" + before + "\n"
 	}
-	return fmt.Sprintf(gamePlanWords, goal, before, not, there, ready, way, gameFormOf(want.parts(false), false), gameRules(want, nil))
+	return fmt.Sprintf(gamePlanWords, goal, before, not, there, ready, way, gameFormOf(want.parts(false), false), gameRules(want, nil)+gameLettersRule(goal))
 }
 
 // gameMoreAsk has something planned for a game that's there. first is the message it was made for, "" when nobody knows.
@@ -558,7 +570,7 @@ func gameMoreAsk(first, goal string, old *gamePlan, banned []string, want gameWa
 	if len(banned) > 0 {
 		not = "\nThese names belong to other games, use none of them: " + strings.Join(banned[:min(40, len(banned))], ", ") + "."
 	}
-	return fmt.Sprintf(gameMorePlanWords, begins, old.inWords(), goal, andList(need), not, way, gameFormOf(want.parts(true), true), gameRules(want, old))
+	return fmt.Sprintf(gameMorePlanWords, begins, old.inWords(), goal, andList(need), not, way, gameFormOf(want.parts(true), true), gameRules(want, old)+gameLettersRule(first+" "+goal))
 }
 
 // gameRules is what the words in a plan may be, and what a program will count.
