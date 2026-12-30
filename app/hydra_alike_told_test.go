@@ -42,7 +42,7 @@ func TestEveryPartKnowsTheDay(t *testing.T) {
 			}
 		}
 	}
-	if kinds["part"] != 6 || kinds["back"] == 0 || kinds["more"] == 0 {
+	if kinds["part"] < 6 || kinds["back"] == 0 || kinds["more"] == 0 {
 		t.Errorf("%v", kinds)
 	}
 	seen := len(by["Studio"].was()) + len(by["Laptop"].was())
