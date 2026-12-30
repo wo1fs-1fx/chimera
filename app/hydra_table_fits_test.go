@@ -503,6 +503,9 @@ func TestNewGuineaIsNotInTheMediterranean(t *testing.T) {
 			things = append(things, one)
 		}
 		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			if q.Phase != "find" { // the block says what it's at
+				t.Errorf("asked in the phase %q", q.Phase)
+			}
 			var out []string
 			for _, l := range regexp.MustCompile(`(?m)^(\d+)\. ([^|\n]+?) \|`).FindAllStringSubmatch(q.Words, -1) {
 				if strings.Contains("Sicily Chypre Crete Rhodes", l[2]) {

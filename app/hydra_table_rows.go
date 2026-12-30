@@ -722,7 +722,7 @@ func (r *tableRun) suited(things []*tableThing) []*tableThing {
 			from = append(from, t)
 		}
 	}
-	tableShare(r.l, hydraPool{Until: r.until(.5), Tries: 2}, r.fitJobs(from))
+	tableShare(r.l, hydraPool{Until: r.until(.5), Tries: 2}, r.fitJobsIn("find", from))
 	out := r.unsuited(from, false)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -747,6 +747,10 @@ func (f *tableSuits) says() string {
 // over a long list leaves out only what's of another kind, and whoever reads a page takes nearly everything: so the Ob, which is in Siberia,
 // led the longest rivers in Europe. With each condition before them, and what's the case said first, they see it.
 func (r *tableRun) fitJobs(things []*tableThing) (jobs []hydraJob[tableTold]) {
+	return r.fitJobsIn("rows", things)
+}
+
+func (r *tableRun) fitJobsIn(phase string, things []*tableThing) (jobs []hydraJob[tableTold]) {
 	r.mu.Lock()
 	if r.fits == nil {
 		r.fits = map[*tableThing]*tableSuits{}
@@ -778,7 +782,7 @@ func (r *tableRun) fitJobs(things []*tableThing) (jobs []hydraJob[tableTold]) {
 			title := fmt.Sprintf("Whether they're what was asked for%s: %s to %s", []string{"", ", a second reading", ", a third reading"}[v], shortLine(part[0].name, 30), shortLine(part[len(part)-1].name, 30))
 			jobs = append(jobs, hydraJob[tableTold]{Key: fmt.Sprint("fit ", from, " ", v), Do: func(ctx context.Context, on hydraLane) (told tableTold, err error) {
 				most := 80 + 45*len(part)
-				said, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Most: answerTime(on, most), Tokens: most, Words: words})
+				said, err := r.ask(ctx, on, hydraPrompt{Phase: phase, Title: title, Doing: "reading", Most: answerTime(on, most), Tokens: most, Words: words})
 				if err != nil {
 					return told, err
 				}
@@ -798,7 +802,7 @@ func (r *tableRun) fitJobs(things []*tableThing) (jobs []hydraJob[tableTold]) {
 						n++
 					}
 					rest := 40 + 10*(len(part)-n+1)
-					if again, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Chat: said.Chat, Most: answerTime(on, rest), Tokens: rest, Words: fmt.Sprintf(tableFitForm, n)}); err == nil {
+					if again, err := r.ask(ctx, on, hydraPrompt{Phase: phase, Title: title, Doing: "reading", Chat: said.Chat, Most: answerTime(on, rest), Tokens: rest, Words: fmt.Sprintf(tableFitForm, n)}); err == nil {
 						read(again.Text)
 					}
 				}
