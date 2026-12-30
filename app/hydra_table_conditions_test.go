@@ -367,7 +367,7 @@ func TestBeforeItsPageIsReadAllHaveToSay(t *testing.T) {
 	r := l.newTable(p)
 	r.fits = map[*tableThing]*tableSuits{}
 	var things []*tableThing
-	for i, f := range []tableSuits{{3, 3, "in Harland"}, {2, 3, "in Harland"}, {2, 2, "in Harland"}, {1, 1, "in Harland"}, {0, 3, ""}, {0, 3, ""}, {0, 3, ""}} {
+	for i, f := range []tableSuits{{breaks: 3, all: 3}, {breaks: 2, all: 3}, {breaks: 2, all: 2}, {breaks: 1, all: 1}, {all: 3}, {all: 3}, {all: 3}} {
 		one := &tableThing{names: []string{fmt.Sprint("Lake ", string(rune('A'+i)))}, by: map[string]bool{"list a": true}}
 		p.settle(one)
 		things = append(things, one)
@@ -390,10 +390,50 @@ func TestWhoLookedItOverCountsToo(t *testing.T) {
 		goes              bool
 	}{{2, 2, 3, true}, {0, 2, 3, false}, {2, 0, 3, false}, {2, 1, 3, false}, {1, 2, 3, true}, {0, 3, 3, true}, {2, 3, 3, true}} {
 		one := &tableThing{name: "Asia", outs: x.outs}
-		r.fits = map[*tableThing]*tableSuits{one: {x.breaks, x.all, "a continent"}}
+		r.fits = map[*tableThing]*tableSuits{one: {breaks: x.breaks, all: x.all, why: "a continent"}}
 		more := []*tableThing{one, {name: "a"}, {name: "b"}, {name: "c"}}
 		if got := r.unsuited(more, false); (len(got) == 1) != x.goes {
 			t.Errorf("%+v: %d go", x, len(got))
+		}
+	}
+}
+
+// The Bengaluru Turf Tower was never built, and stood among the ten tallest: a reader had turned it away, was asked which condition that breaks,
+// and took it back. Nobody who had held it against the message knew it. And one of them had counted wrongly, so that what they said of a mast
+// was said of it.
+func TestNobodyIsTalkedOutOfIt(t *testing.T) {
+	for _, x := range []struct {
+		f       *tableSuits
+		belongs bool
+	}{{nil, true}, {&tableSuits{all: 3, meets: 1}, true}, {&tableSuits{all: 2}, false}, {&tableSuits{all: 3, breaks: 1}, false}, {&tableSuits{all: 1}, true}} {
+		l, m := tableLead(t, hydraLane{device: "a", name: "Desk"})
+		p := &tablePlan{message: "the tallest buildings", Row: "Each row is one building.", One: "building", Belongs: []string{"a completed building"}, Columns: []*tableColumn{{Name: "Height", Kind: tableNumber, Unit: "m"}}}
+		p.tidy()
+		r := l.newTable(p)
+		one := &tableThing{names: []string{"Elk Tower"}, by: map[string]bool{"model 0": true}, facts: []tableLine{{"Building: Elk Tower | Height: 660 m", "https://a.example/"}}}
+		p.settle(one)
+		r.things, r.fits = []*tableThing{one}, map[*tableThing]*tableSuits{}
+		if x.f != nil {
+			r.fits[one] = x.f
+		}
+		asked := 0
+		m.hook = func(context.Context, hydraLane, hydraPrompt) (string, error, bool) {
+			if asked++; asked == 1 {
+				return "BELONGS: no, under construction since 2016, not confirmed completed", nil, true
+			}
+			return "BELONGS: yes\n1: 660 m [1]", nil, true
+		}
+		if told, err := r.readRow(context.Background(), l.lanes()[0], one, []int{0}, "Elk Tower"); err != nil || told.belongs != x.belongs || asked != 2 || !x.belongs && !strings.HasPrefix(told.why, "under construction") {
+			t.Errorf("%+v: %v, belongs %v, for %q", x.f, err, told.belongs, told.why)
+		}
+	}
+	var part []*tableThing
+	for _, n := range []string{"Elk Tower", "Elk Tower North", "Fern Mast", "Moor", "Moor"} {
+		part = append(part, &tableThing{name: n})
+	}
+	for says, want := range map[string]int{"Fern Mast — a mast in Norland": 3, "Elk Tower North: finished": 2, "Elk Tower, finished": 1, "Elk Towers of Norland": 0, "a mast like the Fern Mast": 0, "Moor | a town": 0, "": 0} {
+		if got := nameInFront(says, part); got != want {
+			t.Errorf("%q speaks of number %d", says, got)
 		}
 	}
 }

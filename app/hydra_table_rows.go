@@ -538,7 +538,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 		}
 		q.Chat, q.Words = said.Chat, fmt.Sprintf(tableRowBroken, firstOf(why, "no reason"), strings.Join(r.p.Belongs, "; "), rank)
 		if again, err := r.ask(ctx, on, q); err == nil {
-			if b, w, a := readAnswers(again.Text, len(cols)); b != nil && *b || b == nil && len(a) > 0 {
+			if b, w, a := readAnswers(again.Text, len(cols)); (b != nil && *b || b == nil && len(a) > 0) && !r.unsupported(t) {
 				said, belongs, answers = again, b, a
 			} else {
 				why = firstOf(why, w)
@@ -705,6 +705,7 @@ const tableFitEach = 20 // things in one part
 type tableSuits struct {
 	breaks, all int
 	why         string
+	meets       int
 }
 
 // suited holds those that are the likeliest to go into a table of so many against the message, before anybody reads about them: what lists
@@ -790,7 +791,11 @@ func (r *tableRun) fitJobsIn(phase string, things []*tableThing) (jobs []hydraJo
 				read := func(text string) {
 					text = strings.ReplaceAll(text, "**", "")
 					for _, m := range append(fitRe.FindAllStringSubmatch(text, -1), fitWhyRe.FindAllStringSubmatch(text, -1)...) {
-						if n, _ := strconv.Atoi(m[1]); n >= 1 && n <= len(part) && seen[n] == nil {
+						n, _ := strconv.Atoi(m[1])
+						if by := nameInFront(m[2], part); by > 0 { // its numbers may be off by one, and then the name in front says whose it is
+							n = by
+						}
+						if n >= 1 && n <= len(part) && seen[n] == nil {
 							seen[n] = m
 						}
 					}
@@ -813,6 +818,9 @@ func (r *tableRun) fitJobsIn(phase string, things []*tableThing) (jobs []hydraJo
 					if f == nil {
 						f = &tableSuits{}
 						r.fits[t] = f
+					}
+					if m[3] == "MEETS" {
+						f.meets++
 					}
 					if f.all++; m[3] == "BREAKS" {
 						breaks++
@@ -850,6 +858,35 @@ var (
 	letsInRe = regexp.MustCompile(`(?i)\b(?:also|even|partly|counts?|auch|teilweise|aussi|también|anche)\b`)
 	firstsRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:(?:larg|bigg|long|high|tall|deep|great|old|new|earli|lat|small|short|low|heavi|fast|rich|busi|young)est|top|rank(?:s|ed|ing)?|than any other|(?:größ|höch|läng|tief|ält|jüng|klein|schwer|schnell|reich)e?s?te[nrms]?|(?:plus|más|più) (?:grand|haut|long|profond|ancien|alt|larg|viej|antigu|lung|antic)\pL*)(?:\PL|$)`)
 )
+
+// unsupported is whether those who held a thing against the message all don't know it, or say that it breaks it. Then nobody who turns it
+// away is talked out of it: a tower that was never built had come back that way.
+func (r *tableRun) unsupported(t *tableThing) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f := r.fits[t]
+	return f != nil && f.all > 1 && f.meets == 0
+}
+
+// nameInFront is which of the things some words begin with the name of, from 1; 0 when they begin with none or with more than one.
+func nameInFront(says string, part []*tableThing) (n int) {
+	says = strings.TrimLeft(says, " .|:;,–—-\"“”")
+	for k, t := range part {
+		if len(says) < len(t.name) || len(t.name) < 3 || !strings.EqualFold(says[:len(t.name)], t.name) {
+			continue
+		}
+		if next, _ := utf8.DecodeRuneInString(says[len(t.name):]); unicode.IsLetter(next) || unicode.IsDigit(next) {
+			continue
+		}
+		if n > 0 && len(part[n-1].name) == len(t.name) {
+			return 0
+		}
+		if n == 0 || len(t.name) > len(part[n-1].name) { // Elk Tower North, and not Elk Tower
+			n = k + 1
+		}
+	}
+	return n
+}
 
 // without is what somebody says of a thing, without its name in front.
 func (t *tableThing) without(says string) string {
