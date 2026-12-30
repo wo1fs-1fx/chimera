@@ -42,6 +42,9 @@ type PageCheck struct {
 	// HeldFor is "files" when it was only for files from outside the chat's folder.
 	HeldFor string `json:"held_for,omitempty"`
 
+	// Tried is how a program tried the page out, with Hydra on (hydra_tried.go).
+	Tried *PageTried `json:"tried,omitempty"`
+
 	view cameraView // what its camera sees of its things, for whoever knows what was asked for (page_unseen.go)
 }
 

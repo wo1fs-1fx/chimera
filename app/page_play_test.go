@@ -700,3 +700,15 @@ func TestAPageWaitsForItsLibrary(t *testing.T) {
 		})
 	}
 }
+
+// The play sends its keys where a person's go, to an element: a page asks its keys e.target.matches("input"), which the
+// document itself can't answer, and was told that it breaks (Dec 29 2026).
+func TestThePlaysKeysGoToAnElement(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	page := "<!doctype html>\n<html><body><input id=q><p id=o></p><script>document.addEventListener('keydown', (e) => { if (!e.target.matches('input') && e.key === ' ') document.getElementById('o').textContent = 'Paused.'; });</script></body></html>"
+	if pc := playPage(context.Background(), page, "", false); !pc.OK || pc.Why != "" {
+		t.Errorf("%+v", pc)
+	}
+}

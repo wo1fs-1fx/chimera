@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Hydra's way with several texts that need nothing from each other (hydra_way.go), like ten product texts or a quiz with
@@ -56,33 +58,42 @@ func (l *hydraLead) inPieces() hydraEnd {
 	l.phase("pieces", len(cut.Pieces), says)
 	var jobs []hydraJob[string]
 	var cutOff sync.Mutex
+	web := !l.onEngine() // what needs the web there the engine does (askWay)
 	for _, p := range cut.Pieces {
-		takes := estimateTokens(l.pieceWords(cut, p)) + 4096
+		asked := []SessionMessage{{Role: "user", Content: firstOf(p.Ask, l.goal)}}
+		words := l.pieceWords(cut, p, l.lately)
+		if !l.anyHolds(estimateTokens(words) + pieceRoom) { // where windows are small, whoever writes gets the chat so far in short
+			words = l.pieceWords(cut, p, l.before)
+		}
+		takes := estimateTokens(words) + pieceRoom
+		if !l.anyHolds(takes) {
+			takes = 0 // nobody has room for sure: they try
+		}
 		jobs = append(jobs, hydraJob[string]{Key: p.key(), Fit: func(on hydraLane) bool { return on.holds(takes) }, Do: func(ctx context.Context, on hydraLane) (string, error) {
-			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Notes: true, Web: true, Words: l.pieceWords(cut, p)}
+			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Notes: true, Web: web, LookUp: asked, Words: words}
 			said, err := l.send(ctx, on, q)
 			if why := pieceFault(said.Msg); err == nil && why != "" {
 				if err = errors.New(why); breaksOff(said.Msg) {
 					cutOff.Lock()
 					if len(said.Text) > len(p.part) {
-						p.part = said.Text
+						p.part = linkCites(said.Text, said.Hits)
 					}
 					cutOff.Unlock()
 				}
 			}
 			if slips := cut.slips(p, said.Text); err == nil && len(slips) > 0 { // back it goes, once, with just that
-				q.Chat, q.Words = said.Chat, "A program went over your piece. "+strings.Join(slips, " ")+"\n\nSend the whole piece again with that put right and everything else as it is, and nothing besides."
+				q.Chat, q.LookUp, q.Words = said.Chat, nil, "A program went over your piece. "+strings.Join(slips, " ")+"\n\nSend the whole piece again with that put right and everything else as it is, and nothing besides."
 				again, err := l.send(ctx, on, q)
-				if err == nil && pieceFault(again.Msg) == "" && len(cut.slips(p, again.Text)) < len(slips) && 2*len(again.Text) > len(said.Text) { // half may go when it's all there twice, but not nearly all
+				if err == nil && pieceFault(again.Msg) == "" && cut.mends(p, said.Text, again.Text) {
 					l.says(said.Chat, "mended")
-					return again.Text, nil
+					return linkCites(again.Text, said.Hits), nil
 				}
 				if ctx.Err() != nil {
 					return "", ctx.Err()
 				}
 				l.says(said.Chat, strings.TrimSuffix(slips[0], "."))
 			}
-			return said.Text, err
+			return linkCites(said.Text, said.Hits), err
 		}, Done: func(text string) {
 			p.text = text
 			l.soFar(cut.Pieces)
@@ -92,14 +103,20 @@ func (l *hydraLead) inPieces() hydraEnd {
 	var broken []string
 	cutOff.Lock()
 	for _, p := range cut.Pieces {
-		if p.text == "" && p.part != "" {
-			p.text, broken = p.part, append(broken, p.Title)
+		if p.text == "" {
+			p.text = p.part
+		}
+		if p.text != "" && (p.text == p.part || openEnd(p.text) != "") {
+			broken = append(broken, p.Title)
 		}
 	}
 	cutOff.Unlock()
 	text, lost := joinPieces(cut.Pieces)
 	if text == "" {
 		return hydraEnd{Why: "None of the pieces came back."}
+	}
+	for _, p := range cut.Pieces { // and what's still missing in one that is there
+		lost = append(lost, slices.DeleteFunc(cut.look(p, p.text).gone, func(t string) bool { return containsWord(alikeText(p.text), alikeText(t)) })...)
 	}
 	end := hydraEnd{Text: text}
 	if l.stopped() {
@@ -111,10 +128,47 @@ func (l *hydraLead) inPieces() hydraEnd {
 	if len(broken) > 0 {
 		end.Note = strings.TrimSpace(end.Note + " Breaks off in the middle: " + andList(broken) + ".")
 	}
-	if end.Says = end.Note; end.Note == "" {
-		l.phase("join", 0, "")
-	}
+	end.Says = end.Note
+	l.phase("join", 0, "") // also with one missing: what's there is put together
 	return end
+}
+
+const pieceRoom = 4096 // tokens for what's written
+
+func (l *hydraLead) anyHolds(tokens int) bool {
+	return slices.ContainsFunc(l.lanes(), func(on hydraLane) bool { return on.holds(tokens) })
+}
+
+var pieceCite = regexp.MustCompile(`\[(\d{1,3}(?:\s*,\s*\d{1,3})*)\](\()?`)
+
+// linkCites has the numbers a piece cites lead to their pages. Each writer's own search numbers from 1, and the list of them
+// stays in that step's chat: put together, [1] would mean another page in each text, and none of them would be named.
+func linkCites(text string, hits []DocHit) string {
+	at := map[string]string{}
+	for i, h := range hits {
+		if n := max(h.N, i+1); strings.HasPrefix(h.Path, "http") && !strings.ContainsAny(h.Path, "() <>") {
+			at[fmt.Sprint(n)] = h.Path
+		}
+	}
+	if len(at) == 0 {
+		return text
+	}
+	return eachLine(text, func(line string) string {
+		return pieceCite.ReplaceAllStringFunc(line, func(cite string) string {
+			if strings.HasSuffix(cite, "(") || strings.Count(line[:strings.Index(line, cite)], "`")%2 == 1 { // a link already, or code
+				return cite
+			}
+			var out []string
+			for _, n := range strings.Split(strings.Trim(cite, "[]"), ",") {
+				n = strings.TrimSpace(n)
+				if at[n] == "" {
+					return cite
+				}
+				out = append(out, "["+n+"]("+at[n]+")")
+			}
+			return strings.Join(out, " ")
+		})
+	})
 }
 
 // soFar has the reply show the first pieces while the others are still written: as many as stand there without a gap, so
@@ -158,6 +212,9 @@ func (l *hydraLead) cutUp() (*hydraCut, error) {
 	}
 	most := clampInt(3*len(l.lanes()), 6, hydraPiecesMost)
 	q := hydraPrompt{Phase: "cut", Title: "How to cut it", Doing: "thinking", Notes: true, Words: fmt.Sprintf(hydraCutWords, most, before, l.goal)}
+	if s, err := l.app.sessions.Get(l.run); err == nil && !l.onEngine() { // "this week's five biggest news stories": nobody can name them who hasn't looked
+		q.Web, q.LookUp = true, s.Messages[:max(0, len(s.Messages)-1)]
+	}
 	var cut *hydraCut
 	var said hydraSaid
 	for _, on := range firstFew(l.planners(), 3) { // the next one, where one breaks off
@@ -166,7 +223,7 @@ func (l *hydraLead) cutUp() (*hydraCut, error) {
 		if said, err = l.send(l.ctx, on, one); err == nil {
 			ok := false
 			if cut, ok = readCut(said.Text, most); !ok {
-				one.Chat, one.Words = said.Chat, "That can't be read. Answer with the JSON alone, in the form I gave."
+				one.Chat, one.LookUp, one.Words = said.Chat, nil, "That can't be read. Answer with the JSON alone, in the form I gave."
 				if said, err = l.send(l.ctx, on, one); err == nil {
 					cut, _ = readCut(said.Text, most)
 				}
@@ -239,10 +296,10 @@ func pieceFault(m SessionMessage) string {
 	return ""
 }
 
-func (l *hydraLead) pieceWords(cut *hydraCut, p *hydraPiece) string {
+func (l *hydraLead) pieceWords(cut *hydraCut, p *hydraPiece, lately string) string {
 	before := ""
-	if l.lately != "" {
-		before = l.lately + "\n"
+	if lately != "" {
+		before = lately + "\n"
 	}
 	if p.Ask == "" { // all of it, in its own words
 		return before + l.goal
@@ -270,60 +327,147 @@ func (p *hydraPiece) has(title string) bool {
 	return slices.ContainsFunc(p.Things, func(t string) bool { return alikeText(t) != "" && alikeText(t) == alikeText(title) })
 }
 
-// slips is what a program can say for sure about the things in a piece: one is there twice, some aren't there, or one is
-// somebody else's. (On Dec 29 2026 two of eight texts for vacation apartments came twice.)
-func (c *hydraCut) slips(p *hydraPiece, text string) (slips []string) {
-	titles, twice := []string{}, []string{}
-	for _, t := range topTitles(text) {
-		if slices.ContainsFunc(titles, func(o string) bool { return alikeText(o) == alikeText(t) }) {
-			if !slices.Contains(twice, t) && p.has(t) { // "Ingredients" may stand in each of its recipes
-				twice = append(twice, t)
-			}
-			continue
-		}
-		titles = append(titles, t)
+// hydraSlips is what a program can say for sure about a piece: some of its things are there twice, aren't there, or are
+// somebody else's, or it stops in the middle of a sentence. (On Dec 29 2026 two of eight texts for vacation apartments came
+// twice.)
+type hydraSlips struct {
+	twice, gone, others []string
+	open                string
+}
+
+func (c *hydraCut) slips(p *hydraPiece, text string) []string { return c.look(p, text).say() }
+
+func (s hydraSlips) say() (slips []string) {
+	if len(s.twice) > 0 {
+		slips = append(slips, fmt.Sprintf("More than once in it: %s.", andList(s.twice)))
 	}
-	has := func(thing string, exactly bool) bool {
-		th := alikeText(thing)
-		return th != "" && slices.ContainsFunc(titles, func(t string) bool {
-			t = alikeText(t)
-			return t == th || !exactly && (strings.Contains(t, th) || strings.Contains(th, t))
-		})
+	if len(s.gone) > 0 {
+		slips = append(slips, fmt.Sprintf("Not in it: %s.", andList(s.gone)))
 	}
-	if len(twice) > 0 {
-		slips = append(slips, fmt.Sprintf("More than once in it: %s.", andList(twice)))
+	if len(s.others) > 0 {
+		slips = append(slips, fmt.Sprintf("In somebody else's piece, so it doesn't belong here: %s.", andList(s.others)))
 	}
-	if n := len(p.Things); n > 0 && len(titles) > 0 && len(titles) < n { // by other names is fine, as long as there are enough
-		if gone := slices.DeleteFunc(slices.Clone(p.Things), func(t string) bool { return has(t, false) }); len(gone) > 0 {
-			slips = append(slips, fmt.Sprintf("Not in it: %s.", andList(gone)))
-		}
-	}
-	var others []string
-	for _, o := range c.Pieces {
-		for _, t := range o.Things {
-			if o != p && has(t, true) && !p.has(t) {
-				others = append(others, t)
-			}
-		}
-	}
-	if len(others) > 0 {
-		slips = append(slips, fmt.Sprintf("In somebody else's piece, so it doesn't belong here: %s.", andList(others)))
+	if s.open != "" {
+		slips = append(slips, fmt.Sprintf("It stops in the middle of a sentence: “%s”.", s.open))
 	}
 	return slips
 }
 
-// topTitles is a text's titles of the highest level it has, bold lines when it has no others.
-func topTitles(text string) (titles []string) {
-	top := titleStyle(text)
+func (c *hydraCut) look(p *hydraPiece, text string) (s hydraSlips) {
+	at, all, titles := p.level(text), titlesIn(text), []string{}
+	for _, t := range all {
+		if t.level != at {
+			continue
+		}
+		if slices.ContainsFunc(titles, func(o string) bool { return alikeText(o) == alikeText(t.words) }) {
+			if !slices.Contains(s.twice, t.words) && p.has(t.words) { // "Ingredients" may stand in each of its recipes
+				s.twice = append(s.twice, t.words)
+			}
+			continue
+		}
+		titles = append(titles, t.words)
+	}
+	if n := len(p.Things); len(titles) < n { // by other names is fine, as long as there are enough
+		if gone := slices.DeleteFunc(slices.Clone(p.Things), func(t string) bool { return amongTitles(all, t) }); len(gone) < n { // where none is a title they may all be there without one
+			s.gone = gone
+		}
+	}
+	for _, o := range c.Pieces {
+		for _, t := range o.Things {
+			if o != p && !p.has(t) && slices.ContainsFunc(titles, func(x string) bool { return alikeText(t) != "" && alikeText(t) == alikeText(x) }) {
+				s.others = append(s.others, t)
+			}
+		}
+	}
+	s.open = openEnd(text)
+	return s
+}
+
+// mends is whether what came back for a piece is that piece with less wrong in it: some answer with a word about it, or with
+// only what was missing. A good part of it may go when something is to go, and next to nothing when only its end is missing.
+func (c *hydraCut) mends(p *hydraPiece, was, now string) bool {
+	old, all := c.look(p, was), titlesIn(now)
+	least := 9 * len(was) / 10
+	switch {
+	case len(old.twice)+len(old.others) > 0:
+		least = len(was) / 3
+	case len(old.gone) > 0:
+		least = len(was) / 2
+	}
+	return len(now) > least && len(c.slips(p, now)) < len(old.say()) && !slices.ContainsFunc(p.Things, func(t string) bool {
+		return amongTitles(titlesIn(was), t) && !amongTitles(all, t)
+	})
+}
+
+type hydraTitle struct {
+	level int
+	words string
+}
+
+// titlesIn is a text's titles, and its bold lines as if they were a level below (boldTitles).
+func titlesIn(text string) (titles []hydraTitle) {
 	eachLine(text, func(line string) string {
-		if m := titleLine.FindStringSubmatch(line); m != nil && len(m[1]) == top {
-			titles = append(titles, strings.Trim(m[2], "* "))
-		} else if m := boldLine.FindStringSubmatch(line); m != nil && top == boldTitles {
-			titles = append(titles, strings.TrimSpace(m[1]))
+		if m := titleLine.FindStringSubmatch(line); m != nil {
+			titles = append(titles, hydraTitle{len(m[1]), strings.Trim(m[2], "* ")})
+		} else if m := boldLine.FindStringSubmatch(line); m != nil {
+			titles = append(titles, hydraTitle{boldTitles, strings.TrimSpace(m[1])})
 		}
 		return line
 	})
 	return titles
+}
+
+// amongTitles is whether one of them names a thing, also in other words around it.
+func amongTitles(titles []hydraTitle, thing string) bool {
+	th := alikeText(thing)
+	return th != "" && slices.ContainsFunc(titles, func(t hydraTitle) bool {
+		x := alikeText(t.words)
+		return x != "" && (containsWord(x, th) || containsWord(th, x)) // and "Question 1" isn't "Question 12"
+	})
+}
+
+// level is where a piece's things stand among the titles of its text: most often on the highest level it has, but there may be
+// a title over all of them.
+func (p *hydraPiece) level(text string) (at int) {
+	count := map[int]int{}
+	for _, t := range titlesIn(text) {
+		if p.has(t.words) {
+			count[t.level]++
+		}
+	}
+	for s := 1; s <= boldTitles; s++ {
+		if count[s] > count[at] {
+			at = s
+		}
+	}
+	if at == 0 {
+		return titleStyle(text)
+	}
+	return at
+}
+
+var (
+	sentenceOver = regexp.MustCompile(`[.!?…]["'”’)\]*_]*\s+`)
+	behindWords  = regexp.MustCompile(`[#@|]|https?:|www\.`)
+)
+
+// openEnd is the last words of a text that stops in the middle of a sentence, as far as a program can be sure of that, "" for
+// any other: its last line goes on for a while behind a sentence that's over, and just stops. A title, a line of a poem, a
+// thing in a list, a price and a #word at the end have no full stop either, and nothing is wrong with them.
+func openEnd(text string) string {
+	line := strings.TrimSpace(text[strings.LastIndex(text, "\n")+1:])
+	over := sentenceOver.FindAllStringIndex(line, -1)
+	if len(over) == 0 {
+		return ""
+	}
+	at := over[len(over)-1]
+	before, rest := line[:at[0]], strings.TrimLeft(line[at[1]:], "\"'“‘(*_")
+	first, _ := utf8.DecodeRuneInString(rest)
+	last, _ := utf8.DecodeLastRuneInString(rest)
+	if !unicode.IsUpper(first) || !unicode.IsLetter(last) && last != ',' || len(strings.Fields(before)) < 5 || len(strings.Fields(rest)) < 5 || behindWords.MatchString(rest) {
+		return "" // also "Sold in bags of approx. 300 grams" and "a word from Dr. Miller"
+	}
+	return lastWordsOf(rest)
 }
 
 // joinPieces is the pieces in their order, and the titles of those that aren't there.
@@ -354,10 +498,10 @@ func alikeTitles(pieces []*hydraPiece) []string {
 	if len(pieces) < 2 {
 		return out
 	}
-	count := map[int]int{}
-	for _, p := range out {
-		if s := titleStyle(p); s > 0 {
-			count[s]++
+	count, at := map[int]int{}, make([]int, len(pieces))
+	for i, p := range pieces {
+		if at[i] = p.level(p.text); at[i] > 0 {
+			count[at[i]]++
 		}
 	}
 	want := 0
@@ -370,7 +514,7 @@ func alikeTitles(pieces []*hydraPiece) []string {
 		return out
 	}
 	for i, p := range out {
-		switch s := titleStyle(p); {
+		switch s := at[i]; {
 		case s == boldTitles:
 			out[i] = eachLine(p, func(line string) string {
 				if m := boldLine.FindStringSubmatch(line); m != nil && pieces[i].has(m[1]) {

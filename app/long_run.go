@@ -45,6 +45,8 @@ type LongRun struct {
 	Folded bool       `json:"folded,omitempty"` // put together afterwards, from chats that were there (foldRun)
 	Made   int        `json:"made,omitempty"`   // how many times it brought what it made (long_run_made.go): the page knows a newer version by it
 	Folder string     `json:"folder,omitempty"` // where in the chat's folder that is
+	Web    bool       `json:"web,omitempty"`    // its words, or some of them, come from the web: the chat has read it then (readTheWeb)
+	Naught bool       `json:"naught,omitempty"` // it ended by itself and nothing came of it: nobody stopped it
 }
 
 // RunPhase is a stretch of the run: planning, building, checking.

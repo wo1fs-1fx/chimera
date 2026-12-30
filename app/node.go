@@ -550,14 +550,14 @@ func (n *Node) autoHelp(cfg Config, ownerBusy bool) {
 				n.autoHelped = false
 				n.mu.Unlock()
 			} else {
-				log.Printf("Auto-connected to help your long task")
+				log.Printf("Auto-connected to help with your big job")
 			}
 		}()
 	case !ownerBusy && helped && lending && !draining:
 		n.mu.Lock()
 		n.autoHelped = false
 		n.mu.Unlock()
-		log.Printf("Your long task finished; standing down")
+		log.Printf("Your big job is done; standing down")
 		n.Disconnect("finish")
 	}
 }

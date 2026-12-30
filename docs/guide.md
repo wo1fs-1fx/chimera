@@ -309,9 +309,17 @@ When one computer did it, the line under the reply ends with *Hydra: one compute
 When all of them do it, [a run](#a-long-run-in-one-chat) stands where the reply would be. Whoever is free takes the next piece, and a program puts them together, so nobody writes all of it out again. A computer you switch on later joins in, and one that goes away gives its piece to another. Texts can be read from the top while the rest is still written. **Stop**, in the run or by the message box, keeps what's done. Until then the chat takes no new message: write that one in another chat.
 
 - **Keep improving** has them try more often and repair more, for a game, a table or a page. It takes longer.
+- **Whoever writes a piece may look things up,** and the numbers in it lead to the pages. In an engine's chat, the engine does what needs the web.
+- **If nothing came of a big job,** Write again and Edit are there as after any reply.
 - **Who works on it** lists the computers that take part. Each uses the model you've picked if it has it, else its biggest. *3 at once* means that it gives three answers at a time.
 
-Files, styles and skills, an open program and **Thinking** go with a message as they always do. With an [engine](#your-own-big-model-and-files) picked, the engine answers what's for one computer, and the other computers share the big jobs. With **Offline** on, Hydra is away, since nothing leaves this computer then.
+Files, styles and skills and an open program go with a message as they always do. **Thinking** counts for what one computer answers; for a big job it stays off, or low where something has to be worked out. With an [engine](#your-own-big-model-and-files) picked, the engine answers what's for one computer, and the other computers share the big jobs. With **Offline** on, Hydra is away, since nothing leaves this computer then.
+
+### A web page is tried out
+
+With Hydra on, a web page that one computer built is tried out before the reply is done. A program opens it in a hidden browser, in a wide window and one as narrow as a phone, and uses its buttons, fields and lists as you would. If something breaks, the model that wrote the page mends it. The page is then compared with how it was, step by step, and a repair that loses something is taken back.
+
+The line under the reply says how it went. It takes from ten seconds to a few minutes and needs Chrome. **Stop** ends it and leaves the page whole. A program can't tell whether a button does what it says, only that nothing breaks: have a look yourself.
 
 ### A pixel game that grows
 
@@ -1239,7 +1247,7 @@ Elsewhere: Ollama's models are where Ollama keeps them (`~/.ollama/models`, or t
 
 ## Updating
 
-Put the same version on all your computers (1.5.6 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
+Put the same version on all your computers (1.6.0 now; every update has a number of its own, and the one beside the logo says which one a computer runs). Versions can mix, but **every computer in a pool must run 0.6.1 or newer**, and a computer on an older one may lack what the others can do. **Network** marks each computer that runs another version than yours.
 
 ### From one computer to all the others
 
