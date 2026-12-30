@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"runtime/debug"
+	"slices"
 	"time"
 )
 
@@ -151,16 +152,53 @@ func tableTooFew(p *tablePlan, things []*tableThing) string {
 		" came up. So the message most likely means something else, or something wider. Read it again word by word, and look at \"belongs\" and \"out\" as well: they may ask for more than the message does.\n"
 }
 
-// next reads about those that come next, where fewer than were asked for turned out to belong: the ten largest lakes came as nine.
+// next reads about those that come next, where fewer than were asked for turned out to belong: the ten largest lakes came as nine. And about
+// any of which a list has a better figure than the last row of the table: China Zun, 528 m, hadn't been looked up, and a tower of 476 m was
+// the tenth tallest.
 func (r *tableRun) next(more []*tableThing) {
-	in, _ := r.rows()
-	short := r.p.many - len(in)
-	if short <= 0 || r.own || r.l.stopped() || len(in) == 0 || time.Now().After(r.until(.6)) {
-		return
+	for range 2 { // what's read then may turn out not to belong either
+		in, _ := r.rows()
+		if r.p.many == 0 || r.own || r.l.stopped() || len(in) == 0 || len(more) == 0 || time.Now().After(r.until(.6)) {
+			return
+		}
+		var take []*tableThing
+		if short := r.p.many - len(in); short > 0 {
+			take = append(take, more[:min(len(more), 2*short+1)]...)
+		}
+		if last, ok := r.lastIn(in); ok {
+			for _, t := range r.firstOnes(more) {
+				if x, _ := r.ahead(t); (r.p.up && x < last || !r.p.up && x > last) && !slices.Contains(take, t) {
+					take = append(take, t)
+				}
+			}
+		}
+		if take = take[:min(len(take), 12)]; len(take) == 0 {
+			return
+		}
+		more = slices.DeleteFunc(slices.Clone(more), func(t *tableThing) bool { return slices.Contains(take, t) })
+		r.readAll(take)
 	}
-	if more = more[:min(len(more), 2*short+1, 12)]; len(more) > 0 {
-		r.readAll(more)
+}
+
+// lastIn is the figure of the last of so many rows, by what decides which come first.
+func (r *tableRun) lastIn(in []*tableThing) (float64, bool) {
+	if r.p.rank < 0 || r.p.Columns[r.p.rank].Kind != tableNumber && r.p.Columns[r.p.rank].Kind != tableYear {
+		return 0, false
 	}
+	var all []float64
+	for _, t := range in {
+		if c := t.cells[r.p.rank]; !c.empty() {
+			all = append(all, c.Num)
+		}
+	}
+	if len(all) < r.p.many {
+		return 0, false
+	}
+	slices.Sort(all)
+	if !r.p.up {
+		slices.Reverse(all)
+	}
+	return all[r.p.many-1], true
 }
 
 // most is as many of the things as there's time to read about: with a few to spare where a number was asked for.

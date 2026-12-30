@@ -522,3 +522,48 @@ func TestNewGuineaIsNotInTheMediterranean(t *testing.T) {
 		}
 	}
 }
+
+// China Zun, 528 m by a list, hadn't been looked up, and a tower of 476 m was the tenth tallest.
+func TestAListHasABetterOne(t *testing.T) {
+	newTableWorld(t)
+	for _, x := range []struct {
+		by   string
+		read string
+	}{{"most", "Reed Lake; Tide Lake"}, {"least", "Wren Lake; Yew Lake"}} {
+		l, m := tableLead(t)
+		p := &tablePlan{message: "the 3 lakes with their size", Row: "Each row is one lake.", One: "lake", Many: "3", First: tableFirstBy{"Size", x.by}, Columns: []*tableColumn{{Name: "Size", Asked: "size", Kind: tableNumber, Unit: "km²", Look: []string{"size"}}}}
+		p.tidy()
+		r := l.newTable(p)
+		lake := func(n string, size int) *tableThing {
+			one := &tableThing{names: []string{n}, by: map[string]bool{"model 0": true}, facts: []tableLine{{fmt.Sprintf("Lake: %s | Size: %d km²", n, size), "https://a.example/"}}}
+			p.settle(one)
+			return one
+		}
+		for i, n := range []string{"Elk Lake", "Fern Lake", "Moor Lake", "Ash Lake"} {
+			one := lake(n, 1)
+			one.got, one.read, one.belongs, one.cells = true, true, true, []tableCell{{Value: fmt.Sprint(700 - 100*i), Num: float64(700 - 100*i), How: tableOnce}}
+			r.things = append(r.things, one)
+		}
+		var mu sync.Mutex
+		read := map[string]bool{}
+		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			if strings.HasPrefix(q.Title, "Whether") {
+				return "", nil, false
+			}
+			mu.Lock()
+			read[q.Title] = true
+			mu.Unlock()
+			n := regexp.MustCompile(`Size: (\d+) km²`).FindStringSubmatch(q.Words)
+			return "BELONGS: yes\n1: " + n[1] + " km² [1]", nil, true
+		}
+		r.next([]*tableThing{lake("Reed Lake", 640), lake("Tide Lake", 2500), lake("Wren Lake", 300), lake("Yew Lake", 500)}) // the third row has 500, and from below 600
+		var got []string
+		for n := range read {
+			got = append(got, n)
+		}
+		slices.Sort(got)
+		if s := strings.Join(got, "; "); s != x.read {
+			t.Errorf("%s: read about %s", x.by, s)
+		}
+	}
+}
