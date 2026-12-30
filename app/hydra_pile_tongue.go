@@ -498,6 +498,12 @@ func (r pileRule) otherTongue(p *pile, a pileAnswer) string {
 	return what + " is in " + is + ", and the " + one + " is in " + a.tongue + ": " + why
 }
 
+// strange is whether an answer is in a language that won't do, by the request's own rule or since nobody uses it, whatever there may be
+// for it (ruleWatch.slip).
+func (p *pile) strange(a pileAnswer) bool {
+	return slices.ContainsFunc(p.rules, func(r pileRule) bool { return (r.Tongue || r.Stray) && r.breaks(p, a) != "" })
+}
+
 // tongueOf is the language of an answer that's held against its thing's, "" when one of the two isn't clear, and whether it's a wrong
 // one. Of an answer with several texts, like a reply and a note for the person, it's the first that has strayed; and where a request
 // doesn't say which is to be in the thing's language, one that is will do. A language that the thing names is never wrong, and none is
@@ -559,7 +565,7 @@ func (r *pileRun) unaskedLocked() string {
 			continue
 		}
 		for _, u := range r.p.rules {
-			if what, is, wrong := u.tongueOf(r.p, a); u.Stray && wrong && r.p.near[is] && !r.watch.slip(r.p, u, a) && !r.watch.wanted(what, is) {
+			if what, is, wrong := u.tongueOf(r.p, a); u.Stray && wrong && r.p.near[is] && !r.watch.slip(r.p, i, u, a) && !r.watch.wanted(what, is) {
 				at = append(at, i)
 				in[is] = true
 			}

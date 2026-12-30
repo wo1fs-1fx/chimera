@@ -135,21 +135,8 @@ func (r *pileRun) toRead() string {
 }
 
 // read takes a part's answers out of a model's reply, by thing. cut: it stopped at its limit, so the last one may not
-// be all there. One that has no answer isn't in it. A model that writes without thinking first may think in its reply: it repeats a mail's
-// question, or answers in German, goes on with "wait, that's English", and writes the number again with the right answer below it (Dec 30
-// 2026, in 2 of 12 piles, and the customer would have got the first). So of two answers to a thing the later counts (corrects).
-func (p *pile) read(reply string, things []int, cut bool) map[int]pileAnswer {
-	got, q := p.readOnce(reply, things, cut), *p
-	q.last = true
-	for i, a := range q.readOnce(reply, things, cut) {
-		if was, had := got[i]; !had || a.text != was.text && p.corrects(a, was) {
-			got[i] = a
-		}
-	}
-	return got
-}
-
-func (p *pile) readOnce(reply string, things []int, cut bool) (got map[int]pileAnswer) {
+// be all there. One that has no answer isn't in it.
+func (p *pile) read(reply string, things []int, cut bool) (got map[int]pileAnswer) {
 	if p.form == pileText || p.form == pileCode {
 		got = p.readTexts(reply, things, cut)
 	} else {
@@ -160,21 +147,6 @@ func (p *pile) readOnce(reply string, things []int, cut bool) (got map[int]pileA
 		got[i] = a
 	}
 	return got
-}
-
-// corrects is whether the later of two answers to one thing takes the first one's place: unless it keeps fewer of the rules, or is so much
-// shorter that it's a source or a remark. The thing's own words are no answer beside another one.
-func (p *pile) corrects(now, was pileAnswer) bool {
-	long := func(times int) bool { return times*len(now.text) >= len(was.text) }
-	switch {
-	case !now.whole():
-		return false
-	case !was.whole() || len(strings.Fields(was.text)) > 3 && strings.Contains(alikeText(was.of), alikeText(was.text)):
-		return true
-	case !better(was, now, true, p): // it keeps more of them
-		return long(5)
-	}
-	return better(now, was, true, p) && long(2)
 }
 
 // ---------- texts ----------
@@ -198,6 +170,11 @@ func (p *pile) readTexts(reply string, things []int, cut bool) map[int]pileAnswe
 		} else if cut {
 			break
 		}
+		again := k > 0 && m.of < 0 && marks[k-1].of >= 0 && marks[k-1].says == m.says // right below: the model corrects itself
+		if again {
+			m.of = marks[k-1].of
+			marks[k].of = m.of
+		}
 		if m.of < 0 {
 			continue
 		}
@@ -205,11 +182,35 @@ func (p *pile) readTexts(reply string, things []int, cut bool) map[int]pileAnswe
 		if p.astray(reply[m.to:end], lost) { // Mia's letter, and Ulla's after "[[Ulla Berg]]" (Dec 29 2026)
 			a.broken = append(a.broken, "another one's answer may stand in it")
 		}
-		if a.text != "" {
+		if a.text != "" && (!again || p.corrects(m.of, a, out[m.of])) {
 			out[m.of] = a
 		}
 	}
 	return out
+}
+
+// corrects is whether an answer takes the place of the one right above it, under the same number once more. A model that writes without
+// thinking first may think in its reply: it repeats the mail's question, or answers in German, goes on with "wait, that's English", and
+// writes the number again with the right answer below it. In 2 of 12 piles the customer would have got the first (Dec 30 2026). One that
+// stands further down is a note, a source or an example. And what's far shorter is no answer, nor a link, nor the thing's own words, nor
+// words below a program, nor one in another language below one in the thing's own: that's for whoever reads them.
+func (p *pile) corrects(i int, now, was pileAnswer) bool {
+	th := p.things[i]
+	own := func(a pileAnswer) bool {
+		return len(strings.Fields(a.text)) > 3 && strings.Contains(alikeText(th.text), alikeText(a.text))
+	}
+	switch in := tongueIn(now.text, true); {
+	case was.text == "":
+		return true
+	case !now.whole() || own(now) || strings.TrimSpace(webAddressRe.ReplaceAllString(now.text, "")) == "" || was.lang != "" && now.lang == "":
+		return false
+	case own(was):
+		return true
+	case th.tongue != "" && in != "" && in != th.tongue && tongueIn(was.text, true) == th.tongue:
+		return false
+	}
+	now.tongue, now.of, was.tongue, was.of = th.tongue, th.text, th.tongue, th.text
+	return better(now, was, true, p) && 2*len(now.text) >= len(was.text)
 }
 
 // readUnmarked reads a reply without the marks: the only thing of a part is all of it, and a list with as many things
@@ -654,6 +655,8 @@ type ruleWatch struct {
 	tried, broke, stood, mended []int // by the rule's place
 	// tongues is what languages the answers to the things in each came in, as far as both are clear (pileRule.Stray).
 	tongues map[tongueKey]map[string]int
+	seen    map[int]bool // the things whose answers have been counted: some come from two computers, or are asked for once more
+	strays  map[int]bool // and those that have gone back for their language
 }
 
 // tongueKey is one text of the answers, "it" or a field's name, to the things in a language: a note for the person is in theirs, and the
@@ -663,13 +666,14 @@ type tongueKey struct{ what, of string }
 func (w *ruleWatch) ready(p *pile) {
 	if w.tried == nil {
 		n := len(p.rules)
-		w.tried, w.broke, w.stood, w.mended, w.tongues = make([]int, n), make([]int, n), make([]int, n), make([]int, n), map[tongueKey]map[string]int{}
+		w.tried, w.broke, w.stood, w.mended, w.tongues, w.seen, w.strays = make([]int, n), make([]int, n), make([]int, n), make([]int, n), map[tongueKey]map[string]int{}, map[int]bool{}, map[int]bool{}
 	}
 }
 
 // now is what counts at this moment, for later.
 func (w *ruleWatch) now() *ruleWatch {
-	n := &ruleWatch{slices.Clone(w.tried), slices.Clone(w.broke), slices.Clone(w.stood), slices.Clone(w.mended), map[tongueKey]map[string]int{}}
+	n := &ruleWatch{tried: slices.Clone(w.tried), broke: slices.Clone(w.broke), stood: slices.Clone(w.stood), mended: slices.Clone(w.mended),
+		tongues: map[tongueKey]map[string]int{}, seen: maps.Clone(w.seen), strays: maps.Clone(w.strays)}
 	for k, in := range w.tongues {
 		n.tongues[k] = maps.Clone(in)
 	}
@@ -679,8 +683,12 @@ func (w *ruleWatch) now() *ruleWatch {
 // saw takes a part's first answers in.
 func (w *ruleWatch) saw(p *pile, answers map[int]pileAnswer) {
 	w.ready(p)
-	for k, r := range p.rules {
-		for _, a := range answers {
+	for i, a := range answers {
+		if w.seen[i] {
+			continue
+		}
+		w.seen[i] = true
+		for k, r := range p.rules {
 			w.tried[k]++
 			if r.breaks(p, a) != "" {
 				w.broke[k]++
@@ -689,11 +697,11 @@ func (w *ruleWatch) saw(p *pile, answers map[int]pileAnswer) {
 				continue
 			}
 			for _, t := range r.tonguesIn(p, a) {
-				k := tongueKey{t[0], a.tongue}
-				if w.tongues[k] == nil {
-					w.tongues[k] = map[string]int{}
+				key := tongueKey{t[0], a.tongue}
+				if w.tongues[key] == nil {
+					w.tongues[key] = map[string]int{}
 				}
-				w.tongues[k][t[1]]++
+				w.tongues[key][t[1]]++
 			}
 		}
 	}
@@ -701,14 +709,21 @@ func (w *ruleWatch) saw(p *pile, answers map[int]pileAnswer) {
 
 // slip is whether an answer that has strayed into another language did so by itself: another one to a thing in that language is in one
 // that will do. When none is, or when it's the language of all, there may be a reason that isn't seen here. Into a language that stands
-// nowhere near it strays seldom, so there it has to be the odd one.
-func (w *ruleWatch) slip(p *pile, r pileRule, a pileAnswer) bool {
+// nowhere near it strays seldom, so there it has to be the odd one, or to have been that when it went back.
+func (w *ruleWatch) slip(p *pile, i int, r pileRule, a pileAnswer) bool {
 	if w.tried == nil || !r.Stray {
 		return true
 	}
 	what, is, _ := r.tongueOf(p, a)
 	in, right := w.tongues[tongueKey{what, a.tongue}], w.right(p, what, a.tongue)
-	return right != "" && !w.wanted(what, is) && (p.near[is] || in[right] >= oddOne*in[is])
+	return right != "" && !w.wanted(what, is) && (p.near[is] || w.strays[i] || in[right] >= oddOne*in[is])
+}
+
+// astray is whether an answer is in a wrong language, and that's no wish which isn't seen here.
+func (w *ruleWatch) astray(p *pile, i int, a pileAnswer) bool {
+	return slices.ContainsFunc(p.rules, func(r pileRule) bool {
+		return (r.Tongue || r.Stray) && r.breaks(p, a) != "" && w.slip(p, i, r, a)
+	})
 }
 
 // oddOne is how many right answers there have to be for each in a language that stands nowhere near.
@@ -790,7 +805,7 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 		default:
 			why = append(slices.Clone(a.broken), a.lacks...)
 			for k, r := range p.rules {
-				if b := r.breaks(p, a); b != "" && w.holds(p, k) && w.slip(p, r, a) {
+				if b := r.breaks(p, a); b != "" && w.holds(p, k) && w.slip(p, i, r, a) {
 					if r.Tongue || r.Stray {
 						b += p.writeIn(i, w.writes(p, r, a))
 					}
@@ -821,7 +836,7 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 func (p *pile) backWords(bad []int, said []string, got map[int]pileAnswer) string {
 	more, wrong, tongues := "", " Where the program is wrong about one, send that one as it was.", 0
 	for _, i := range bad {
-		if slices.ContainsFunc(p.rules, func(r pileRule) bool { return (r.Tongue || r.Stray) && r.breaks(p, got[i]) != "" }) {
+		if p.strange(got[i]) {
 			tongues++
 		}
 	}

@@ -103,8 +103,9 @@ type pileRun struct {
 	pace  map[string]float64 // seconds a thing took, by computer
 	long  int                // tokens a thing took, the most so far
 	watch ruleWatch
-	anew  bool // what came in a wrong language has been asked for once more (again)
-	shut  bool // the task goes on without whoever is still at something
+	twice bool      // what comes in a wrong language is asked for once more at the end (again)
+	anew  time.Time // when that was
+	shut  bool      // the task goes on without whoever is still at something
 
 	saving sync.Mutex // held while the chat is written: by one at a time, and by nobody once it's shut (keep)
 	trying sync.Mutex // held while a program that came back is run (tryOut)
@@ -449,25 +450,22 @@ func (r *pileRun) work(ctx context.Context) {
 	}
 }
 
-// again asks once more, when all is done, for the answers that are in a wrong language: those that never went back for it,
-// since while the first ones came nobody could know (a whole part in German, of 24 in English, Dec 30 2026), and those whose model stood
-// by them. What there is of them stays until something better comes (endGo). Not for any other rule: some aren't the request's ("free",
-// since returns are).
+// again asks once more, when all is done, for the answers that are in a wrong language: those that never went back for it, since while the
+// first ones came nobody could know (a whole part in German, of 24 in English, Dec 30 2026), and those whose model stood by them. What
+// there is of them stays until one comes in a language that will do (endGo), and it's no matter if none does (tired). Not for any other
+// rule: some aren't the request's ("free", since returns are).
 func (r *pileRun) again() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.anew {
+	if !r.twice || !r.anew.IsZero() {
 		return false
 	}
-	r.anew = true
+	r.anew = time.Now()
 	any := false
 	for _, part := range r.parts {
 		var bad []int
 		for _, i := range part.all {
-			a, ok := r.got[i]
-			if ok && slices.ContainsFunc(r.p.rules, func(u pileRule) bool {
-				return (u.Tongue || u.Stray) && u.breaks(r.p, a) != "" && r.watch.slip(r.p, u, a)
-			}) {
+			if a, ok := r.got[i]; ok && r.watch.astray(r.p, i, a) {
 				bad = append(bad, i)
 			}
 		}
@@ -476,6 +474,27 @@ func (r *pileRun) again() bool {
 		}
 	}
 	return any
+}
+
+// tiredLocked ends what's asked for once more where nobody gets to it, or somebody takes long over it: there's an answer already, and the
+// person is waiting for the end.
+func (r *pileRun) tiredLocked() {
+	if r.anew.IsZero() {
+		return
+	}
+	for _, part := range r.parts {
+		still := part.over || time.Since(r.anew) < pileWaits
+		for _, g := range part.goes {
+			still = still || time.Since(g.asked) < pileWaits || !g.since.IsZero() && time.Since(g.since) < 3*pileStale
+		}
+		if !still {
+			part.over = true
+			for _, g := range part.goes {
+				g.stop()
+			}
+			part.goes = nil
+		}
+	}
 }
 
 func (r *pileRun) over() bool {
@@ -527,6 +546,7 @@ func (r *pileRun) forgive() {
 	free := r.free()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.tiredLocked()
 	soon := func(p *pilePart) bool { // a computer where it hasn't been yet is at another part of this pile
 		return slices.ContainsFunc(r.parts, func(o *pilePart) bool {
 			return slices.ContainsFunc(o.goes, func(g *pileGo) bool {
@@ -792,6 +812,9 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 	for round := 0; round < r.mends; round++ {
 		r.mu.Lock()
 		bad, said := r.p.faults(g.things, got, &r.watch)
+		for _, i := range bad {
+			r.watch.strays[i] = r.watch.strays[i] || r.watch.astray(r.p, i, got[i])
+		}
 		then, over := r.watch.now(), g.part.over
 		r.mu.Unlock()
 		if len(bad) == 0 || over || g.ctx.Err() != nil {
@@ -909,14 +932,14 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 	came := 0
 	for i, a := range got {
 		was, had := r.got[i]
-		if had && r.anew && !better(was, a, true, r.p) || !had && a.whole() { // asked for once more it has to be better
+		if a.whole() && (!had || !r.anew.IsZero() && r.p.strange(was) && !r.p.strange(a)) { // asked for once more only the language counts
 			r.got[i] = a
 			came++
 		}
 	}
 	part.left = slices.DeleteFunc(part.left, func(i int) bool {
 		a, ok := r.got[i]
-		if r.anew { // it has one all the time, and this is about another
+		if !r.anew.IsZero() { // it has one all the time, and this is about another
 			a, ok = got[i]
 		}
 		return ok && a.whole()
@@ -939,6 +962,7 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 	default:
 		part.began++
 		part.over, part.after = part.began >= pileGoes && came == 0, time.Now().Add(pileAgainIn) // with some of them each time it gets there
+		part.over = part.over || !r.anew.IsZero() && ev.Type != "done"
 		part.still = part.still || len(got) == 0 && ev.Type == "done"
 		if g.device != "" && !slices.Contains(part.not, g.device) {
 			part.not = append(part.not, g.device)

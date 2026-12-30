@@ -74,7 +74,7 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 	p.each, p.notes, p.today = alikeEach, notesBlock(notes), s.Messages[n].TimeLine
 	p.chatTongues(s.Messages[:n], notes)
 	h := &alikeRun{l: l, r: l.app.tasks.newPileRun(l.run, req, p, l.alone), at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
-	h.r.seen, h.r.like = h, l.liked()
+	h.r.seen, h.r.like, h.r.twice = h, l.liked(), true
 	places := h.r.places()
 	if n := len(p.things); n*p.perThing() < pileMadeLeast || places < 2 && n*p.perAnswer() < alikeAlone {
 		return nil, "it's little enough for one computer"
@@ -631,7 +631,7 @@ func (h *alikeRun) went(g *pileGo, got map[int]pileAnswer, why string) func() {
 		}
 		if mended, went := st.sent[i]; went {
 			h.sent[i] = mended
-		} else if _, before := h.sent[i]; before { // it went back in vain then, was asked for once more, and is right at once (pileRun.again)
+		} else if _, before := h.sent[i]; before && !h.r.p.strange(a) { // it went back in vain then, was asked for once more, and is right at once (pileRun.again)
 			h.sent[i] = true
 		}
 	}
