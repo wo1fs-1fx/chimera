@@ -230,6 +230,8 @@ func (m *tableModels) answer(on hydraLane, q hydraPrompt, first string, again bo
 			out = append(out, l[1]+": "+map[bool]string{true: "OUT", false: "IN"}[strings.Contains(l[2], "Eastland")])
 		}
 		return strings.Join(out, "\n")
+	case strings.HasPrefix(q.Title, "Whether they're what was asked for"):
+		return regexp.MustCompile(`(?m)^(\d+)\. .*$`).ReplaceAllString(first[:strings.Index(first, "\n\nA thing belongs when")], "$1: it's one - MEETS")
 	case q.Phase == "rows" && strings.HasSuffix(q.Title, "compared"):
 		return "POINT 1: B\nPOINT 2: B"
 	case q.Phase == "rows":
@@ -511,7 +513,7 @@ func TestATableStoppedInTheMiddle(t *testing.T) {
 	l, m := tableLead(t, hydraLane{device: "a", name: "Desk"})
 	var read int
 	m.hook = func(ctx context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
-		if q.Phase != "rows" {
+		if q.Phase != "rows" || strings.HasPrefix(q.Title, "Whether") {
 			return "", nil, false
 		}
 		m.mu.Lock()

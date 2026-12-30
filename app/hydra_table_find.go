@@ -978,6 +978,15 @@ func (r *tableRun) choose(things []*tableThing) []*tableThing {
 	for _, t := range first[:min(len(first), p.many)] { // what a list has among the first is looked up, whoever forgot it
 		score[t] += 100
 	}
+	if len(first) >= p.many { // and so is what several named and no list has the figure of: whoever picks by the figures passes it over
+		left := 3
+		for _, t := range from {
+			if n := t.fromMemory(); n > 1 && left > 0 && !slices.Contains(first, t) {
+				score[t] += 50 + float64(n)
+				left--
+			}
+		}
+	}
 	things = slices.Clone(things)
 	slices.SortStableFunc(things, func(a, b *tableThing) int { return cmp.Compare(score[b], score[a]) })
 	return things
@@ -1307,13 +1316,25 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 	if err != nil {
 		arts = map[string]*wikiArticle{}
 	}
+	// What those are called that are sure to be of the kind tells of the others: a skyscraper is a building where many of them are one.
+	called := map[string]int{}
+	for t, ns := range ask {
+		for i := len(ns) - 1; i >= 0; i-- {
+			if a := arts[ns[i]]; a != nil && a.Props.Disambiguation == nil && !a.ToSection && t.short == "" && (slices.Contains(t.leadTo(), ns[i]) || p.kin(a)) {
+				called[headNoun(a.Description)]++
+				break
+			}
+		}
+	}
+	delete(called, "")
+	kin := func(a *wikiArticle) bool { return p.kin(a) || called[headNoun(a.Description)] > 2 }
 	for t, ns := range ask {
 		for i := len(ns) - 1; i >= 0; i-- { // the fuller name first
 			a := arts[ns[i]]
 			if a == nil || a.Props.Disambiguation != nil || a.ToSection {
 				continue
 			}
-			if !slices.Contains(t.leadTo(), ns[i]) && !p.kin(a) { // no list of Wikipedia's led there
+			if !slices.Contains(t.leadTo(), ns[i]) && !kin(a) { // no list of Wikipedia's led there
 				if ns[i] != made[t] {
 					t.maybe = firstOf(t.maybe, wikiPageURL(a.Title))
 				}
@@ -1380,6 +1401,29 @@ func (p *tablePlan) kin(a *wikiArticle) bool {
 		return len(w) > 2 && !docStop[w] && slices.ContainsFunc(about, func(k string) bool { return sameStem(k, w) })
 	})
 }
+
+// headNoun is what the few words on an article call it: "skyscraper" of "Supertall skyscraper in Tianjin, China". "" when they begin with
+// something else than that.
+func headNoun(says string) string {
+	says, _, _ = strings.Cut(asideRe.ReplaceAllString(says, " "), ";")
+	if at := headEndRe.FindStringIndex(says); at != nil {
+		says = says[:at[0]]
+	}
+	ws := strings.Fields(says)
+	if len(ws) == 0 || len(ws) > 6 {
+		return ""
+	}
+	last := strings.Trim(ws[len(ws)-1], ".,:\"“”'’")
+	if r, _ := utf8.DecodeRuneInString(last); len(ws) > 1 && unicode.IsUpper(r) || len(last) < 3 || hasDigit(last) { // a name
+		return ""
+	}
+	return strings.ToLower(last)
+}
+
+var (
+	asideRe   = regexp.MustCompile(`\([^)]*\)`)
+	headEndRe = regexp.MustCompile(`(?i),|\s(?:in|of|by|from|on|at|near|for|with|and|between|that|which|who|where|located|situated|built|based|made|der|die|das|von|bei|aus|am|im|de|du|des|en|à|dans|sur|del|di|en|y|e|et|und)\s`)
+)
 
 // inCapitals is words as a title has them: National Park.
 func inCapitals(s string) string {
@@ -1518,7 +1562,7 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 				}
 			}
 			for to := 1; to <= len(part) && !gone[n]; to++ { // one alone put the Ping An Finance Center together with the CTF Finance Centre: two that something speaks for take most of them
-				if o := same[to]; o > 0 && to != n && !gone[to] && (2*o > all || !part[k].backed() || !part[to-1].backed()) && r.p.mayBeOne(part[k], part[to-1]) {
+				if o := same[to]; o > 0 && to != n && !gone[to] && (2*o > all || !part[k].backed() || !part[to-1].backed() || part[k].article != "" && part[k].article == part[to-1].article) && r.p.mayBeOne(part[k], part[to-1]) {
 					part[to-1].join(part[k])
 					r.p.settle(part[to-1])
 					gone[n] = true
