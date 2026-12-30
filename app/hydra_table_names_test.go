@@ -217,3 +217,24 @@ func TestALongerNameIsAnotherThing(t *testing.T) {
 		t.Errorf("short names: %q", g.marks)
 	}
 }
+
+// What a page says of a name in a sentence goes with it, so that whoever looks it over doesn't go by what a model remembers,
+// and Wikipedia is asked for it without the place behind it.
+func TestANameTakesItsLineAlong(t *testing.T) {
+	newTableWorld(t)
+	l, m := tableLead(t)
+	p, _ := readTablePlan(parkPlan, parkMessage)
+	r := l.newTable(p)
+	m.hook = func(context.Context, hydraLane, hydraPrompt) (string, error, bool) {
+		return "LISTS: none\nElk Canyon National Park, Norland\nNobody's Park", nil, true
+	}
+	pg := &tablePage{url: "https://news.example/", title: "News", lines: []string{"News of the parks", "The newest is Elk Canyon National Park, Norland, a park since October 20."}}
+	found, err := r.namesOn(context.Background(), l.lanes()[0], pg)
+	if err != nil || len(found) != 1 || found[0].line != pg.lines[1] || found[0].at != pg.url {
+		t.Fatalf("%+v %v", found, err)
+	}
+	things := r.known(p.gather(found))
+	if len(things) != 1 || !strings.HasSuffix(things[0].article, "/wiki/Elk_Canyon_National_Park") || !strings.Contains(r.brief(things[0], 240), "The newest is Elk Canyon National Park") {
+		t.Errorf("%q, %s, %s", things[0].name, things[0].article, r.brief(things[0], 240))
+	}
+}
