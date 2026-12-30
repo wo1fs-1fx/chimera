@@ -106,7 +106,7 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 // looked up comes with one.)
 var aboutFiles = regexp.MustCompile(`(?i)\b(files?|folders?|word document|docx?|pdfs?|power ?point|pptx|zip|desktop|downloads)\b`)
 
-// fileIn is whether one of a message's words is a file or a folder with its path, or the name of a document: "for each thing in
+// namesAFile is whether one of a message's words is a file or a folder with its path, or the name of a document: "for each thing in
 // ~/Documents/prices.csv". Not what only looks like a file's name, as Node.js does, nor the address of a page.
 func fileIn(text string) bool {
 	return slices.ContainsFunc(strings.Fields(text), func(w string) bool {
