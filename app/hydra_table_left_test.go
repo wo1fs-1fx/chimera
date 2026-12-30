@@ -183,6 +183,49 @@ func TestTheLargestIsntForgotten(t *testing.T) {
 	}
 }
 
+// But a list of countries by their area begins with the whole Earth. All said that it can't belong, and it stood in the table as the largest
+// country, since what's among the first stays. So they're asked what it is. A new one that nobody has heard of is one all the same.
+func TestTheWholeEarthIsNoCountry(t *testing.T) {
+	newTableWorld(t)
+	l, m := tableLead(t)
+	p := &tablePlan{message: "the 3 largest countries with their area", Row: "Each row is one country.", One: "country", Many: "3", First: tableFirstBy{"Area", "most"},
+		Columns: []*tableColumn{{Name: "Area", Asked: "area", Kind: tableNumber, Unit: "km²", Look: []string{"total", "area"}}}}
+	p.tidy()
+	r := l.newTable(p)
+	var things []*tableThing
+	for _, x := range [][2]string{{"Earth", "Country: Earth | Total in km²: 510,072,000"}, {"Harland", "Country: Harland | Total in km²: 17,098,246"}, {"Newland", "Country: Newland | Total in km²: 12,000,000"}, {"Norland", "Country: Norland | Total in km²: 9,984,670"}, {"Sudland", "Country: Sudland | Total in km²: 9,833,520"}} {
+		one := &tableThing{names: []string{x[0]}, by: map[string]bool{"model 0": true}, facts: []tableLine{{x[1], "https://lands.example/"}}}
+		p.settle(one)
+		things = append(things, one)
+	}
+	asked := 0
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		lines := regexp.MustCompile(`(?m)^(\d+)\. (\w+)`).FindAllStringSubmatch(q.Words, -1)
+		var out []string
+		switch {
+		case strings.HasPrefix(q.Title, "Which belong"):
+			for _, x := range lines {
+				out = append(out, x[1]+": "+map[bool]string{true: "OUT", false: "IN"}[x[2] == "Earth" || x[2] == "Newland"])
+			}
+		case strings.HasPrefix(q.Title, "What stands among the first"):
+			if asked++; len(lines) != 2 {
+				t.Errorf("asked about %q", lines)
+			}
+			for _, x := range lines {
+				out = append(out, x[1]+". "+map[bool]string{true: "ALL", false: "ONE"}[x[2] == "Earth"])
+			}
+		}
+		return strings.Join(out, "\n"), nil, true
+	}
+	var names []string
+	for _, x := range r.lookAll(things) {
+		names = append(names, x.name)
+	}
+	if got := strings.Join(names, " "); got != "Harland Newland Norland Sudland" || asked != 3 || len(r.left) != 1 || r.left[0].name != "Earth" {
+		t.Errorf("%q stay, asked %d times, left out %+v", got, asked, r.left)
+	}
+}
+
 // One park under two names has one row. A program finds the rows that say the same, and a model says whether they're one.
 func TestOneThingInTwoLanguages(t *testing.T) {
 	newTableWorld(t)
