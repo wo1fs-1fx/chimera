@@ -70,6 +70,7 @@ type tablePage struct {
 	url, title string
 	lines      []string
 	lists      []tableList
+	form       tableForm // how it writes its figures
 	at         time.Time
 }
 
@@ -369,10 +370,21 @@ func readTablePage(a tableAnswer) (*tablePage, error) {
 		return nil, fmt.Errorf("%s has hardly any words without its program", webHost(a.url))
 	}
 	p.guard()
+	p.form = formOfPage(langTag(text), a.url, p.lines)
 	if es := pageList(pageUnits(strings.Join(p.lines, "\n"), p.title), p.title); es != nil { // "The 12 best …", an entry a heading
 		p.lists = append(p.lists, entriesOf(p.title, es))
 	}
 	return p, nil
+}
+
+var langTagRe = regexp.MustCompile(`(?i)<html\b[^>]*?\s(?:xml:)?lang\s*=\s*["']?([a-z]{2,3}(?:[-_][a-z0-9]+)*)`)
+
+// langTag is the language a page says it's in: "de", "en-AU".
+func langTag(page string) string {
+	if m := langTagRe.FindStringSubmatch(page[:min(len(page), 20000)]); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // guard leaves out of a page what speaks to AI models, and breaks their codes (web_guard.go), before any model reads it.

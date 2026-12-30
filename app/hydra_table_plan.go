@@ -96,7 +96,7 @@ Answer with this JSON and nothing else:
 - belongs and out: only what the message says, and what its words mean to anybody. One to four each. Make up no condition of your own: whatever it turns away would be missing. Where there are doubtful ones, one of these says in a few words how it is with them, so that nobody has to decide it alone, like "also those that lie only partly in the country", "also closed ones" or "a new version of an old one counts by its own day".
 - columns: one for each thing the message wants to know, in its order, and none it doesn't ask for. A thing's name and a link to its page are there without a column. If the message doesn't say what it wants to know, take the three to five facts people ask first about such things, and leave "asked" empty.
 - kind is one of these: "words" (a few), "number", "year", "date", "yes/no", "one of" (then "of" has the answers there are), "quote" (a sentence of the page's own, copied).
-- unit: only for a number, what it's measured in or what it counts, one for all rows, like "grams", "US dollars" or "visitors a year".
+- unit: only for a number, what it's measured in or what it counts, one for all rows, like "km²", "US dollars" or "visitors a year". What's measured in gets its sign or its English name in any language.
 - counts: so exact that two readers write the same. Where there are several, say which one: the whole or a part of it, the newest, the first. Where it can be written in several ways, say which one: a state's name in full, not its letters. It has to stand on a page: nobody works anything out or converts it.
 - look: two to six words a page may use where it says it.
 - many: how many rows the message asks for. 0 when it wants all there are, or doesn't say.
@@ -458,16 +458,22 @@ func limitSaid(v any) string {
 // limit is a limit as the column's cells have it: "1 kg" is 1000 where they hold grams.
 func (c *tableColumn) limit(s string) (x float64, ok bool) {
 	unit, scale := columnUnit(c.Unit)
-	a := amountsOf(s, unit)
-	switch {
-	case len(a) == 0:
+	a := figuresOf(s, unit, pointForm)
+	if len(a) == 0 {
 		return 0, false
-	case a[0].unit.known() && a[0].unit.of == unit.of:
-		return (a[0].base() - unit.plus) / unit.times / scale, true
-	case a[0].times > 1:
-		return a[0].full() / scale, true
 	}
-	return a[0].n, true
+	return a[0].in(unit, scale), true
+}
+
+// in is a figure as a column in that unit has it, where it says none of its own it's taken as that.
+func (a tableAmount) in(unit tableUnit, scale float64) float64 {
+	switch {
+	case a.unit.known() && a.unit.of == unit.of:
+		return (a.base() - unit.plus) / unit.times / scale
+	case a.times > 1:
+		return a.full() / scale
+	}
+	return a.n
 }
 
 // saidIn is whether the message says a limit: the figure itself, also in another unit, or the year of a date.
@@ -475,14 +481,17 @@ func (c *tableColumn) saidIn(message, limit string) bool {
 	if d := datesIn(limit); tableKind(c) != tableNumber && len(d) > 0 && len(limit) >= 4 && limit[:4] == d[0][:4] {
 		return strings.Contains(message, d[0][:4])
 	}
-	want := amountsOf(limit, tableUnit{})
+	want := figuresOf(limit, tableUnit{}, pointForm)
 	if len(want) == 0 {
 		return false
 	}
 	x, _ := c.limit(limit)
-	for _, a := range amountsOf(message, tableUnit{}) {
-		if y, ok := c.limit(a.text); a.n == want[0].n || a.full() == want[0].full() || ok && math.Abs(x-y) <= .005*math.Abs(x) {
-			return true
+	unit, scale := columnUnit(c.Unit)
+	for _, a := range amountsOf(message, unit) {
+		for _, a := range a.reads() {
+			if a.n == want[0].n || a.full() == want[0].full() || math.Abs(x-a.in(unit, scale)) <= .005*math.Abs(x) {
+				return true
+			}
 		}
 	}
 	return slices.Contains(countsIn(message), int(math.Abs(want[0].full())))
@@ -543,7 +552,7 @@ func (p *tablePlan) tidy() {
 		if c.Unit = line(c.Unit, 40); c.Kind != tableNumber {
 			c.Unit = ""
 		}
-		c.unit, c.scale = columnUnit(c.Unit)
+		c.unit, c.scale, c.per = columnMeasure(c.Unit)
 		c.words = map[string]bool{}
 		for _, w := range append(slices.Clone(c.Look), c.Name) {
 			for _, k := range nameTokens(w) {
@@ -620,10 +629,18 @@ func (p *tablePlan) withoutColumns(row string) string {
 }
 
 // strangeNames are the names a sentence has and the message doesn't: words with a capital that don't begin it, or with one
-// in their middle. Initials like U.S. aren't meant.
+// in their middle. Initials like U.S. aren't meant, and in German no noun behind an article, a number or how it is, for there
+// each has a capital.
 func strangeNames(sentence, message string) (out []string) {
 	has := " " + plainWords(message) + " "
-	for i, w := range strings.Fields(sentence) {
+	words := strings.Fields(sentence)
+	nouns := nounsUp(words)
+	for i, w := range words {
+		if nouns && i > 0 && nounAfterRe.MatchString(words[i-1]) && (i == 1 || !startsUpper(words[i-1])) {
+			if r, size := utf8.DecodeRuneInString(w); unicode.IsUpper(r) && !strings.ContainsFunc(w[size:], unicode.IsUpper) {
+				continue
+			}
+		}
 		w = strings.TrimFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 		w = strings.TrimSuffix(strings.TrimSuffix(w, "'s"), "’s")
 		if utf8.RuneCountInString(w) < 3 || strings.ToUpper(w) == w || strings.Contains(w, ".") {
@@ -645,6 +662,27 @@ func strangeNames(sentence, message string) (out []string) {
 		}
 	}
 	return out
+}
+
+var (
+	nounAfterRe   = regexp.MustCompile(`(?i)^(?:der|die|das|den|dem|des|(?:k|m|d|s)?ein(?:e[mnrs]?)?|[\d.,]+|\p{L}{3,}e[mnrs]?)$`)
+	nounLangWords = strings.Fields("der das ein eine einen ist und mit von jede jeder jedes wurde sind hat im zum zur")
+)
+
+// nounsUp is whether a sentence is German, where every noun has a capital.
+func nounsUp(words []string) bool {
+	n := 0
+	for _, w := range words {
+		if slices.Contains(nounLangWords, strings.ToLower(w)) {
+			n++
+		}
+	}
+	return n >= 2
+}
+
+func startsUpper(s string) bool {
+	r, _ := utf8.DecodeRuneInString(s)
+	return unicode.IsUpper(r)
 }
 
 var countNames = map[string]int{"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,

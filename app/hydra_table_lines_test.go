@@ -36,7 +36,7 @@ func TestAPageAsLinesAndLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.Join(p.lines, "\n")
-	for _, want := range []string{"# Cameras of the harbor", "They weigh 1,250 g and cover 12 km2, or 4.5 × 10^6 m2.", "\nWeight: 440 g (0.97 lb)\n", "\nBody\n", "\nLens mount: Harbor X\n",
+	for _, want := range []string{"# Cameras of the harbor", "They weigh 1\u202f250 g and cover 12 km2, or 4.5 × 10^6 m2.", "\nWeight: 440 g (0.97 lb)\n", "\nBody\n", "\nLens mount: Harbor X\n",
 		"\nAcme\nAcme | Model: Harbor X1 † | Weight body: 400 g | Weight with battery: 440 g | Year: 2014\n", "Model: Harbor X2 | Weight body: 510 g | Year: 2014", "Model: Harbor X3 | Weight with battery: 600 g | Year: 2016",
 		"\nRank: 1 | Place: Bergen | Shops: 12\n", "\nAcme – maker of the first\n", "\nShutter: 1/4000 s\nand slower\nalone\n", "\nPrice $1,299\n", "\nInner: 5\n", "\nLaid out\n", "\nThe end is near."} {
 		if !strings.Contains("\n"+text, want) {

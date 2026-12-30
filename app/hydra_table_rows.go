@@ -43,6 +43,8 @@ type tableRun struct {
 	lanes   []hydraLane // who's there, as last looked
 	lanesAt time.Time
 
+	forms sync.Map // how each page writes its figures, by its address
+
 	shown tableShown // hydra_table_out.go
 }
 
@@ -234,6 +236,25 @@ func (r *tableRun) more(ctx context.Context, t *tableThing, cols []int) {
 	r.mu.Unlock()
 }
 
+// formOf is how the page at an address writes its figures, or as some of its words say it.
+func (r *tableRun) formOf(url, words string) tableForm {
+	if f, ok := r.forms.Load(url); ok {
+		return f.(tableForm)
+	}
+	return wordsForm(words)
+}
+
+// formsOf is that for all the pages some lines are from.
+func (r *tableRun) formsOf(lines []tableLine) map[string]tableForm {
+	out := map[string]tableForm{}
+	for _, l := range lines {
+		if f, ok := r.forms.Load(l.url); ok {
+			out[l.url] = f.(tableForm)
+		}
+	}
+	return out
+}
+
 // linesFor is what of a thing's pages goes to a reader: what lists say of it, then of each page its beginning and the lines
 // that have to do with these columns.
 func (r *tableRun) linesFor(t *tableThing, cols []int, most int) (out []tableLine) {
@@ -250,6 +271,7 @@ func (r *tableRun) linesFor(t *tableThing, cols []int, most int) (out []tableLin
 		want[i] = r.p.Columns[k]
 	}
 	for i, p := range pages {
+		r.forms.Store(p.url, p.form)
 		begin := 16 // lines from its beginning: what it's about, and the box beside it
 		if i > 0 {
 			begin = 4
@@ -425,6 +447,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 	if err != nil {
 		return told, err
 	}
+	forms := r.formsOf(lines)
 	belongs, why, answers := readAnswers(said.Text, len(cols))
 	if belongs == nil && len(answers) == 0 || said.Msg.Cut && len(answers) < len(cols) && (belongs == nil || *belongs) { // it thought aloud, and never came to it
 		q.Chat, q.Words = said.Chat, tableRowForm
@@ -455,7 +478,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 				told.cells[k] = tableCell{Why: "The pages that were read don't say it."}
 				continue
 			}
-			cell, wrong, doubt := r.p.Columns[k].hold(x, lines, t, all)
+			cell, wrong, doubt := r.p.Columns[k].hold(x, lines, t, all, forms)
 			if wrong != "" {
 				bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), strings.TrimSuffix(wrong, "."))
 				told.cells[k] = tableCell{Why: "What was read for it didn't hold against the page."}
@@ -465,7 +488,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 			if doubt != "" {
 				told.doubts[k] = doubt
 			}
-			if _, says := r.p.Columns[k].newer(cell, lines); says != "" && only == nil { // once: it may have its reasons
+			if _, says := r.p.Columns[k].newer(cell, lines, forms); says != "" && only == nil { // once: it may have its reasons
 				bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), says)
 			}
 		}
@@ -912,6 +935,9 @@ func (r *tableRun) beyond(t *tableThing) string {
 			return fmt.Sprintf("no page that was read says it for %q, and the message sets a limit there (%s)", c.Name, firstOf(x.Asked, limitWords(x)))
 		}
 		against := func(limit string) int { // below it, at it, above it
+			if y := yearsIn(limit); c.Kind == tableYear && len(y) > 0 {
+				return cmp.Compare(cell.Num, float64(y[0].n))
+			}
 			if c.Kind == tableNumber {
 				if n, ok := c.limit(limit); ok {
 					return cmp.Compare(cell.Num, n)

@@ -320,7 +320,7 @@ func (w *tableWeb) repoPages(ctx context.Context, x *tableRepo) (pages []*tableP
 	defer tableNet("record ("+x.id+")", nil)
 	put := func(title, link string, lines []string) {
 		if len(lines) > 0 {
-			p := &tablePage{url: link, title: title, lines: lines}
+			p := &tablePage{url: link, title: title, lines: lines, form: pointForm}
 			p.guard()
 			pages = append(pages, p)
 		}

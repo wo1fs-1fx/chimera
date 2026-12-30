@@ -45,6 +45,7 @@ type tableColumn struct {
 
 	unit  tableUnit
 	scale float64
+	per   string          // what it's for each of, where that's no unit: "year", "night"
 	words map[string]bool // that a line about it has
 }
 
@@ -81,7 +82,8 @@ var tableNothing = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|state
 
 // hold holds an answer against the lines. why is what's wrong with it, "" when it may stand. doubt is what looks odd about
 // one that may: a second reader looks at that.
-func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all []*tableThing) (cell tableCell, why, doubt string) {
+// forms is how the lines' pages write their figures, by their addresses.
+func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all []*tableThing, forms ...map[string]tableForm) (cell tableCell, why, doubt string) {
 	value := strings.Trim(strings.TrimSpace(strings.ReplaceAll(said.value, "**", "")), "\"“”`' ")
 	if label, rest, ok := strings.Cut(value, ":"); ok && squashed(label) == squashed(c.Name) { // its own heading in front
 		value = strings.Trim(rest, "\"“”`' ")
@@ -89,8 +91,16 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 	if squashed(value) == "" || squashed(value) == squashed(c.Name) {
 		return cell, "that's no answer", ""
 	}
+	form := func(url string) []tableForm {
+		for _, m := range forms {
+			if f, ok := m[url]; ok {
+				return []tableForm{f}
+			}
+		}
+		return nil
+	}
 	try := func(words, url string) bool {
-		got, bad := c.check(value, words)
+		got, bad := c.check(value, words, form(url)...)
 		if bad == "" {
 			if other := t.strays(words, got.at, all); other != "" {
 				bad = "that line speaks of " + other + ", not of " + t.name
@@ -154,24 +164,23 @@ func rowPart(words string, at int) string {
 	if at < 0 || utf8.RuneCountInString(words) < 300 || !strings.Contains(words, " | ") {
 		return words
 	}
-	first, _, _ := strings.Cut(words, " | ")
-	from, to := strings.LastIndex(words[:at], " | "), strings.Index(words[at:], " | ")
-	if from < 0 {
-		from = 0
-	} else {
-		from += 3
+	first, rest, _ := strings.Cut(words, " | ")
+	if caption := captionOf(words); caption != "" {
+		one, _, _ := strings.Cut(rest, " | ")
+		first = caption + " | " + one
 	}
-	part, more := words[from:], ""
-	if to >= 0 {
-		part, more = words[from:at+to], " | …"
+	to, more := len(words), ""
+	if i := strings.Index(words[at:], " | "); i >= 0 {
+		to, more = at+i, " | …"
 	}
-	switch {
-	case from == 0:
-		return part + more
+	switch from := strings.LastIndex(words[:at], " | ") + 3; {
+	case from < len(first):
+		return words[:to] + more
 	case from == len(first)+3:
-		return first + " | " + part + more
+		return first + " | " + words[from:to] + more
+	default:
+		return first + " | … | " + words[from:to] + more
 	}
-	return first + " | … | " + part + more
 }
 
 // tableHeld is what check found.
@@ -181,25 +190,33 @@ type tableHeld struct {
 	doubt string
 }
 
-// check holds a value against the words it's said to stand in.
-func (c *tableColumn) check(value, words string) (h tableHeld, why string) {
+// check holds a value against the words it's said to stand in, on a page of that form.
+func (c *tableColumn) check(value, words string, form ...tableForm) (h tableHeld, why string) {
 	h.at = -1
 	switch c.Kind {
 	case tableNumber:
-		return c.checkNumber(value, words)
+		f := wordsForm(words)
+		if len(form) > 0 {
+			f = form[0]
+		}
+		return c.checkNumber(value, words, f)
 	case tableYear:
-		y := yearRe.FindString(value)
-		if y == "" {
+		said := yearsIn(value)
+		if len(said) == 0 {
 			return h, fmt.Sprintf("%q is not a year", shortLine(value, 40))
 		}
-		m := regexp.MustCompile(`(^|[^\d.,])` + y + `($|[^\d,]|[,.]\D|[,.]$)`).FindStringIndex(words)
-		if m == nil {
-			return h, "the year " + y + " doesn't stand there"
+		y, there := said[0], yearsIn(words)
+		i := slices.IndexFunc(there, func(x yearAt) bool { return x.n == y.n })
+		if i < 0 && y.n > 0 { // "1970" for the page's "1970 BC"
+			i = slices.IndexFunc(there, func(x yearAt) bool { return x.n == -y.n })
 		}
-		if n, _ := strconv.Atoi(y); n > time.Now().Year()+15 {
-			return h, "the year " + y + " is far from now"
+		if i < 0 {
+			return h, "the year " + y.String() + " doesn't stand there"
 		}
-		h.cell.Value, h.at = y, m[0]
+		if y = there[i]; y.n > time.Now().Year()+15 {
+			return h, "the year " + y.String() + " is far from now"
+		}
+		h.cell.Value, h.cell.Num, h.at = y.String(), float64(y.n), y.at
 	case tableDate:
 		d := datesIn(value)
 		if len(d) == 0 {
@@ -232,16 +249,22 @@ func (c *tableColumn) check(value, words string) (h tableHeld, why string) {
 		}
 	case tableOne:
 		got := ""
-		for _, o := range c.Of {
-			if a, b := squashed(value), squashed(o); a == b || got == "" && a != "" && (strings.Contains(a, b) || strings.Contains(b, a)) {
+		for _, o := range c.Of { // as whole words: "inactive" isn't "active"
+			if squashed(value) == squashed(o) {
+				got = o
+				break
+			}
+			if got == "" && (wordsStand(value, o) || len(value) > 2 && wordsStand(o, value)) {
 				got = o
 			}
 		}
-		if got == "" {
+		if got == "" || notRe.MatchString(value) && !notRe.MatchString(got) { // nor is "not active"
 			return h, fmt.Sprintf("%q is none of: %s", shortLine(value, 40), strings.Join(c.Of, ", "))
 		}
-		if h.cell.Value = got; !strings.Contains(squashed(words), squashed(got)) {
+		if h.cell.Value = got; !wordsStand(words, got) {
 			h.doubt = "its words don't say it outright"
+		} else if !notRe.MatchString(got) && regexp.MustCompile(`(?i)\b(?:not|no longer|never|neither|nor|non)[\s-]+(?:\w+\s+)?`+regexp.QuoteMeta(got)).MatchString(words) {
+			h.doubt = "its words may say the opposite"
 		}
 	case tableQuote:
 		return c.checkQuote(value, words)
@@ -257,36 +280,67 @@ var (
 	notRe     = regexp.MustCompile(`(?i)\b(?:no|not|without|lacks?|lacking|none|never|neither|nor|cannot|excludes?|except)\b|n['’]t\b`)
 )
 
+// yearAt is a year as it stands in some words, before Christ below 0.
+type yearAt struct{ n, at int }
+
+func (y yearAt) String() string {
+	if y.n < 0 {
+		return fmt.Sprintf("%d BC", -y.n)
+	}
+	return strconv.Itoa(y.n)
+}
+
+const beforeChrist = `(?:B\.?C\.?E?\.?|v\.~?Chr\.?|v\.~?u\.~?Z\.?|av(?:ant|\.)~?J\.?-?C\.?|a\.~?C\.?|aC|avant~notre~ère|f\.~?Kr\.?|p\.~?n\.~?e\.?|до~н\.~?э\.?)(?:[^\p{L}]|$)`
+
+var (
+	yearNoRe = regexp.MustCompile(`\d+`)
+	eraRe    = withGaps(`^~?(?:(` + beforeChrist + `)|(?:[–—-]|~to~|~bis~|~à~)~?\d{1,4}~?(` + beforeChrist + `)|(?:A\.?D\.?|C\.?E\.?|n\.~?Chr\.?|apr?\.~?J\.?-?C\.?|d\.~?C\.?)(?:[^\p{L}]|$))`)
+	adRe     = withGaps(`(?:^|[^\p{L}])(?:A\.?D\.?|year|year~of|anno|Jahr|an)~$`)
+)
+
+// yearsIn is every year in some words, with its era: 1919, 1970 BC, 79 where the words say AD.
+func yearsIn(s string) (all []yearAt) {
+	for _, m := range yearNoRe.FindAllStringIndex(s, -1) {
+		n, _ := strconv.Atoi(s[m[0]:m[1]])
+		before, after := s[:m[0]], s[m[1]:]
+		if m[1]-m[0] > 4 || n == 0 || strings.HasSuffix(before, ".") && len(before) > 1 && figureDigit(before[len(before)-2]) || strings.HasSuffix(before, ",") && len(before) > 1 && figureDigit(before[len(before)-2]) ||
+			len(after) > 1 && (after[0] == ',' || after[0] == '.') && figureDigit(after[1]) {
+			continue // a part of 1,919 or 19.1919
+		}
+		if r, _ := utf8.DecodeLastRuneInString(before); unicode.IsLetter(r) && r < 0x2e80 {
+			continue
+		}
+		era := eraRe.FindStringSubmatch(after)
+		switch {
+		case era != nil && era[1]+era[2] != "":
+			all = append(all, yearAt{-n, m[0]})
+		case n >= 1000 && n < 2200 && m[1]-m[0] == 4, era != nil, n >= 100 && adRe.MatchString(before):
+			all = append(all, yearAt{n, m[0]})
+		}
+	}
+	return all
+}
+
 // checkNumber finds which of the figures in the words the value is, and gives it in the column's unit.
-func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string) {
+func (c *tableColumn) checkNumber(value, words string, f tableForm) (h tableHeld, why string) {
 	h.at = -1
-	vs, ws := amountsOf(value, c.unit), amountsOf(words, c.unit)
+	vs, ws := figuresOf(value, c.unit, tableForm{lang: f.lang, region: f.region}), figuresOf(words, c.unit, f)
+	if len(vs) > 1 && vs[0].yearLike() && vs[1].at > vs[0].end { // "2025: 1,967,367"
+		vs = vs[1:]
+	}
 	if len(vs) == 0 {
 		return h, fmt.Sprintf("%q is not a number", shortLine(value, 40))
 	}
-	v := vs[0]
-	same := func(w tableAmount) (off float64, ok bool) {
-		if v.unit.known() && v.unit.of == w.unit.of {
-			off = math.Abs(v.base() - w.base())
-			return off, off <= max(v.off()*v.unit.times, w.off()*w.unit.times)
+	v, at, least, torn := vs[0], -1, 0., ""
+	for i := range ws {
+		w := &ws[i]
+		if w.yearLike() && strings.HasPrefix(strings.TrimLeft(words[w.end:], ")] "), ":") { // "Visitors (2025): 1,967,367"
+			continue
 		}
-		if off = math.Abs(v.full() - w.full()); off <= max(v.off(), w.off()) {
-			return off, true
+		off, ok, two := c.near(v, w)
+		if two {
+			torn = w.text
 		}
-		if c.scale > 1 && v.times == 1 { // the value came in millions already
-			if off = math.Abs(v.n*c.scale - w.full()); off <= max(v.off()*c.scale, w.off()) {
-				return off, true
-			}
-		}
-		if c.unit.known() && !v.unit.known() && w.unit.of == c.unit.of { // or in the column's unit
-			off = math.Abs(v.full()*c.unit.times - w.base())
-			return off, off <= max(v.off()*c.unit.times, w.off()*w.unit.times)
-		}
-		return 0, false
-	}
-	at, least := -1, 0.
-	for i, w := range ws {
-		off, ok := same(w)
 		if !ok {
 			continue
 		}
@@ -294,75 +348,180 @@ func (c *tableColumn) checkNumber(value, words string) (h tableHeld, why string)
 			at, least = i, off
 		}
 	}
-	if at < 0 {
+	switch {
+	case at < 0 && torn != "":
+		return h, fmt.Sprintf("it can't be told whether %s means %s there: write it without any mark for thousands", torn, eitherOf(torn))
+	case at < 0:
 		return h, strings.TrimSpace(v.text) + " doesn't stand there"
 	}
 	w := ws[at]
-	h.at = w.at
-	h.cell.More = c.sayMore(words, w.at, w.end)
-	if c.scale > 1 && w.times != c.scale { // "29,776,626,688 (29.8 billion)": in billions the page says it itself
+	if h.at = w.at; w.maybe && c.scale == 1 && (v.maybe || v.times == 1) {
+		return h, fmt.Sprintf("it isn't clear whether %s means millions there: write it out", w.text)
+	}
+	if w.odd != "" && squashed(w.odd) != squashed(c.Unit) && !c.words[strings.ToLower(w.odd)] {
+		return h, fmt.Sprintf("it isn't clear what %s%s is", w.text, w.odd)
+	}
+	money, per, _ := strings.Cut(c.unit.of, " per ")
+	mine, for1, _ := strings.Cut(w.unit.of, " per ")
+	switch {
+	case !c.unit.known() && w.unit.known():
+		return h, fmt.Sprintf("%s is %s there, and the column holds %s", w.text, w.unit.of, firstOf(c.Unit, "no measure"))
+	case c.unit.known() && !w.unit.known():
+		return h, fmt.Sprintf("it doesn't say what %s is measured in", w.text)
+	case tableMoney[money] && mine == money && (per == "") != (for1 == "") && (per == "" || w.per == ""): // one of them doesn't say what it's for each of
+		if per != "" {
+			h.doubt = "its words don't say that it's " + c.Unit
+		}
+	case w.unit.of != c.unit.of:
+		return h, fmt.Sprintf("%s is %s there, and the column holds %s", w.text, w.unit.of, c.unit.of)
+	case w.per != "" && c.per != "" && w.per != c.per:
+		return h, fmt.Sprintf("%s is for each %s there, and the column is for each %s", w.text, w.per, c.per)
+	}
+	h.cell.More = c.sayMore(words, w.at, w.end, f)
+	beside := func(fits func(o tableAmount) bool) { // the same said in another way next to it
 		for _, o := range ws {
-			if o.times == c.scale && o.unit.of == w.unit.of && math.Abs(o.full()-w.full()) <= .03*math.Abs(w.full()) {
+			if o.other == nil && o.odd == "" && o.unit.of == w.unit.of && fits(o) && math.Abs(o.base()-w.base()) <= .03*math.Abs(w.base()) {
 				w = o
-				break
+				return
 			}
 		}
 	}
+	if c.scale > 1 && w.times != c.scale { // "29,776,626,688 (29.8 billion)": in billions the page says it itself
+		beside(func(o tableAmount) bool { return o.times == c.scale })
+	}
+	if c.unit.known() && w.unit != c.unit { // in the column's unit it comes before what's worked out
+		beside(func(o tableAmount) bool { return o.unit == c.unit })
+	}
+	if w.unit != c.unit && w.unit.of == c.unit.of && (w.unit.vague || c.unit.vague) {
+		return h, fmt.Sprintf("there's more than one kind of what %s is measured in, and the column holds %s", w.text, c.Unit)
+	}
+	h.cell.Num = c.amount(w)
+	if h.cell.Value = plainFigure(h.cell.Num); w.unit.of == c.unit.of && w.unit != c.unit {
+		h.cell.Was = w.text
+	}
+	more := []string{w.bound}
+	if w.to != nil {
+		more = append(more, "to "+plainFigure(c.amount(*w.to)))
+	}
+	if h.cell.More == "" && w.said != "" && (c.per == "" || tableMoney[money]) && per == "" && !c.words[w.per] { // "$35 per vehicle", "$3.00 per 1M tokens"
+		h.cell.More = w.said
+	}
+	h.cell.More = strings.Join(slices.DeleteFunc(append(more, h.cell.More), func(s string) bool { return s == "" }), ", ")
+	return h, ""
+}
+
+// amount is a figure of a page as the column has it.
+func (c *tableColumn) amount(w tableAmount) (x float64) {
 	digits := 9
 	if c.scale > 1 && w.times < c.scale { // counted to the last one there, and the column is in billions
 		digits = 4
 	}
-	if !c.unit.known() {
-		h.cell.Num = rounded(w.full()/c.scale, digits)
-		h.cell.Value = plainFigure(h.cell.Num)
-		return h, ""
+	switch {
+	case w.unit.of != c.unit.of || w.unit == c.unit || !c.unit.known():
+		if w.times == c.scale { // as it stands there
+			x, _ = strconv.ParseFloat(strconv.FormatFloat(w.n, 'f', w.digits, 64), 64)
+			return x
+		}
+		return rounded(w.full()/c.scale, digits)
 	}
-	if !w.unit.known() {
-		if w.unit = labelUnit(words, w.at, c.unit); !w.unit.known() {
-			return h, fmt.Sprintf("it doesn't say what %s is measured in", w.text)
+	return rounded((w.base()-c.unit.plus)/c.unit.times/c.scale, figuresIn(w))
+}
+
+// yearLike is whether a figure may be only the year of another one.
+func (a tableAmount) yearLike() bool {
+	return a.n >= 1900 && a.n <= 2100 && a.digits == 0 && a.times == 1 && !a.unit.known() && a.mark == 0 && a.to == nil
+}
+
+// reads is a figure in each way it may be read.
+func (a tableAmount) reads() []tableAmount {
+	if a.other == nil {
+		return []tableAmount{a}
+	}
+	b := a
+	b.n, b.digits, b.other, a.other = a.other.n, a.other.digits, nil, nil
+	return []tableAmount{a, b}
+}
+
+func eitherOf(text string) string {
+	for _, r := range runsIn(text) {
+		if got := r.read(tableForm{}); len(got) == 2 {
+			return plainFigure(got[0].n) + " or " + strconv.FormatFloat(got[1].n, 'f', got[1].digits, 64)
 		}
 	}
-	if w.unit.of != c.unit.of {
-		if tableMoney[w.unit.of] && tableMoney[c.unit.of] {
-			return h, fmt.Sprintf("%s are %s, and the column holds %s", w.text, w.unit.of, c.unit.of)
-		}
-		return h, fmt.Sprintf("%s is %s there, and the column holds %s", w.text, w.unit.of, c.unit.of)
-	}
-	if w.unit != c.unit { // the same said in the column's unit beside it comes before what's worked out
-		for _, o := range ws {
-			if o.unit == c.unit && math.Abs(o.base()-w.base()) <= .03*math.Abs(w.base()) {
-				w = o
+	return "one thing or another"
+}
+
+// near is whether an answer's figure is one of the page's, and how far it's from it. Of a figure that may be read in two
+// ways the answer picks one, unless the page's language speaks against that. two: nobody can tell which it is.
+func (c *tableColumn) near(v tableAmount, w *tableAmount) (off float64, ok, two bool) {
+	var fits []tableAmount
+	for _, x := range w.reads() {
+		for _, y := range v.reads() {
+			if d, same := c.sameFigure(y, x); same {
+				if len(fits) == 0 {
+					off = d
+				}
+				fits = append(fits, x)
 				break
 			}
 		}
 	}
-	h.cell.Num = (w.base() - c.unit.plus) / c.unit.times / c.scale
-	if w.unit != c.unit {
-		h.cell.Num, h.cell.Was = rounded(h.cell.Num, figuresIn(w)), w.text
-	} else {
-		h.cell.Num = rounded(h.cell.Num, digits)
+	switch {
+	case len(fits) == 0:
+		return 0, false, false
+	case w.other == nil || w.likely && fits[0].n == w.n || !w.likely && len(fits) == 1:
+		*w = fits[0]
+		return off, true, false
 	}
-	h.cell.Value = plainFigure(h.cell.Num)
-	return h, ""
+	return 0, false, true
+}
+
+func (c *tableColumn) sameFigure(v, w tableAmount) (off float64, ok bool) {
+	if v.unit.known() && v.unit.of == w.unit.of {
+		if off = math.Abs(v.base() - w.base()); off <= max(v.off()*v.unit.times, w.off()*w.unit.times) {
+			return off, true
+		}
+	} else if off = math.Abs(v.full() - w.full()); off <= max(v.off(), w.off()) {
+		return off, true
+	}
+	if w.head && v.times == 1 && (!w.maybe || c.scale > 1) { // copied without its heading's million
+		off = math.Abs(v.n - w.n)
+		return off, off <= .505*math.Pow(10, float64(-w.digits))
+	}
+	if c.scale > 1 && v.times == 1 { // the answer came in millions already
+		if off = math.Abs(v.n*c.scale - w.full()); off <= max(v.off()*c.scale, w.off()) {
+			return off, true
+		}
+	}
+	if c.unit.known() && !v.unit.known() && w.unit.of == c.unit.of { // or in the column's unit
+		off = math.Abs(v.full()*c.unit.times*c.scale - w.base())
+		if off <= max(v.off()*c.unit.times*c.scale, w.off()*w.unit.times) {
+			return off, true
+		}
+		off = math.Abs(v.full()*c.unit.times - w.base())
+		return off, off <= max(v.off()*c.unit.times, w.off()*w.unit.times)
+	}
+	return 0, false
 }
 
 var (
 	withFigureRe  = regexp.MustCompile(`(?i)^(?:as of|in (?:[a-z]+ )?(?:19|20)\d\d\b|incl\b|included?\b|includes\b|including\b|excl\b|excluding\b|with\b|without\b|body\b|kit\b|only\b|for (?:the )?(?:body|kit)\b|at launch\b|before tax|plus tax|inkl\b|mit\b|ohne\b|avec\b|sans\b|con\b|sin\b)`)
 	withFigureEnd = regexp.MustCompile(` \| | … |[;()\[\]]|[,.](?:\s|$)|[$€£¥₹₩]`)
 	onlyYearRe    = regexp.MustCompile(`(?i)^(?:(?:in|as of|for|from)\s+)?((?:19|20)\d\d)$`)
+	placedRe      = regexp.MustCompile(`^\W*\d{1,3}\.?(?:º|ª|°|st|nd|rd|th|er|e)?\W*$`) // "(5th)" in some list
 	danglingRe    = regexp.MustCompile(`(?i)(?:[\s,;:–-]+(?:and|or|with|for|the|a|an|to|of|in|at|but|while|und|oder|mit))+[\s,;:–-]*$`)
 	onlyAboutRe   = regexp.MustCompile(`(?i)\b(?:approx(?:imately)?|about|around|roughly|circa|ca|or|and|estimated)\b`)
 )
 
 // sayMore is what a page says of a figure right behind it, or in brackets in its label: the year it's from, whether the
 // battery is in it. Rows that look alike may differ there. What only gives the figure in another unit isn't that.
-func (c *tableColumn) sayMore(words string, at, end int) string {
+func (c *tableColumn) sayMore(words string, at, end int, f tableForm) string {
 	fits := func(s string) string {
 		s = strings.TrimSpace(danglingRe.ReplaceAllString(cutAtWord(strings.TrimSpace(s), 60), ""))
 		if u, _ := columnUnit(s); u.known() && len(strings.Fields(s)) == 1 { // "(USD)"
 			return ""
 		}
-		if s == "" || !yearRe.MatchString(s) && squashed(s) == "" || c.sameAgain(s) {
+		if s == "" || !yearRe.MatchString(s) && squashed(s) == "" || placedRe.MatchString(s) || len(datesIn(s)) == 0 && c.sameAgain(s) {
 			return ""
 		}
 		if own := nameTokens(s); !slices.ContainsFunc(own, func(w string) bool { return !c.words[w] }) { // it only says what the column does
@@ -387,8 +546,9 @@ func (c *tableColumn) sayMore(words string, at, end int) string {
 			continue
 		}
 		if withFigureRe.MatchString(rest) {
-			if m := withFigureEnd.FindStringIndex(rest); m != nil {
-				rest = rest[:m[0]]
+			first := strings.IndexByte(rest, ' ') + 1 // "incl." ends nothing
+			if m := withFigureEnd.FindStringIndex(rest[first:]); m != nil {
+				rest = rest[:first+m[0]]
 			}
 			if s := fits(rest); s != "" {
 				return s
@@ -396,14 +556,12 @@ func (c *tableColumn) sayMore(words string, at, end int) string {
 		}
 		break
 	}
-	label := words[strings.LastIndex(words[:at], " | ")+1 : at] // "Visitors (2025): 1,967,367"
-	if i := strings.LastIndexByte(label, ':'); i >= 0 {
-		for _, in := range inBracketsRe.FindAllStringSubmatch(label[:i], -1) {
-			if u, _ := columnUnit(in[1]); !u.known() {
-				if s := fits(in[1]); s != "" {
-					return s
-				}
-			}
+	for _, in := range headPartsRe.FindAllStringSubmatch(labelOf(words, at), -1) { // "Visitors (2025): 1,967,367"
+		if _, ok := pieceSays(in[1], c.unit, f); ok && !yearRe.MatchString(in[1]) { // only its unit, or its million
+			continue
+		}
+		if s := fits(in[1]); s != "" {
+			return s
 		}
 	}
 	return ""
@@ -425,13 +583,19 @@ func (c *tableColumn) sameAgain(s string) bool {
 
 // lacks is what of a few words doesn't stand in some others: a figure, or a word in no form of it.
 func (c *tableColumn) lacks(value, words string) (miss []string) {
-	have, tokens, src := figureRe.FindAllString(words, -1), nameTokens(words), squashed(words)
-	for _, n := range figureRe.FindAllString(value, -1) {
-		if !slices.Contains(have, n) && !strings.Contains(src, squashed(n)+"x") {
+	have, tokens, src := runsIn(words), nameTokens(words), squashed(words)
+	rest := value
+	for _, r := range slices.Backward(runsIn(value)) { // as it's written there, or in another form: 42.4 for the page's 42,4
+		n := value[r.at:r.end]
+		rest = rest[:r.at] + " " + rest[r.end:]
+		if !slices.ContainsFunc(have, func(h figureRun) bool {
+			return words[h.at:h.end] == n || slices.ContainsFunc(h.read(tableForm{}), func(x figureRead) bool { return slices.Contains(r.read(tableForm{}), x) })
+		}) && !strings.Contains(src, squashed(n)+"x") {
 			miss = append(miss, n)
 		}
 	}
-	for _, w := range docTokens(figureRe.ReplaceAllString(value, " ")) {
+	slices.Reverse(miss)
+	for _, w := range docTokens(rest) {
 		k := squashed(w)
 		if k == "" || c.words[k] || strings.Contains(src, k) || slices.ContainsFunc(tokens, func(a string) bool { return sameStem(a, k) }) {
 			continue
@@ -607,11 +771,17 @@ func (c *tableColumn) wantsNewest() bool {
 
 // newer is a line with a figure of the same from a later year than the cell's, 0 when there's none or the column doesn't
 // want the newest. One page says how many came in 2024, a list beside it how many in 2025.
-func (c *tableColumn) newer(cell tableCell, lines []tableLine) (line int, says string) {
+func (c *tableColumn) newer(cell tableCell, lines []tableLine, forms ...map[string]tableForm) (line int, says string) {
 	if !c.wantsNewest() {
 		return 0, ""
 	}
-	of := func(text string) (year int, figure string) { // the latest year that stands with one of its figures
+	of := func(text, url string) (year int, figure string) { // the latest year that stands with one of its figures
+		f := wordsForm(text)
+		for _, m := range forms {
+			if x, ok := m[url]; ok {
+				f = x
+			}
+		}
 		for _, part := range strings.Split(text, " | ") {
 			if !c.about(part) {
 				continue
@@ -622,8 +792,8 @@ func (c *tableColumn) newer(cell tableCell, lines []tableLine) (line int, says s
 					y = n
 				}
 			}
-			for _, a := range amountsOf(part, c.unit) {
-				if a.unit.of == c.unit.of && int(a.n) != y && (a.n < 1900 || a.n > 2100 || a.digits > 0 || a.times > 1) {
+			for _, a := range figuresOf(part, c.unit, f) {
+				if a.unit.of == c.unit.of && !a.yearLike() {
 					has = a.text
 				}
 			}
@@ -633,12 +803,12 @@ func (c *tableColumn) newer(cell tableCell, lines []tableLine) (line int, says s
 		}
 		return year, figure
 	}
-	have, _ := of(cell.Words)
+	have, _ := of(cell.Words, cell.URL)
 	if have == 0 {
 		return 0, ""
 	}
 	for i, l := range lines {
-		if y, figure := of(l.text); y > have {
+		if y, figure := of(l.text, l.url); y > have {
 			have, line, says = y, i+1, figure
 		}
 	}
@@ -683,10 +853,28 @@ func (c *tableColumn) same(a, b tableCell) bool {
 
 var tableMonths = strings.Fields("january february march april may june july august september october november december")
 
-var dateRe = regexp.MustCompile(`(?i)\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)?\.?\s+([a-z]{3,9})\.?,?\s+(\d{4})\b|\b([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b([a-z]{3,9})\.?,?\s+(\d{4})\b|\b(\d{4})-(\d\d)\b|\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(1\d{3}|2[01]\d\d)\b`)
+var dateRe = regexp.MustCompile(`(?i)\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th|er|º)?\.?\s+(?:de\s+|of\s+)?(\p{L}{3,11})\.?,?\s+(?:de\s+|del\s+)?(\d{4})\b|\b(\p{L}{3,11})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b(\p{L}{3,11})\.?,?\s+(?:de\s+)?(\d{4})\b|\b(\d{4})-(\d\d)\b|\b(\d{1,2})([/.])\s?(\d{1,2})[/.]\s?(\d{4})\b|\b(1\d{3}|2[01]\d\d)\b`)
+
+// monthWords are the months in the languages a page may be in, each by the letters it can be told by.
+var monthWords = func() map[string]int {
+	all := map[string]int{}
+	for _, year := range []string{"januar februar märz april mai juni juli august september oktober november dezember", "janvier février mars avril mai juin juillet août septembre octobre novembre décembre",
+		"enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre", "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre",
+		"janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro", "januari februari maart april mei juni juli augustus september oktober november december",
+		"januari februari mars april maj juni juli augusti september oktober november december", "januar februar marts april maj juni juli august september oktober november december",
+		"stycznia lutego marca kwietnia maja czerwca lipca sierpnia września października listopada grudnia"} {
+		for i, m := range strings.Fields(year) {
+			all[m] = i + 1
+		}
+	}
+	return all
+}()
 
 func monthOf(s string) int {
 	s = strings.ToLower(s)
+	if n := monthWords[s]; n > 0 {
+		return n
+	}
 	return slices.IndexFunc(tableMonths, func(m string) bool { return len(s) >= 3 && strings.HasPrefix(m, s) || s == "sept" && m == "september" }) + 1
 }
 
@@ -704,7 +892,16 @@ func datesIn(s string) (all []string) {
 			all = append(all, fmt.Sprintf("%s-%02d-%02d", y, n, k))
 		}
 	}
-	for _, m := range dateRe.FindAllStringSubmatch(s, -1) {
+	for _, at := range dateRe.FindAllStringSubmatchIndex(s, -1) {
+		if era := eraRe.FindStringSubmatch(s[at[1]:]); era != nil && era[1]+era[2] != "" { // before Christ
+			continue
+		}
+		m := make([]string, len(at)/2)
+		for i := range m {
+			if at[2*i] >= 0 {
+				m[i] = s[at[2*i]:at[2*i+1]]
+			}
+		}
 		switch {
 		case m[1] != "":
 			put(m[1], m[2], m[3])
@@ -716,16 +913,16 @@ func datesIn(s string) (all []string) {
 			put(m[11], fmt.Sprint(monthOf(m[10])), "")
 		case m[12] != "":
 			put(m[12], m[13], "")
-		case m[14] != "": // which is the month nobody can tell when both could be
-			if a, _ := strconv.Atoi(m[14]); a > 12 {
-				put(m[16], m[15], m[14])
-			} else if b, _ := strconv.Atoi(m[15]); b > 12 {
-				put(m[16], m[14], m[15])
+		case m[14] != "": // 07.10.1970 begins with the day, and of 07/10/1970 nobody can tell
+			if a, _ := strconv.Atoi(m[14]); a > 12 || m[15] == "." {
+				put(m[17], m[16], m[14])
+			} else if b, _ := strconv.Atoi(m[16]); b > 12 {
+				put(m[17], m[14], m[16])
 			} else {
-				put(m[16], "", "")
+				put(m[17], "", "")
 			}
 		default:
-			put(m[17], "", "")
+			put(m[18], "", "")
 		}
 	}
 	return all

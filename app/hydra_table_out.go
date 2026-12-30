@@ -62,7 +62,7 @@ type tablePageRow struct {
 
 type tablePageCell struct {
 	V   *string `json:"v"` // null for an empty one
-	N   float64 `json:"n,omitempty"`
+	N   float64 `json:"n"` // also 0: a figure like any other
 	W   string  `json:"w,omitempty"`
 	U   string  `json:"u,omitempty"`
 	Was string  `json:"was,omitempty"`
@@ -83,7 +83,7 @@ func (r *tableRun) sorted(in []*tableThing) []*tableThing {
 				return map[bool]int{true: 1, false: -1}[x.empty()]
 			}
 			d := strings.Compare(foldName(x.Value), foldName(y.Value))
-			if r.p.Columns[k].Kind == tableNumber {
+			if kind := r.p.Columns[k].Kind; kind == tableNumber || kind == tableYear {
 				d = cmp.Compare(x.Num, y.Num)
 			}
 			if !r.p.up {
@@ -140,14 +140,11 @@ func (r *tableRun) page(in []*tableThing, out []tableLeft, says []string, final 
 	}
 	for _, t := range in {
 		row := tablePageRow{Name: t.name, URL: t.source(), What: t.what}
-		for k, c := range t.cells {
+		for _, c := range t.cells {
 			x := tablePageCell{Why: c.Why}
 			if !c.empty() {
 				v := c.Value
 				x = tablePageCell{V: &v, N: c.Num, W: c.Words, U: c.URL, Was: c.Was, M: c.More, How: c.How}
-				if p.Columns[k].Kind == tableYear {
-					x.N, _ = strconv.ParseFloat(c.Value, 64)
-				}
 			}
 			row.Cells = append(row.Cells, x)
 		}

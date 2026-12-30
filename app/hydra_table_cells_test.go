@@ -92,6 +92,8 @@ func TestDaysYearsAndWordsAgainstAPage(t *testing.T) {
 	day, year := aColumn(tableDate, "Released", ""), aColumn(tableYear, "Founded", "", "established")
 	yes, one := aColumn(tableYesNo, "Stabilizer", "", "stabilized", "stabilization"), aColumn(tableOne, "Sensor", "", "sensor")
 	words, quote := aColumn(tableWords, "Mount", ""), aColumn(tableQuote, "Best at", "")
+	state := aColumn(tableOne, "State", "", "volcano")
+	state.Of = []string{"active", "dormant", "extinct"}
 	for _, x := range []struct {
 		c                  *tableColumn
 		value, words, want string
@@ -104,6 +106,26 @@ func TestDaysYearsAndWordsAgainstAPage(t *testing.T) {
 		{day, "soon", "Released: 27 January 2014", "", false},
 		{day, "2014-01-27", "Released 01/27/2014", "2014-01-27", false},
 		{day, "2199-01-01", "Coming 2199-01-01", "", false},
+		{day, "2004-12-14", "Inauguration : 14 décembre 2004", "2004-12-14", false},
+		{day, "1954-01-22", "Fecha de creación | 22 de enero de 1954", "1954-01-22", false},
+		{day, "1970-10-07", "Name: Nationalpark Elchgrund | Gründung: 07.10.1970", "1970-10-07", false},
+		{day, "1970-10-07", "Opened: 07/10/1970", "1970", false}, // it may be July
+		{day, "1350 BC", "Built: 1350 BC", "", false},
+		{year, "1970 BC", "Built: c. 1970 BCE", "1970 BC", false},
+		{year, "1350", "Built: 1350 BC", "1350 BC", false}, // whoever left it out
+		{year, "2000 BC", "It was built in the Middle Kingdom (c. 2000–1700 BC).", "2000 BC", false},
+		{year, "1971 v. Chr.", "Erbaut: 1971–1926 v. Chr.", "1971 BC", false},
+		{year, "312 av. J.-C.", "Construit en 312 av. J.-C.", "312 BC", false},
+		{year, "79", "It was buried in AD 79, 79 people say.", "", false}, // which 79 is the year nobody can tell
+		{year, "532 AD", "Built: 532 AD", "532", false},
+		{year, "1350 BC", "Built: 1350", "", false},
+		{one, "not full frame", "It's not full frame.", "", false},
+		{state, "active", "The volcano is active.", "active", false},
+		{state, "inactive", "The volcano is inactive.", "", false},
+		{state, "not active", "The volcano is not active.", "", false},
+		{state, "active", "The volcano is not active.", "active", true},
+		{state, "active", "The volcano is no longer active.", "active", true},
+		{state, "active volcano", "An active volcano in the west", "active", false},
 		{year, "1919", "Established: November 19, 1919", "1919", false},
 		{year, "1919", "It has 1,919 visitors, 19191 stones and 11919 steps.", "", false},
 		{year, "1909", "Established: November 19, 1919", "", false},

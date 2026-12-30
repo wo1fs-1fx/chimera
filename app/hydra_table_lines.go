@@ -271,6 +271,10 @@ func (r *linesReader) tag(t htmlTok) {
 		}
 	case "thead", "tbody", "tfoot", "colgroup", "col":
 	case "span", "label":
+		if s := r.into().String(); !t.end && t.name == "span" && strings.Contains(t.attrs, "margin-left") && s != "" && figureDigit(s[len(s)-1]) { // 60268 with a little gap in it
+			r.into().WriteRune('\u202f')
+			return
+		}
 		r.apart = true
 	default: // everything else stands by itself
 		r.ends()
@@ -315,21 +319,24 @@ var wikiAsideRe = regexp.MustCompile(`(?i)^(?:file|image|help|category|template|
 
 var (
 	groupedRe  = regexp.MustCompile(`(\d)[\x{a0}\x{2009}\x{202f}](\d{3})\b`)
+	keptGap    = "\x02" // while the other spaces are tidied
 	noWidthRe  = regexp.MustCompile(`[\x{ad}\x{200b}-\x{200f}\x{2060}\x{feff}]`)
 	footMarkRe = regexp.MustCompile(`\s?\[(?:\d{1,3}|[a-z]|note \d+|citation needed)\]`)
 	// whereAgain is a place's coordinates in their second and third form, as Wikipedia's pages hold them unseen.
 	whereAgain = regexp.MustCompile(`\s?/\s-?[\d.]+°[NS] -?[\d.]+°[EW] / -?[\d.]+; -?[\d.]+(?: \([^()]*\))?`)
 )
 
-// tidyLine is words as they read: one space between them, no marks of footnotes, and 146 597 as one number.
+// tidyLine is words as they read: one space between them, and no marks of footnotes. A space that holds the thousands of a
+// number together stays the narrow one it is: as a comma it would say something else on a page that writes 146 597,5.
 func tidyLine(s string) string {
-	s = groupedRe.ReplaceAllString(groupedRe.ReplaceAllString(s, "$1,$2"), "$1,$2")
+	s = strings.ReplaceAll(s, keptGap, "")
+	s = groupedRe.ReplaceAllString(groupedRe.ReplaceAllString(s, "${1}"+keptGap+"$2"), "${1}"+keptGap+"$2")
 	s = footMarkRe.ReplaceAllString(noWidthRe.ReplaceAllString(s, ""), "")
 	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == lineBreak }), " ")
 	if strings.Contains(s, "°") {
 		s = whereAgain.ReplaceAllString(s, "")
 	}
-	return s
+	return strings.ReplaceAll(s, keptGap, "\u202f")
 }
 
 // flushOut ends the line around a table, whatever it's in.
@@ -559,6 +566,8 @@ func (r *linesReader) tableDone(t *linesTable) {
 		}
 		if part != "" && len(head) > 0 {
 			line = part + " | " + line
+		} else if caption != "" && len(head) > 0 && captionOf(caption+" | ") != "" {
+			line = cutAtWord(caption, 160) + " | " + line
 		} else if s := strings.TrimLeft(line, "•·- "); part != "" && s != line { // "Population (2020)", and under it "• City: 652,503"
 			line = part + ", " + s
 		}

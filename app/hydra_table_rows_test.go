@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -205,7 +206,8 @@ func TestOneThingUnderTwoNames(t *testing.T) {
 func TestASentenceAgainstTheRows(t *testing.T) {
 	r := &tableRun{p: &tablePlan{message: "boats with weight and year", Columns: []*tableColumn{aColumn(tableNumber, "Weight", "grams"), aColumn(tableYear, "Year", ""), aColumn(tableWords, "Hull", "")}}}
 	row := func(name string, g float64, year, hull string) *tableThing {
-		return aRow(name, aFigure(g), tableCell{Value: year}, tableCell{Value: hull})
+		n, _ := strconv.Atoi(year)
+		return aRow(name, aFigure(g), tableCell{Value: year, Num: float64(n)}, tableCell{Value: hull})
 	}
 	in := []*tableThing{row("Cedar Star", 440, "1990", "oak"), row("Elk Moon", 1200, "1990", "steel"), row("Gull Sun", 650, "2004", "oak")}
 	facts := r.tableFacts(in)
@@ -231,6 +233,18 @@ func TestASentenceAgainstTheRows(t *testing.T) {
 		"Of the three, two have a hull of oak and one of steel [4, 5].": "",
 	} {
 		if got := holdsSentence(s, lines, len(facts), r.p.message); got != want {
+			t.Errorf("%s\n%q instead of %q", s, got, want)
+		}
+	}
+	// In German every noun has a capital, and a thousand its point.
+	size := []string{"The table has 16 rows.", "Größe: the smallest is 30.1 km² (Jasmund), the largest is 4,410 km² (Elchwatt). 16 of 16 rows say it."}
+	for s, want := range map[string]string{
+		"Der größte Park ist das Elchwatt mit 4.410 Quadratkilometern [2].": "",
+		"Der kleinste Park ist Jasmund mit 30,1 Quadratkilometern [2].":     "",
+		"Der größte Park ist das Elchwatt mit 4.420 Quadratkilometern [2].": "4.420 Quadratkilometern isn't in line 2",
+		"Der größte Park ist mit 4.410 km² Bergheim [2].":                   `"Bergheim" isn't in line 2`,
+	} {
+		if got := holdsSentence(s, size, 2, "Eine Tabelle der Nationalparks mit ihrer Größe"); got != want {
 			t.Errorf("%s\n%q instead of %q", s, got, want)
 		}
 	}

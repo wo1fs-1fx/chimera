@@ -533,24 +533,46 @@ func (r *tableRun) ahead(t *tableThing) (x float64, ok bool) {
 	}
 	c := r.p.Columns[r.p.rank]
 	for _, f := range t.facts {
-		for _, part := range strings.Split(f.text, " | ") {
-			if !c.about(part) {
-				continue
-			}
+		for _, part := range c.partsAbout(f.text) {
 			if c.Kind != tableNumber {
-				if y, err := strconv.ParseFloat(yearRe.FindString(part), 64); err == nil {
-					return y, true
+				if y := yearsIn(part); len(y) > 0 {
+					return float64(y[0].n), true
 				}
 				continue
 			}
-			for _, a := range amountsOf(part, c.unit) {
-				if h, bad := c.checkNumber(a.text, part); bad == "" {
+			form := r.formOf(f.url, f.text)
+			for _, a := range figuresOf(part, c.unit, form) {
+				if a.yearLike() {
+					continue
+				}
+				if h, bad := c.checkNumber(a.text, part, form); bad == "" {
 					return h.cell.Num, true
 				}
 			}
 		}
 	}
 	return 0, false
+}
+
+// partsAbout is the cells of a row that say what the column holds, each with the caption of its table: those whose heading
+// speaks of it, else, when the caption does, the one of the latest year.
+func (c *tableColumn) partsAbout(row string) (out []string) {
+	parts, caption := rowParts(row), captionOf(row)
+	latest, last := "", 0
+	for _, part := range parts {
+		own := strings.TrimPrefix(strings.TrimPrefix(part, caption), " | ")
+		if c.about(own) {
+			out = append(out, part)
+		}
+		label, _, _ := strings.Cut(own, ": ")
+		if y := yearsIn(label); caption != "" && len(y) > 0 && y[0].n > last {
+			latest, last = part, y[0].n
+		}
+	}
+	if len(out) == 0 && last > 0 && c.about(caption) {
+		return []string{latest}
+	}
+	return out
 }
 
 // firstOnes is those whose figure a list has, the first of them first.
@@ -812,6 +834,7 @@ func (r *tableRun) findPages(ctx context.Context, put func(*tablePage) bool) {
 
 // namesOn has a model say what a page names. Of a list it picks every row counts, with all the list says of it.
 func (r *tableRun) namesOn(ctx context.Context, on hydraLane, pg *tablePage) (found []tableFound, err error) {
+	r.forms.Store(pg.url, pg.form)
 	var b strings.Builder
 	lists := slices.DeleteFunc(slices.Clone(pg.lists), func(x tableList) bool { // a page's menu is a list too
 		n := 0
