@@ -1307,7 +1307,7 @@ func (r *tableRun) tell(now bool) {
 
 const tableTwinsWords = `%s
 
-It's filled in, and in each of these pairs both rows say the same, or both names lead to one page. So it may be one thing under two names, in two languages for instance, or two things that are only alike.
+It's filled in, and in each of these pairs both rows say the same, or have a figure in common, or both names lead to one page. So it may be one thing under two names, in two languages for instance, or two things that are only alike.
 %s
 
 Mark each pair by its number, a line for each and nothing else: "1: SAME" when both names mean one and the same thing, "1: TWO" when they don't, or when you aren't sure.`
@@ -1338,6 +1338,23 @@ func (r *tableRun) alikeRows(a, b *tableThing) bool {
 	return both > 1 && telling
 }
 
+// sameFigure is whether two rows have a telling figure in common to the last digit, 9,251 km², and none that's far off: with their words in
+// two languages they may be one all the same.
+func (r *tableRun) sameFigure(a, b *tableThing) bool {
+	same := false
+	for k, c := range r.p.Columns {
+		x, y := a.cells[k], b.cells[k]
+		if c.Kind != tableNumber || x.empty() || y.empty() {
+			continue
+		}
+		if x.Num <= 0 || y.Num <= 0 || farness(x.Num/y.Num) > 1.5 {
+			return false
+		}
+		same = same || x.Num == y.Num && len(strings.Trim(squashed(x.Value), "0")) > 3
+	}
+	return same
+}
+
 // otherFigures is whether two names have figures in them that tell them apart. With one in only one of them they may be the old name and
 // the new one: Merdeka 118 is the Merdeka Maybank Tower.
 func (p *tablePlan) otherFigures(a, b string) bool {
@@ -1356,7 +1373,7 @@ func (r *tableRun) twins() {
 	var b strings.Builder
 	for i, t := range in {
 		for _, o := range in[:i] {
-			one := t.article != "" && t.article == o.article
+			one := t.article != "" && t.article == o.article || r.sameFigure(o, t)
 			if len(pairs) == tableTwinsMost || t.aside != "" && o.aside != "" && t.aside != o.aside || t.twoOf(o) || r.p.otherFigures(t.name, o.name) || !one && !r.alikeRows(o, t) {
 				continue
 			}

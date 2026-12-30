@@ -397,7 +397,7 @@ func TestTwoNamesOfOneArticle(t *testing.T) {
 	}{
 		{"Elk 118", "Elk Moorbank Tower", "/wiki/Elk_118", "SAME", 1},
 		{"Elk 118", "Elk Moorbank Tower", "/wiki/Elk_118", "TWO", 2},
-		{"Elk 118", "Elk Moorbank Tower", "/wiki/Elk_Moorbank_Tower", "", 2},
+		{"Elk 118", "Elk Moorbank Tower", "/wiki/Elk_Moorbank_Tower", "TWO", 2}, // two articles, and 678.9 m each
 		{"Elk 8", "Elk 9", "/wiki/Elk_118", "", 2},
 	} {
 		l, m := tableLead(t)
@@ -435,5 +435,51 @@ func TestTheNumberInOtherLanguages(t *testing.T) {
 	p := &tablePlan{message: "Eine Tabelle der höchsten Berge der Alpen", Row: "Each row is one of them.", One: "thing", Many: "10", Columns: []*tableColumn{{Name: "Size", Asked: "size", Kind: tableNumber, Unit: "km"}}}
 	if p.tidy(); p.many != 0 {
 		t.Errorf("nobody said %d", p.many)
+	}
+}
+
+// Sicile and Sicily stood in one table, and Chypre and Cyprus: whoever looked them over had called them the same, and the names have no
+// word in common. Those pairs are asked about by themselves.
+func TestIslandsInTwoLanguages(t *testing.T) {
+	for _, x := range []struct {
+		first, second string // what two computers say of 1 Chypre, 2 Cyprus, 3 Rhodes
+		pairs         string // and of the pair, if they're asked
+		asked         int
+		want          string
+	}{
+		{"1: SAME 2\n2: IN\n3: IN", "1: IN\n2: SAME 1\n3: IN", "1: the French name of Cyprus - SAME", 3, "Cyprus; Rhodes"},
+		{"1: SAME 2\n2: IN\n3: IN", "1: IN\n2: IN\n3: IN", "1. **Cyprus** in French, the same: SAME", 3, "Cyprus; Rhodes"},
+		{"1: SAME 2\n2: IN\n3: IN", "1: IN\n2: IN\n3: IN", "1: a perfume; an island - TWO", 3, "Chypre; Cyprus; Rhodes"},
+		{"1: SAME 2\n2: IN\n3: IN", "1: SAME 2\n2: IN\n3: IN", "I can't tell.", 3, "Chypre; Cyprus; Rhodes"},
+		{"1: IN\n2: IN\n3: IN", "1: IN\n2: IN\n3: IN", "1: SAME", 0, "Chypre; Cyprus; Rhodes"},
+	} {
+		newTableWorld(t)
+		l, m := tableLead(t, hydraLane{device: "a", name: "Desk"}, hydraLane{device: "b", name: "Travel"})
+		p := &tablePlan{message: "the islands with their size", Row: "Each row is one island.", One: "island", Columns: []*tableColumn{{Name: "Size", Kind: tableNumber, Unit: "km²"}}}
+		p.tidy()
+		r := l.newTable(p)
+		var things []*tableThing
+		for _, n := range []string{"Chypre", "Cyprus", "Rhodes"} {
+			one := &tableThing{names: []string{n}, by: map[string]bool{"model 0": true}, facts: []tableLine{{"Island: " + n + " | Size: 9,251 km²", "https://a.example/"}}}
+			p.settle(one)
+			things = append(things, one)
+		}
+		var mu sync.Mutex
+		looked, asked := 0, 0
+		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.HasPrefix(q.Title, "What has two names") {
+				if asked++; !strings.Contains(q.Words, "\n1. Chypre | ") || !strings.Contains(q.Words, "\n   Cyprus | ") || strings.Contains(q.Words, "\n2. ") {
+					t.Errorf("asked about %s", q.Words)
+				}
+				return x.pairs, nil, true
+			}
+			looked++
+			return []string{x.first, x.second}[(looked-1)%2], nil, true
+		}
+		if got := thingNames(r.lookAll(things)); got != x.want && got != strings.Replace(x.want, "Cyprus; Rhodes", "Chypre; Rhodes", 1) || asked != x.asked {
+			t.Errorf("%q and %q: %s, asked %d times", x.first, x.second, got, asked)
+		}
 	}
 }
