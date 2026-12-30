@@ -734,9 +734,10 @@ func (a *App) servePreview(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("Cache-Control", "private, max-age=300")
 	}
-	if (onPhonePreview(r) || inChat(r)) && isPageFile(full) && st.Size() <= previewMax {
+	if (onPhonePreview(r) || inChat(r) || opensPage(r)) && isPageFile(full) && st.Size() <= previewMax {
 		if b, err := io.ReadAll(io.LimitReader(f, previewMax+1)); err == nil {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Last-Modified", st.ModTime().UTC().Format(http.TimeFormat)) // document.lastModified
 			_, _ = w.Write([]byte(shownPage(r, string(b))))
 			return
 		}

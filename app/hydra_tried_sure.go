@@ -179,9 +179,6 @@ func (p triedPage) quotedError(e string, src map[string]string) string {
 			said += fmt.Sprintf(". Line %d of %s is %s", n, m[2], inlineCode(clipLine(l, col)))
 		}
 	}
-	if strings.Contains(e, "sandboxed") && strings.Contains(e, "Storage") {
-		said += ". A page in the chat has no storage: read and write it inside try and catch, and go on without it"
-	}
 	return p.named(said)
 }
 

@@ -61,6 +61,13 @@ window.addEventListener("message", (e) => {
   else if (st.open === "fx") sendEffects(host, {}, true);
   if (sizes && !same(told.sizes, st.sizes)) toolSay(host, { sizes: { ...Object.fromEntries(Object.keys(told.sizes).map((n) => [n, 1])), ...st.sizes } });
 });
+// A page has saved something, in the stand-in it has for the browser's storage (page_storage.js). How long that lasts is said
+// over the first page that does so, and over no other while that one is there.
+window.addEventListener("message", (e) => {
+  if (!e.data || e.data.type !== "chimera-keeps" || $("#messages .preview-keeps")) return;
+  const host = toolHost(e.source), grow = host && $(".preview-bar .grow", host);
+  if (grow) grow.insertAdjacentHTML("beforebegin", '<span class="fine preview-keeps">What this page saves is gone once it\'s loaded again here. In a browser of its own it stays.</span>');
+});
 function askPictures(host) { // of what's in the list and has none yet
   const st = toolsOf(host), lack = st.open === "c3d" ? [...st.things.keys()].filter((n) => !st.asked.has(n)) : [];
   if (!lack.length) return;
