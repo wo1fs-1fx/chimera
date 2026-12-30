@@ -515,7 +515,7 @@ func tryPage(ctx context.Context, p triedPage, was *triedRound) *triedRound {
 		if rigs[i], whys[i] = startTried(ctx, p, widths[i]); rigs[i] == nil {
 			return
 		}
-		r.goesThrough(ctx, rigs[i], was, t0)
+		r.goesThrough(ctx, rigs[i], was)
 	})
 	if rigs[0] == nil || rigs[1] == nil {
 		r.fails(firstOf(whys...))
@@ -555,10 +555,11 @@ func (r *triedRound) fails(why string) {
 	r.Why = firstOf(r.Why, why, "it couldn't be tried out")
 }
 
-// goesThrough is a round at one size.
-func (r *triedRound) goesThrough(ctx context.Context, x *triedRig, was *triedRound, t0 time.Time) {
+// goesThrough is a round at one size. Its time begins now that its browser is up: one that took long to start would have used
+// it up, and a page nobody opened would be called fine.
+func (r *triedRound) goesThrough(ctx context.Context, x *triedRig, was *triedRound) {
 	narrow := x.width == triedNarrow
-	u, over := newTriedUsing(), t0.Add(triedTime)
+	u, over := newTriedUsing(), time.Now().Add(triedTime)
 	if was != nil {
 		for _, f := range was.Faults { // the short way to each thing that was wrong: it has to stay away twice
 			here := f.Narrow == narrow || slices.ContainsFunc(was.Walks, func(w *triedWalk) bool { return w.Narrow == narrow && slices.Contains(w.Found, f.Key) })

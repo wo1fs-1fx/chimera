@@ -262,6 +262,21 @@ func TestAPageThatStopsAnswering(t *testing.T) {
 	}
 }
 
+// A page has its time once its browser is up, however long that took: one that nobody had opened was called fine.
+func TestAPageHasItsTimeHoweverLongItsBrowserTakes(t *testing.T) {
+	triedChrome(t)
+	slow := filepath.Join(t.TempDir(), "slow")
+	must(t, os.WriteFile(slow, []byte("#!/bin/sh\nsleep 7\nexec '"+chromePath()+"' \"$@\"\n"), 0o755))
+	t.Setenv("CHIMERA_CHROME", slow)
+	old := triedTime
+	triedTime = 6 * time.Second
+	defer func() { triedTime = old }()
+	r := triedAlone(triedPage{html: triedHTML("<button id=b>Go</button>", "document.getElementById('b').onclick = () => { gone.on(); };")})
+	if r.Why != "" || len(r.Walks) == 0 || len(r.Faults) != 1 || r.Faults[0].Short != "a script error when “Go” was pressed" {
+		t.Errorf("%d walks: %s", len(r.Walks), faultsSaid(r))
+	}
+}
+
 // A page that needs something from the internet which doesn't come isn't judged at all.
 func TestWithoutItsLibraryNothingIsSaid(t *testing.T) {
 	triedChrome(t)

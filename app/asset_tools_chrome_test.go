@@ -520,6 +520,126 @@ func TestABrowserOfChimerasThatDoesntStart(t *testing.T) {
 	}
 }
 
+// silentBrowser is a program that comes up as a Chrome does, and whose first page never answers: Chrome without the program
+// that shows pages is like that.
+func silentBrowser(t *testing.T) []byte {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	t.Cleanup(func() { ln.Close() })
+	at, mux := ln.Addr().(*net.TCPAddr).Port, http.NewServeMux()
+	go func() { _ = http.Serve(ln, mux) }()
+	mux.HandleFunc("/json/list", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `[{"type": "page", "webSocketDebuggerUrl": "ws://127.0.0.1:%d/page"}]`, at)
+	})
+	mux.HandleFunc("/page", func(w http.ResponseWriter, _ *http.Request) {
+		c, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		fmt.Fprint(c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_, _ = io.Copy(io.Discard, c)
+	})
+	return fmt.Appendf(nil, `#!/bin/sh
+for a in "$@"; do case "$a" in --user-data-dir=*) printf '%d\n/browser\n' > "${a#--user-data-dir=}/DevToolsActivePort";; esac; done
+exec sleep 60
+`, at)
+}
+
+// One that comes up and never shows a page is no better than one that doesn't start: the person's opens the page, and the
+// next ones without a wait.
+func TestABrowserOfChimerasWhosePagesNeverAnswer(t *testing.T) {
+	r := newChromeInstall(t)
+	theirs := personsBrowser(t, "Google Chrome")
+	r.installed(t, "chrome")
+	own := chromePath()
+	must(t, os.WriteFile(own, silentBrowser(t), 0o755))
+	ownChromeStart, ownChromeWait = time.Second, 2*time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	for i := range 2 {
+		h, err := startHeadless(ctx, chromePath(), 640, 480)
+		must(t, err)
+		in := firstOf(ownChromeOf(h), h.cmd.Path)
+		h.stop()
+		if in != theirs || chromePath() != theirs {
+			t.Errorf("page %d was opened in %s, and Chimera uses %s now", i+1, in, chromePath())
+		}
+	}
+	waitWithin(t, "the slow start to be over", 60*time.Second, func() bool { ownChromeDown.Lock(); defer ownChromeDown.Unlock(); return !ownChromeDown.slow })
+	if v := r.view("chrome"); v.State != "missing" || v.Needs == "" || v.Note != "It didn't start the last time, so Chimera uses your own Google Chrome for now. Install gets it anew." {
+		t.Errorf("its row: %+v", v)
+	}
+}
+
+// With no other here, one that hangs takes all the time a page's check has. After that long it counts as one that doesn't
+// start: its row says so, and Install gets it anew. After a short while, or when somebody had stopped it, nobody knows.
+func TestABrowserOfChimerasThatHangsWithNoOtherHere(t *testing.T) {
+	r := newChromeInstall(t)
+	r.installed(t, "chrome")
+	own := chromePath()
+	good, err := os.ReadFile(own)
+	must(t, err)
+	for how, program := range map[string][]byte{"never up": []byte("#!/bin/sh\nexec sleep 60\n"), "never a page": silentBrowser(t)} {
+		must(t, os.WriteFile(own, program, 0o755))
+		check := func(wait time.Duration) AssetToolView {
+			ownChromeWait = wait
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if h, err := startHeadless(ctx, chromePath(), 640, 480); err == nil {
+				h.stop()
+				t.Errorf("%s: it's said to have started", how)
+			}
+			return r.view("chrome")
+		}
+		if v := check(10 * time.Second); v.State != "ready" || v.Needs != "" {
+			t.Errorf("%s: after a short while: %+v", how, v)
+		}
+		if v := check(500 * time.Millisecond); v.State != "missing" || v.Needs == "" || v.There || v.Note != "It didn't start the last time. Install gets it anew." || chromePath() != own {
+			t.Errorf("%s: after a long one: %+v, and Chimera uses %q", how, v, chromePath())
+		}
+		ownChromeWait = 10 * time.Second
+		if v := r.installed(t, "chrome"); v.State != "ready" || v.Needs != "" {
+			t.Errorf("%s: after Install: %+v", how, v)
+		}
+		if b, _ := os.ReadFile(own); string(b) != string(good) {
+			t.Errorf("%s: Install left it as it was", how)
+		}
+	}
+}
+
+// One that took too long is started once more beside the work. Until that's over nobody knows whether it's broken, so its row
+// offers no other, and Install, asked for all the same, gets none.
+func TestABrowserOfChimerasThatIsOnlySlow(t *testing.T) {
+	r := newChromeInstall(t)
+	personsBrowser(t, "Google Chrome")
+	r.installed(t, "chrome")
+	own := chromePath()
+	good, err := os.ReadFile(own)
+	must(t, err)
+	word := filepath.Join(t.TempDir(), "word") // it waits for that
+	must(t, os.WriteFile(own, []byte("#!/bin/sh\nwhile ! [ -e '"+word+"' ]; do sleep .1; done\n"+strings.TrimPrefix(string(good), "#!/bin/sh\n")), 0o755))
+	ownChromeWait = 500 * time.Millisecond
+	h, err := startHeadless(context.Background(), own, 640, 480)
+	must(t, err)
+	h.stop()
+	gets := r.host.gets.Load()
+	if v := r.view("chrome"); v.State != "ready" || v.Needs != "" || v.Note != "It takes long to start just now. Until it has, Chimera uses your own Google Chrome." {
+		t.Errorf("while it's started once more: %+v", v)
+	}
+	must(t, r.app.assetTools.Install("chrome"))
+	waitWithin(t, "the install to be over", 60*time.Second, func() bool { j := r.app.assetTools.jobView("chrome"); return j.State == "done" })
+	if n := r.host.gets.Load() - gets; n > 0 {
+		t.Errorf("%d downloads of a browser that works", n)
+	}
+	must(t, os.WriteFile(word, nil, 0o644))
+	waitWithin(t, "the slow start to be over", 60*time.Second, func() bool { ownChromeDown.Lock(); defer ownChromeDown.Unlock(); return !ownChromeDown.slow })
+	if v := r.view("chrome"); v.State != "ready" || v.Needs != "" || v.Note != "Chimera uses this one now and leaves your own Google Chrome alone." || chromePath() != own {
+		t.Errorf("once it has started: %+v", v)
+	}
+}
+
 // What a hidden one fails for that isn't its own fault doesn't count against Chimera's: its time was over, Chimera quits.
 func TestWhatIsntTheBrowsersFault(t *testing.T) {
 	r := newChromeInstall(t)
@@ -686,6 +806,13 @@ func TestAnUnfinishedBrowserIsGoneOnFrom(t *testing.T) {
 			t.Errorf("with %s: %v, not %v", with, got, kept)
 		}
 		personsBrowser(t, "Google Chrome")
+	}
+	// What had been unpacked when Chimera was killed goes once nobody can be at it any more: it's 400 MB.
+	old := time.Now().Add(-2 * time.Hour)
+	must(t, os.Chtimes(filepath.Join(r.dir, ".next"), old, old))
+	dropOldChromes()
+	if got := dirNames(t, r.dir); !slices.Equal(got, slices.DeleteFunc(slices.Clone(kept), func(n string) bool { return n == ".next" })) {
+		t.Errorf("hours later: %v", got)
 	}
 }
 

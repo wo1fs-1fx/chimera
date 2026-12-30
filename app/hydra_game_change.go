@@ -655,7 +655,7 @@ func (g *gameWork) changedPiece(ctx context.Context, on hydraLane, x gamePartWis
 			best, fewest = m, len(fresh)
 		}
 		if best != nil {
-			g.l.says(said.Chat, map[bool]string{true: "changed, and works", false: "changed, " + best.says(k)}[fewest == 0])
+			g.l.says(said.Chat, map[bool]string{true: "changed, and works", false: "changed, " + best.says(k)}[fewest == 0 && !best.read])
 		} else {
 			g.l.says(said.Chat, m.says(k))
 		}

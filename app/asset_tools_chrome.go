@@ -135,6 +135,8 @@ func (a *App) ownChromeNow() (ready bool, note string) {
 		return false, ""
 	case ownChromeNotAsked(exe):
 		return true, "CHIMERA_CHROME names another browser, and Chimera goes by that, so this one isn't used now."
+	case ownChromeIsSlow(exe):
+		return true, "It takes long to start just now. Until it has, Chimera uses your own " + browserName(used) + "."
 	case ownChromeIsDown(exe) && used != exe:
 		return false, "It didn't start the last time, so Chimera uses your own " + browserName(used) + " for now. Install gets it anew."
 	case ownChromeIsDown(exe):
@@ -302,14 +304,19 @@ func (a *App) browserCame() {
 }
 
 // dropOldChromes removes what the browser in use took the place of: older versions, and what's left of their downloads.
-// Not while one of them runs: a little after the next start, then. What an unfinished install of the version this Chimera
-// names has left stays, whichever browsers are here: its row goes on from it.
+// Not while one of them runs: a little after the next start, then. What an unfinished install has downloaded of the version
+// this Chimera names stays, whichever browsers are here: its row goes on from it. What it had unpacked is no use, once it's
+// so old that nobody can be at it.
 func dropOldChromes() {
 	dir := ownChromeDir()
 	entries, _ := os.ReadDir(dir)
 	_, used := ownChrome()
 	for _, e := range entries {
 		v := e.Name()
+		if in, err := e.Info(); v == ".next" && err == nil && time.Since(in.ModTime()) > chromeProfileOld {
+			_ = os.RemoveAll(filepath.Join(dir, v))
+			continue
+		}
 		if z, ok := strings.CutPrefix(v, "chrome-"); ok {
 			v, _, _ = strings.Cut(z, ".zip")
 		}
@@ -324,31 +331,30 @@ func dropOldChromes() {
 
 // ---------- one that doesn't start ----------
 
-const (
-	ownChromeRest = 10 * time.Minute // until one that didn't start is tried again
-	ownChromeLook = 3 * time.Second  // for its first page: it's there in a tenth of that
-)
+const ownChromeRest = 10 * time.Minute // until one that didn't start is tried again
 
-// How long its start may take: the install's, and a page's where the person has a browser that can open it (shorter in a test).
+// How long its start may take, up to its first page's answer: the install's, and a page's where the person has a browser that
+// can open it (shorter in a test).
 var (
 	ownChromeStart = 90 * time.Second
 	ownChromeWait  = 10 * time.Second
 )
 
-// startOwnChrome starts Chimera's own browser, once more when it ends right away, as startThisChrome does. One with a part
-// missing may be up for a moment and end with its first page: that's one that doesn't start, too. Whether its pages do what
-// they should is for those who open them.
+// startOwnChrome starts Chimera's own browser, once more when it ends right away, as startThisChrome does. It has started
+// once its first page answers. One with a part missing may be up for a moment and end with that page, or stay up and never
+// show one: that's one that doesn't start, too. Whether its pages do what they should is for those who open them.
 func startOwnChrome(ctx context.Context, exe string, width, height int, extra ...string) (h *headless, err error) {
 	for range 2 {
 		if h, err = tryHeadless(ctx, exe, width, height, extra...); err == nil {
-			look, over := context.WithTimeout(ctx, ownChromeLook)
-			err = h.opensAPage(look)
-			over()
-			if !errors.Is(err, errChromeStopped) {
+			switch err = h.opensAPage(ctx); {
+			case errors.Is(err, errChromeStopped):
+				err = errChromeAtStart
+			case err != nil && ctx.Err() != nil:
+				err = errChromeLate
+			default:
 				return h, nil
 			}
 			h.stop()
-			err = errChromeAtStart
 		}
 		if !errors.Is(err, errChromeAtStart) || ctx.Err() != nil {
 			break
@@ -410,7 +416,15 @@ func ownChromeIsDown(exe string) bool {
 	d := &ownChromeDown
 	d.Lock()
 	defer d.Unlock()
-	return exe != "" && d.exe == exe
+	return exe != "" && d.exe == exe && !d.slow
+}
+
+// ownChromeIsSlow says whether nobody knows that yet: it took too long, and is being started once more.
+func ownChromeIsSlow(exe string) bool {
+	d := &ownChromeDown
+	d.Lock()
+	defer d.Unlock()
+	return exe != "" && d.exe == exe && d.slow
 }
 
 // ownChromeRests says whether that was only a short while ago: another one is used then, if there is one.

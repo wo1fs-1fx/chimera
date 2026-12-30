@@ -334,7 +334,9 @@ type headless struct {
 // startHeadless starts Chrome headless, with a profile of its own (none of the
 // person's) and DevTools on a free port it picks, and waits for it to say which.
 // extra are more switches (heldChrome's, to keep its pages off the internet).
-// Where Chimera's own doesn't start, the person's is started instead.
+// Where Chimera's own doesn't start, the person's is started instead. With no other
+// here it has all of ctx's time, 40 seconds or more for a page's check, and counts as
+// one that doesn't start once that was over.
 func startHeadless(ctx context.Context, chrome string, width, height int, extra ...string) (*headless, error) {
 	if ownChromeApp(chrome) == "" {
 		return startThisChrome(ctx, chrome, width, height, extra...)
@@ -344,8 +346,9 @@ func startHeadless(ctx context.Context, chrome string, width, height int, extra 
 		soon, over = context.WithTimeout(ctx, ownChromeWait) // so that there's time left for theirs
 	}
 	defer over()
+	began := time.Now()
 	h, err := startOwnChrome(soon, chrome, width, height, extra...) // asset_tools_chrome.go
-	if ctx.Err() == nil && ownChromeFell(chrome, err) {
+	if (ctx.Err() == nil || time.Since(began) > 3*ownChromeWait) && ownChromeFell(chrome, err) {
 		if next := chromePath(); next != "" && next != chrome {
 			if errors.Is(err, errChromeLate) {
 				ownChromeSlow(chrome)

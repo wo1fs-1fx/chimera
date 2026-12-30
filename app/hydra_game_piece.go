@@ -25,6 +25,7 @@ type gameTried struct {
 	stage   int    // 0: there's no code, 1: it broke before it could be measured, 2: it was measured
 	picture []byte // what it looks like, for a pick
 	err     error  // it couldn't be tried: it was stopped, or Chrome went away
+	read    bool   // it was only read, since no Chrome came up to try it in (readPiece)
 }
 
 var (

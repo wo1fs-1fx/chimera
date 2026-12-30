@@ -1206,12 +1206,11 @@ func (m *gameMade) says(again int) string {
 		}
 		return "can't be used yet: " + m.faults[0].plain()
 	}
-	s := "works"
-	if again > 0 {
-		s += ", " + map[int]string{1: "sent back once", 2: "sent back twice"}[min(again, 2)]
-		if again > 2 {
-			s = fmt.Sprintf("works, sent back %d times", again)
-		}
+	s := map[bool]string{true: "couldn't be tried", false: "works"}[m.read]
+	if again > 2 {
+		s += fmt.Sprintf(", sent back %d times", again)
+	} else if again > 0 {
+		s += ", " + map[int]string{1: "sent back once", 2: "sent back twice"}[again]
 	}
 	if n := len(m.faults); n > 0 {
 		s += ", " + countOf(n, "fault left", "faults left") + ": " + m.faults[0].plain()
@@ -1251,7 +1250,7 @@ func readPiece(p *gamePlan, key, js string) (r gameTried) {
 		t.bad("sample", 0, "It repeats the sample. The sample only shows the form: make the piece that was asked for.")
 	}
 	t.forbidden()
-	return gameTried{faults: t.faults, stage: 2}
+	return gameTried{faults: t.faults, stage: 2, read: true}
 }
 
 // ---------- the better of several ----------

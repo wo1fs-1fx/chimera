@@ -399,6 +399,42 @@ func TestWhenNoChromeStarts(t *testing.T) {
 	}
 }
 
+// What was only read, since no Chrome starts, isn't said to work: not in a new piece's row, nor in a changed one's.
+func TestAPieceNobodyTriedIsntSaidToWork(t *testing.T) {
+	bad := filepath.Join(t.TempDir(), "chrome")
+	if err := os.WriteFile(bad, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("CHIMERA_CHROME", bad)
+	a := gameApp(t)
+	run := make(chan string, 1)
+	stand := &gameStand{wish: []string{`{"parts": [{"key": "hero", "different": "His coat is blue."}]}`}, before: func(context.Context, hydraLane, hydraPrompt) error {
+		id := <-run
+		defer func() { run <- id }()
+		return a.changeRun(id, func(r *LongRun, _ *SessionMessage) error {
+			for i := len(r.Steps); i < 99; i++ { // the stand-in's answers have no chats of their own: a row for each, as a real run has
+				r.Steps = append(r.Steps, RunStep{Chat: fmt.Sprint("chat", i+1), Title: "-", Status: "running"})
+			}
+			return nil
+		})
+	}}
+	chat := ""
+	for _, x := range []struct{ message, says string }{{"A pixel game with two worlds, three monsters and one weapon.", "couldn't be tried"}, {"Make the hero's coat blue", "changed, couldn't be tried"}} {
+		s, r := gameAsksBy(t, a, stand, chat, chatReq{Message: x.message}, func(s *Session) *hydraWay {
+			return map[bool]*hydraWay{true: hydraGameWay(), false: hydraChangeGameWay(s)}[chat == ""]
+		}, func(l *hydraLead) { run <- l.run })
+		<-run
+		said := []string{}
+		for _, st := range r.Steps {
+			said = append(said, st.Says)
+		}
+		if r.State != "done" || !slices.Contains(said, x.says) || strings.Contains(strings.Join(said, " "), "works") {
+			t.Errorf("%q: its rows say %q: %s", x.message, said, gameReply(s))
+		}
+		chat = s.ID
+	}
+}
+
 // Three versions of the same thing: what somebody changed from one to the next goes into the program's.
 func TestWhatChangedGoesIntoTheNewOne(t *testing.T) {
 	read := func(s string) (v any) {
