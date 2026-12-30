@@ -1,7 +1,6 @@
 package main
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -144,7 +143,7 @@ func TestAMessageThatClearlyChangesTheGame(t *testing.T) {
 	if len(faults) != 7 || len(w.parts) != 1 || len(w.numbers) != 1 || w.names["hero"] != "Okno" || !slices.Equal(w.out, []string{"monster-ember-crab"}) {
 		t.Errorf("%d faults: %q, %+v", len(faults), faults, w)
 	}
-	if filepath.Base(t.TempDir()) == "" || w.nothing() {
-		t.Error("it's something")
+	if _, faults = readGameWish(gameJSON(`{"parts": [], "why not": ""}`), laid); len(faults) != 1 || !strings.Contains(faults[0], "All four lists are empty") {
+		t.Errorf("nothing, and nobody says why: %q", faults)
 	}
 }

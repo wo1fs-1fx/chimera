@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -1022,11 +1023,65 @@ func pairsFree(moves string, had ...map[[2]string]string) string {
 	return fmt.Sprintf(` Free with "%s": %s.`, moves, strings.Join(free, ", "))
 }
 
+// gameLifted puts the parts of a plan side by side that a model has put into one another: what's to buy into the shop, a boss
+// or its monsters into the world they belong to, or all of it into a "plan". On Dec 29 2026 that cost a minute's round, in
+// which all of it came again.
+func gameLifted(raw map[string]any) map[string]any {
+	if len(raw) == 1 {
+		for _, v := range raw {
+			if m, ok := v.(map[string]any); ok && (m["story"] != nil || m["worlds"] != nil || m["monsters"] != nil) {
+				raw = m
+			}
+		}
+	}
+	out := maps.Clone(raw)
+	none := func(part string) bool { return len(gameList(out[part])) == 0 }
+	if shop, ok := out["shop"].(map[string]any); ok {
+		for _, k := range []string{"wares", "things", "items", "goods", "things to buy"} {
+			if l, ok := shop[k].([]any); ok && none("wares") {
+				out["wares"] = l
+			}
+		}
+		if m, ok := shop["money"].(map[string]any); ok && none("money") {
+			out["money"] = m
+		}
+	}
+	var bosses, monsters []any
+	for _, x := range gameList(out["worlds"]) {
+		w, ok := x.(map[string]any)
+		if !ok {
+			continue
+		}
+		if b, ok := w["boss"].(map[string]any); ok {
+			b = maps.Clone(b)
+			b["world"] = w["name"]
+			bosses = append(bosses, b)
+		}
+		for _, v := range gameList(w["monsters"]) {
+			if m, ok := v.(map[string]any); ok {
+				m = maps.Clone(m)
+				if m["worlds"] == nil {
+					m["worlds"] = []any{w["name"]}
+				}
+				monsters = append(monsters, m)
+			}
+		}
+	}
+	if none("bosses") && out["boss"] == nil && len(bosses) > 0 {
+		out["bosses"], out["boss"] = bosses, bosses[len(bosses)-1]
+	}
+	if none("monsters") && len(monsters) > 0 {
+		out["monsters"] = monsters
+	}
+	return out
+}
+
 // readGamePlan makes a plan of an answer, and says what's wrong with it. nil: there's nothing in it that can be read.
 func readGamePlan(raw map[string]any, want gameWant, old *gamePlan, banned []string) (*gamePlan, []gameFault) {
 	if raw == nil {
 		return nil, gameNoJSON()
 	}
+	raw = gameLifted(raw)
 	r := &gameReader{raw: raw, want: want, old: old, plan: &gamePlan{}, banned: map[string]bool{}, there: map[string]bool{}, used: map[string]bool{}, called: map[string]string{}}
 	for _, b := range banned {
 		if id := gameID(b); len(id) > 2 {

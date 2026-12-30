@@ -306,3 +306,23 @@ func TestNamesInOtherScripts(t *testing.T) {
 		}
 	}
 }
+
+// What a model has put into one another is put side by side by a program: nobody has to write it again.
+func TestAPlanWithItsPartsInOneAnother(t *testing.T) {
+	want := gameWant{worlds: exactly(2), monsters: exactly(4), weapons: exactly(1), pickups: exactly(2), wares: exactly(6), bosses: "each", shop: true}
+	b, _ := json.Marshal(standPlan(gamePlanAsk("A game", "", nil, want, ""), ""))
+	raw := gameJSON(string(b))
+	shop := raw["shop"].(map[string]any)
+	shop["wares"], shop["money"] = raw["wares"], raw["money"]
+	for i, w := range raw["worlds"].([]any) {
+		w.(map[string]any)["boss"] = raw["bosses"].([]any)[i]
+	}
+	raw["worlds"].([]any)[0].(map[string]any)["monsters"] = raw["monsters"]
+	for _, k := range []string{"wares", "money", "bosses", "boss", "monsters"} {
+		delete(raw, k)
+	}
+	p, faults := readGamePlan(map[string]any{"plan": raw}, want, nil, nil)
+	if len(faults) > 0 || len(p.Wares) != 6 || len(p.Bosses) != 2 || len(p.Monsters) != 4 || p.Money.Name != "bits" || p.Bosses[0].World != "alba-place-a" {
+		t.Errorf("%q", faultKeys(faults))
+	}
+}

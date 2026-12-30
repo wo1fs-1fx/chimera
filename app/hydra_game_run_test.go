@@ -781,6 +781,22 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 	if g, err := readGame(r.Folder); err != nil || len(g.plan.Weapons) != 3 {
 		t.Errorf("%v: %d weapons", err, len(g.plan.Weapons))
 	}
+	// a clear change to what's in it is known as well, and is made in the game
+	stand.mu.Lock()
+	stand.wish = []string{`{"parts": [{"key": "monster-alba-beast-a", "different": "It is blue."}]}`}
+	stand.mu.Unlock()
+	o.next()
+	was := readAll(t, r.Folder)
+	hydraSends(t, a, chatReq{SessionID: s.ID, Message: "Make Alba Beast A blue"})
+	s, now = hydraDone(t, a, s.ID)
+	if n := looked(); now == nil || now.Kind != "hydra-change" || now.State != "done" || n > 0 || !strings.Contains(gameReply(s), "- The monster Alba Beast A: it is blue.") {
+		t.Fatalf("asked %d times: %+v: %s", n, now, gameReply(s))
+	}
+	for name, b := range readAll(t, r.Folder) {
+		if changed := was[name] != b; strings.HasPrefix(name, "pieces/") && changed != (name == "pieces/monster-alba-beast-a.js") {
+			t.Errorf("%s: changed %v", name, changed)
+		}
+	}
 	// and of any other a model says it
 	o.next(toolsSay(`{"way": "game", "why": "It's a big pixel game."}`), toolsSay("Action."))
 	gen = hydraSends(t, a, chatReq{Message: "Make me a pixel art game with a few worlds and one weapon."})

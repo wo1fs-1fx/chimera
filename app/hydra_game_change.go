@@ -83,11 +83,11 @@ These are its parts, each with its key:
 %s
 
 Say what has to be different so that the person gets that, and nothing else. There are four lists, and each may be empty:
-- "parts": what a part looks like, how it moves, shoots, hits or sounds. Give the key and, in one or two plain sentences, what is to be different about it. Name only parts the message is about. When it says "all monsters" or "the whole game", name each of them.
-- "numbers": how hard or how quick something is. "of" is the key of a world, a monster, a boss or a weapon, or "game" for all of it, and "make it" is one of: easier, harder, slower, quicker, stronger, weaker. Whoever is only to be easier, harder, slower or quicker stands here and not under "parts". For the hero's hearts "of" is "hearts" and "make it" is the number.
+- "parts": what a part looks like, how it moves, shoots, hits or sounds. Give the key and, in one or two plain sentences, what is to be different about it. Name only parts the message is about, and leave out all others: what it says of the second world is not about the first. When it says "all monsters" or "the whole game", name each of them.
+- "numbers": how hard or how quick something is. "of" is the key of a world, a monster, a boss or a weapon, or "game" for all of it, and "make it" is what it is to become, one of: easier, harder, slower, quicker, stronger, weaker. So what is "too hard" now becomes easier, "too easy" harder, "too fast" slower, "too weak" stronger. Whoever is only to be easier, harder, slower or quicker stands here and not under "parts". For the hero's hearts "of" is "hearts" and "make it" is the number.
 - "names": a part that is to have another name: its key and the new name.
 - "out": the keys of what is to be taken out of the game.
-If the message is about nothing that is in the game, or can't be done by changing these parts, all four lists are empty and "why not" says why in one short sentence.
+If the message is about nothing that is in the game, or can't be done by changing these parts, all four lists are empty, and "why not" tells that person why in one short plain sentence, without a word about these lists.
 
 Answer with this JSON and nothing else:
 {"parts": [{"key": "…", "different": "…"}], "numbers": [{"of": "…", "make it": "…"}], "names": [{"key": "…", "name": "…"}], "out": ["…"], "why not": ""}`
@@ -199,12 +199,23 @@ func readGameWish(raw map[string]any, g *gameLaid) (w *gameWish, faults []string
 		}
 	}
 	w.parts = slices.DeleteFunc(w.parts, func(x gamePartWish) bool { return slices.Contains(w.out, x.key) })
+	if w.nothing() && len(faults) == 0 && w.whyNot == "" {
+		bad(`All four lists are empty, and "why not" doesn't say why. If the message is about a part of the game, name that part.`)
+	}
 	return w, faults
 }
 
 // listed is the game's parts for whoever is to say which of them is meant.
 func (g *gameLaid) listed() string {
 	p := g.plan
+	ranks := []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"}
+	which := func(world string) string { // "the second world" is said more often than its name
+		s := p.worldName(world)
+		if i := worldRank(p, world); i < len(ranks) && i < len(p.Worlds) {
+			s += ", the " + ranks[i] + " world"
+		}
+		return s
+	}
 	var out []string
 	for _, k := range p.keys() {
 		if _, ok := g.pieces[k]; !ok {
@@ -212,21 +223,22 @@ func (g *gameLaid) listed() string {
 		}
 		kind, id := gamePieceOf(k)
 		s := "- " + k + ": " + p.titleOf(k)
+		if kind == "world" {
+			s = "- " + k + ": " + which(id)
+		}
 		if what := p.whatOf(k); what != "" {
 			s += ". " + gameCutAt(what, 170)
 		}
 		switch kind {
-		case "world":
-			s += fmt.Sprintf(" (world number %d)", worldRank(p, id)+1)
 		case "monster":
 			m := p.monster(id)
 			var in []string
 			for _, w := range m.Worlds {
-				in = append(in, p.worldName(w))
+				in = append(in, which(w))
 			}
 			s += fmt.Sprintf(" (%s, %s; lives in %s)", m.Moves, m.Attacks, andList(in))
 		case "boss":
-			s += " (at the end of " + p.worldName(p.bossOf(id).World) + ")"
+			s += " (at the end of " + which(p.bossOf(id).World) + ")"
 		case "weapon":
 			s += " (" + p.weapon(id).Shoots + ")"
 		case "pickup":
