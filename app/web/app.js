@@ -4642,7 +4642,7 @@ function holdCode(body, held) {
 // How a program tried a page out, with Hydra on (hydra_tried.go), in one line.
 function triedWords(t) {
   const mended = [...new Set(t.mended)], broke = [...new Set(t.broke)], used = t.used ? `: ${plural(t.used, "button or field", "buttons and fields")}` : "";
-  if (!mended.length && !broke.length) return `Tried out at two sizes${used}, nothing broke.`;
+  if (!mended.length && !broke.length) return t.bare ? "Opened at two sizes, and nothing broke. There was nothing on it to press or fill in." : `Tried out at two sizes${used}, nothing broke.`;
   let s = `Tried out at two sizes${used}.`;
   if (mended.length) s += ` ${plural(mended.length, "thing")} broke and ${mended.length === 1 ? "is" : "are"} mended: ${listWords(mended)}.`;
   if (broke.length) s += ` ${mended.length ? `${broke.length} more` : plural(broke.length, "thing")} broke: ${listWords(broke)}.`;

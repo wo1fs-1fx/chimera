@@ -530,6 +530,7 @@ func TestTheLineOnAPageThatWasTriedOut(t *testing.T) {
 		says, more, sends string
 	}{
 		{PageCheck{OK: true, Tried: &PageTried{Used: 14}}, "Tried out at two sizes: 14 buttons and fields, nothing broke.", "", ""},
+		{PageCheck{OK: true, Tried: &PageTried{Bare: true}}, "Opened at two sizes, and nothing broke. There was nothing on it to press or fill in.", "", ""},
 		{PageCheck{OK: true, Tried: &PageTried{Used: 1, Mended: []string{"a script error when “Buy” was pressed", "a script error when “Buy” was pressed"}}}, "Tried out at two sizes: 1 button or field. 1 thing broke and is mended: a script error when “Buy” was pressed.", "", ""},
 		{PageCheck{Problems: []string{broke}, Tried: &PageTried{Used: 14, Mended: []string{"it was too wide for a narrow window"}, Broke: []string{"a script error when “Buy” was pressed"}, Back: "“Second city” had fewer choices"}},
 			"Tried out at two sizes: 14 buttons and fields. 1 thing broke and is mended: it was too wide for a narrow window. 1 more broke: a script error when “Buy” was pressed. Its mend was taken back, since with it “Second city” had fewer choices. So the page is as it was before that.", "", pageFixAsk},

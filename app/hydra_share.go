@@ -172,7 +172,11 @@ func (p *hydraSharing[T]) work(on hydraLane) {
 		if j == nil {
 			return
 		}
-		v, err := j.Do(ctx, g.on)
+		var v T
+		var err error
+		if broke := hydraGuarded("a step", func() { v, err = j.Do(ctx, g.on) }); broke != nil { // hydra_net.go
+			err = broke
+		}
 		g.stop()
 		p.ended(j, g, v, err)
 	}
@@ -323,12 +327,14 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 		return
 	}
 	p.telling.Lock()
-	if j.Done != nil {
-		j.Done(v)
-	}
-	if p.how.Done != nil {
-		p.how.Done(j.Key)
-	}
+	_ = hydraGuarded("the end of a step", func() {
+		if j.Done != nil {
+			j.Done(v)
+		}
+		if p.how.Done != nil {
+			p.how.Done(j.Key)
+		}
+	})
 	p.telling.Unlock()
 	p.mu.Lock()
 	p.tells--

@@ -24,6 +24,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +43,7 @@ var triesPage = tryPage
 // PageTried is how a page was tried out, for the line under its reply.
 type PageTried struct {
 	Used   int      `json:"used"`             // buttons, fields and the like that were used
+	Bare   bool     `json:"bare,omitempty"`   // there was nothing on it to use, no drawing and no keys either
 	File   string   `json:"file,omitempty"`   // the page, when it's in the chat's folder
 	Mended []string `json:"mended,omitempty"` // what broke and is mended, in a few plain words each
 	Broke  []string `json:"broke,omitempty"`  // and what still breaks
@@ -109,6 +111,8 @@ func (w *triedWork) changed(ctx context.Context, p triedPage, v triedVersion) (s
 	if v.round.Why != "" || ctx.Err() != nil {
 		if w.not = "it couldn't be tried out again"; ctx.Err() != nil {
 			w.not = "it was stopped"
+		} else {
+			log.Printf("hydra: the page couldn't be tried out again: %s", v.round.Why)
 		}
 		return false
 	}
@@ -158,7 +162,7 @@ func (w *triedWork) tried() (t *PageTried, left []string) {
 			n++
 		}
 	}
-	t = &PageTried{Used: n, File: w.page.rel, Secs: time.Since(w.began).Seconds()}
+	t = &PageTried{Used: n, Bare: len(w.used) == 0, File: w.page.rel, Secs: time.Since(w.began).Seconds()}
 	told := map[string]bool{}
 	for _, r := range w.passed {
 		for _, f := range r.Faults {
@@ -181,8 +185,14 @@ func (w *triedWork) tried() (t *PageTried, left []string) {
 
 // ---------- what the model is told ----------
 
-// told is a fault as the model hears of it: what was done, what happened, and the line.
+// told is a fault as the model hears of it: what was done, what happened, and the line. What stands on a page may come from
+// the web, so it's read like that (web_guard.go).
 func (f *triedFault) told(p triedPage) string {
+	s, _ := guardWebText(f.tells(p))
+	return s
+}
+
+func (f *triedFault) tells(p triedPage) string {
 	in := ""
 	if f.Narrow && f.Kind != "wide" {
 		in = fmt.Sprintf(" in a window %d pixels wide", triedNarrow)
@@ -224,7 +234,8 @@ func (w *triedWork) message() (words string, again bool) {
 	if again = w.lost != nil || w.came != nil; again {
 		fmt.Fprintf(&b, triedBack, are)
 		for _, l := range w.lost[:min(len(w.lost), 4)] {
-			b.WriteString("\n- " + asSentence(l.said(w.now.round)))
+			said, _ := guardWebText(asSentence(l.said(w.now.round)))
+			b.WriteString("\n- " + said)
 		}
 		for _, f := range w.came[:min(len(w.came), 3)] {
 			b.WriteString("\n- " + sentence(f.told(w.page)))
@@ -265,7 +276,7 @@ type triedMender func(ctx context.Context, content, told, again string) (next, w
 func (g *GenManager) tryReply(ctx context.Context, gen *generation, better bool, mend triedMender) {
 	content, thinking, _ := gen.Snapshot()
 	page, ok := pageInReply(content)
-	if !ok || !runsCode(page) || fenceInPage(content, page) || chromePath() == "" || gen.tried != nil && gen.tried.work != nil { // (the one in its folder was)
+	if !ok || !runsCode(page) || fenceInPage(content, page) || inOtherBlocks(content, page) || chromePath() == "" || gen.tried != nil && gen.tried.work != nil { // (the one in its folder was)
 		return
 	}
 	gen.mu.Lock()
@@ -316,6 +327,29 @@ func (g *GenManager) tryReply(ctx context.Context, gen *generation, better bool,
 		}
 	}
 	g.saysTried(gen, w, played)
+}
+
+// inOtherBlocks says whether a page's own script or style stands in another block of its reply, by its name there: a small site
+// of three files, to be saved. The page alone does nothing here, and there's nothing wrong with it.
+func inOtherBlocks(content, page string) bool {
+	rest := strings.Replace(strings.ReplaceAll(content, "\r\n", "\n"), page, "", 1)
+	var asks []string
+	for _, m := range scriptTagRe.FindAllStringSubmatch(page, -1) {
+		if s := srcAttrRe.FindStringSubmatch(m[1]); s != nil {
+			asks = append(asks, s[1])
+		}
+	}
+	for _, l := range linkTagRe.FindAllString(page, -1) {
+		if h := hrefAttrRe.FindStringSubmatch(l); h != nil && strings.Contains(strings.ToLower(l), "stylesheet") {
+			asks = append(asks, h[1])
+		}
+	}
+	return slices.ContainsFunc(asks, func(u string) bool {
+		u, _, _ = strings.Cut(u, "?")
+		return !strings.Contains(u, "//") && strings.Contains(rest, path.Base(u))
+	}) && slices.ContainsFunc(codeBlocks(rest), func(b codeBlock) bool {
+		return b.Closed && slices.Contains([]string{"js", "javascript", "css", "jsx", "ts", "typescript"}, b.Lang)
+	})
 }
 
 func triedGoes(better bool) int { return map[bool]int{true: triedGoesBetter, false: 1}[better] }
@@ -436,12 +470,13 @@ type triedFiles struct {
 
 	work    *triedWork
 	folder  string
-	answer  string   // what the person gets, whatever comes after it
-	from    int      // the rounds there were when it was told of what broke
-	mending bool     // it's at it: the folder's files may be half changed
-	nobody  bool     // generation.nobody, as it was before
-	copies  []string // folders with the files as they were, for a second look
-	taken   string   // the line on a change that was taken back, for the chat's later turns
+	answer  string          // what the person gets, whatever comes after it
+	from    int             // the rounds there were when it was told of what broke
+	mending bool            // it's at it: the folder's files may be half changed
+	nobody  bool            // generation.nobody, as it was before
+	copies  []string        // folders with the files as they were, for a second look
+	theirs  map[string]bool // files that somebody else has changed meanwhile, by their paths in small letters
+	taken   string          // the line on a change that was taken back, for the chat's later turns
 }
 
 // triesFiles is engineRun.Twin with Hydra on: once the reply has given its answer, the page it left in the chat's folder is
@@ -553,7 +588,7 @@ func (t *triedFiles) looks(ctx context.Context, did []ToolRound) {
 		return
 	}
 	t.say("Trying it out again, and holding it against how it was…")
-	page, err := triedPageAt(t.folder, w.page.rel, w.page.held)
+	page, err := triedPageAt(t.folder, w.page.rel, w.page.held || t.held()) // it may have read the web by now
 	defer func() {
 		for _, dir := range t.copies {
 			_ = os.RemoveAll(dir)
@@ -574,23 +609,61 @@ func (t *triedFiles) looks(ctx context.Context, did []ToolRound) {
 	t.mending = false
 }
 
-// putBack puts the files back to how they were before the model went at them.
+// putBack puts the files back to how they were before the model went at them. What somebody else has written meanwhile, in the
+// same file too, isn't its own: a file it had changed goes back to that.
 func (t *triedFiles) putBack(did []ToolRound) {
-	left := map[string]string{} // what its calls left in each file
+	was, left, moved := t.work.now.files, map[string]string{}, false // what its calls left in each file, by its sum
 	for _, r := range did {
 		for _, c := range r.Calls {
-			if c.File != "" && c.Sum != "" && !c.Error {
-				left[strings.ToLower(c.File)] = c.Sum
+			if c.Error {
+				continue
 			}
+			moved = moved || c.Name == "organize_files"
+			for rel, sum := range c.Saved { // by its jobs on other computers
+				left[strings.ToLower(rel)] = sum
+			}
+			if c.File == "" || c.Sum == "" {
+				continue
+			}
+			k := strings.ToLower(c.File)
+			f, had := was.files[c.File]
+			if had && f.data != nil && c.from != "" && c.from != firstOf(left[k], bytesSum(f.data)) && !commandDid(did, c.File) {
+				if b, err := readFile(c.kept); err == nil && bytesSum(b) == c.from {
+					f.data, f.size = b, int64(len(b))
+					was.files[c.File] = f
+					if t.theirs == nil {
+						t.theirs = map[string]bool{}
+					}
+					t.theirs[k] = true
+				}
+			}
+			left[k] = c.Sum
 		}
 	}
-	some := ranSomething(did)
-	not := t.work.now.files.putBack(t.g.app, t.folder, func(rel string, data []byte, had bool) bool {
-		return left[strings.ToLower(rel)] == bytesSum(data) || some && had
+	not := was.putBack(t.g.app, t.folder, func(rel string, data []byte, had bool) bool {
+		return left[strings.ToLower(rel)] == bytesSum(data) || had && (data == nil && moved || commandDid(did, rel))
+	})
+	not = slices.DeleteFunc(not, func(n string) bool { // their own notes, say
+		rel := strings.Trim(n, "`")
+		return left[strings.ToLower(rel)] == "" && !commandDid(did, rel)
 	})
 	if len(not) > 0 {
 		t.work.not, t.work.more = andList(not)+" had been changed by somebody else meanwhile, so it was left as it is", 0
 	}
+}
+
+// commandDid says whether a command among those calls, run in the chat's folder itself, says that it changed a file.
+func commandDid(did []ToolRound, rel string) bool {
+	return slices.ContainsFunc(did, func(r ToolRound) bool {
+		return slices.ContainsFunc(r.Calls, func(c ToolCall) bool {
+			if a, _ := readArgs(c.Name, c.Args); c.Name != "run_command" || strings.Trim(a.Folder, "./ ") != "" {
+				return false
+			}
+			_, files, _ := strings.Cut(c.Result, "\nFiles: ")
+			files, _, _ = strings.Cut(files, "\n")
+			return strings.Contains(files, "`"+rel+"`")
+		})
+	})
 }
 
 // ends says how it went. What only got further goes back to what's better in every way.
@@ -601,7 +674,9 @@ func (t *triedFiles) ends() {
 	t.over = true
 	w := t.work
 	if was := w.now.files; was != w.best.files {
-		w.best.files.putBack(t.g.app, t.folder, func(rel string, data []byte, _ bool) bool { return string(was.files[rel].data) == string(data) })
+		w.best.files.putBack(t.g.app, t.folder, func(rel string, data []byte, _ bool) bool {
+			return !t.theirs[strings.ToLower(rel)] && string(was.files[rel].data) == string(data)
+		})
 		w.not = firstOf(w.not, triedNoMend)
 	}
 	if w.back != "" || w.not == triedNoMend {
@@ -651,20 +726,26 @@ func (g *GenManager) triedOver(ctx context.Context, gen *generation, final genEv
 	return final
 }
 
-// triedPageIn is the page a reply made or changed in the chat's folder: index.html, when it's about that one or something
-// it's made of, else another. "" when there's none that runs code.
+// triedPageIn is the page a reply made or changed in the chat's folder: index.html, when it's about that one or something it's
+// made of, else another. "" when there's none that runs code. What it wrote comes before what it only changed something in, and
+// a style sheet last: a page more for somebody's site is that page, and not their index.html, which has a link to it now, or
+// the same style sheet.
 func triedPageIn(folder string, rounds []ToolRound, since time.Time) string {
 	if folder == "" {
 		return ""
 	}
-	wrote := map[string]bool{}
+	wrote, only := map[string]bool{}, map[string]bool{} // only: something in it was changed
 	for _, rel := range twinWrote(rounds) {
-		wrote[strings.ToLower(rel)] = true
+		wrote[strings.ToLower(rel)], only[strings.ToLower(rel)] = true, true
 	}
 	for _, r := range rounds {
 		for _, c := range r.Calls {
+			if c.Name != "edit_file" && !c.Error {
+				delete(only, strings.ToLower(c.File))
+			}
 			for rel := range c.Saved { // by its jobs on other computers
 				wrote[strings.ToLower(rel)] = true
+				delete(only, strings.ToLower(rel))
 			}
 		}
 	}
@@ -685,16 +766,68 @@ func triedPageIn(folder string, rounds []ToolRound, since time.Time) string {
 		}
 		return rank(a) - rank(b)
 	})
-	for _, rel := range pages[:min(len(pages), 12)] {
-		files, _, _ := pageCode(folder, rel)
-		if !wrote[strings.ToLower(rel)] && !slices.ContainsFunc(files, func(f codeFile) bool { return wrote[strings.ToLower(f.Name)] }) {
-			continue
+	pages = pages[:min(len(pages), 12)]
+	made, its := map[string][]codeFile{}, map[string]bool{} // the scripts and styles of each, and of those it wrote
+	for _, rel := range pages {
+		if files, _, _ := pageCode(folder, rel); len(files) > 0 {
+			made[rel] = files[1:]
 		}
-		if b, err := readInside(folder, rel); err == nil && len(b) <= previewMax && runsCode(string(b)) {
-			return rel
+		if low := strings.ToLower(rel); wrote[low] && !only[low] {
+			for _, f := range made[rel] {
+				its[strings.ToLower(f.Name)] = true
+			}
 		}
 	}
-	return ""
+	best, at := "", 9
+	for _, rel := range pages {
+		rank := 9
+		by := func(name string) {
+			if low := strings.ToLower(name); wrote[low] && (name == rel || !its[low]) {
+				rank = min(rank, map[bool]int{true: 4, false: map[bool]int{true: 2}[only[low]]}[path.Ext(low) == ".css"]+map[bool]int{false: 1}[path.Base(rel) == "index.html"])
+			}
+		}
+		by(rel)
+		for _, f := range made[rel] {
+			by(f.Name)
+		}
+		if rank >= at {
+			continue
+		}
+		if b, err := readInside(folder, rel); err == nil && len(b) <= previewMax && runsCode(string(b)) && !ofAProgram(folder, rel, string(b), made[rel]) {
+			best, at = rel, rank
+		}
+	}
+	return best
+}
+
+var (
+	filledInRe  = regexp.MustCompile(`\{%-?\s*\w|<%[=\-\s]|<\?(?:php|=|!=)|\{\{[^{}|]*\|\s*[a-z]\w*[^{}|]*\}\}`)
+	filledTooRe = regexp.MustCompile(`\{\{-?\s*(?:[#>/]|(?:range|if|end|template|define|block|with|url_for)\b)`)
+	templatesRe = regexp.MustCompile(`(?i)(?:^|/)(?:templates|views)/`)
+	extensionRe = regexp.MustCompile(`"manifest_version"`)
+	builtRe     = regexp.MustCompile(`"(?:electron|vite|webpack|parcel|rollup|esbuild|react-scripts|next|nuxt|astro|gatsby|@angular/core|@sveltejs/kit)"\s*:`)
+	itsHostRe   = regexp.MustCompile(`\bgoogle\.script\b|\bacquireVsCodeApi\b|\bpywebview\.|\b__TAURI(?:_\w+)?__|\bipcRenderer\b|\brequire\(["']electron["']\)`)
+)
+
+// ofAProgram says whether a page only runs where it belongs: in a browser's extension, in the window of a program, or built, or
+// filled in by a server, first. Here all of that is missing, and to put that "right" would take it out of the page.
+func ofAProgram(folder, rel, page string, files []codeFile) bool {
+	if marks := notWordsRe.ReplaceAllString(page, ""); filledInRe.MatchString(page) || filledTooRe.MatchString(marks) || templatesRe.MatchString(rel) && strings.Contains(marks, "{{") {
+		return true
+	}
+	if itsHostRe.MatchString(page) || slices.ContainsFunc(files, func(f codeFile) bool { return itsHostRe.MatchString(f.Text) }) {
+		return true
+	}
+	for dir := path.Dir(rel); ; dir = path.Dir(dir) {
+		for name, sign := range map[string]*regexp.Regexp{"manifest.json": extensionRe, "package.json": builtRe} {
+			if b, err := readInside(folder, path.Join(dir, name)); err == nil && sign.MatchString(string(b)) {
+				return true
+			}
+		}
+		if dir == "." || dir == "/" {
+			return false
+		}
+	}
 }
 
 // ranSomething says whether calls may have changed files that they don't name.
@@ -723,7 +856,10 @@ type triedFolder struct {
 
 const triedKeepMost = 64 << 20 // bytes of a folder that are kept
 
-// folderNow is the folder as it is: the words of what a page is made of, and what else there is by name.
+var notTextRe = regexp.MustCompile(`(?i)\.(?:png|jpe?g|gif|webp|avif|heic|ico|bmp|tiff?|psd|mp3|wav|ogg|m4a|flac|aac|mp4|mov|webm|mkv|glb|bin|fbx|stl|ply|blend|ktx2|hdr|exr|zip|gz|tar|7z|dmg|pdf|docx|xlsx|pptx|woff2?|ttf|otf|wasm|sqlite|db)$`)
+
+// folderNow is the folder as it is: the words of what a page is made of, and what else there is by name. Whatever a model may
+// have changed is kept, by what it holds: a page's code is in app.jsx too, in a shader, in a list of its own.
 func folderNow(folder string) *triedFolder {
 	f, kept := &triedFolder{files: map[string]triedFile{}}, int64(0)
 	_ = walkDir(folder, func(p string, d fs.DirEntry, err error) error {
@@ -755,6 +891,12 @@ func folderNow(folder string) *triedFolder {
 			if kept+st.Size() > triedKeepMost {
 				f.big = true
 			} else if st.Size() <= writeMax*4 {
+				if b, err := readInside(folder, rel); err == nil {
+					is.data, kept = append([]byte{}, b...), kept+int64(len(b))
+				}
+			}
+		default:
+			if st.Size() <= writeMax && kept+st.Size() <= triedKeepMost && !notTextRe.MatchString(rel) && looksText(readHead(p, 8<<10)) {
 				if b, err := readInside(folder, rel); err == nil {
 					is.data, kept = append([]byte{}, b...), kept+int64(len(b))
 				}
@@ -811,9 +953,9 @@ func (f *triedFolder) same(o *triedFolder) bool {
 	return true
 }
 
-// putBack puts back what was changed since, and takes away what was added. Only what's its own, by what it holds now (mine):
-// a file somebody else has changed meanwhile stays as it is, and is named. What the others held is kept first, with the old
-// versions of files (write-history).
+// putBack puts back what was changed since, and takes away what was added. Only what's its own, by what it holds now (mine;
+// nil: it isn't there any more): a file somebody else has changed meanwhile stays as it is, and is named, and one they have put
+// away stays away. What the others held is kept first, with the old versions of files (write-history).
 func (f *triedFolder) putBack(a *App, folder string, mine func(rel string, data []byte, had bool) bool) (not []string) {
 	root, err := filepath.EvalSymlinks(folder)
 	if err != nil {
@@ -823,7 +965,7 @@ func (f *triedFolder) putBack(a *App, folder string, mine func(rel string, data 
 	for _, rel := range slices.Sorted(maps.Keys(f.files)) {
 		was := f.files[rel]
 		is, there := now.files[rel]
-		if was.data == nil || there && string(is.data) == string(was.data) {
+		if was.data == nil || there && string(is.data) == string(was.data) || !there && !mine(rel, nil, true) { // (gone, and not by it)
 			continue
 		}
 		if there {

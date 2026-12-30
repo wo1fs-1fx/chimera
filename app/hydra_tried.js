@@ -11,6 +11,10 @@
   // ---------- what a page does that nobody can see on it
   const hears = new WeakSet(); // what waits for a click
   let keys = false, ticks = false, stirs = 0, stirred = now(), restless = false, lacks = false, sends = false, pressed = null, clicked = null;
+  let acts = 0; const act = () => { acts++; }; // it does something that doesn't show on it: a sound, a copy, a question
+  const tells = (o, ...names) => { for (const k of names) if (o && typeof o[k] === "function") { const was = o[k]; o[k] = function (...a) { act(); return was.apply(this, a); }; } };
+  tells(HTMLMediaElement.prototype, "play"); for (const k of ["AudioScheduledSourceNode", "AudioBufferSourceNode"]) tells(window[k] && window[k].prototype, "start");
+  tells(window.Clipboard && Clipboard.prototype, "writeText", "write"); tells(Document.prototype, "execCommand"); tells(Storage.prototype, "setItem", "removeItem", "clear"); tells(History.prototype, "pushState", "replaceState"); tells(Element.prototype, "animate", "requestFullscreen"); tells(HTMLElement.prototype, "click");
   const listen = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function (type, ...more) {
     if (/^(click|dblclick|mousedown|mouseup|pointerdown|pointerup|touchstart|touchend)$/.test(type) && this instanceof Element) hears.add(this);
@@ -23,7 +27,7 @@
     if (typeof f !== "function") { ticks = true; return every.call(window, f, ms, ...more); }
     return every.call(window, (...a) => { stir(watch.takeRecords()); try { return f.apply(window, a); } finally { watch.takeRecords(); } }, ms, ...more);
   };
-  listen.call(window, "mousedown", (ev) => { pressed = ev.target; }, true); listen.call(window, "click", (ev) => { clicked = ev.target; }, true);
+  listen.call(window, "mousedown", (ev) => { pressed = ev.target; }, true); listen.call(window, "click", (ev) => { if (ev.isTrusted) clicked = ev.target; }, true); // (and not a script's own click, on a field for files, say)
   let awake = false; listen.call(window, "mousemove", () => { awake = true; }, true); // until it's drawn for the first time, a page feels no mouse
   T.awake = () => String(awake);
   // The same chance each time, so that what broke once can be brought about again.
@@ -34,20 +38,36 @@
   };
   // A window it opens, to print a receipt, say, takes whatever is done to it.
   const nowhere = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => "" : k === "closed" ? false : k === "then" ? undefined : nowhere), apply: () => nowhere, construct: () => nowhere, set: () => true });
-  window.open = () => nowhere; window.print = () => {};
+  window.open = () => { act(); return nowhere; }; window.print = act;
+  listen.call(window, "beforeunload", (ev) => ev.stopImmediatePropagation(), true); // the next page is opened in its place: it isn't asked whether it may be left
+  // Its questions are answered here, and at once: OK, and a number when one is asked for, each time the next. One that's asked
+  // until the answer is right would be asked for ever. After many in a row that's ended, and isn't its fault (AbortError).
+  let asked = 0; const answer = (v) => { act(); if (++asked > 40) throw new DOMException("asked again and again", "AbortError"); return v; };
+  window.alert = act; window.confirm = () => answer(asked < 4);
+  window.prompt = (what, had) => answer(had != null ? String(had) : /\d|\bnumber\b|\bhow (many|much|old)\b/i.test(String(what)) ? String(asked + 1) : "");
+  // The voice that reads aloud is the computer's own, which --mute-audio leaves alone. Here it has come to its end in a moment.
+  if (window.SpeechSynthesis) { const say = SpeechSynthesis.prototype.speak; SpeechSynthesis.prototype.speak = function (u) { act(); if (!(u instanceof SpeechSynthesisUtterance)) return say.call(this, u); for (const [k, ms] of [["start", 30], ["end", 300]]) later(() => u.dispatchEvent(new SpeechSynthesisEvent(k, { utterance: u })), ms); }; }
   listen.call(window, "click", (ev) => { // a link out of the page, or to a file to keep, leads nowhere here
     const a = ev.target instanceof Element && ev.target.closest("a[href]"); if (!a || a.protocol === "javascript:") return;
-    if (a.hasAttribute("download") || !/^https?:$/.test(a.protocol) || a.host !== location.host) ev.preventDefault(); else if (a.target) a.target = "_self";
+    if (a.hasAttribute("download") || !/^https?:$/.test(a.protocol) || a.host !== location.host) { act(); ev.preventDefault(); } else if (a.target) a.target = "_self";
   }, true);
+  // And a form goes where the page itself would, not into a new tab or a frame on it: then it's called off like any other (pageLog.leaving).
+  const stay = (f, by) => { stir(watch.takeRecords()); f.setAttribute("target", "_self"); if (by) by.removeAttribute("formtarget"); watch.takeRecords(); };
+  listen.call(window, "submit", (ev) => { stay(ev.target, ev.submitter); later(() => { if (!ev.defaultPrevented) act(); }, 0); }, true);
+  const goes = HTMLFormElement.prototype.submit; HTMLFormElement.prototype.submit = function () { act(); stay(this); return goes.call(this); };
   // Something it needs from the internet didn't come: what goes wrong then isn't its doing.
   const far = (u) => { try { const x = new URL(u, location.href); return /^(https?|wss?):$/.test(x.protocol) && x.host !== location.host; } catch { return false; } };
-  listen.call(window, "error", (ev) => { const e = ev.target; if (e instanceof Element && e.tagName === "SCRIPT" && (e.type === "module" && !e.src || far(e.src))) lacks = true; }, true);
+  // Nor does what only a program has that serves the page where it belongs (/api/orders, send.php, /static/app.js): here it's a page of a folder.
+  const reads = (how) => /^(get|head)$/i.test(how || "get"), mine = location.pathname.split("/").slice(0, 3).join("/") + "/";
+  const served = (u, how) => { try { const x = new URL(u, location.href), p = x.pathname; return x.host === location.host && /^https?:$/.test(x.protocol) && !(reads(how) && (p === mine || p.startsWith(mine) && /\.(?!(php\d?|py|cgi|pl|aspx?|jsp)$)\w+$/i.test(p))); } catch { return false; } };
+  listen.call(window, "error", (ev) => { const e = ev.target; if (e instanceof Element && e.tagName === "SCRIPT" && (e.type === "module" && !e.src || far(e.src) || e.src && served(e.src))) lacks = true; }, true);
   // What it would send to somebody stays here, and so does all it asks of another computer at home or of a program on this one
   // (a lamp, a door, a server being built): "Turn it off", pressed to see whether it breaks, would really do that.
   const home = (u) => { try { const x = new URL(u, location.href), h = x.hostname; return far(u) && (!h.includes(".") || /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.|\.(local|localhost|lan|home|internal|ts\.net)$/.test(h)); } catch { return false; } };
-  const stays = (u, how) => { const s = home(u) || (far(u) && !/^(get|head)$/i.test(how || "get")); if (s) sends = true; return s; }, NOWHERE = "://127.0.0.1:9/"; // no browser goes to that port
+  const stays = (u, how) => { act(); const s = home(u) || served(u, how) || (far(u) && !reads(how)); if (s) sends = true; return s; }, NOWHERE = "://127.0.0.1:9/"; // no browser goes to that port
   if (window.fetch) { const get = window.fetch; window.fetch = function (what, ...more) { const u = (what && what.url) || what; if (stays(u, (more[0] && more[0].method) || (what && what.method))) return Promise.reject(new TypeError("Failed to fetch")); const p = get.call(window, what, ...more); if (far(u)) p.then((r) => { if (!r.ok) lacks = true; }, () => { lacks = true; }); return p; }; }
   if (navigator.sendBeacon) { const send = navigator.sendBeacon.bind(navigator); Navigator.prototype.sendBeacon = (u, d) => stays(u, "post") || send(u, d); }
+  if (window.WebSocket) WebSocket.prototype.send = () => { act(); sends = true; }; // it may listen, and says nothing
   for (const k of ["WebSocket", "EventSource"]) if (window[k]) window[k] = new Proxy(window[k], { construct: (t, [u, ...more], n) => Reflect.construct(t, [home(u) && stays(u) ? (k === "WebSocket" ? "ws" : "http") + NOWHERE : u, ...more], n) });
   const open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (how, u, ...more) { if (stays(u, how)) u = "http" + NOWHERE; else if (far(u)) listen.call(this, "loadend", () => { if (!(this.status >= 200 && this.status < 400)) lacks = true; }); return open.call(this, how, u, ...more); };
@@ -169,9 +189,9 @@
   }) }); };
 
   // ---------- a person's hands
-  let stood = {}, stirsAt = 0, wordsAt = "", heldAt = ""; // how things stood right before something was done
+  let stood = {}, stirsAt = 0, wordsAt = "", heldAt = "", actsAt = 0, picsAt = ""; // how things stood right before something was done
   const values = () => [...document.querySelectorAll("input,select,textarea")].slice(0, 200).map((e) => (/^(checkbox|radio)$/.test(e.type) ? e.checked : e.value)).join("|");
-  T.ready = () => { stood = stands(); stirsAt = stirs; heldAt = values() + location.hash; };
+  T.ready = () => { stood = stands(); stirsAt = stirs; heldAt = values() + location.hash; actsAt = acts; picsAt = onPics(); asked = 0; };
   const spotOf = (e) => {
     let r = box(e); if (!(r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth)) { e.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }); r = box(e); }
     const l = Math.max(r.left, 0), t = Math.max(r.top, 0), w = Math.min(r.right, innerWidth) - l, h = Math.min(r.bottom, innerHeight) - t; let on = null;
@@ -219,7 +239,9 @@
 
   // ---------- what it holds
   const things2 = (e) => e.getElementsByTagName("*").length;
-  const isDrawn = (c) => { try { const s = document.createElement("canvas"); s.width = 40; s.height = 24; const g = s.getContext("2d", { willReadFrequently: true }); g.drawImage(c, 0, 0, 40, 24); const d = g.getImageData(0, 0, 40, 24).data; for (let i = 4; i < d.length; i += 4) if (Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]) + Math.abs(d[i + 3] - d[3]) > 12) return 1; return 0; } catch { return -1; } };
+  const small = (c) => { const s = document.createElement("canvas"); s.width = 40; s.height = 24; const g = s.getContext("2d", { willReadFrequently: true }); g.drawImage(c, 0, 0, 40, 24); return g.getImageData(0, 0, 40, 24).data; };
+  const isDrawn = (c) => { try { const d = small(c); for (let i = 4; i < d.length; i += 4) if (Math.abs(d[i] - d[0]) + Math.abs(d[i + 1] - d[1]) + Math.abs(d[i + 2] - d[2]) + Math.abs(d[i + 3] - d[3]) > 12) return 1; return 0; } catch { return -1; } };
+  const onPics = () => [...document.querySelectorAll("canvas")].slice(0, 8).map((c) => { const kind = window.__chimeraCtx && __chimeraCtx.get(c); try { return kind && kind !== "2d" ? now() : small(c).join(); } catch { return ""; } }).join("|"); // (nobody can tell of a scene in 3D: it may have changed)
   function stands() { // where its lists stand, and the window
     const out = { "the page": [Math.round(scrollY), document.documentElement.scrollHeight - innerHeight] };
     for (const e of document.body ? document.body.querySelectorAll("*") : []) {
@@ -237,6 +259,12 @@
     const own = tidy(e.innerText); if (own.length > 1 && own.length <= 32 && !e.querySelector("button,input,select,a")) return "=" + own;
     const b = tidy(before(e)); return b && b.length <= 40 ? b.replace(/:$/, "") : "";
   };
+  // The words that are there and don't show, by what hides them.
+  function hidden() {
+    const out = {}, w = document.createTreeWalker(document.body || document, NodeFilter.SHOW_TEXT); let n = 0;
+    while (w.nextNode() && ++n < 9000) { const p = w.currentNode.parentElement, t = tidy(w.currentNode.data); if (!t || !p || p.closest("script,style,option,noscript,template") || sees(p)) continue; let a = p; while (a.parentElement && a.parentElement !== document.body && !sees(a.parentElement)) a = a.parentElement; const k = a.id ? "#" + plain(a.id) : like(a); (out[k] = out[k] || { n: 0, says: cut(tidy(a.textContent), 40) }).n += t.length; }
+    return out;
+  }
   function marks(named) {
     const m = { parts: {}, lists: {}, uses: {}, drawn: {}, words: document.body ? tidy(document.body.innerText).length : 0 }, bad = /^(undefined|null|NaN|\[object.*)?$/; let n = 0;
     if (named) m.names = {};
@@ -253,6 +281,8 @@
     [...document.querySelectorAll("canvas")].filter((c) => c.width > 30 && c.height > 20 && shown(c)).slice(0, 8).forEach((c, i) => { m.drawn[c.id ? "#" + plain(c.id) : `canvas ${i + 1}`] = isDrawn(c); });
     m.stands = stands(); m.moved = {}; for (const [k, v] of Object.entries(m.stands)) if (stood[k]) m.moved[k] = v[0] - stood[k][0];
     m.did = stirs > stirsAt || values() + location.hash !== heldAt || Object.values(m.moved).some((d) => Math.abs(d) > 4);
+    if (named) { m.pictures = [...document.querySelectorAll("img,svg,video")].filter((e) => !(e.parentElement && e.parentElement.closest("svg")) && box(e).width >= 16 && sees(e)).length; m.hidden = hidden(); }
+    else m.idle = !m.did && acts === actsAt && onPics() === picsAt && (document.activeElement === document.body || document.activeElement === T.it || !T.it || T.it.contains(document.activeElement));
     return m;
   }
 
@@ -287,15 +317,24 @@
     return { over: shut ? Math.round(x - innerWidth) : over, shut, css: css(most), text: cut(tidy(most.innerText), 60), drawing, paper: paper(), tight: tight ? css(tight) : "", in: tight ? tight.clientWidth : 0, needs: tight ? tight.scrollWidth : 0, marks: [...(tight ? [tight.id, ...cls(tight)] : []), most.id, ...cls(most)].filter(Boolean).slice(0, 5) };
   }
 
+  // Many pages have parts that fade in once they're scrolled to: whoever stays at its top never sees them. So they're gone to
+  // once, and it's back at the top.
+  const fadedIn = async () => {
+    if (!document.body) return false;
+    const faint = [...document.body.querySelectorAll("*")].slice(0, 9000).filter((e) => { const r = box(e); return r.bottom > innerHeight && r.height > 8 && getComputedStyle(e).opacity < .05; }).slice(0, 40), stood = new Map();
+    for (const e of faint) { for (let a = e.parentElement; a; a = a.parentElement) if (a.scrollHeight > a.clientHeight && !stood.has(a)) stood.set(a, a.scrollTop); e.scrollIntoView({ block: "center", behavior: "instant" }); await drawnAgain(); await rest(20); }
+    for (const [a, top] of stood) a.scrollTo({ top, behavior: "instant" });
+    return faint.length > 0;
+  };
   // What there is once the page has done what it does after something was done to it.
   T.after = async (least, most, first) => {
-    const t0 = now(), quiet = async () => { while (now() - t0 < most && now() - stirred < 110) await rest(30); };
-    await rest(least); await quiet();
-    if (first) restless = now() - stirred < 110;
+    const quiet = async (by) => { while (now() < by && now() - stirred < 110) await rest(30); }, t0 = now();
+    await rest(least); await quiet(t0 + most);
+    if (first) { if (await fadedIn()) await quiet(now() + 900); restless = now() - stirred < 110; }
     let on = 0; for (const a of document.getAnimations ? document.getAnimations() : []) try { // what slides in or fades has come to its place
       if (a.playState === "running" && a.effect.getComputedTiming().endTime < 4000) { a.finish(); on++; }
     } catch { /* one that goes on for ever */ }
-    if (on) { await rest(20); await quiet(); }
+    if (on) { await rest(20); await quiet(t0 + most); }
     await drawnAgain();
     return JSON.stringify({ marks: marks(first), wrong: wrong(), wide: wide(), lacks, sends, restless: restless || ticks });
   };

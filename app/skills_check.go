@@ -160,6 +160,11 @@ type pageRig struct {
 	// person's keys and clicks would, and stands in for what a hidden Chrome can't give.
 	// Skills' tests run without it.
 	play atomic.Bool
+	// tried: its page is used with real clicks (hydra_tried_round.go), so nothing goes out that would really do something.
+	tried atomic.Bool
+	// walks: check_site goes through a page and sends its forms (page_walk.go). What a script would send to somebody gets an
+	// "ok" here, and goes nowhere.
+	walks atomic.Bool
 	// said is how much of what a script gives back is kept, when that's more than a skill's
 	// test has to say (0): Remus's checks (twins_try.go).
 	said int
@@ -240,7 +245,15 @@ func startRigWith(ctx context.Context, held bool, libraries []string, switches .
 		return nil, "Chimera couldn't serve pages (" + err.Error() + ")"
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /preview/{token}/{path...}", r.pa.servePlayed)
+	mux.HandleFunc("GET /preview/{token}/{path...}", func(w http.ResponseWriter, q *http.Request) {
+		if !r.tried.Load() && !r.walks.Load() {
+			r.pa.servePlayed(w, q)
+			return
+		}
+		held := &noMail{ResponseWriter: w}
+		r.pa.servePlayed(held, q)
+		held.done()
+	})
 	r.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = r.srv.Serve(ln) }()
 	r.port = ln.Addr().(*net.TCPAddr).Port

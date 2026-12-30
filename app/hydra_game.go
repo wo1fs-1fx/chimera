@@ -1340,6 +1340,7 @@ func (g *gameWork) oneGround(several map[string][]*gameMade) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				defer hydraNet("a picture of a game's piece", nil)
 				b, err := pictureOf(g.l.ctx, g.thePlan(), m.key, m.js, worlds, 3)
 				if err != nil {
 					return // it has the one from before

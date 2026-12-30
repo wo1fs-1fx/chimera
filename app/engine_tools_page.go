@@ -120,6 +120,7 @@ type pageLog struct {
 	left      []string
 	goesOn    int // how often it went to another page, or to itself, before it had loaded
 	calledOff map[string]bool
+	asks      int // how often it has asked for anything, while it's tried out (asked, hydra_tried_round.go)
 	// check_page's steps (engine_tools_page_steps.go): what the page did besides breaking, in
 	// words and in order, where it is, whether it's on its way to another page, and whether the
 	// last click was on something made to be clicked.
@@ -327,7 +328,9 @@ func (l *pageLog) take(m cdpMsg) {
 			}
 		}
 		// Thrown by what stands in for the browser's own (page_storage.js), which has no address: the page's line that asked is told.
-		if at := slices.IndexFunc(d.StackTrace.CallFrames, func(f callFrame) bool { return f.URL != "" }); d.URL == "" && at >= 0 {
+		// (A script that the page made as it opened, as Babel makes one of React, has none either, and it isn't the library that
+		// calls it where that breaks.)
+		if at := slices.IndexFunc(d.StackTrace.CallFrames, func(f callFrame) bool { return f.URL != "" }); d.URL == "" && at >= 0 && strings.HasPrefix(d.StackTrace.CallFrames[at].URL, l.base) {
 			f := d.StackTrace.CallFrames[at]
 			d.URL, d.LineNumber, d.ColumnNumber = f.URL, f.LineNumber, f.ColumnNumber
 		}

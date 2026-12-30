@@ -14,6 +14,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -537,11 +538,18 @@ func (r *pageRig) keep(cc *cdpConn, m cdpMsg) bool {
 		}
 		go r.answer(cc, "Page.handleJavaScriptDialog", answer)
 		return true
+	case "Page.frameRequestedNavigation":
+		if l != nil {
+			l.mu.Lock()
+			l.asks++
+			l.mu.Unlock()
+		}
 	case "Fetch.requestPaused":
 		var p struct {
 			RequestID string `json:"requestId"`
 			FrameID   string `json:"frameId"`
 			NetworkID string `json:"networkId"`
+			Type      string `json:"resourceType"` // "" from one that's asked about documents alone
 			Request   struct {
 				URL    string `json:"url"`
 				Method string `json:"method"`
@@ -550,8 +558,20 @@ func (r *pageRig) keep(cc *cdpConn, m cdpMsg) bool {
 		if json.Unmarshal(m.Params, &p) != nil || p.RequestID == "" {
 			return true
 		}
-		if l != nil && l.leaving(p.FrameID, p.NetworkID, p.Request.URL, p.Request.Method) {
+		if l != nil {
+			l.mu.Lock()
+			l.asks++
+			l.mu.Unlock()
+		}
+		if l != nil && ((p.Type == "" || p.Type == "Document") && l.leaving(p.FrameID, p.NetworkID, p.Request.URL, p.Request.Method) || r.tried.Load() && staysHome(l.base, p.Request.URL, p.Request.Method)) {
 			go r.answer(cc, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
+		} else if l != nil && r.walks.Load() && staysHome(l.base, p.Request.URL, p.Request.Method) {
+			if home(p.Request.URL) {
+				go r.answer(cc, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
+			} else {
+				go r.answer(cc, "Fetch.fulfillRequest", map[string]any{"requestId": p.RequestID, "responseCode": 200, "body": base64.StdEncoding.EncodeToString([]byte(`{"ok": true, "success": true}`)),
+					"responseHeaders": []map[string]string{{"name": "Content-Type", "value": "application/json"}, {"name": "Access-Control-Allow-Origin", "value": "*"}}})
+			}
 		} else {
 			go r.answer(cc, "Fetch.continueRequest", map[string]any{"requestId": p.RequestID})
 		}

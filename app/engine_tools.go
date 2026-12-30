@@ -92,6 +92,8 @@ type ToolCall struct {
 	Web bool `json:"web,omitempty"`
 	// Undo puts back what organize_files did (files_undo.go): the button on the reply asks for it.
 	Undo string `json:"undo,omitempty"`
+	// What the file it changed held before (its sum), and where that's kept: for a change that's taken back (hydra_tried.go).
+	from, kept string
 	// For a model in Ollama that asks for the same again (ollama_slips.go), and never kept: what it read, as it was
 	// then, whether it makes something else each time, and whether it went wrong with some of it done.
 	read   fileNow
@@ -493,7 +495,8 @@ type toolSet struct {
 	toldRuns bool // the model has been told so (keepRun)
 	// The file the call just run wrote or changed, and its sum: RunWith keeps them on
 	// the call (ToolCall.File and Sum).
-	lastFile, lastSum string
+	lastFile, lastSum  string
+	lastFrom, lastKept string // what that file held before, and where that's kept (ToolCall.from, kept)
 	// assets is what this reply asks Chimera to make (make_assets; nil: it can't).
 	assets *engineAssets
 	// jobs is what this reply hands to the other computers (start_jobs; nil: it can't), and
@@ -791,6 +794,7 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
 	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.lastFile, ts.lastSum = name, nil, false, "", "", ""
 	ts.stays, ts.given, ts.readNow, ts.anew, ts.partly, ts.webNow = false, nil, fileNow{}, false, false, false
+	ts.lastFrom, ts.lastKept = "", ""
 	defer ts.atWork()()
 	if mark := takenOutRe.FindString(string(args)); mark != "" { // copied from an earlier call, in place of its words
 		return fmt.Sprintf(takenOutCall, mark), "Wasn't done: its words were a placeholder", true

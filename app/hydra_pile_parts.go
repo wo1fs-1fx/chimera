@@ -430,7 +430,9 @@ func (r *pileRun) work(ctx context.Context) {
 				break
 			}
 			go func() {
-				r.do(g)
+				if hydraGuarded("a part of a pile", func() { r.do(g) }) != nil {
+					r.endGo(g, nil, genEvent{Type: "error", Error: "Something in it broke off, and Chimera's log says where."})
+				}
 				select {
 				case ended <- struct{}{}:
 				case <-left:
@@ -647,8 +649,9 @@ func (r *pileRun) do(g *pileGo) {
 	text, ev := r.say(g, ask, false)
 	var got map[int]pileAnswer
 	if ev.Type != "done" { // what was whole by then is
+		whole := r.p.read(text, g.things, true)
 		r.mu.Lock()
-		r.sparesLocked(r.p.read(text, g.things, true))
+		r.sparesLocked(whole)
 		r.mu.Unlock()
 	}
 	if ev.Type == "done" {

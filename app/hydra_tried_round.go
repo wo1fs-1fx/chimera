@@ -18,11 +18,15 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,12 +48,14 @@ const (
 // after a change triedAgainTime. (vars for tests)
 var triedTime, triedSureTime, triedAgainTime = 26 * time.Second, 14 * time.Second, 40 * time.Second
 
+const triedBareWait = 5 * time.Second // for the first thing to use, on a page that opens without any
+
 // triedPage is a page to try out: the one in a reply, with the chat's folder behind it, or a file in that folder.
 type triedPage struct {
 	html   string // its words
 	rel    string // its path in the folder ("": it's in the reply)
 	folder string
-	held   bool // the chat has read the web: it reaches its own folder and code libraries alone (web_guard.go)
+	held   bool // the chat has read the web: of the code libraries only some come (startTried)
 }
 
 // triedPageAt is a page of a folder as it is now.
@@ -67,6 +73,7 @@ type triedStep struct {
 	Put   string  // what was typed, picked or set
 	Set   bool    // it goes in at once: a date isn't typed
 	Long  bool    // the keys are held, as in a game
+	May   bool    // it's passed over when it can't be done
 	X, Y  float64 // where on a drawing, in parts of its width and height
 }
 
@@ -80,7 +87,16 @@ type triedMarks struct {
 	Stands map[string][2]int `json:"stands"` // how far down its lists are, and how far they go
 	Moved  map[string]int    `json:"moved"`  // how far they went by themselves since the last thing that was done
 	Did    bool              `json:"did"`    // it answered that at all
+	Idle   bool              `json:"idle"`   // and nothing came of it that nobody sees either: no sound, no copy, no question
 	Names  map[string]string `json:"names"`  // what a person would call its parts and lists (as it opens)
+	// As it opens: how many pictures show, and the words that are there and don't show, by what hides them.
+	Pictures int                    `json:"pictures"`
+	Hidden   map[string]triedHidden `json:"hidden"`
+}
+
+type triedHidden struct {
+	N    int    // characters
+	Says string // how they begin
 }
 
 type triedOdd struct { // words that may be code
@@ -153,23 +169,38 @@ type triedRig struct {
 	slow   bool                 // the page gets more time after each thing: a second look (hydra_tried_same.go)
 	halted bool                 // its scripts were stopped, and are off
 	quiet  bool                 // its Chrome has gone silent (page_stuck.go)
+	bare   bool                 // there's nothing to use on the page as it opens, however long one waits
 	stops  chan json.RawMessage // where the next page stops as it opens (hydra_tried_there.go)
 }
 
+// triedLibraries are more places that pages load code from. A chat that has read the web keeps to webLibraries (web_guard.go).
+var triedLibraries = []string{"cdn.plot.ly", "d3js.org", "cdn.babylonjs.com", "threejs.org", "aframe.io", "code.highcharts.com", "www.gstatic.com",
+	"stackpath.bootstrapcdn.com", "maxcdn.bootstrapcdn.com", "use.fontawesome.com", "cdn.datatables.net", "pixijs.download", "code.createjs.com", "esm.run"}
+
+// startTried starts it. No page that's tried out reaches the internet, another computer or a program on this one, whatever
+// asks for that: a program presses its buttons, and "Send" would really send, "Lamp off" really switch. hydra_tried.js and
+// staysHome keep it from most of that, so that the page and its script hear of it. But a worker, a socket or an address with
+// the message in it goes past them, and so the browser itself has no way out (heldChrome). Only known code libraries come.
 func startTried(ctx context.Context, p triedPage, width int) (*triedRig, string) {
-	rig, why := startPageRig(ctx, p.held, playSwitches...)
+	more := triedLibraries
+	if p.held {
+		more = nil
+	}
+	p.held = true
+	rig, why := startRigWith(ctx, true, more, playSwitches...)
 	if rig == nil && ctx.Err() == nil { // on a computer that's busy, the first one may not come up in time
-		rig, why = startPageRig(ctx, p.held, playSwitches...)
+		rig, why = startRigWith(ctx, true, more, playSwitches...)
 	}
 	if rig == nil {
 		return nil, why
 	}
 	rig.play.Store(true) // it stays where it is, and its dialogs are answered (page_play.go)
 	rig.focus(ctx)
+	rig.tried.Store(true) // and nothing of it goes out to anybody (staysHome, noMail)
 	rig.before(ctx, playStandIns+"\n"+loopsHookJS+"\n"+triedJS)
 	x := &triedRig{rig: rig, page: p, width: width, hands: &pageHands{cc: rig.cc, scr: pageScreen{W: width, H: triedHigh}}}
 	x.hands.x, x.hands.y = float64(width)/2, 2
-	pattern := map[string]any{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}
+	pattern := map[string]any{"urlPattern": "*", "requestStage": "Request"}
 	for _, c := range []struct {
 		method string
 		params map[string]any
@@ -186,11 +217,74 @@ func startTried(ctx context.Context, p triedPage, width int) (*triedRig, string)
 	return x, ""
 }
 
+var homeRe = regexp.MustCompile(`^(?:[^.]+|(?:127|10|192\.168|169\.254|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\..*|.*\.(?:local|localhost|lan|home|internal|ts\.net))$`)
+
+// staysHome says of a request of a page that's tried out, whatever asks for it (a picture, a frame, a form), that it isn't
+// let out: anything asked of another computer at home or of a program on this one, and whatever would send something to
+// somebody. hydra_tried.js has the same for scripts, which hear of it. own is the page's own address.
+func staysHome(own, u, method string) bool {
+	x, err := url.Parse(u)
+	b, berr := url.Parse(own)
+	if err != nil || berr != nil || x.Host == "" || x.Host == b.Host {
+		return false
+	}
+	return home(u) || method != "GET" && method != "HEAD" && method != "OPTIONS"
+}
+
+// home is whether an address is another computer's in the same house, or a program's on this one.
+func home(u string) bool {
+	x, err := url.Parse(u)
+	return err == nil && homeRe.MatchString(x.Hostname())
+}
+
+// noMail serves a page that's tried out, and its scripts, with the addresses in them that begin with "mailto:" as x-mailto:,
+// which no program takes. Chrome hands the real ones to the person's own mail program without asking, a hidden one too, so a
+// contact form would leave a draft there each time its Send is pressed; and a script that goes to an address can't be stopped
+// on the page itself.
+type noMail struct {
+	http.ResponseWriter
+	words, begun bool
+	held         []byte
+}
+
+var mailtoRe = regexp.MustCompile("(?i)([\"'`=]\\s*)(mail(?:[\"'`]\\s*\\+\\s*[\"'`])?to:)")
+
+func (w *noMail) WriteHeader(status int) {
+	if w.begun {
+		return
+	}
+	kind := w.Header().Get("Content-Type")
+	w.begun, w.words = true, strings.HasPrefix(kind, "text/") || strings.Contains(kind, "script") || strings.Contains(kind, "json")
+	if w.words {
+		w.Header().Del("Content-Length")
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *noMail) Write(b []byte) (int, error) {
+	if w.WriteHeader(http.StatusOK); !w.words {
+		return w.ResponseWriter.Write(b)
+	}
+	w.held = append(w.held, b...)
+	return len(b), nil
+}
+
+func (w *noMail) done() {
+	_, _ = w.ResponseWriter.Write(mailtoRe.ReplaceAll(w.held, []byte("${1}x-$2")))
+}
+
 func (x *triedRig) stop() {
 	if x != nil {
 		x.rig.cur.Store(nil)
 		x.rig.stop()
 	}
+}
+
+// asked is how often the page has asked for something: another page, a picture, a file of the person's.
+func (l *pageLog) asked() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.asks + len(l.went)
 }
 
 var errTriedLate = errors.New("it hadn't finished loading in time")
@@ -233,13 +327,16 @@ func (x *triedRig) open(ctx context.Context) (a triedAfter, err error) {
 	case <-ctx.Done():
 		return a, ctx.Err()
 	}
-	for {
+	for until := time.Now().Add(10 * time.Second); ; {
 		var there bool
 		if err := x.hands.eval(ctx, `String(location.pathname.startsWith(`+jsArg(at)+`) && document.readyState !== "loading" && !!window.__tried)`, &there, 0); err != nil {
 			return a, err
 		}
 		if there {
 			break
+		}
+		if time.Now().After(until) { // one that writes itself anew once it's there never comes to its end
+			return a, errTriedLate
 		}
 		if hold(ctx, 0, 40*time.Millisecond); ctx.Err() != nil {
 			return a, ctx.Err()
@@ -258,12 +355,34 @@ func (x *triedRig) open(ctx context.Context) (a triedAfter, err error) {
 		}
 		hold(ctx, 0, 50*time.Millisecond)
 	}
-	return a, x.after(ctx, 200*time.Millisecond, 1500*time.Millisecond, true, &a)
+	opened := func() error { return x.after(ctx, 200*time.Millisecond, 1500*time.Millisecond, true, &a) }
+	if err := opened(); err != nil || x.bare {
+		return a, err
+	}
+	for until, waited := time.Now().Add(triedBareWait), false; ; waited = true { // it may still stand behind its "Loading…"
+		var on triedOn // whether there's anything to use that nothing lies over
+		if err := x.hands.eval(ctx, "__tried.controls()", &on, 0); err != nil {
+			return a, err
+		}
+		if on.Keys || slices.ContainsFunc(on.List, func(c triedControl) bool { return !c.Under }) {
+			if waited {
+				return a, opened()
+			}
+			return a, nil
+		}
+		if time.Now().After(until) {
+			x.bare = true
+			return a, nil
+		}
+		if hold(ctx, 0, 250*time.Millisecond); ctx.Err() != nil {
+			return a, ctx.Err()
+		}
+	}
 }
 
 func (x *triedRig) after(ctx context.Context, least, most time.Duration, first bool, a *triedAfter) error {
 	if *a = (triedAfter{}); x.slow {
-		least, most = 700*time.Millisecond, most+700*time.Millisecond
+		least, most = map[bool]time.Duration{true: 1200, false: 700}[first]*time.Millisecond, most+time.Second
 	}
 	return x.hands.eval(ctx, fmt.Sprintf("__tried.after(%d,%d,%t)", least.Milliseconds(), most.Milliseconds(), first), a, most)
 }
@@ -510,7 +629,11 @@ func tryPage(ctx context.Context, p triedPage, was *triedRound) *triedRound {
 			x.stop()
 		}
 	}()
-	both := func(do func(i int)) { sideBySide(len(widths), do) }
+	both := func(do func(i int)) {
+		if !sideBySide(len(widths), do) {
+			r.fails("something in it broke off")
+		}
+	}
 	both(func(i int) {
 		if rigs[i], whys[i] = startTried(ctx, p, widths[i]); rigs[i] == nil {
 			return
@@ -530,17 +653,21 @@ func tryPage(ctx context.Context, p triedPage, was *triedRound) *triedRound {
 	return r
 }
 
-// sideBySide does n things at a time, and waits for all of them.
-func sideBySide(n int, do func(i int)) {
+// sideBySide does n things at a time, and waits for all of them. Whether they all came to their end.
+func sideBySide(n int, do func(i int)) (ok bool) {
 	var wg sync.WaitGroup
+	var broke atomic.Bool
 	for i := range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			do(i)
+			if hydraGuarded("a page's tryout", func() { do(i) }) != nil {
+				broke.Store(true)
+			}
 		}()
 	}
 	wg.Wait()
+	return !broke.Load()
 }
 
 func (r *triedRound) failed() bool {
@@ -711,7 +838,7 @@ func (r *triedRound) opened(ctx context.Context, x *triedRig, w *triedWalk, a tr
 	}
 	r.reads(ctx, x)
 	r.look(x, w, a, pageMark{})
-	return true
+	return !r.failed()
 }
 
 // whatNext is what to do next on a page: a drawing that hasn't been used, the keys, then the control that was used least.
@@ -763,13 +890,14 @@ func (r *triedRound) whatNext(ctx context.Context, x *triedRig, u *triedUsing, w
 
 // step does one thing and takes in what came of it. err ends the round.
 func (r *triedRound) step(ctx context.Context, x *triedRig, w *triedWalk, s triedStep, last *triedAfter) (cant string, broke bool, err error) {
-	m := x.log.mark()
+	m, asked := x.log.mark(), x.log.asked()
 	cant, err = x.do(ctx, s)
 	if err == nil && cant != "" {
 		return cant, false, nil
 	}
 	if err == nil {
 		err = x.after(ctx, 50*time.Millisecond, 480*time.Millisecond, false, last)
+		last.Marks.Idle = last.Marks.Idle && x.log.asked() == asked
 	}
 	if err != nil {
 		where, stuck := x.hangs(ctx, err)
@@ -789,15 +917,13 @@ func (r *triedRound) step(ctx context.Context, x *triedRig, w *triedWalk, s trie
 		return "", true, nil // it only took long, or went somewhere: the next begins on a new one
 	}
 	w.Steps, w.Marks = append(w.Steps, s), append(w.Marks, last.Marks)
-	if last.Lacks {
-		r.fails("something it loads from the internet didn't come")
-		return "", false, errors.New(r.Why)
-	}
-	if last.Sends { // it was kept from that, so what it does next says nothing: that walk ends here
+	if last.Lacks || last.Sends { // it was kept from that, or didn't get it, so what it does next says nothing: that walk ends here
 		w.Broke = true
 		return "", true, nil
 	}
-	w.Broke = r.look(x, w, *last, m)
+	if w.Broke = r.look(x, w, *last, m); r.failed() {
+		return "", false, errors.New(r.Why)
+	}
 	return "", w.Broke, nil
 }
 
@@ -811,6 +937,9 @@ func (r *triedRound) again(ctx context.Context, x *triedRig, was *triedWalk) *tr
 	}
 	for _, s := range was.Steps {
 		cant, broke, err := r.step(ctx, x, w, s, &a)
+		if cant != "" && s.May {
+			continue
+		}
 		if cant != "" {
 			w.Cant, w.next = cant, s
 		}
@@ -907,6 +1036,9 @@ func (r *triedRound) makeSure(ctx context.Context, rigs []*triedRig, both func(f
 		}
 	})
 	r.Faults = slices.DeleteFunc(r.Faults, func(f *triedFault) bool { return !sure[f] })
+	if slices.ContainsFunc(r.Faults, func(f *triedFault) bool { return f.Kind == "broke" && !strings.HasPrefix(f.Key, lacksKey) }) { // that tells of the file as well (lacksFiles)
+		r.Faults = slices.DeleteFunc(r.Faults, func(f *triedFault) bool { return strings.HasPrefix(f.Key, lacksKey) })
+	}
 }
 
 // shorten says whether a fault comes again, and leaves it with the last steps that are enough for it.

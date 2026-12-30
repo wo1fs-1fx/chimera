@@ -60,6 +60,7 @@ func (r *triedRound) heldThere(ctx context.Context, x *triedRig, f *triedFault) 
 	}
 	go func() {
 		defer close(over)
+		defer hydraNet("a page's tryout", nil)
 		if n := len(f.Steps); n > 0 {
 			_, _ = x.do(ctx, f.Steps[n-1])
 			hold(ctx, 0, 400*time.Millisecond) // it may come a moment later

@@ -261,7 +261,9 @@ func (l *hydraLead) lead(way *hydraWay) {
 	if l.app.askHub(false) {
 		l.app.node.heartbeat() // who is free: as last heard, whoever said how it's done is still at that
 	}
-	l.over(way.work(l))
+	end := hydraEnd{Why: hydraBroke}
+	_ = hydraGuarded("a run", func() { end = way.work(l) })
+	l.over(end)
 }
 
 // hydraLeads is whether a chat's run is being led now.

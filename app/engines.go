@@ -4437,7 +4437,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			ts.lastSaved[p] = sum
 		}
 		call := ToolCall{ID: c.id, Name: c.name, Args: c.args, Result: result, Error: bad, Shown: shown, Secs: round1(time.Since(t0).Seconds()),
-			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Seen: ts.lastSeen, Saved: ts.lastSaved, Past: ts.pastNow, Web: ts.webNow, Undo: ts.lastUndo, read: ts.readNow, anew: ts.anew, partly: ts.partly}
+			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Seen: ts.lastSeen, Saved: ts.lastSaved, Past: ts.pastNow, Web: ts.webNow, Undo: ts.lastUndo, from: ts.lastFrom, kept: ts.lastKept, read: ts.readNow, anew: ts.anew, partly: ts.partly}
 		loop.did(call)
 		return call, ctx.Err() == nil
 	}

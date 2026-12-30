@@ -469,6 +469,7 @@ func (ts *toolSet) keepVersion(root, rel string, old []byte) (string, error) {
 	if err := writeSaved(dst, old, 0o644); err != nil {
 		return "", err
 	}
+	ts.lastFrom, ts.lastKept = bytesSum(old), dst
 	if extra := len(entries) + 1 - writeHistoryMax; extra > 0 {
 		names := make([]string, 0, len(entries))
 		for _, e := range entries {

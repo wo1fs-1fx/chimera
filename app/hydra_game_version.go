@@ -73,6 +73,7 @@ func (g *gameWork) aside(do func()) {
 	g.beside.Add(1)
 	go func() {
 		defer g.beside.Done()
+		defer hydraNet("a version of a game", nil)
 		do()
 	}()
 }

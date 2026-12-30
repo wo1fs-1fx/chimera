@@ -507,10 +507,12 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 			return
 		}
 		_, _ = r.cc.call(context.WithoutCancel(ctx), "Fetch.disable", nil)
+		r.walks.Store(false)
 		_, _ = r.cc.call(context.WithoutCancel(ctx), "Page.navigate", map[string]any{"url": "about:blank"})
 		_, _ = r.cc.call(context.WithoutCancel(ctx), "Emulation.setScriptExecutionDisabled", map[string]any{"value": false}) // off after one that ran without end
 	}()
-	pattern := map[string]any{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}
+	pattern := map[string]any{"urlPattern": "*", "requestStage": "Request"}
+	r.walks.Store(true)                                                                                             // its forms are sent, and nobody gets them
 	_, _ = r.cc.call(ctx, "Fetch.enable", map[string]any{"patterns": []any{pattern}})                               // it stays where it is (keep)
 	_, _ = r.cc.call(ctx, "Browser.setDownloadBehavior", map[string]any{"behavior": "deny", "eventsEnabled": true}) // a button that gives a file, or asks for one, did something
 	_, _ = r.cc.call(ctx, "Page.setInterceptFileChooserDialog", map[string]any{"enabled": true})

@@ -76,6 +76,7 @@ func crewIn(ctx context.Context, dir string, most int) (*gameCrew, error) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer hydraNet("the robot's tab", nil)
 			if t, err := gameTabIn(ctx, dir, false); err == nil && t != nil {
 				if t.open("try.html", gameDesk) != nil {
 					t.close()
@@ -124,6 +125,7 @@ func (c *gameCrew) each(n int, do func(t *gameTab, i int) error) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer hydraNet("the robot's try", &errs[i])
 			errs[i] = c.with(func(t *gameTab) error { return do(t, i) })
 		}()
 	}
@@ -667,6 +669,7 @@ func gameOpens(ctx context.Context, dir string, shot func(name string, jpeg []by
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer hydraNet("the look at the game", &errs[i])
 			t, err := gameTabIn(ctx, dir, true)
 			if err != nil {
 				errs[i] = err

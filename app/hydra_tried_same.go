@@ -7,26 +7,32 @@ package main
 //
 // So everything that was done to the page before is done again, step for step, and at each step it's asked what was there
 // then and isn't now: a part with a name that's empty, a list with fewer choices, fewer things to use, a drawing with nothing
-// on it, hardly any words, a list that has moved by itself, a button that does nothing any more. What a page does differently
-// by itself, from one opening to the next, isn't held against the change, and what looks lost is looked at once more on both.
+// on it, hardly any words, a list that has moved by itself, a button that does nothing any more. What has no name is looked for
+// in the page's own files: words, pictures and rules of its style that stand nowhere now (unnamedLosses). What a page does
+// differently by itself, from one opening to the next, isn't held against the change, and what looks lost is looked at once more
+// on both.
 
 import (
 	"context"
 	"fmt"
+	"html"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // triedLoss is something that was there before a change and isn't after it.
 type triedLoss struct {
-	Kind string // part, list, uses, drawing, words, stands, dead or cant
+	Kind string // part, list, uses, drawing, words, stands, dead or cant; hidden, text, pictures or style: what has no name; quiet
 	At   string // which one
 	Name string // what a person would call it
 	Said string // in words, for the model
 	Walk int    // the walk it was seen on,
 	Step int    // and after how many of its steps
 	View bool   // it's about what shows and what a press does, not about what there is
+	Sign bool   // it's a part of a few words, or one that says that the page is still loading
 }
 
 func (l triedLoss) key() string { return l.Kind + " " + l.At }
@@ -48,6 +54,14 @@ func (l triedLoss) short() string {
 		return "a drawing was empty"
 	case "words":
 		return "most of its words were gone"
+	case "hidden":
+		return "“" + name + "” didn't show any more"
+	case "text":
+		return "“" + name + "” was gone"
+	case "pictures":
+		return "a picture was gone"
+	case "style":
+		return "much of its look was gone"
 	case "stands":
 		return "“" + name + "” had moved by itself"
 	}
@@ -121,13 +135,83 @@ func compareTried(was, is *triedRound, again func(old bool, walk *triedWalk) *tr
 		}
 		v.Came = append(v.Came, f)
 	}
-	for _, l := range lossesOf(was, is, pairs, again) {
+	quiet := v.keptQuiet(was, is, pairs, again)
+	if len(v.Gone) == 0 {
+		v.Lost = append(v.Lost, quiet...)
+	}
+	for _, l := range append(lossesOf(was, is, pairs, again), unnamedLosses(was, is)...) {
 		if !slices.ContainsFunc(v.Lost, func(o triedLoss) bool { return o.key() == l.key() }) {
 			v.Lost = append(v.Lost, l)
 		}
 	}
 	return v
 }
+
+// keptQuiet takes back what's only said to be gone: the error of a button that does nothing at all now. A model that's told of
+// an error likes to put a try around it, or to turn back before it, and "Buy" then buys nothing without a word. That's still
+// wrong with the page, under the same key. But a button may have nothing to do as long as nothing is typed in or picked, so
+// it's pressed with its fields filled in as well, and again after each of the other things that can be done there. And one
+// may do what can't be seen at all ("Mute"): so it's only asked after a change that turns back somewhere, or leaves code out.
+func (v *triedVerdict) keptQuiet(was, is *triedRound, pairs []triedPair, again func(bool, *triedWalk) *triedWalk) (lost []triedLoss) {
+	old, now := was.words(), is.words()
+	if len(now) > len(old) && len(turnsBackRe.FindAllString(now, -1)) <= len(turnsBackRe.FindAllString(old, -1)) {
+		return nil
+	}
+	idle := func(w *triedWalk, i int) bool { return w != nil && i < len(w.Marks) && w.Marks[i].Idle }
+	v.Gone = slices.DeleteFunc(v.Gone, func(f *triedFault) bool {
+		if f.Kind != "broke" || len(f.Steps) == 0 || f.Steps[len(f.Steps)-1].Do != "press" {
+			return false
+		}
+		s, on, at := f.Steps[len(f.Steps)-1], -1, map[*triedWalk]int{}
+		for i, p := range pairs {
+			if k := slices.Index(p.was.Found, f.Key); k >= 0 && p.was.FoundAt[k] > 0 && p.was.FoundAt[k] <= len(p.is.Marks) {
+				if !idle(p.is, p.was.FoundAt[k]-1) {
+					return false
+				}
+				on, at[p.is] = i, p.was.FoundAt[k]
+			}
+		}
+		if on < 0 {
+			return false
+		}
+		if again != nil {
+			if n := len(f.ways); n > 1 && !idle(again(false, &triedWalk{Narrow: f.Narrow, Steps: f.ways[n-1]}), len(f.ways[n-1])-1) {
+				return false
+			}
+			press, steps := s, slices.Clone(f.Steps)
+			press.May = true
+			for _, w := range is.Walks {
+				for _, o := range w.Steps { // (nothing's emptied again: then it may say so)
+					o.May = true
+					if w.Narrow == f.Narrow && o != press && o.Do != "enter" && (o.Do != "fill" || o.Put != "") && !slices.Contains(steps, o) && len(steps) < 30 {
+						steps = append(steps, o, press)
+					}
+				}
+			}
+			w := again(false, &triedWalk{Narrow: f.Narrow, Steps: steps})
+			if w == nil { // it couldn't be looked at: then nothing's held against it
+				return false
+			}
+			for i, o := range w.Steps {
+				if (o == press || o == s) && !idle(w, i) {
+					return false
+				}
+			}
+		}
+		still := *f
+		still.What = "nothing at all. The error that came of it before doesn't come any more, but what it's there for isn't done either"
+		still.Short = calledShort(s.Words) + " did nothing at all when it was pressed"
+		v.Still, is.Faults = append(v.Still, &still), append(is.Faults, &still)
+		for w, n := range at { // where it was seen, for the next change
+			w.Found, w.FoundAt = append(w.Found, f.Key), append(w.FoundAt, n)
+		}
+		lost = append(lost, triedLoss{Kind: "quiet", View: true, At: s.Css, Name: s.Words, Walk: on, Said: "the error doesn't come any more when " + s.said() + ", but now nothing happens at all"})
+		return true
+	})
+	return lost
+}
+
+var turnsBackRe = regexp.MustCompile(`\b(?:catch|return)\b|\bif\s*\(|\?\.|&&|\|\|`)
 
 // triedPair is a walk before a change, and the same after it.
 type triedPair struct{ was, is *triedWalk }
@@ -210,7 +294,7 @@ func lossesOf(was, is *triedRound, pairs []triedPair, again func(bool, *triedWal
 			names[k] = firstOf(names[k], n)
 		}
 	}
-	had := map[string]bool{}
+	had, now := map[string]bool{}, is.words()
 	restless := was.Restless || is.Restless
 	note := func(l triedLoss, n, step int) {
 		if had[l.key()] || unsteady[l.key()] || restless && l.Kind == "dead" {
@@ -221,7 +305,7 @@ func lossesOf(was, is *triedRound, pairs []triedPair, again func(bool, *triedWal
 		out = append(out, l)
 	}
 	for n, p := range pairs {
-		for _, l := range pairLosses(p) {
+		for _, l := range pairLosses(p, now) {
 			note(l, n, l.Step)
 		}
 	}
@@ -256,7 +340,7 @@ func lossesOf(was, is *triedRound, pairs []triedPair, again func(bool, *triedWal
 		})
 		losses := byWalk[n] // when they can't be looked at, it's taken for gone: the page goes back to how it was
 		if p2.was != nil && p2.is != nil {
-			losses = pairLosses(p2)
+			losses = pairLosses(p2, now)
 		}
 		for _, l := range losses {
 			sure[l.key()] = true
@@ -268,12 +352,16 @@ func lossesOf(was, is *triedRound, pairs []triedPair, again func(bool, *triedWal
 // pairLosses are what's gone on one walk. From the step on that had broken the page nothing is alike any more: what a
 // mended button does is news. And a page that broke as it opened never got to its first view. What it holds may be missed
 // then, but not that a part doesn't show now, or that the tab it opens with has nothing left to do: a mend that was right was
-// taken back for that (Dec 29 2026).
-func pairLosses(p triedPair) (out []triedLoss) {
+// taken back for that (Dec 29 2026). Nor that "Loading…" is gone.
+func pairLosses(p triedPair, now string) (out []triedLoss) {
 	half := p.was.brokeAtOnce()
+	madeWay := func(l triedLoss) bool { // it still stands in the page's files: the page itself takes it away as it opens
+		name, _, _ := strings.Cut(strings.TrimPrefix(l.At, "#"), "#")
+		return l.Sign && name != "" && strings.Contains(now, name)
+	}
 	add := func(ls []triedLoss, step int) {
 		for _, l := range ls {
-			if !(half && l.View) && !slices.ContainsFunc(out, func(o triedLoss) bool { return o.key() == l.key() }) {
+			if !(half && (l.View || madeWay(l))) && !slices.ContainsFunc(out, func(o triedLoss) bool { return o.key() == l.key() }) {
 				l.Step = step
 				out = append(out, l)
 			}
@@ -318,10 +406,9 @@ func lossesAt(a, b triedMarks, load bool) (out []triedLoss) {
 		}
 		switch {
 		case !full(x):
-		case y[0] == 0:
-			add("part", k, "`%s` isn't there any more: it held %s", k, holds(x))
-		case !full(y):
-			add("part", k, "`%s` is empty: it held %s", k, holds(x))
+		case y[0] == 0 || !full(y):
+			add("part", k, map[bool]string{true: "`%s` isn't there any more: it held %s", false: "`%s` is empty: it held %s"}[y[0] == 0], k, holds(x))
+			out[len(out)-1].Sign = x[2] < 6 && x[3] < 60 || loadingRe.MatchString(k)
 		case x[1] > 0 && y[1] == 0:
 			add("part", k, "`%s` doesn't show any more: it held %s", k, holds(x))
 			out[len(out)-1].View = true
@@ -358,6 +445,12 @@ func lossesAt(a, b triedMarks, load bool) (out []triedLoss) {
 			add("drawing", k, "the drawing `%s` isn't there any more", k)
 		}
 	}
+	for _, k := range slices.Sorted(maps.Keys(b.Hidden)) { // (it has just opened: only then they're counted)
+		if n := b.Hidden[k].N - a.Hidden[k].N; n >= 12 && a.Words-b.Words >= max(n/2, 12) {
+			add("hidden", k, "`%s` doesn't show any more: it holds %s, “%s”", strings.Trim(sortSaid(k), "`"), countOf(b.Hidden[k].N, "character", "characters"), b.Hidden[k].Says)
+			out[len(out)-1].Name, out[len(out)-1].View = b.Hidden[k].Says, true
+		}
+	}
 	if a.Words >= 160 && b.Words*2 < a.Words {
 		add("words", "words", "the page shows %d characters, where it showed %d", b.Words, a.Words)
 	}
@@ -385,6 +478,87 @@ func lossesAt(a, b triedMarks, load bool) (out []triedLoss) {
 				add("stands", k, "`%s` jumps by %d pixels by itself, where it stayed where it was", k, d)
 			}
 		}
+	}
+	return out
+}
+
+// loadingRe finds a part that's only there until the page is, by its id.
+var loadingRe = regexp.MustCompile(`(?i)(?:^#|[-_]|pre|page|app)load|loading|spinner|splash|skeleton`)
+
+var (
+	notWordsRe = regexp.MustCompile(`(?is)<!--.*?-->|<(script|style|title|template|noscript)\b.*?</(?:script|style|title|template|noscript)\s*>`)
+	anyTagRe   = regexp.MustCompile(`(?s)<[^<>]*>`)
+	ownStyleRe = regexp.MustCompile(`(?is)<style\b[^>]*>(.*?)</style\s*>`)
+	cssNoteRe  = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	pictureRe  = regexp.MustCompile(`(?i)<(?:img|svg|video|picture)\b|\burl\(`)
+	anyWordRe  = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Thai}]|[\p{L}\p{N}\p{M}]+`)
+)
+
+// words is all that a page and the files it loads hold.
+func (r *triedRound) words() string {
+	var b strings.Builder
+	b.WriteString(r.page.html)
+	for _, k := range slices.Sorted(maps.Keys(r.src)) {
+		if k != r.page.name() {
+			b.WriteString("\n" + r.src[k])
+		}
+	}
+	return b.String()
+}
+
+// unnamedLosses are the words, pictures and rules of its style that a page's own files held before a change and don't hold any more.
+// Nothing of that has a name on the page. A small model that writes its page out again leaves out what it takes for known ("/*
+// styles as before */", "<!-- the other questions as before -->"), and the page works all the same. What's only put in other
+// words isn't meant, nor what has moved to another file or into a script.
+func unnamedLosses(was, is *triedRound) (out []triedLoss) {
+	old, now := was.words(), is.words()
+	if was.page.html == "" || is.page.html == "" || old == now {
+		return nil
+	}
+	has := map[string]bool{}
+	for _, w := range anyWordRe.FindAllString(strings.ToLower(html.UnescapeString(now)), -1) {
+		has[w] = true
+	}
+	first, gone := "", 0
+	for _, run := range anyTagRe.Split(notWordsRe.ReplaceAllString(was.page.html, "<>"), -1) {
+		run = strings.Join(strings.Fields(html.UnescapeString(run)), " ")
+		n, missing := 0, 0
+		for _, w := range anyWordRe.FindAllString(strings.ToLower(run), -1) {
+			if n++; !has[w] {
+				missing++
+			}
+		}
+		if n >= 3 && missing*2 > n && strings.IndexFunc(run, unicode.IsLetter) >= 0 {
+			gone += len([]rune(run))
+			first = firstOf(first, run)
+		}
+	}
+	if gone >= 40 {
+		out = append(out, triedLoss{Kind: "text", At: "text", Name: shortLine(first, 40), Said: fmt.Sprintf("%s of its words are gone, from “%s” on", fmt.Sprint(gone)+" characters", shortLine(first, 80))})
+	}
+	shows := func(r *triedRound) (n int) {
+		for _, w := range r.Walks {
+			n = max(n, w.Load.Pictures)
+		}
+		return n
+	}
+	if a, b := len(pictureRe.FindAllString(old, -1)), len(pictureRe.FindAllString(now, -1)); b < a && shows(is) < shows(was) {
+		out = append(out, triedLoss{Kind: "pictures", At: "pictures", Said: fmt.Sprintf("it shows %s, where it showed %d", countOf(shows(is), "picture", "pictures"), shows(was))})
+	}
+	rules := func(r *triedRound) (n int) {
+		css := ""
+		for _, m := range ownStyleRe.FindAllStringSubmatch(r.page.html, -1) {
+			css += m[1]
+		}
+		for k, s := range r.src {
+			if strings.HasSuffix(strings.ToLower(k), ".css") {
+				css += s
+			}
+		}
+		return strings.Count(cssNoteRe.ReplaceAllString(css, ""), "{")
+	}
+	if a, b := rules(was), rules(is); a >= 4 && b*4 < a*3 {
+		out = append(out, triedLoss{Kind: "style", At: "style", Said: fmt.Sprintf("its style has %s, where it had %d", countOf(b, "rule", "rules"), a)})
 	}
 	return out
 }

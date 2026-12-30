@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"html"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -61,7 +62,16 @@ func (r *triedRound) look(x *triedRig, w *triedWalk, a triedAfter, m pageMark) (
 	if n := len(w.Steps); n > 0 {
 		last = w.Steps[n-1]
 	}
-	for _, e := range x.thrown(m) {
+	thrown, elsewhere := x.thrown(m)
+	if elsewhere {
+		r.fails("it needs what a page has only where it belongs, not in the chat")
+		return true
+	}
+	if own := x.lacksOwn(); own != "" && len(w.Steps) == 0 { // whatever it's for doesn't work, and no error tells of it
+		name, _, _ := strings.Cut(own, ": ")
+		r.finds(x, w, &triedFault{Kind: "broke", Key: lacksKey + name, What: "the page asks for a file it's made of, and doesn't get it: " + own, Short: "a file it's made of wasn't there"})
+	}
+	for _, e := range thrown {
 		broke = true
 		if key := r.page.errorKey(e, src); !slices.Contains(w.Found, key) {
 			r.finds(x, w, &triedFault{Kind: "broke", Key: key, What: "script error: " + r.page.quotedError(e, src) + x.lacksFiles(), Short: brokeShort(last)})
@@ -84,17 +94,48 @@ func (r *triedRound) look(x *triedRig, w *triedWalk, a triedAfter, m pageMark) (
 
 // ---------- errors ----------
 
-// thrown are the errors the page threw since a mark that are its own.
-func (x *triedRig) thrown(m pageMark) (out []string) {
+// thrown are the errors the page threw since a mark that are its own. elsewhere: it needs what only the chat keeps from it, so
+// what it does here says nothing of what it does where the person opens it.
+func (x *triedRig) thrown(m pageMark) (out []string, elsewhere bool) {
 	x.log.mu.Lock()
 	defer x.log.mu.Unlock()
 	for _, e := range x.log.exceptions[min(m.exceptions, len(x.log.exceptions)):] {
-		if ownError(e) {
+		switch {
+		case x.page.rel != "" && onlyHereRe.MatchString(e):
+			elsewhere = true
+		case ownError(e) && !(x.page.held && heldMediaRe.MatchString(e)):
 			out = append(out, e)
 		}
 	}
-	return out
+	return out, elsewhere
 }
+
+// onlyHereRe are errors of a page's in a folder that the person's own browser wouldn't throw: a page in the chat has no address
+// of its own, so it has no database, and may not ask for a file to save to. heldMediaRe are those of a sound or a picture that
+// Chimera keeps from it.
+var (
+	onlyHereRe  = regexp.MustCompile(`is sandboxed and lacks|is denied in this context|Sandboxed documents aren't allowed`)
+	heldMediaRe = regexp.MustCompile(`NotSupportedError|EncodingError`)
+)
+
+const lacksKey = "broke lacks "
+
+// lacksOwn is a script or a style sheet of a page in a folder that isn't where the page asks for it ("": they're all there).
+// (One in a reply may stand in the block below it.)
+func (x *triedRig) lacksOwn() string {
+	x.log.mu.Lock()
+	defer x.log.mu.Unlock()
+	if x.page.rel != "" {
+		for _, f := range x.log.failed {
+			if ownFileRe.MatchString(f) {
+				return f
+			}
+		}
+	}
+	return ""
+}
+
+var ownFileRe = regexp.MustCompile("^`[^`]+\\.(?:m?js|jsx|css)`: ")
 
 // lacksFiles names the files of its own that the page asks for and doesn't get: what comes of that looks like something else.
 func (x *triedRig) lacksFiles() string {
@@ -126,12 +167,19 @@ func ownError(e string) bool {
 		return false
 	}
 	m := errorPlaceRe.FindStringSubmatch(e)
-	if m == nil { // a mistake in the page's own import map has no line (page_library.go)
-		return strings.Contains(e, "import map")
+	if m == nil { // one in its import map has no line (page_library.go), nor has one in a script it made as it opened (Babel, of React)
+		return strings.Contains(e, "import map") || madeErrorRe.MatchString(e)
 	}
 	own := m[2] == "the page" || strings.HasPrefix(m[2], "`")
-	return own || strings.Contains(e, "called from the page, line ")
+	return own || strings.Contains(e, "called from the page, line ") || notReactRe.MatchString(e)
 }
+
+// madeErrorRe is an error in a script that has no place, and notReactRe what Babel says of React that it can't read: the page
+// stays blank then.
+var (
+	madeErrorRe = regexp.MustCompile(`^Uncaught (?:\(in promise\) )?(?:Reference|Type|Range|Syntax)?Error: `)
+	notReactRe  = regexp.MustCompile(`^Uncaught (?:\(in promise\) )?SyntaxError: \S*(?:Inline Babel script|\.[jt]sx?): `)
+)
 
 var numbersRe = regexp.MustCompile(`\d+(?:[.,]\d+)*`)
 
@@ -275,7 +323,7 @@ func oddWords(o triedOdd, src map[string]string) bool {
 		return name != "" && madeUp(name, files) && !handles(files, `\${`, `"${`, `'${`)
 	case strings.HasPrefix(bit, "{{"):
 		name := jsWordRe.FindString(bit[2:])
-		return name != "" && madeUp(name, files) && !handles(files, `\{\{`, `"{{"`, `'{{'`, "`{{`", `{{(`, `{{\s`)
+		return name != "" && madeUp(name, scriptsOf(src)) && !handles(files, `\{\{`, `"{{"`, `'{{'`, "`{{`", `{{(`, `{{\s`)
 	case strings.HasPrefix(bit, "<"):
 		return oddTag(text, bit, files)
 	}
@@ -293,17 +341,17 @@ func oddWords(o triedOdd, src map[string]string) bool {
 	}
 	before, after := strings.Fields(text[:at]), strings.Fields(text[at+len(word):])
 	near := word
-	hasWord := func(s string) bool { return len(jsWordRe.FindString(s)) > 2 }
-	if n := len(before); n > 0 && hasWord(before[n-1]) {
-		near = strings.Join(before[max(0, n-2):], " ") + " " + near
+	hasWord := func(s string) bool { return len(jsWordRe.FindString(s)) > 1 }
+	if n := len(before); n > 0 && hasWord(before[n-1]) { // (the next but one may be a name that's filled in)
+		near = before[n-1] + " " + near
 	}
 	if len(after) > 0 && hasWord(after[0]) && !strings.HasPrefix(text[at+len(word):], after[0]) {
-		near += " " + strings.Join(after[:min(2, len(after))], " ")
+		near += " " + after[0]
 	}
-	if near != word {
-		return !stands(near) && !stands(text)
+	if near != word && (stands(near) || stands(text)) {
+		return false
 	}
-	// It stands alone, or beside a sign or a number: somebody meant it if the code has it as words to show.
+	// Somebody meant it if the code has it as words to show.
 	for _, s := range files {
 		s = oddAskedRe.ReplaceAllString(s, "")
 		for _, q := range []string{`"` + word + `"`, `'` + word + `'`, "`" + word + "`", ">" + word + "<"} {
@@ -312,8 +360,25 @@ func oddWords(o triedOdd, src map[string]string) bool {
 			}
 		}
 	}
-	return !stands(text) || text == word || len(text) < len(word)+3
+	return near != word || !stands(text) || text == word || len(text) < len(word)+3
 }
+
+// scriptsOf are the scripts of a page and of its files, without {{places}} to be filled in: those are nobody's names.
+func scriptsOf(src map[string]string) (out []string) {
+	for name, s := range src {
+		if ext := strings.ToLower(path.Ext(name)); ext == "" || isPageFile(name) || strings.HasPrefix(strings.TrimSpace(s), "<") {
+			var b strings.Builder
+			for _, m := range scriptTagRe.FindAllStringSubmatch(s, -1) {
+				b.WriteString(m[2] + "\n")
+			}
+			s = b.String()
+		}
+		out = append(out, placesRe.ReplaceAllString(s, ""))
+	}
+	return out
+}
+
+var placesRe = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 
 // madeUp says whether a name is one the page's own code goes by, outside of such a sign.
 func madeUp(name string, files []string) bool {
