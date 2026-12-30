@@ -728,6 +728,13 @@ func (r *tableRun) suited(things []*tableThing) []*tableThing {
 	defer r.mu.Unlock()
 	for _, t := range out {
 		r.left = append(r.left, tableLeft{name: t.name, why: r.fits[t].says(), url: t.page()})
+		// A line that speaks of it isn't about the others: "The Fern River in the east is 3,650 km long". Only where it's called the same as
+		// what stands in one list with it, since a country may well have 11% of the Earth's land.
+		if kind := headNoun(t.what); kind != "" && slices.ContainsFunc(things, func(o *tableThing) bool {
+			return !slices.Contains(out, o) && t.twoOf(o) && headNoun(o.what) == kind
+		}) {
+			r.beside = append(r.beside, t)
+		}
 	}
 	return slices.DeleteFunc(things, func(t *tableThing) bool { return slices.Contains(out, t) })
 }

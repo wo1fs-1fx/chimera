@@ -36,6 +36,7 @@ type tableThing struct {
 	article string          // Wikipedia's page about it
 	what    string          // and its few words on it
 	maybe   string          // the page of just its name, where those don't say that it's one of the kind
+	guessed bool            // only its name led to that article, and only what the others are called says that it's of the kind
 	repo    *tableRepo      // its place at Hugging Face or GitHub (hydra_table_repos.go)
 	place   int             // in the message's own list, from 1 on; 0 for none
 	alone   string          // there, of a name with something behind it, the name by itself, "Michelin",
@@ -450,7 +451,7 @@ next:
 	for _, t := range all {
 		if t.article != "" {
 			for _, o := range by[t.article] {
-				if t.aside == o.aside && !t.twoOf(o) && slices.ContainsFunc(t.names, func(a string) bool {
+				if t.aside == o.aside && !t.guessed && !o.guessed && !t.twoOf(o) && slices.ContainsFunc(t.names, func(a string) bool { // the East Tower and the West Tower of one plaza may lead to its article
 					return slices.ContainsFunc(o.names, func(b string) bool { return p.figures(a) == p.figures(b) })
 				}) {
 					o.join(t)
@@ -1429,7 +1430,7 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 				}
 				t.with = ""
 			}
-			t.article = wikiPageURL(a.Title)
+			t.article, t.guessed = wikiPageURL(a.Title), !slices.Contains(t.leadTo(), ns[i]) && !p.kin(a)
 			t.what, _ = guardWebText(shortLine(a.Description, 140))
 			break
 		}
@@ -1625,19 +1626,33 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 	for i := range parts {
 		part := things[i*tableLookEach : min((i+1)*tableLookEach, len(things))]
 		gone := map[int]bool{}
+		at := make([]int, len(part)+1) // which of them each is in by now: itself, until it's put to another
+		for n := range at {
+			at[n] = n
+		}
 		for k := range part {
 			n, outs, all := k+1, 0, 0
 			same := make([]int, len(part)+1) // how many say that it's the same as that one, or that one as it
 			for v := range votes {
 				if x, ok := got[fmt.Sprint(i, " ", v)]; ok {
 					all++
-					if x.is[n] == "OUT" {
+					stays, one := false, map[int]bool{}
+					for m := 1; m <= len(part); m++ { // whoever leaves one form of it in doesn't turn it away
+						stays = stays || at[m] == n && x.is[m] != "OUT"
+					}
+					if !stays {
 						outs++
 					}
-					for to := 1; to <= len(part); to++ {
-						if x.same[n] == to || x.same[to] == n {
-							same[to]++
+					for a, b := range x.same {
+						if x.is[b] == "OUT" { // the same as something it turns away: that says nothing for this one
+							continue
 						}
+						if a, b = at[a], at[b]; a == n || b == n {
+							one[a+b-n] = true
+						}
+					}
+					for to := range one {
+						same[to]++
 					}
 				}
 			}
@@ -1647,10 +1662,15 @@ func (r *tableRun) lookOver(things []*tableThing, which string) (in []*tableThin
 				}
 			}
 			for to := 1; to <= len(part) && !gone[n]; to++ { // one alone put the Ping An Finance Center together with the CTF Finance Centre: two that something speaks for take most of them
-				if o := same[to]; o > 0 && to != n && !gone[to] && (2*o > all || !part[k].backed() || !part[to-1].backed() || part[k].article != "" && part[k].article == part[to-1].article) && r.p.mayBeOne(part[k], part[to-1]) {
+				if o := same[to]; o > 0 && to != n && !gone[to] && (2*o > all || !part[k].backed() || !part[to-1].backed() || part[k].article != "" && part[k].article == part[to-1].article && !r.p.otherFigures(part[k].name, part[to-1].name)) && r.p.mayBeOne(part[k], part[to-1]) {
 					part[to-1].join(part[k])
 					r.p.settle(part[to-1])
 					gone[n] = true
+					for m := range at {
+						if at[m] == n {
+							at[m] = to
+						}
+					}
 				}
 			}
 			ahead := slices.Contains(first, part[k]) || r.p.rank >= 0 && part[k].fromMemory() > 1 // these are held against the message by themselves (suited)
@@ -1732,6 +1752,7 @@ func (r *tableRun) twoNames(pairs []tablePair, in []*tableThing) []*tableThing {
 		}})
 	}
 	said := tableShare(r.l, hydraPool{Until: time.Now().Add(45 * time.Second), Tries: 2}, jobs)
+	went := map[*tableThing]*tableThing{} // into which other
 	for k, p := range pairs {
 		same, all := p.same, p.all
 		for _, is := range said {
@@ -1742,12 +1763,20 @@ func (r *tableRun) twoNames(pairs []tablePair, in []*tableThing) []*tableThing {
 				same++
 			}
 		}
-		if all == p.all || 2*same <= all || !slices.Contains(in, p.a) || !slices.Contains(in, p.b) {
+		a, b := p.a, p.b
+		for went[a] != nil {
+			a = went[a]
+		}
+		for went[b] != nil {
+			b = went[b]
+		}
+		if all == p.all || 2*same <= all || a == b || a.twoOf(b) || r.p.otherFigures(a.name, b.name) {
 			continue
 		}
-		p.b.join(p.a)
-		r.p.settle(p.b)
-		in = slices.DeleteFunc(in, func(t *tableThing) bool { return t == p.a })
+		b.join(a)
+		r.p.settle(b)
+		went[a] = b
+		in = slices.DeleteFunc(in, func(t *tableThing) bool { return t == a })
 	}
 	return in
 }
