@@ -548,7 +548,7 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 				said = append(said, x)
 			}
 		}
-		if log.stayed > m.stayed { // it didn't get what it had asked for, or nobody got what it sent: what broke for that isn't its fault
+		if log.unheard > m.unheard { // it didn't get what it had asked for, and what broke for that isn't its fault
 			return nil
 		}
 		return said

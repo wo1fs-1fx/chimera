@@ -609,18 +609,29 @@ func signedOff(goal string, items []textItem) (from, end int, sure bool) {
 	from = at
 	for {
 		next := len(text[at:]) - len(strings.TrimLeft(text[at:], " \t\r\n"))
-		m := postscriptRe.FindString(text[at+next:])
-		if m == "" || wishBeginsRe.MatchString(text[at+next+len(m):]) && !ownVoiceRe.MatchString(firstParagraph(text[at+next:])) { // "P.S. Please sign with our name"
+		ps := firstParagraph(text[at+next:])
+		m := postscriptRe.FindString(ps)
+		if m == "" {
 			break
 		}
-		at += next + len(firstParagraph(text[at+next:]))
+		says := ps[len(m):]
+		if strings.TrimSpace(says) == "" { // "P.S." has its line for itself
+			after := text[at+next+len(ps):]
+			gap := len(after) - len(strings.TrimLeft(after, " \t\r\n"))
+			says = firstParagraph(after[gap:])
+			ps = text[at+next : at+next+len(ps)+gap+len(says)]
+		}
+		if wishBeginsRe.MatchString(says) && !ownVoiceRe.MatchString(says) { // "P.S. Please sign with our name"
+			break
+		}
+		at += next + len(ps)
 	}
 	rest := strings.TrimSpace(text[at:])
 	return it.From + from, it.From + at, rest == "" || !ownVoice(rest) && (wishRe.MatchString(rest) || orderRe.MatchString(rest))
 }
 
 // postscriptRe is how a P.S. begins.
-var postscriptRe = regexp.MustCompile(`(?i)^\W{0,3}(?:p\. ?p?\.? ?s\b|pp?s\b)[.:,\s–—-]*`)
+var postscriptRe = regexp.MustCompile(`(?i)^\W{0,3}(?:p\. ?p?\.? ?s\b|pp?s\b)[.:, \t–—-]*`)
 
 // firstParagraph is a text up to its first empty line.
 func firstParagraph(text string) string {

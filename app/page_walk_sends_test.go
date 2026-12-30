@@ -38,3 +38,13 @@ func TestTheWalkSendsNoFormToAnybody(t *testing.T) {
 		t.Errorf("the walk: %s", said)
 	}
 }
+
+// Its thanks break: that's the page's own doing, though nobody got the form, and it's said. It was passed over for an hour on Dec 30
+// 2026, as what breaks where the page got no answer is.
+func TestAFormThatBreaksOnceItsSent(t *testing.T) {
+	w := walkedSite(t, map[string]string{"index.html": walkTestPage("Contact", `<form id="ask"><label>Name <input name="who" required></label><button>Send</button><p role="status"></p></form>
+<script>document.getElementById("ask").onsubmit = async (e) => { e.preventDefault(); await fetch("https://forms.example.com/f/abc", { method: "POST", body: new FormData(e.target) }); document.getElementById("thanks").hidden = false; };</script>`)})
+	if said := mustJSON(w); !strings.Contains(said, "sending the form") || !strings.Contains(said, "breaks") {
+		t.Errorf("the walk: %s", said)
+	}
+}

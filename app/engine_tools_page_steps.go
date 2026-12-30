@@ -1697,12 +1697,12 @@ func (h *pageHands) read(ctx context.Context, s pageStep) (string, bool, error) 
 }
 
 // pageMark is how far a page's log had got, for what came after (since).
-type pageMark struct{ exceptions, errors, failed, went, stayed int }
+type pageMark struct{ exceptions, errors, failed, went, stayed, unheard int }
 
 func (l *pageLog) mark() pageMark {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return pageMark{len(l.exceptions), len(l.errors), len(l.failed), len(l.went), l.stayed}
+	return pageMark{len(l.exceptions), len(l.errors), len(l.failed), len(l.went), l.stayed, l.unheard}
 }
 
 // since is what the page did after a mark, in words: where it went or would have, its dialogs, and

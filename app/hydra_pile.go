@@ -597,9 +597,6 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 	whole := endBefore(goal, *last, after)
 	aLine := l.lineEach(goal)
 	closed, signed, sure := signedOff(goal, items)
-	if ps := strings.TrimSpace(goal[closed:signed]); ps != "" && !ownVoiceRe.MatchString(ps) {
-		p.postscript = shortLine(ps, 90)
-	}
 	theirs := func(at int) bool { return at >= closed && at < signed } // in a P.S. below that mail's closing
 	switch {
 	case end.at > last.From && !theirs(end.at):
@@ -629,6 +626,9 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		if last.More > last.To {
 			p.rest = middleOut(strings.TrimSpace(goal[last.To:last.More]), 1000, 500)
 		}
+	}
+	if ps := strings.TrimSpace(goal[closed:signed]); ps != "" && last.To >= signed && !ownVoiceRe.MatchString(ps) {
+		p.postscript = shortLine(ps, 90)
 	}
 	p.head, p.tagged, p.inJSON = l.Head, !l.Numbered, l.Kind == "objects"
 	p.sortOut(goal, l, items, aLine)

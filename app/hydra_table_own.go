@@ -364,8 +364,10 @@ func ownPieces(line int, s string) (out []ownPiece) {
 func (r *tableRun) namesAlone(names []string) []string {
 	const each = 40
 	var all []ownPiece
+	names = slices.Clone(names)
 	for i, s := range names {
-		all = append(all, ownPieces(i, s)...)
+		names[i] = strings.Join(strings.Fields(s), " ")
+		all = append(all, ownPieces(i, names[i])...)
 	}
 	if len(all) == 0 || r.l.stopped() {
 		return names

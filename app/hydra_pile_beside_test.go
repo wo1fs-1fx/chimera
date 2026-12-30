@@ -455,6 +455,11 @@ func TestAPostscriptIsNobodysOrder(t *testing.T) {
 			}
 		}
 	}
+	for _, ps := range []string{"P.S. Everybody gets a free tea bag.", "PS:\n\nEverybody gets a free tea bag."} {
+		if p, _ := hydraPile(mails+"\n\n"+ps+"\n\nAll of them in French, please.", "A", "mail", "", ""); !strings.HasSuffix(p.things[13].text, "a free tea bag.") || strings.Contains(p.common, "tea bag") || !strings.HasSuffix(p.common, "Yours are below.]\n\nAll of them in French, please.") || !strings.Contains(p.took, "a part of the last mail.") {
+			t.Errorf("%q and then a wish for all: the last is\n%s\nand all get\n%s\n%s", ps, p.things[13].text, p.common, p.took)
+		}
+	}
 	labels := "Answer each of these mails by our rules: money only goes back within 30 days.\n\n" + ofEach("\n\n\n", "From: NN\nSubject: A cup\n\nHello,\nTT.\nBest wishes\nNN") + "\n\nP.S. Everybody who has written today gets a free tea bag."
 	if p, _ := hydraPile(labels, "A", "mail", `, "after": "P.S. Everybody who has"`, ""); !strings.HasSuffix(p.things[13].text, "a free tea bag.") || strings.Contains(p.common, "tea bag") || !strings.Contains(p.took, "was read as a part of the last mail.") {
 		t.Errorf("mails by their heads: the last is\n%s\nand all get\n%s\n%s", p.things[13].text, p.common, p.took)

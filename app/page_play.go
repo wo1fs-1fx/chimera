@@ -566,10 +566,13 @@ func (r *pageRig) keep(cc *cdpConn, m cdpMsg) bool {
 		if l != nil && ((p.Type == "" || p.Type == "Document") && l.leaving(p.FrameID, p.NetworkID, p.Request.URL, p.Request.Method) || r.tried.Load() && staysHome(l.base, p.Request.URL, p.Request.Method)) {
 			go r.answer(cc, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
 		} else if l != nil && r.walks.Load() && staysHome(l.base, p.Request.URL, p.Request.Method) && !r.asItOpens(p.Request.URL, p.Request.Method) {
+			asks := p.Request.Method == "GET" || p.Request.Method == "HEAD"
 			l.mu.Lock()
-			l.stayed++
+			if l.stayed++; asks {
+				l.unheard++
+			}
 			l.mu.Unlock()
-			if p.Request.Method == "GET" || p.Request.Method == "HEAD" {
+			if asks {
 				go r.answer(cc, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
 			} else {
 				go r.answer(cc, "Fetch.fulfillRequest", map[string]any{"requestId": p.RequestID, "responseCode": 200, "body": base64.StdEncoding.EncodeToString([]byte(`{"ok": true, "success": true}`)),
