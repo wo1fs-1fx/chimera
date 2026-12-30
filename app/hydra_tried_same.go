@@ -412,7 +412,7 @@ func lossesAt(a, b triedMarks, load bool) (out []triedLoss) {
 		case x[1] > 0 && y[1] == 0:
 			add("part", k, "`%s` doesn't show any more: it held %s", k, holds(x))
 			out[len(out)-1].View = true
-		case (x[2] >= 6 || x[3] >= 60) && y[2]*2 < x[2]+1 && y[3]*2 < x[3]+1:
+		case (x[2] >= 6 || x[3] >= 60) && y[2]*2 < x[2]+1 && (x[3] == 0 || y[3]*2 < x[3]+1):
 			add("part", k, "`%s` holds %s, where it held %s", k, holds(y), holds(x))
 		}
 	}
@@ -445,8 +445,8 @@ func lossesAt(a, b triedMarks, load bool) (out []triedLoss) {
 			add("drawing", k, "the drawing `%s` isn't there any more", k)
 		}
 	}
-	for _, k := range slices.Sorted(maps.Keys(b.Hidden)) { // (it has just opened: only then they're counted)
-		if n := b.Hidden[k].N - a.Hidden[k].N; n >= 12 && a.Words-b.Words >= max(n/2, 12) {
+	for _, k := range slices.Sorted(maps.Keys(b.Hidden)) { // (only as it opens, and of what has no id: the parts above have one)
+		if n := b.Hidden[k].N - a.Hidden[k].N; !strings.HasPrefix(k, "#") && n >= 12 && a.Words-b.Words >= max(n/2, 12) {
 			add("hidden", k, "`%s` doesn't show any more: it holds %s, “%s”", strings.Trim(sortSaid(k), "`"), countOf(b.Hidden[k].N, "character", "characters"), b.Hidden[k].Says)
 			out[len(out)-1].Name, out[len(out)-1].View = b.Hidden[k].Says, true
 		}

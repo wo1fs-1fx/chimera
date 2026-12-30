@@ -265,14 +265,16 @@
     while (w.nextNode() && ++n < 9000) { const p = w.currentNode.parentElement, t = tidy(w.currentNode.data); if (!t || !p || p.closest("script,style,option,noscript,template") || sees(p)) continue; let a = p; while (a.parentElement && a.parentElement !== document.body && !sees(a.parentElement)) a = a.parentElement; const k = a.id ? "#" + plain(a.id) : like(a); (out[k] = out[k] || { n: 0, says: cut(tidy(a.textContent), 40) }).n += t.length; }
     return out;
   }
+  // How much is said, without what's there by mistake: a list of "[object Object]", or of tags, is shorter once it's put right.
+  const said = (t) => tidy(String(t ?? "").replace(/<\/?[a-z][^<>]*>|\[object \w+\]|Invalid Date|\b(undefined|NaN|null)\b/gi, "")).length;
   function marks(named) {
-    const m = { parts: {}, lists: {}, uses: {}, drawn: {}, words: document.body ? tidy(document.body.innerText).length : 0 }, bad = /^(undefined|null|NaN|\[object.*)?$/; let n = 0;
+    const m = { parts: {}, lists: {}, uses: {}, drawn: {}, words: document.body ? said(document.body.innerText) : 0 }, bad = /^(undefined|null|NaN|\[object.*)?$/; let n = 0;
     if (named) m.names = {};
     for (const e of document.querySelectorAll("body [id]")) {
       if (++n > 1500) break;
       if (/^(script|style|link|meta|template|option|noscript)$/i.test(e.tagName) || (e.parentElement && e.parentElement.closest("svg"))) continue;
       const k = "#" + plain(e.id), p = m.parts[k] || (m.parts[k] = [0, 0, 0, 0]), holds = !!e.matches("input,select,textarea,canvas,img,video,audio,iframe,hr");
-      p[0]++; if (shown(e)) p[1]++; p[2] += holds ? 1 : things2(e); p[3] += holds ? 1 : tidy(e.textContent).length;
+      p[0]++; if (shown(e)) p[1]++; p[2] += holds ? 1 : things2(e); p[3] += holds ? 1 : said(e.textContent);
       if (named && !m.names[k]) m.names[k] = callIt(e);
     }
     n = 0;

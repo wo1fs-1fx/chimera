@@ -420,7 +420,7 @@ func (l *pageLog) take(m cdpMsg) {
 				URL    string `json:"url"`
 			} `json:"entry"`
 		}
-		if json.Unmarshal(m.Params, &p) != nil || p.Entry.Source == "network" { // a failed load: Network says it better
+		if json.Unmarshal(m.Params, &p) != nil || p.Entry.Source == "network" || strings.Contains(p.Entry.Text, "'x-mailto:") { // a failed load: Network says it better; and noMail's doing
 			return
 		}
 		text := p.Entry.Text
@@ -668,7 +668,11 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		return "Nothing was checked: " + err.Error(), "Couldn't check " + shown, true
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /preview/{token}/{path...}", ts.app.servePlayed)
+	mux.HandleFunc("GET /preview/{token}/{path...}", func(w http.ResponseWriter, q *http.Request) { // a step that presses Send opens nobody's mail program
+		held := &noMail{ResponseWriter: w}
+		ts.app.servePlayed(held, q)
+		held.done()
+	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()

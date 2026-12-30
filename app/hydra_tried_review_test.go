@@ -442,6 +442,32 @@ func TestLoadingIsGoneOnceItLoads(t *testing.T) {
 	})
 }
 
+// A list of "[object Object]", or of tags, that has its names now is shorter than it was. That's the mend, and nothing is lost
+// by it.
+func TestAListOfObjectsGetsShorterOnceItsMended(t *testing.T) {
+	page := func(host, js string) string {
+		return triedHTML("<h1>Shopping list</h1>"+host+"<button id=b>More</button><p id=o></p>", "const things = ['Milk', 'Rye bread', 'Butter', 'Eggs', 'Apples', 'Cheese', 'Coffee', 'Rice', 'Salt', 'Tea', 'Oats', 'Honey'].map((name) => ({ name }));\n"+js+"\ndocument.getElementById('b').onclick = () => { document.getElementById('o').textContent = 'That is all.'; };")
+	}
+	list := page("<ul id=l></ul>", "document.getElementById('l').innerHTML = things.map((x) => '<li>' + x + '</li>').join('');")
+	line := page("<p id=l></p>", "document.getElementById('l').textContent = things.map((x) => x).join(', ');")
+	tags := page("<div id=l></div>", "document.getElementById('l').textContent = things.map((x) => '<div class=\"thing\"><b>' + x.name + '</b></div>').join('');")
+	cases := []struct {
+		name, page, changed string
+		kept                bool
+	}{
+		{"a list", list, changedPage(t, list, "'<li>' + x + '</li>'|||'<li>' + x.name + '</li>'"), true},
+		{"a line", line, changedPage(t, line, "things.map((x) => x)|||things.map((x) => x.name)"), true},
+		{"tags as words", tags, changedPage(t, tags, "document.getElementById('l').textContent =|||document.getElementById('l').innerHTML ="), true},
+		{"a list that lost most of its things", list, changedPage(t, list, "things.map((x) => '<li>' + x + '</li>')|||things.slice(0, 3).map((x) => '<li>' + x.name + '</li>')"), false},
+	}
+	triedSide(t, len(cases), func(i int) {
+		c := cases[i]
+		if was, _, v, lost := heldAgainst(t, c.page, c.changed); len(was.Faults) != 1 || v.kept() != c.kept {
+			t.Errorf("%s: kept %v, lost %v; as it was: %s", c.name, v.kept(), lost, faultsSaid(was))
+		}
+	})
+}
+
 // A change that only keeps the error quiet: Buy still buys nothing, and that's no mend. But a button may have nothing to do
 // yet, or do what nobody sees on the page.
 func TestAnErrorThatsOnlyKeptQuiet(t *testing.T) {

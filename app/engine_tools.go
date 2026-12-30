@@ -891,7 +891,8 @@ func (ts *toolSet) runOne(ctx context.Context, name string, args json.RawMessage
 	case "run_script":
 		return ts.runScript(ctx, a)
 	case "check_page":
-		return ts.checkPage(ctx, a)
+		res, shown, bad := ts.checkPage(ctx, a)
+		return strings.ReplaceAll(res, "x-mailto:", "mailto:"), shown, bad // (noMail)
 	case "ask_computer":
 		return ts.askComputer(ctx, a)
 	case "read_skill":

@@ -1771,6 +1771,13 @@ func (l *pageLog) stepEvent(m cdpMsg) {
 		l.went = append(l.went, "it gave a file to download, `"+capRunes(p.Name, 100)+"` (not saved here)")
 	case "Page.fileChooserOpened":
 		l.went = append(l.went, "it asked for a file (none was given)")
+	case "Page.frameRequestedNavigation":
+		var p struct {
+			URL string `json:"url"`
+		}
+		if _ = json.Unmarshal(m.Params, &p); strings.HasPrefix(p.URL, "x-mailto:") {
+			l.went = append(l.went, "it would open the person's mail program with "+capRunes(p.URL, 200)+" (not here)")
+		}
 	}
 }
 
