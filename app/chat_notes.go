@@ -340,9 +340,9 @@ func timeLine(t time.Time) string {
 // with, if any, the date and time it was sent (timeLine), which computers there are (NetLine), the
 // visual memory's brief it went with (VMCLine, only in a chat with the visual memory on; empty for
 // every other message), and what it told an engine of the jobs its earlier replies left going
-// (JobsLine; empty for every other).
+// (JobsLine; empty for every other). Last comes what's in the chat's pixel game, where it has one (GameLine).
 func sentNotes(m SessionMessage) string {
-	return withNotesLine(withNotesLine(withNotesLine(withNotesLine(m.NotesLine, m.TimeLine), m.NetLine), m.VMCLine), m.JobsLine)
+	return withNotesLine(withNotesLine(withNotesLine(withNotesLine(withNotesLine(m.NotesLine, m.TimeLine), m.NetLine), m.VMCLine), m.JobsLine), m.GameLine)
 }
 
 func withNotesLine(text, line string) string {

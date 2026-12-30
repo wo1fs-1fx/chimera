@@ -229,7 +229,9 @@ func (g *GenManager) becomesRun(gen *generation, l *hydraLead, way *hydraWay, wh
 		for i := range s.Messages {
 			if m := &s.Messages[i]; m.GenID == gen.id {
 				*m = SessionMessage{Role: "assistant", At: now, LongRun: run, Undos: m.Undos}
-				there = true
+				if there = true; i > 0 {
+					s.Messages[i-1].GameLine = "" // no model was told it, and the run may change the game (hydra_game_told.go)
+				}
 			}
 		}
 	})

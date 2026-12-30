@@ -1419,7 +1419,7 @@ async function updateChatStart(id) {
   let chars = 0, pics = 0;
   const newestPics = sight ? vmcNewestBriefPics(sess.messages || []) : null; // only the newest brief's pictures go
   for (const m of sess.messages || []) {
-    chars += (m.content || "").length + (m.files_note || "").length + (m.vmc_line || "").length + (m.jobs_line || "").length + (m.orch_line || "").length; // a visual memory's brief goes with its message, what it was told of its jobs, and what its plan's pieces gave
+    chars += (m.content || "").length + (m.files_note || "").length + (m.vmc_line || "").length + (m.jobs_line || "").length + (m.game_line || "").length + (m.orch_line || "").length; // a visual memory's brief goes with its message, what it was told of its jobs, and what its plan's pieces gave
     if (sight) for (const f of m.attached || []) if (f.seen && f.seen.sum) pics += f.seen.tokens || 0;
     if (sight && m === newestPics) for (const p of m.vmc_pictures || []) pics += (p && p.tokens) || 0;
   }
@@ -7651,7 +7651,7 @@ function chatParts(tools, sees, engine) {
     if (m.role === "user") {
       asked = m.edit_line || "";
       if (m.by) p.skills += est(m.content); // Chimera's message about the characters (characters.go)
-      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (m.net_line ? `\n\n${m.net_line}` : "") + (m.docs_line ? `\n\n${m.docs_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
+      else p.mine += est((m.content || "") + (m.notes_line ? `\n\n${m.notes_line}` : "") + (m.time_line ? `\n\n${m.time_line}` : "") + (m.net_line ? `\n\n${m.net_line}` : "") + (m.game_line ? `\n\n${m.game_line}` : "") + (m.docs_line ? `\n\n${m.docs_line}` : "") + (editLineSent(m, engine) ? `\n\n${editLineSent(m, engine)}` : ""));
       if (m.files_note) p.files += est(m.files_note) - 64;
       if (m.orch_line && !(comp && i === 0)) p.calls += est(m.orch_line) - 64; // what the pieces of its plan gave (a summary has the first message's)
       if (m.skill_line) p.skills += est(m.skill_line) - 64; // a tested skill Chimera sent with it (skills_pick.go)

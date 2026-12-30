@@ -523,8 +523,10 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			gen.addNote(programsNeed)
 		}
 	}
-	// Once in a chat. With Hydra on it's said when Hydra has left the message to this model (below).
-	shut := !isEngine && !withTools && req.Step == nil && kept.By == "" && len(gamesOfChat(sess)) > 0 && !slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool { return strings.Contains(m.Note, gameShut) })
+	// A model that can't open the files of the chat's game is told what's in it (hydra_game_told.go), and you're told that it can't,
+	// once in a chat. With Hydra on that's said when Hydra has left the message to this model (below).
+	noFiles := !isEngine && !withTools && req.Step == nil && kept.By == "" && imgData == nil && len(gamesOfChat(sess)) > 0
+	shut := noFiles && !slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool { return strings.Contains(m.Note, gameShut) })
 	if shut && !req.Hydra {
 		gen.addNote(gameShut + gameShutSwitch)
 	}
@@ -537,6 +539,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		Attached: kept.Attached, AttachedIn: kept.AttachedIn, FilesNote: kept.FilesNote, NoPics: kept.NoPics}
 	if req.Regenerate {
 		user.By = kept.By // Chimera's message stays Chimera's
+	}
+	if noFiles {
+		user.GameLine = gameLineOf(sess, text)
 	}
 	if len(req.Attachments) > 0 {
 		if err := g.attach(sess, &user, req.Attachments, filesFor); err != nil {

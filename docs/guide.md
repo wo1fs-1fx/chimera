@@ -341,7 +341,7 @@ Ask for a pixel art game with several worlds, like *a pixel game about a lightho
 
 It needs Chrome on this computer, or on a Mac the **Browser for checking pages** from **Models → Browse**. On a Mac without that one, a click on your own Chrome [may open nothing](#troubleshooting) for a moment while pieces are tried.
 
-A question about the game goes to one computer. How loud the music is can't be changed yet.
+A question about the game, like *which boss has the most health?*, goes to one computer, whose model is told what's in the game and with what numbers. How loud the music is can't be changed yet.
 
 ### A big table from the web
 

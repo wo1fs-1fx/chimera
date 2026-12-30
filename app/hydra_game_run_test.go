@@ -807,11 +807,25 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 			t.Errorf("said of a message that all computers did: %q", m.Note)
 		}
 	}
-	for i, message := range []string{"Which monster is the hardest?", "And why is that?"} {
-		o.next(toolsSay(`{"way": "one", "why": "It's a question."}`), toolsSay("Alba Beast A."))
+	// The model is told what's in the game instead, once, and again when something about it has changed.
+	for i, message := range []string{"Which boss has the most health?", "And why is that?", "And now?"} {
+		if i == 2 {
+			byHand(t, r.Folder, "tune.js", `"boss": {"alba-giant-a":{"hp":`, `"boss": {"alba-giant-a":{"hp":7`)
+		}
+		o.next(toolsSay(`{"way": "one", "why": "It's a question."}`), toolsSay("Alba Giant A."))
 		hydraSends(t, a, chatReq{SessionID: s.ID, Message: message})
 		if s, _ = a.sessions.Get(s.ID); strings.Contains(s.Messages[len(s.Messages)-1].Note, gameShut) != (i == 0) || strings.Contains(s.Messages[len(s.Messages)-1].Note, "switch on Hydra") {
 			t.Errorf("%q has the note %q", message, s.Messages[len(s.Messages)-1].Note)
+		}
+		asked, _, _ := o.got()
+		sent := fmt.Sprint(asked[len(asked)-1])
+		if line := s.Messages[len(s.Messages)-2].GameLine; (line != "") != (i != 1) || strings.Count(sent, "[Chimera: this chat has a pixel game") != 1+i/2 || !strings.Contains(sent, "- Alba Giant A, at the end of Alba Place B: health ") || !strings.Contains(sent, "- Alba Beast A: health 2.") {
+			t.Errorf("%q went with %q, and the model got %s", message, line, sent)
+		}
+	}
+	for i := range s.Messages {
+		if s.Messages[i].LongRun != nil && s.Messages[i-1].GameLine != "" {
+			t.Errorf("a message that all computers did keeps it: %q", s.Messages[i-1].Content)
 		}
 	}
 	// and of any other a model says it
