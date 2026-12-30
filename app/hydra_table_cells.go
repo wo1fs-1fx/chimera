@@ -110,9 +110,11 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 			why = firstOf(why, bad)
 			return false
 		}
-		if y, _, row := strings.Cut(words, " | "); row && bad == "" && (c.Kind == tableYear || c.Kind == tableDate) && got.at >= 0 && got.at < len(y) && yearCellRe.MatchString(y) && !c.about(y) && !t.named(words) {
-			why = firstOf(why, "that's the year of the row's figures")
-			return false
+		if y, rest, row := strings.Cut(words, " | "); row && (c.Kind == tableYear || c.Kind == tableDate) && yearCellRe.MatchString(y) && !c.about(y) && !t.named(words) {
+			if _, missing := c.check(value, rest, form(url)...); missing != "" {
+				why = firstOf(why, "that's the year of the row's figures")
+				return false
+			}
 		}
 		if got.doubt == "" {
 			got.doubt = t.rowAbout(words)
@@ -138,7 +140,7 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 	for _, n := range at { // what it's about stands in one line and the answer in the next
 		for _, k := range []int{n + 1, n - 1} {
 			a, b := min(n, k), max(n, k)
-			if a < 1 || b > len(lines) || lines[a-1].url != lines[b-1].url || t.strays(lines[a-1].text, -1, all) != "" || t.strays(lines[b-1].text, -1, all) != "" {
+			if a < 1 || b > len(lines) || lines[a-1].url != lines[b-1].url || strings.Contains(lines[a-1].text+lines[b-1].text, " | ") || t.strays(lines[a-1].text, -1, all) != "" || t.strays(lines[b-1].text, -1, all) != "" {
 				continue
 			}
 			if try(lines[a-1].text+" "+lines[b-1].text, lines[a-1].url) {

@@ -564,7 +564,7 @@ func TestWhatARowIsAbout(t *testing.T) {
 	for _, x := range all {
 		p.settle(x)
 	}
-	founded, year := aColumn(tableYear, "Founded", "", "founded", "established"), aColumn(tableYear, "Year", "")
+	founded, year, day := aColumn(tableYear, "Founded", "", "founded", "established"), aColumn(tableYear, "Year", ""), aColumn(tableDate, "Founded", "", "founded")
 	for _, x := range []struct {
 		c           *tableColumn
 		of          int
@@ -574,6 +574,8 @@ func TestWhatARowIsAbout(t *testing.T) {
 		{founded, 0, "1997", "Year: 1997 | Revenue in million US$: 148 | Employees: 614", "", ""},
 		{founded, 0, "1997", "1997 | Revenue (USD million): 148", "", ""},
 		{founded, 0, "1994", "Founded: July 5, 1994", "1994", ""},
+		{day, 0, "1997", "Year: 1997 | Revenue in million US$: 148 | Employees: 614", "", ""},
+		{day, 0, "1997", "Year: 1997 | Founded: May 2, 1997", "1997-05-02", ""},
 		{founded, 2, "1962", "Title: Lantern | Year: 1962 | Box office: $59.5 million", "1962", ""},
 		{founded, 2, "1962", "Year: 1962 | Title: Lantern | Box office: $59.5 million", "1962", ""},
 		{year, 2, "1962", "Year: 1962 | Director: Kim Sato", "1962", ""},

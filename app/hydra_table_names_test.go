@@ -55,7 +55,7 @@ func TestNamesThatAreNearlyAlike(t *testing.T) {
 	}
 }
 
-// A number alone is no name: 12 is an iPhone, a number of megapixels, a day and an hour.
+// A number alone is no name: 12 is a phone, a number of megapixels, a day and an hour.
 func TestANumberIsNoName(t *testing.T) {
 	things := func(one string, names ...string) []*tableThing {
 		p := &tablePlan{message: "x", One: one, Columns: []*tableColumn{{Name: "Size"}}}
