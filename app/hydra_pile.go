@@ -83,6 +83,8 @@ type pileThing struct {
 	text  string
 	key   map[string]json.RawMessage // of an object in JSON: what it goes by, which its answer has to have too
 	ai    bool                       // a line of it speaks to AI models (speaksToAI)
+
+	tongue string // the language it's written in, where the request wants its answer in the same (hydra_pile_tongue.go)
 }
 
 // pile is a request that is one, sized up.
@@ -152,6 +154,7 @@ type pileRule struct {
 	nearly bool // the request says "80 words" and not "at most"
 	Has    string
 	Names  string
+	Tongue bool // an answer is in its thing's own language (hydra_pile_tongue.go)
 }
 
 // pileMark is the field that holds a thing's number where the answers' own form has none: a program takes it out again.
@@ -496,7 +499,7 @@ func pileFrom(earlier, goal string, taken []textList, says pileSays, end thingEn
 	if why := p.takeForm(says, p.made || p.byNumbers()); why != "" {
 		return nil, why
 	}
-	p.rules, p.told = pileRules(says.Rules, p.common, p.fields, p.number), fieldLines(p.common, p.fields)
+	p.rules, p.told = append(pileRules(says.Rules, p.common, p.fields, p.number), p.tongueRules()...), fieldLines(p.common, p.fields)
 	return p, ""
 }
 

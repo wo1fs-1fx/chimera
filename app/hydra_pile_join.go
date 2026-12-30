@@ -50,16 +50,27 @@ func (p *pile) join(got map[int]pileAnswer) string {
 		}
 		b.WriteString("\n```")
 	case pileTable:
-		row := func(cell func(f pileField) string) {
+		whose := p.whose(there, got) // a column of its own, where the answers' don't say whose a row is
+		row := func(name string, cell func(f pileField) string) {
+			put := func(s string) {
+				b.WriteString("| " + strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "|", `\|`) + " ")
+			}
+			if whose != "" {
+				put(name)
+			}
 			for _, f := range p.fields {
-				b.WriteString("| " + strings.ReplaceAll(strings.Join(strings.Fields(cell(f)), " "), "|", `\|`) + " ")
+				put(cell(f))
 			}
 			b.WriteString("|\n")
 		}
-		row(func(f pileField) string { return f.name })
-		b.WriteString(strings.Repeat("|---", len(p.fields)) + "|\n")
+		row(whose, func(f pileField) string { return f.name })
+		b.WriteString(strings.Repeat("|---", len(p.fields)+map[bool]int{true: 1}[whose != ""]) + "|\n")
 		for _, i := range there {
-			row(func(f pileField) string { return valueWords(got[i].fields[f.name]) })
+			name := p.here(i)
+			if p.things[i].name != "" {
+				name = p.heads(i, true)
+			}
+			row(name, func(f pileField) string { return valueWords(got[i].fields[f.name]) })
 		}
 	case pileCSV:
 		mark := p.csvMark()

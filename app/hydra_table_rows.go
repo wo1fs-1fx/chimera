@@ -1142,8 +1142,8 @@ func (r *tableRun) alikeRows(a, b *tableThing) bool {
 	return both > 1 && telling
 }
 
-// twins puts together what stands in the table twice: the Lower Elk Valley and the Unteres Elchtal. A program finds the rows
-// that say the same, and a model, who knows both names, says whether they mean one thing.
+// twins puts together what stands in the table twice: the Lower Elk Valley and the Unteres Elchtal, Castle Peak and Castle Peak
+// (Colorado). A program finds the rows that say the same, and a model, who knows both names, says whether they mean one thing.
 func (r *tableRun) twins() {
 	if r.own || r.l.stopped() {
 		return
@@ -1153,7 +1153,7 @@ func (r *tableRun) twins() {
 	var b strings.Builder
 	for i, t := range in {
 		for _, o := range in[:i] {
-			if len(pairs) == tableTwinsMost || t.aside != o.aside || r.p.figures(t.name) != r.p.figures(o.name) || !r.alikeRows(o, t) {
+			if len(pairs) == tableTwinsMost || t.aside != "" && o.aside != "" && t.aside != o.aside || r.p.figures(t.name) != r.p.figures(o.name) || !r.alikeRows(o, t) {
 				continue
 			}
 			pairs = append(pairs, [2]*tableThing{o, t})

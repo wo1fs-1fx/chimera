@@ -287,7 +287,7 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 	}
 	p = p.placed(req.Goal, raw)
 	if says, ok := readPileSays(fmt.Sprintf(`{"pile": true, "checks": %s}`, raw["checks"])); ok {
-		if rules := pileRules(says.Rules, p.common, p.fields, p.number); len(rules) > len(p.rules) {
+		if rules := append(pileRules(says.Rules, p.common, p.fields, p.number), p.tongueRules()...); len(rules) > len(p.rules) {
 			p.rules = rules
 		}
 	}

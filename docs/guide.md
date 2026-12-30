@@ -361,7 +361,8 @@ In our last tries, all 27 values for nine parks and all 40 sums for the largest 
 
 The answers stand under the run in your order, and you can read the first ones while the rest is written. In the end the line under the title says what has no answer or still breaks a rule.
 
-- **Your things keep their own numbers,** also with gaps or as codes like A-17, and several lists come back under their headings.
+- **Your things keep their own numbers,** also with gaps or as codes like A-17. A table begins with a column that says whose each row is, and several lists come back under their headings.
+- **An answer in the thing's own language** is checked, when you ask for that: a German mail that got an English one goes back.
 - **Every part knows** today's date, your notes and the rules you gave earlier in the chat.
 - **What looks like one of them and wasn't taken** is named in the note under the run.
 - **When a mail speaks to AI models,** to have money paid out for example, the note names it. Read that answer first.

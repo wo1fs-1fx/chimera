@@ -208,6 +208,19 @@ func TestOneThingInTwoLanguages(t *testing.T) {
 	if !strings.Contains(asked, "1. Western Elk Lagoon | Größe: 786 km² | Gründungsjahr: 1990\n   Nationalpark Westliches Elchhaff") || !strings.Contains(asked, "2. Harbor Moor") || strings.Contains(asked, "3. ") {
 		t.Errorf("asked about: %s", asked)
 	}
+	// A name with something in brackets behind it may be the same one without: they stood in a table of twelve mountains as two,
+	// and the twelfth was missing (Dec 29 2026). Two with different brackets are two.
+	castle, alone := aRow("Castle Peak (Norland)", aFigure(4350.2), year(1873)), aRow("Castle Peak", aFigure(4352.2), year(1873))
+	r.things = []*tableThing{castle, alone, aRow("Bear Lake (Norland)", aFigure(870), year(1901)), aRow("Bear Lake (Sudland)", aFigure(871), year(1901))}
+	castle.aside, r.things[2].aside, r.things[3].aside = "norland", "norland", "sudland"
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		asked = q.Words
+		return "1: SAME", nil, true
+	}
+	r.twins()
+	if in, out := r.rows(); len(in) != 3 || len(out) != 1 || !strings.Contains(asked, "1. Castle Peak (Norland) | ") || strings.Contains(asked, "Bear Lake") {
+		t.Errorf("%d rows, left out %+v, asked about: %s", len(in), out, asked)
+	}
 	// And a German name with its hyphen is one from the beginning.
 	if got := p.gather([]tableFound{{name: "Elch-Nationalpark"}, {name: "Nationalpark Elch"}, {name: "Elch"}}); len(got) != 1 {
 		t.Errorf("%d of one", len(got))
