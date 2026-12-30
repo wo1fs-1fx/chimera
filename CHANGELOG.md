@@ -51,10 +51,10 @@ Newest first. Dates are given where the project's history records them. Every re
 
 ### 1.6.1: the right language, and everybody at work
 
-- **An answer in the wrong language comes back in the right one.** In a chat that already held German and French mails, 4 of 24 English ones were answered in German or French. A program had noticed and sent them back, but the model wrote the same again, and they went out as mended. Now the model is told which language to write in. In our tries that worked 11 times out of 12, where it had been 2 out of 8.
-- **That's looked at even when you didn't mention a language.** An answer may be in the language of its mail or in yours. When you name a language or ask for a translation, in the message, earlier in the chat or in your notes, that holds, and what you said last counts.
-- **"Mended" now means mended.** An answer that comes back no better isn't counted as such, and one that's still in the wrong language is named under the reply.
-- **A small model picked for a chat no longer keeps computers out of big jobs.** Whoever had that model was left out of a table or a game, even with a big one beside it. With a pile of mails it was the other way round: the small one was asked first. Now each computer works with its biggest then.
+- **An answer in the wrong language comes back in the right one.** In a chat that already held German and French mails, 4 of 24 English ones were answered in German or French. A program had noticed and sent them back, but the model wrote the same again, and they went out as mended. Now the model is told which language to write in. In our tries it then did so 50 times out of 51, where it had been 2 out of 8.
+- **That's looked at even when you didn't mention a language.** Answers stray into a language that stands nearby, in another mail or earlier in the chat, so that's what Chimera looks for. One that you've used or named yourself is fine, and where you ask for a language or a translation, it's left to the model. What you said last counts. Chimera knows English, German, French, Spanish, Italian, Portuguese and Dutch, and languages with letters of their own, like Russian or Japanese.
+- **"Mended" now means mended.** An answer that comes back no better isn't counted as such, and one that's still in the wrong language is named under the reply. When all answers to English mails come in German, there may be a reason for it: then nothing goes back, and the reply only says so.
+- **A small model picked for a chat no longer keeps computers out of big jobs.** Whoever had that model was left out of a table or a game, even with a big one beside it. With a pile of mails it was the other way round: the small one was asked first. Now each computer works with a bigger one of its own when the model you picked is far smaller than what another has.
 - **A mail's question stands once** above its answer, not twice.
 
 ### 1.6.0: one switch for all your computers

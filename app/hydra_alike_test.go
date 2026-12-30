@@ -902,6 +902,42 @@ func TestThisComputersOwnModelInARun(t *testing.T) {
 	}
 }
 
+// A tiny model that this computer keeps to itself does no part beside a big one that's lent. It was the quickest, and had 12 of 24 mails.
+func TestATinyOneOfItsOwnDoesNoPart(t *testing.T) {
+	quiet := filepath.Join(t.TempDir(), "sys.json")
+	if err := os.WriteFile(quiet, []byte(`{"os":"macOS","arch":"arm64","chip":"Apple M3 Ultra","ram_gb":96,"cores":28,"load":{"gpu":3,"cpu":3,"mem":30}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHIMERA_SYSINFO", quiet)
+	h := helperTestHub(t)
+	srv := httptest.NewServer(h.routes())
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	a := hereJoin(t, h, srv.URL, "s", "Studio", &hereOllama{srv: newPileOllama(t, hereModel("huge:56b", "56B", 35), hereModel("tiny:4b", "4B", 3), hereModel("some:40b", "40B", 25)).srv}, 0)
+	a.updateConfig(func(c *Config) { c.Unshared = []string{"tiny:4b", "some:40b"} })
+	for m, n := range map[string]int{"huge:56b": 20, "tiny:4b": 160, "some:40b": 60} {
+		for range 5 {
+			a.perf.Record(m, ChatStats{EvalCount: 100 * n, EvalDuration: 100e9})
+		}
+	}
+	hereUntil(t, "it's known what it lends", func() bool { signal1(a.node.beatNow); return len(a.node.lentModels()) == 1 })
+	if m, ok := a.tasks.takeHere(submitReq{Prefer: "part", NeedCtx: 8000}, true); !ok || m.Name != "some:40b" {
+		t.Errorf("its bigger one isn't taken: %v %s", ok, m.Name)
+	}
+	a.updateConfig(func(c *Config) { c.Unshared = []string{"tiny:4b"} })
+	a.ollama.check()
+	b := hereJoin(t, h, srv.URL, "t", "Tower", &hereOllama{srv: newPileOllama(t, hereModel("huge:56b", "56B", 35), hereModel("tiny:4b", "4B", 3)).srv}, 0)
+	b.updateConfig(func(c *Config) { c.Unshared = []string{"tiny:4b"} })
+	for m, n := range map[string]int{"huge:56b": 20, "tiny:4b": 160} {
+		for range 5 {
+			b.perf.Record(m, ChatStats{EvalCount: 100 * n, EvalDuration: 100e9})
+		}
+	}
+	hereUntil(t, "it's known what that one lends", func() bool { signal1(b.node.beatNow); return len(b.node.lentModels()) == 1 })
+	if m, ok := b.tasks.takeHere(submitReq{Prefer: "part", NeedCtx: 8000}, true); ok {
+		t.Errorf("a part is done by %s", m.Name)
+	}
+}
+
 // With "Keep improving" a pile's programs are run, and what one stops with goes back to its model, in the step's chat.
 func TestKeepImprovingRunsAPilesPrograms(t *testing.T) {
 	py := findPython()
@@ -1383,7 +1419,8 @@ func TestASmallModelPickedIsntAskedFirst(t *testing.T) {
 	a.node.mu.Lock()
 	a.node.snap = &NetSnapshot{Devices: []DeviceView{device("tower", model("little:7b", 7), model("some:40b", 40)), device("den", model("little:7b", 7), model("mid:14b", 14), model("here:20b", 20))}}
 	a.node.mu.Unlock()
-	for picked, want := range map[string]string{"": "", "little:7b": "", "mid:14b": "mid:14b", "some:40b": "some:40b", "nobody:has": "", "engine:big": ""} {
+	a.node.snap.Devices[1].Models = append(a.node.snap.Devices[1].Models, ModelInfo{Name: "own:35b", ParamsB: 35, Caps: []string{"completion"}, Fault: "it can't take part"}) // lent, and in nobody's lane: as before it's asked first
+	for picked, want := range map[string]string{"": "", "little:7b": "", "mid:14b": "mid:14b", "some:40b": "some:40b", "nobody:has": "", "engine:big": "", "own:35b": "own:35b"} {
 		l := &hydraLead{app: a, req: chatReq{Model: picked}}
 		l.lanes = func() []hydraLane { return a.hydraLanes(l.req.hydraAsker()) }
 		if got := l.liked(); got != want {
@@ -1412,6 +1449,101 @@ func TestASmallModelPickedDoesNoPart(t *testing.T) {
 	}
 }
 
+// Nor to a 9B whose computer has a 14B: beside a 56B elsewhere both are small, and the quicker one had them.
+func TestTheBiggerOfTwoSmallModelsDoesThePart(t *testing.T) {
+	pileModels = map[string][]string{"Studio": {hereModel("huge:56b", "56B", 35)}, "Laptop": {hereModel("little:9b", "9B", 6), hereModel("mid:14b", "14B", 9)}}
+	t.Cleanup(func() { pileModels = nil })
+	h, a, by := pileNet(t, "Studio", "Laptop")
+	speeds := map[string]int{"little:9b": 80, "mid:14b": 55, "huge:56b": 36}
+	for _, o := range by {
+		for m, n := range speeds {
+			for range 5 {
+				o.app.perf.Record(m, ChatStats{EvalCount: 100 * n, EvalDuration: 100e9})
+			}
+		}
+		o.waits = func(q pileAsked) chan struct{} { return after(150 * time.Millisecond) }
+	}
+	hereUntil(t, "the host knows how quick they are", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, d := range h.st.Devices {
+			signal1(by[d.Name].app.node.beatNow)
+			if slices.ContainsFunc(d.models, func(m ModelInfo) bool { return m.TokS < 30 }) {
+				return false
+			}
+		}
+		return true
+	})
+	for _, picked := range []chatReq{{Model: "little:9b", Target: "laptop"}, {}} {
+		picked.Message = pileMails(24)
+		hydraDone(t, a, alikeSends(t, a, picked).sessionID)
+	}
+	n := map[string]int{}
+	for _, o := range by {
+		for _, q := range o.was("part") {
+			n[q.model]++
+		}
+	}
+	if n["little:9b"] > 0 || n["mid:14b"] == 0 || n["huge:56b"] == 0 {
+		t.Errorf("who did the parts: %v", n)
+	}
+}
+
+// The part that's back first names no orders, and the others do. It isn't asked for again for that: such a rule may be read into the
+// request, as "free" was from "returns are free".
+func TestTheFirstPartIsAskedForOnce(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	first, opens := make(chan struct{}), sync.Once{}
+	for _, o := range by {
+		o.waits = func(q pileAsked) chan struct{} {
+			if q.kind == "part" && !slices.Contains(q.things, 1) {
+				return first
+			}
+			return nil
+		}
+		o.says = func(q pileAsked) string {
+			if q.kind == "part" && slices.Contains(q.things, 1) {
+				opens.Do(func() { time.AfterFunc(300*time.Millisecond, func() { close(first) }) })
+				return mailsOf(q.things, "About A", "About B")
+			}
+			return ""
+		}
+	}
+	_, r := hydraDone(t, a, alikeSends(t, a, chatReq{Message: pileMails(24)}).sessionID)
+	n := 0
+	for _, o := range by {
+		for _, q := range o.was("part", "back") {
+			if slices.Contains(q.things, 1) {
+				n++
+			}
+		}
+	}
+	if n != 1 || !strings.Contains(r.Says, "4 mails still break a rule: 1 to 4.") {
+		t.Errorf("asked for %d times, and it says %q", n, r.Says)
+	}
+}
+
+// Two computers may be at the same part. What counts is what became of the answers that were taken, not of those that the other one was
+// still at when it was called off.
+func TestWhatTheOtherComputerWasAtDoesntCount(t *testing.T) {
+	a, _ := toolsApp(t, newToolsOllama(t))
+	p := potPile(t, potAsk, potMails, nil, ChatNotes{})
+	h := &alikeRun{l: &hydraLead{app: a}, r: &pileRun{p: p}, at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
+	part := &pilePart{all: []int{0, 1, 2, 3}}
+	taken, other := &pileGo{part: part, things: part.all, ctx: t.Context()}, &pileGo{part: part, things: part.all, ctx: t.Context()}
+	for _, g := range []*pileGo{taken, other} {
+		h.asks(g, []ChatMessage{{Content: "Do these."}, {Content: "1 to 4"}})
+	}
+	at, late := h.back(taken, []int{1, 3}, nil), h.back(other, []int{1, 2}, nil)
+	h.cameBack(at, []int{3})
+	h.went(taken, map[int]pileAnswer{0: {text: "a"}, 1: {text: "b"}, 2: {text: "c"}, 3: {text: "d"}}, "")()
+	h.cameBack(late, []int{1, 2})
+	if n := mendedOf(h.sent); n != 1 {
+		t.Errorf("%d are mended: %v", n, h.sent)
+	}
+	h.went(&pileGo{part: part}, nil, "it broke off before it asked anything")()
+}
+
 // Answers that stay as they were aren't mended, though their rule has been let go for that and nobody is told of it any more.
 func TestWhatStandsAsItWasIsntMended(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop")
@@ -1434,5 +1566,35 @@ func TestWhatStandsAsItWasIsntMended(t *testing.T) {
 	}
 	if said := strings.Join(alikeSteps(r, "parts"), "\n"); backs == 0 || strings.Contains(said, "mended") || r.Says != "All 24 mails are done." {
 		t.Errorf("%d went back, and it says %q:\n%s", backs, r.Says, said)
+	}
+}
+
+// And what came back right is mended, also when it breaks a rule that nobody was told of, since most answers do.
+func TestWhatCameBackRightIsMended(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for _, o := range by {
+		o.says = func(q pileAsked) string {
+			switch q.kind {
+			case "part": // none names its order, and two have a case that isn't one of the three
+				said := mailsOf(q.things, "About A", "About B")
+				for _, n := range []int{5, 17} {
+					said = strings.Replace(said, mail(n, "About A", "About B"), mail(n, "About A", "About B", `"case": "return"`, `"case": "goodwill"`), 1)
+				}
+				return said
+			case "back":
+				return mailsOf(q.things, "About A", "About B")
+			}
+			return ""
+		}
+	}
+	_, r := hydraDone(t, a, alikeSends(t, a, chatReq{Message: pileMails(24)}).sessionID)
+	mended := 0
+	for _, s := range alikeSteps(r, "parts") {
+		if strings.Contains(s, "1 mended") {
+			mended++
+		}
+	}
+	if mended != 2 || !strings.HasPrefix(r.Says, "All 24 mails are done, 2 of them after a program had sent them back.") {
+		t.Errorf("it says %q:\n%s", r.Says, strings.Join(alikeSteps(r, "parts"), "\n"))
 	}
 }

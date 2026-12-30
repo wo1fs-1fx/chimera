@@ -369,17 +369,34 @@ func (a *App) hydraLanes(q hydraAsker) []hydraLane {
 // hydraLanesOf works them out. Each has the chat's model where it's there, else its biggest; another computer's may be an
 // engine it lends. A picked model that's far smaller than what the others have isn't for a big job: each has its biggest then.
 // Else whoever has the small one was left out with it, whatever else was there (Dec 30 2026: two of five computers, for a
-// 9B beside a 56B). The page has the same rules once more (hydraWho in web/hydra.js).
+// 9B beside a 56B). Unless that leaves fewer of them. The page has the same rules once more (hydraWho in web/hydra.js).
 func hydraLanesOf(devices []DeviceView, cfg Config, here hydraHere, q hydraAsker) []hydraLane {
 	lanes := hydraLanesWith(devices, cfg, here, q)
-	top := biggestOf(lanes)
-	if slices.ContainsFunc(lanes, func(l hydraLane) bool {
-		return normModel(l.model) == normModel(q.want) && tooSmallBeside(l.params, top)
-	}) {
-		q.want, q.target = "", ""
-		lanes = hydraLanesWith(devices, cfg, here, q)
+	top, has, small := biggestOf(lanes), 0, 0
+	for _, l := range lanes {
+		if normModel(l.model) == normModel(q.want) {
+			if has++; tooSmallBeside(l.params, top) {
+				small++
+			}
+		}
 	}
-	return withoutSmall(lanes)
+	lanes = withoutSmall(lanes)
+	if has > 0 && small == has {
+		q.want, q.target = "", ""
+		if all := withoutSmall(hydraLanesWith(devices, cfg, here, q)); computersOf(all) >= computersOf(lanes) {
+			return all
+		}
+	}
+	return lanes
+}
+
+// computersOf is how many computers lanes are at.
+func computersOf(lanes []hydraLane) int {
+	at := map[string]bool{}
+	for _, l := range lanes {
+		at[l.computer()] = true
+	}
+	return len(at)
 }
 
 func hydraLanesWith(devices []DeviceView, cfg Config, here hydraHere, q hydraAsker) (lanes []hydraLane) {

@@ -25,10 +25,11 @@ const hydraNeeded = () => (S.network.devices || []).some((d) => d.id === S.devic
 // hydraLanesOf in Go once more, rule for rule: TestThePageKnowsWhoTakesPart holds the two against each other.
 function hydraWho() {
   const pick = pickedModel(), want = normModel(pick.model), top = (who) => Math.max(0, ...who.map((w) => w.size));
-  let who = hydraWith(want, pick.target);
-  if (who.some((w) => normModel(w.model) === want && hydraTooSmall(w.size, top(who)))) who = hydraWith("", ""); // far too small for a big job: each has its biggest
-  const most = top(who);
-  return who.filter((w) => !hydraTooSmall(w.size, most));
+  const fit = (who) => { const most = top(who); return who.filter((w) => !hydraTooSmall(w.size, most)); };
+  const who = hydraWith(want, pick.target), asked = who.filter((w) => normModel(w.model) === want), left = fit(who);
+  if (!asked.length || !asked.every((w) => hydraTooSmall(w.size, top(who)))) return left;
+  const all = fit(hydraWith("", "")); // the picked one is far too small for a big job: each has its biggest, unless that leaves fewer of them
+  return all.length >= left.length ? all : left;
 }
 function hydraWith(want, target) {
   const only = $("#chk-private").checked, up = (S.engines || []).some(hydraEngineUp), speed = (m) => m.tok_s || m.est_tok_s || 0;

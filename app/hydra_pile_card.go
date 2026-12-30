@@ -187,7 +187,10 @@ func (c pileCard) show(part *pilePart) {
 
 // back notes what went back to its model.
 func (c pileCard) back(g *pileGo, _ []int, said []string) int {
-	what := strings.Join(said[:min(2, len(said))], " ")
+	what := ""
+	for _, s := range said[:min(2, len(said))] {
+		what = strings.TrimSpace(what + " " + onlyWhy(s))
+	}
 	if len(said) > 2 {
 		what += fmt.Sprintf(" And %d more like this.", len(said)-2)
 	}

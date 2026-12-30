@@ -72,7 +72,7 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 	}
 	notes := l.app.notesNow(s)
 	p.each, p.notes, p.today = alikeEach, notesBlock(notes), s.Messages[n].TimeLine
-	p.chatTongues(req.history, notes)
+	p.chatTongues(s.Messages[:n], notes)
 	h := &alikeRun{l: l, r: l.app.tasks.newPileRun(l.run, req, p, l.alone), at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
 	h.r.seen, h.r.like = h, l.liked()
 	places := h.r.places()
@@ -319,13 +319,18 @@ func (a *App) partTakers(private bool) []DeviceView {
 	})
 }
 
-// liked is the model that the network is asked for first. It gives a part to whoever has that one before anybody else, so one that's
-// too small for a big job (hydraLanesOf) isn't: it would have done most of the pile.
+// liked is the model that the network is asked for first: the picked one, where somebody lends it. It gives a part to whoever has
+// that one before anybody else, so one that's too small for a big job (hydraLanesOf) isn't: it would have done most of the pile.
 func (l *hydraLead) liked() string {
-	if !slices.ContainsFunc(l.lanes(), func(on hydraLane) bool { return normModel(on.model) == normModel(l.req.Model) }) {
-		return ""
+	model, top := l.lent(l.req.Model), biggestOf(l.lanes())
+	for _, d := range l.app.partTakers(l.req.Private) {
+		if slices.ContainsFunc(d.Models, func(m ModelInfo) bool {
+			return normModel(m.Name) == normModel(model) && tooSmallBeside(m.ParamsB, top)
+		}) {
+			return ""
+		}
 	}
-	return l.lent(l.req.Model)
+	return model
 }
 
 // lent is the model the person picked, when somebody lends it: whoever has it does the parts with that one. One that's only
@@ -421,7 +426,7 @@ type alikeRun struct {
 	mu    sync.Mutex // after pileRun.mu, where both are held
 	at    map[*pileGo]*alikeGo
 	backs []alikeBack    // the answers that went back, each time
-	sent  map[int]bool   // the things whose answers did, and whether they're mended
+	sent  map[int]bool   // the things whose answers did, and whether the ones taken are mended
 	why   string         // why the first go came to nothing that did
 	over  bool           // nothing more is shown
 	open  sync.WaitGroup // the steps under way
@@ -451,7 +456,7 @@ func (h *alikeRun) work(l *hydraLead) hydraEnd {
 	read := h.r.toRead()
 	switch {
 	case end.stopped:
-		return hydraEnd{Text: end.text, Note: read, Says: strings.TrimSpace(end.note + " " + read)}
+		return hydraEnd{Text: end.text, Note: read, Says: strings.TrimSpace(h.amiss(end) + " " + read)}
 	case end.text == "":
 		return hydraEnd{Why: strings.TrimSpace(end.note + " " + h.why)}
 	}
@@ -469,6 +474,7 @@ func (h *alikeRun) amiss(end pileEnd) string {
 	p, note := h.r.p, end.note
 	h.r.mu.Lock()
 	bad, said := h.r.wrongLocked()
+	unasked := h.r.unaskedLocked()
 	h.r.mu.Unlock()
 	switch {
 	case len(bad) == 1:
@@ -476,7 +482,7 @@ func (h *alikeRun) amiss(end pileEnd) string {
 	case len(bad) > 1:
 		note += fmt.Sprintf(" %s %s still break a rule: %s. The first: %s", fmtNum(len(bad)), p.many, p.which(bad), strings.TrimPrefix(said[0], p.call(bad[0])+": "))
 	}
-	return strings.TrimSpace(note)
+	return strings.TrimSpace(note + " " + unasked)
 }
 
 // saves has the reply show the first answers while the others are still written, as many as stand there without a gap
@@ -576,7 +582,7 @@ func (h *alikeRun) back(g *pileGo, bad []int, _ []string) int {
 	defer h.mu.Unlock()
 	st := h.at[g]
 	for _, i := range bad {
-		h.sent[i], st.sent[i] = false, false
+		st.sent[i] = false
 	}
 	h.backs = append(h.backs, alikeBack{st, slices.Clone(bad)})
 	return len(h.backs) - 1
@@ -587,8 +593,7 @@ func (h *alikeRun) cameBack(at int, left []int) {
 	defer h.mu.Unlock()
 	b := h.backs[at]
 	for _, i := range b.bad {
-		mended := !slices.Contains(left, i)
-		h.sent[i], b.st.sent[i] = mended, mended
+		b.st.sent[i] = !slices.Contains(left, i)
 	}
 }
 
@@ -613,6 +618,14 @@ func (h *alikeRun) went(g *pileGo, got map[int]pileAnswer, why string) func() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st := h.at[g]
+	if st == nil { // it broke off before anything was asked
+		return func() {}
+	}
+	for i, mended := range st.sent { // only here, where its answers are taken: another computer may have been at the same part, and was called off
+		if _, ok := got[i]; ok {
+			h.sent[i] = mended
+		}
+	}
 	if delete(h.at, g); n == 0 && h.why == "" {
 		h.why = why
 	}

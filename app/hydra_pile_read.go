@@ -35,7 +35,8 @@ type pileAnswer struct {
 	broken []string                   // what it breaks and can't be left out for: a field that's missing, say
 	lacks  []string                   // the same of one that was taken all the same, since nothing better came (takeSpare)
 	fails  string                     // what it stops with when it's run (tryOut)
-	tongue string                     // the language it has to be in (tongueRules)
+	tongue string                     // the language of its thing, where it's held against that
+	of     string                     // and that thing's text
 }
 
 // whole says whether it can go into the result.
@@ -142,7 +143,7 @@ func (p *pile) read(reply string, things []int, cut bool) (got map[int]pileAnswe
 		got = p.readObjects(reply, things)
 	}
 	for i, a := range got {
-		a.tongue = p.things[i].tongue
+		a.tongue, a.of = p.things[i].tongue, p.things[i].text
 		got[i] = a
 	}
 	return got
@@ -618,19 +619,29 @@ func withThousands(s string) string {
 // ruleWatch finds the rules that aren't any of the request's. That a text has to have certain words in it, or to name
 // what another field holds, is easily read into one: such a rule counts only as long as at least half of the answers keep
 // it as they first come back. (On Dec 27 2026 one part had forgotten the number in seven of its eight mails, where the
-// others had it.) So does the one about languages, where nobody has named any (Stray). How long a text may be and which
-// values there are stands in the request, and models do break that at first, so it counts from the start. Any rule goes
-// when answers that went back for it stay as they were, but for those about languages: a program is sure of that, and
-// four answers in the wrong one had gone out as mended (Dec 30 2026).
+// others had it.) How long a text may be and which values there are stands in the request, and models do break that at
+// first, so it counts from the start. Any rule goes when answers that went back for it stay as they were, but for those
+// about languages: a program is sure of these, and four answers in the wrong one had gone out as mended (Dec 30 2026).
 type ruleWatch struct {
 	tried, broke, stood, mended []int // by the rule's place
+	// tongues is what the answers to things in each language came in, where that will do (pileRule.Stray).
+	tongues map[string]map[string]int
 }
 
 func (w *ruleWatch) ready(p *pile) {
 	if w.tried == nil {
 		n := len(p.rules)
-		w.tried, w.broke, w.stood, w.mended = make([]int, n), make([]int, n), make([]int, n), make([]int, n)
+		w.tried, w.broke, w.stood, w.mended, w.tongues = make([]int, n), make([]int, n), make([]int, n), make([]int, n), map[string]map[string]int{}
 	}
+}
+
+// now is what counts at this moment, for later.
+func (w *ruleWatch) now() *ruleWatch {
+	n := &ruleWatch{slices.Clone(w.tried), slices.Clone(w.broke), slices.Clone(w.stood), slices.Clone(w.mended), map[string]map[string]int{}}
+	for of, in := range w.tongues {
+		n.tongues[of] = maps.Clone(in)
+	}
+	return n
 }
 
 // saw takes a part's first answers in.
@@ -641,9 +652,29 @@ func (w *ruleWatch) saw(p *pile, answers map[int]pileAnswer) {
 			w.tried[k]++
 			if r.breaks(p, a) != "" {
 				w.broke[k]++
+			} else if in := r.tongueOf(p, a); r.Stray && in != "" {
+				if w.tongues[a.tongue] == nil {
+					w.tongues[a.tongue] = map[string]int{}
+				}
+				w.tongues[a.tongue][in]++
 			}
 		}
 	}
+}
+
+// slip is whether an answer that has strayed into another language did so by itself: another one to a thing in that language is in one
+// that will do. When none is there may be a reason that isn't seen here, and the reply only says so (unaskedLocked).
+func (w *ruleWatch) slip(r pileRule, a pileAnswer) bool {
+	return w.tried == nil || !r.Stray || len(w.tongues[a.tongue]) > 0
+}
+
+// writes is the language an answer that went astray is to be written in: its thing's, or where none is in that, what the others are in.
+func (w *ruleWatch) writes(a pileAnswer) string {
+	in := w.tongues[a.tongue]
+	if len(in) == 0 || in[a.tongue] > 0 {
+		return a.tongue
+	}
+	return slices.MaxFunc(slices.Sorted(maps.Keys(in)), func(x, y string) int { return in[x] - in[y] })
 }
 
 // cameBack takes in what became of an answer that went back.
@@ -667,7 +698,7 @@ func (w *ruleWatch) holds(p *pile, k int) bool {
 		return true
 	}
 	r := p.rules[k]
-	if (r.Has != "" || r.Names != "" || r.Stray) && 2*w.broke[k] > w.tried[k] {
+	if (r.Has != "" || r.Names != "") && 2*w.broke[k] > w.tried[k] {
 		return false
 	}
 	return r.Tongue || r.Stray || w.stood[k] < pileStands || w.stood[k] <= 2*w.mended[k]
@@ -686,7 +717,10 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 		default:
 			why = append(slices.Clone(a.broken), a.lacks...)
 			for k, r := range p.rules {
-				if b := r.breaks(p, a); b != "" && w.holds(p, k) {
+				if b := r.breaks(p, a); b != "" && w.holds(p, k) && w.slip(r, a) {
+					if r.Tongue || r.Stray {
+						b += writeIn + p.inTongue(w.writes(a))
+					}
 					why = append(why, b)
 				}
 			}

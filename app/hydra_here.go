@@ -375,6 +375,13 @@ func (t *TaskManager) takeHere(req submitReq, waits bool) (ModelInfo, bool) {
 		return ModelInfo{}, false
 	}
 	m, ok := a.ownModel(req.NeedCtx+taskThinkRoom, req.NeedCaps)
+	if ok && req.Prefer == "part" { // a tiny one would be the quickest, and write most of a pile
+		for _, l := range append(a.node.lentModels(), a.node.othersModels()...) {
+			if l.ForChat() && autoPick(l) && tooSmallBeside(m.ParamsB, l.ParamsB) {
+				return ModelInfo{}, false
+			}
+		}
+	}
 	if !ok || !ownIsWorthIt(m, a.node.othersModels(), req, waits) || req.Prefer == "part" && a.lendsAsGood(m, req) || a.usedHere(m) || !a.node.beginOwn() {
 		return ModelInfo{}, false
 	}

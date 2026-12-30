@@ -103,7 +103,9 @@ type pileRun struct {
 	pace  map[string]float64 // seconds a thing took, by computer
 	long  int                // tokens a thing took, the most so far
 	watch ruleWatch
-	shut  bool // the task goes on without whoever is still at something
+	told  map[int]bool // the things whose answers went back to their model at least once
+	anew  bool         // those that never did, and have strayed into another language, have been asked for once more (again)
+	shut  bool         // the task goes on without whoever is still at something
 
 	saving sync.Mutex // held while the chat is written: by one at a time, and by nobody once it's shut (keep)
 	trying sync.Mutex // held while a program that came back is run (tryOut)
@@ -422,7 +424,7 @@ func (r *pileRun) work(ctx context.Context) {
 	}()
 	look := time.NewTicker(pileLook)
 	defer look.Stop()
-	for under := 0; !r.over() && ctx.Err() == nil; {
+	for under := 0; (!r.over() || r.again()) && ctx.Err() == nil; {
 		r.forgive()
 		for places := r.places(); under < places; under++ {
 			g := r.next(ctx)
@@ -446,6 +448,34 @@ func (r *pileRun) work(ctx context.Context) {
 		case <-ctx.Done():
 		}
 	}
+}
+
+// again asks once more, when all is done, for the answers that have strayed into another language and never went back for it. While they
+// came nobody could know that, since theirs were the first: a whole part in German, of 24 in English (Dec 30 2026). What there is of
+// them stays, should nothing better come (takeSpare). Not for any other rule: some aren't the request's ("free", since returns are).
+func (r *pileRun) again() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.anew {
+		return false
+	}
+	r.anew = true
+	any := false
+	for _, part := range r.parts {
+		var bad []int
+		for _, i := range part.all {
+			a, ok := r.got[i]
+			if ok && !r.told[i] && slices.ContainsFunc(r.p.rules, func(u pileRule) bool { return u.Stray && u.breaks(r.p, a) != "" && r.watch.slip(u, a) }) {
+				bad = append(bad, i)
+				r.sparesLocked(map[int]pileAnswer{i: a})
+				delete(r.got, i)
+			}
+		}
+		if len(bad) > 0 {
+			part.left, part.over, part.began, part.not, part.after, any = bad, false, 0, nil, time.Time{}, true
+		}
+	}
+	return any
 }
 
 func (r *pileRun) over() bool {
@@ -762,7 +792,7 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 	for round := 0; round < r.mends; round++ {
 		r.mu.Lock()
 		bad, said := r.p.faults(g.things, got, &r.watch)
-		over := g.part.over
+		then, over := r.watch.now(), g.part.over
 		r.mu.Unlock()
 		if len(bad) == 0 || over || g.ctx.Err() != nil {
 			return got
@@ -801,8 +831,8 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 				got[i], taken = a, true
 			}
 		}
-		left, _ := r.p.faults(bad, got, &ruleWatch{}) // one that stays as it was isn't mended, though its rule may have been let go for that
-		if r.shown().cameBack(at, left); !taken {     // it stands by what it wrote
+		left, _ := r.p.faults(bad, got, then)     // by the rules it went back for: one that stays as it was isn't mended, though its rule may have been let go for that
+		if r.shown().cameBack(at, left); !taken { // it stands by what it wrote
 			return got
 		}
 		text = again
@@ -921,6 +951,12 @@ func (r *pileRun) goesBack(g *pileGo, bad []int, said []string) int {
 	defer r.mu.Unlock()
 	if r.shut || g.part.over {
 		return -1
+	}
+	if r.told == nil {
+		r.told = map[int]bool{}
+	}
+	for _, i := range bad {
+		r.told[i] = true
 	}
 	return r.shown().back(g, bad, said)
 }
