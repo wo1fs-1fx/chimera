@@ -351,6 +351,13 @@ func TestANewerFigureOnAnotherLine(t *testing.T) {
 			t.Errorf("%q: %q", x.line, says)
 		}
 	}
+	// What sets the column against something else isn't the column's, nor what's of another size altogether.
+	dated := tableCell{Value: "713.2", Num: 713.2e9, Words: "Revenue: US$713.20 billion (2025)", URL: "a"}
+	for _, line := range []string{"Rank: 16 | Name: Acme | Profit per $100 in Revenue (2026): $3.10 | Profit: $22B", "Year: 2026 | Revenue growth: $31 billion", "Revenue per employee (2026): $339,000", "Name: Acme | Revenue (2026): $3.10"} {
+		if n, says := c.newer(dated, []tableLine{{dated.Words, "a"}, {line, "b"}}); n != 0 {
+			t.Errorf("%q is said to be a newer one: %s", line, says)
+		}
+	}
 	// A sentence with several years says of none of its figures which year it's of, and net income is no revenue.
 	loose := []tableLine{{"Year: 2024 | Revenue: $205.03 B", "a"}, {"Its current revenue (TTM) is $408.95 billion. In 2025 it made a revenue of $232.00 billion, in 2024 one of $205.03 billion.", "a"}, {"Net income: CN¥31.8 billion (2025) (US$4.75 billion)", "b"}}
 	c.Look = append(c.Look, "net revenue")

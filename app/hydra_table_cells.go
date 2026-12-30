@@ -903,9 +903,15 @@ func figureYear(words string, a tableAmount) int {
 	return 0
 }
 
+// setAgainstRe is a heading that sets one thing against another, or says how it changes.
+var setAgainstRe = regexp.MustCompile(`(?i)\bper\b|/|%|\b(?:margins?|growth|change[ds]?|ratio|share|rank(?:ing)?|forecast|target|expected|(?:in|de)crease)\b`)
+
 // headsIt is whether a heading speaks of the column itself: it has all of its name's words, or of one that the plan says
 // pages use. "Net income" isn't "Net revenue".
 func (c *tableColumn) headsIt(heading string) bool {
+	if setAgainstRe.MatchString(heading) && !setAgainstRe.MatchString(c.Name+" "+c.Unit) { // "Profit per $100 in revenue"
+		return false
+	}
 	in := nameTokens(heading)
 	return slices.ContainsFunc(append([]string{c.Name}, c.Look...), func(s string) bool {
 		n, all := 0, true
@@ -976,7 +982,7 @@ func (c *tableColumn) newer(cell tableCell, lines []tableLine, forms ...map[stri
 	}
 	for i, l := range lines {
 		for _, x := range of(l.text, l.url) {
-			if x.year > have {
+			if n := math.Abs(c.amount(x.figure)); x.year > have && 20*n >= math.Abs(cell.Num) && n <= 20*math.Abs(cell.Num) { // of another size altogether it's something else
 				have, line, says = x.year, i+1, x.figure.text
 			}
 		}
