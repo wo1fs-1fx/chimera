@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -406,5 +407,20 @@ func TestTwoNamesOfOneArticle(t *testing.T) {
 		if in, out := r.rows(); len(in) != x.rows || asked != (x.said != "") {
 			t.Errorf("%s and %s, %q: asked %v, %d rows, left out %+v", x.a, x.b, x.said, asked, len(in), out)
 		}
+	}
+}
+
+// "Die zehn höchsten Berge der Alpen" had fifty-seven looked up: the plan's ten was taken for its own idea, since only English words counted.
+func TestTheNumberInOtherLanguages(t *testing.T) {
+	for message, want := range map[string]int{"Eine Tabelle der zehn höchsten Berge der Alpen": 10, "Les dix plus grandes îles de la Méditerranée": 10, "Las veinte ciudades más grandes": 20, "I cinque laghi più grandi": 5,
+		"De twaalf provincies van Norland": 12, "Os oito rios mais longos": 8, "the twenty-five oldest parks": 25, "Les vingt-cinq plus vieux parcs": 25, "two dozen lakes": 24, "Die fünfundzwanzig ältesten Parks": 25} {
+		p := &tablePlan{message: message, Row: "Each row is one of them.", One: "thing", Many: json.Number(fmt.Sprint(want)), Columns: []*tableColumn{{Name: "Size", Asked: "size", Kind: tableNumber, Unit: "km"}}}
+		if p.tidy(); p.many != want {
+			t.Errorf("%q wants %d, not %d: %v", message, want, p.many, countsIn(message))
+		}
+	}
+	p := &tablePlan{message: "Eine Tabelle der höchsten Berge der Alpen", Row: "Each row is one of them.", One: "thing", Many: "10", Columns: []*tableColumn{{Name: "Size", Asked: "size", Kind: tableNumber, Unit: "km"}}}
+	if p.tidy(); p.many != 0 {
+		t.Errorf("nobody said %d", p.many)
 	}
 }

@@ -778,17 +778,36 @@ func startsUpper(s string) bool {
 var countNames = map[string]int{"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
 	"fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "thousand": 1000}
 
+// countsAbroad is those of a few more languages, for what a message asks for: "die zehn höchsten Berge" had all of them looked up. They
+// aren't among countNames, by which sentences are checked: "due" is two in Italian.
+var countsAbroad = map[string]int{
+	"zwei": 2, "drei": 3, "vier": 4, "fünf": 5, "sechs": 6, "sieben": 7, "acht": 8, "neun": 9, "zehn": 10, "elf": 11, "zwölf": 12, "fünfzehn": 15, "zwanzig": 20, "fünfundzwanzig": 25, "dreißig": 30, "dreissig": 30, "vierzig": 40, "fünfzig": 50, "hundert": 100, "dutzend": 12,
+	"deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "sept": 7, "huit": 8, "neuf": 9, "dix": 10, "onze": 11, "douze": 12, "douzaine": 12, "dizaine": 10, "quinze": 15, "vingt": 20, "trente": 30, "quarante": 40, "cinquante": 50, "cent": 100,
+	"dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "seis": 6, "siete": 7, "ocho": 8, "nueve": 9, "diez": 10, "once": 11, "doce": 12, "docena": 12, "quince": 15, "veinte": 20, "veinticinco": 25, "treinta": 30, "cuarenta": 40, "cincuenta": 50, "cien": 100,
+	"due": 2, "tre": 3, "quattro": 4, "cinque": 5, "sei": 6, "sette": 7, "otto": 8, "nove": 9, "dieci": 10, "undici": 11, "dodici": 12, "dozzina": 12, "quindici": 15, "venti": 20, "trenta": 30, "quaranta": 40, "cinquanta": 50, "cento": 100,
+	"dois": 2, "duas": 2, "três": 3, "quatro": 4, "sete": 7, "oito": 8, "dez": 10, "doze": 12, "dúzia": 12, "vinte": 20, "trinta": 30, "quarenta": 40, "cinquenta": 50, "cem": 100,
+	"twee": 2, "drie": 3, "vijf": 5, "zes": 6, "zeven": 7, "negen": 9, "tien": 10, "twaalf": 12, "vijftien": 15, "twintig": 20, "vijfentwintig": 25, "dertig": 30, "veertig": 40, "vijftig": 50, "honderd": 100, "dozijn": 12,
+}
+
+// countSaid is the number a word says, 0 for none.
+func countSaid(word string) int {
+	if n := countNames[word]; n > 0 {
+		return n
+	}
+	return countsAbroad[word]
+}
+
 // countsIn is every whole number a message says, in figures or in words: 20, twenty-five, two dozen.
 func countsIn(message string) (all []int) {
 	f := strings.Fields(plainWords(message))
 	for i, w := range f {
 		n, err := strconv.Atoi(w)
 		if err != nil {
-			n = countNames[w]
+			n = countSaid(w)
 		}
 		before := 0
 		if i > 0 {
-			before = countNames[f[i-1]]
+			before = countSaid(f[i-1])
 			if k, err := strconv.Atoi(f[i-1]); err == nil {
 				before = k
 			}
