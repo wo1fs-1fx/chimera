@@ -188,7 +188,7 @@ The chat shows who does which piece, and under it what came of all of them. See 
 
 ### 8. Rate the replies
 
-Give a good reply a thumbs up and say what worked. The pool's biggest model turns it into a **Library** entry and checks it, and long tasks reuse entries that pass. Either thumb also copies your message and the reply to the host ([what a rating copies](#the-library)).
+Give a good reply a thumbs up and say what worked. The pool's biggest model turns it into a **Library** entry and checks it, and long tasks that a script starts reuse entries that pass. Either thumb also copies your message and the reply to the host ([what a rating copies](#the-library)).
 
 ## Using Chimera
 
@@ -331,7 +331,7 @@ Ask for a pixel art game with several worlds, like *a pixel game about a lightho
 - **How big it gets** goes by the numbers in your message, up to 8 worlds and 24 monsters. Where you give none, Chimera makes as much as your computers manage in about 25 minutes, or 40 with **Keep improving**.
 - **Stop** keeps the last version that plays.
 
-It needs Chrome on this computer. Changing something that's already in it, like "make the hero red", goes to one computer.
+It needs Chrome on this computer. Changing something that's already in it, like "make the hero red", goes to one computer. Its model can open the game's files once **Let it use this computer** is on, which Chimera offers as you write.
 
 ### A big table from the web
 
@@ -346,7 +346,7 @@ In our tries, checked by hand, 26 of 27 values were right for nine parks, and 13
 
 ### A pile, from the message or a file
 
-[The same job for many things](#a-pile-of-equal-things), like 96 mails to answer by your rules, can stand in the message or come as one text file (txt, md, csv, tsv or json, up to 300 KB): say in the message what to do with each. The answers stand under the run in your order, and you can read the first ones while the rest is written. In the end the line under the title says what has no answer or still breaks a rule.
+[The same job for many things](#a-pile-of-equal-things), like 96 mails to answer by your rules, can stand in the message or come as one text file (txt, md, csv, tsv or json, up to 300 KB): say in the message what to do with each. A model in Ollama takes a file once **Let it use this computer** is on, which Chimera offers as you attach it. The answers stand under the run in your order, and you can read the first ones while the rest is written. In the end the line under the title says what has no answer or still breaks a rule.
 
 A list that belongs together, like an agenda or a recipe, stays with one computer. Read the answers before you send them: no program sees whether a decision is right, and a stranger's mail may hold words meant to mislead a model.
 
@@ -358,7 +358,7 @@ A **long task** is the older way to share out a job, from before Hydra was a swi
 2. **Work.** Steps that don't depend on each other run at the same time, up to four at once. Each goes to the computer that will finish it soonest, judged by how long steps have really taken there, not by who has the biggest model. Every worker is told it is one small piece of a larger project, with rules that suit the kind of job: code, writing, research, Blender or general. When your message holds what the job is about, such as a contract, a table or a pile of mails, every worker gets all of it with its step. The computer you ask on takes steps too, while it's connected and nothing else goes on there, also with a model you don't share or that's too big to lend. When no step waits any more, it also does one that takes much longer on another computer: the step's line says **and here too**, and whichever is done first counts. As soon as you write to a model there, it gives its step to the others.
 3. **Combine.** The biggest model joins the pieces into one result.
 
-Steps that match a checked entry in the [library](#the-library) reuse it instead of asking a model. You can watch every step in the chat: which computer and model is on it, and what it wrote. Your own idle computers connect on their own to help, then stand down (**Settings → Lending → Let my devices help my long tasks**). One you disconnected by hand stays off meanwhile.
+Steps that match a checked entry in the [library](#the-library) reuse it instead of asking a model. You can watch every step in the chat: which computer and model is on it, and what it wrote. Your own idle computers connect on their own to help, then stand down (**Settings → Lending → Let my devices help with my big jobs**). One you disconnected by hand stays off meanwhile.
 
 <p align="center">
   <img src="screenshots/long-task-done.png" width="860" alt="The finished long task: each step shows its computer and model, followed by the page they made, running in the chat">

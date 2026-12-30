@@ -139,15 +139,21 @@ func (l *hydraLead) anyHolds(tokens int) bool {
 	return slices.ContainsFunc(l.lanes(), func(on hydraLane) bool { return on.holds(tokens) })
 }
 
-var pieceCite = regexp.MustCompile(`\[(\d{1,3}(?:\s*,\s*\d{1,3})*)\](\()?`)
+var (
+	pieceCite = regexp.MustCompile(docCiteRe.String() + `(\()?`)
+	// picMark is how a chat's reply asks Chimera for a picture (chatPicturesNote). Whoever goes on from an earlier reply with
+	// pictures may write it too, and what's found for it would stay with that step's chat.
+	picMark = regexp.MustCompile(`!\[[^\]\n]{1,200}\]\(\s*picture\s*\)[ \t]*`)
+)
 
 // linkCites has the numbers a piece cites lead to their pages. Each writer's own search numbers from 1, and the list of them
 // stays in that step's chat: put together, [1] would mean another page in each text, and none of them would be named.
 func linkCites(text string, hits []DocHit) string {
-	at := map[string]string{}
+	text = eachLine(text, func(line string) string { return picMark.ReplaceAllString(line, "") })
+	at := map[int]string{}
 	for i, h := range hits {
-		if n := max(h.N, i+1); strings.HasPrefix(h.Path, "http") && !strings.ContainsAny(h.Path, "() <>") {
-			at[fmt.Sprint(n)] = h.Path
+		if strings.HasPrefix(h.Path, "http") && !strings.ContainsAny(h.Path, " <>\n") {
+			at[max(h.N, i+1)] = strings.NewReplacer("(", "%28", ")", "%29").Replace(h.Path) // a bracket would end the link
 		}
 	}
 	if len(at) == 0 {
@@ -158,13 +164,16 @@ func linkCites(text string, hits []DocHit) string {
 			if strings.HasSuffix(cite, "(") || strings.Count(line[:strings.Index(line, cite)], "`")%2 == 1 { // a link already, or code
 				return cite
 			}
+			nums, unknown := docCites(cite, len(hits))
 			var out []string
-			for _, n := range strings.Split(strings.Trim(cite, "[]"), ",") {
-				n = strings.TrimSpace(n)
+			for _, n := range nums {
 				if at[n] == "" {
 					return cite
 				}
-				out = append(out, "["+n+"]("+at[n]+")")
+				out = append(out, fmt.Sprintf("[%d](%s)", n, at[n]))
+			}
+			if len(out) == 0 || len(unknown) > 0 {
+				return cite
 			}
 			return strings.Join(out, " ")
 		})

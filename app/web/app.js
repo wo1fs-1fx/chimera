@@ -1138,7 +1138,7 @@ function renderLibrarySettings() {
   const n = S.network, box = $("#settings-library");
   let html = `<h2 class="section-title">Library</h2>`;
   if (!n.joined) {
-    html += `<p class="fine">Join a network to share what works. Replies you give a thumbs up become reusable code, Blender scripts and lessons for everyone's long tasks.</p>`;
+    html += `<p class="fine">Join a network to share what works. Replies you give a thumbs up become reusable code, Blender scripts and lessons. For now only long tasks that a script starts reuse them.</p>`;
   } else if (n.admin) {
     const st = n.library || {};
     html += `<p class="fine">This computer hosts the network, so it reviews the library. ${plural(st.total || 0, "entry", "entries")}: ${st.verified || 0} verified, ${st.unverified || 0} being checked, ${st.flagged || 0} flagged.</p>
@@ -2920,7 +2920,7 @@ function readsWeb(m) {
   return calls.some((c) => c.past) || pieces.past ? "files" : "";
 }
 // The page of a table that Hydra looked up is Chimera's own (hydra_table_page.html), and what's in it are only words to it.
-const ownPage = (m) => !!(m && m.long_run && m.long_run.hydra);
+const ownPage = (m) => !!(m && m.long_run && m.long_run.kind === "hydra-table");
 function markHeldPages(msgs) {
   let seen = "";
   for (const m of msgs) { const was = seen; seen = seen === "web" ? seen : readsWeb(m) || seen; m._held = ownPage(m) ? was : seen; }
@@ -9527,7 +9527,7 @@ function renderLibrary() {
   const st = (S && S.network.library) || {};
   if (lib.joined) {
     const total = lib.admin ? st.total || 0 : (st.verified || 0) + (st.unverified || 0);
-    $("#lib-sub").innerHTML = `${plural(total, "entry", "entries")}: <b>${st.verified || 0} verified</b>, ${st.unverified || 0} being checked${lib.admin ? `, ${st.flagged || 0} flagged` : ""}. Saved from replies you gave a thumbs up; long tasks reuse them instead of asking a model again.`;
+    $("#lib-sub").innerHTML = `${plural(total, "entry", "entries")}: <b>${st.verified || 0} verified</b>, ${st.unverified || 0} being checked${lib.admin ? `, ${st.flagged || 0} flagged` : ""}. Saved from replies you gave a thumbs up. For now only long tasks that a script starts reuse them.`;
   }
   if (!lib.loaded) { setHTML(list, `<p class="blank">Loading…</p>`); setHTML(review, ""); return; }
   if (lib.error) { setHTML(list, `<div class="empty"><p>${esc(lib.error)}</p></div>`); setHTML(review, ""); return; }
@@ -9546,7 +9546,7 @@ function renderLibrary() {
   if (!rest.length) {
     empty = lib.q ? `<p class="blank">Nothing matches “${esc(lib.q)}”.</p>`
       : lib.status ? `<p class="blank">No entries here.</p>`
-      : `<div class="empty"><p>Nothing saved yet. Give a reply a thumbs up in Chat and say what worked: the network's biggest model turns it into a reusable entry, checks it, and long tasks start reusing it.</p></div>`;
+      : `<div class="empty"><p>Nothing saved yet. Give a reply a thumbs up in Chat and say what worked: the network's biggest model turns it into a reusable entry and checks it. For now only long tasks that a script starts reuse them.</p></div>`;
   }
   setHTML(list, rest.map(entryHTML).join("") + empty);
 }
@@ -9580,7 +9580,7 @@ async function addLibraryEntry() {
   if (!body.title || !body.content.trim()) { toast("Give it a title and some content.", true); return; }
   try {
     await api("POST", "/api/library", body);
-    toast("Added. It's checked before long tasks use it.");
+    toast("Added. It's checked before it's used.");
     $("#lib-add").reset();
     $("#lib-add").hidden = true;
     loadLibrary();

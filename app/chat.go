@@ -517,6 +517,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			gen.addNote(programsNeed)
 		}
 	}
+	if !isEngine && !withTools && req.Step == nil && kept.By == "" && gameOfChat(sess) != "" && !slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool { return strings.Contains(m.Note, gameShut) }) {
+		gen.addNote(gameShut) // once in a chat; a message that Hydra takes becomes a run, which has notes of its own
+	}
 	filesFor := engine
 	if withTools {
 		filesFor = ollamaEngine + toolModel.Name

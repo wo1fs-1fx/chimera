@@ -565,7 +565,7 @@ func (g *gameWork) reply(v *gameVersion, stopped bool) string {
 	for _, x := range g.theirs {
 		say(" Something that was there before breaks, and was left as it is: `%s`, %s.", strings.TrimPrefix(g.old.in+"/"+x.Key+".js", "/"), firstOf(map[bool]string{true: fmt.Sprintf("line %d (%s)", gameLineIn(x.Key, x.Stack), x.Message)}[gameLineIn(x.Key, x.Stack) > 0], x.Message))
 	}
-	say("\n\n**Its files** are in this chat's folder. `index.html` is the game. Each thing has a file of its own%s, and `plan.js` and `tune.js` hold the names and how hard it is, so one thing can be changed by hand. Write here what else you want in it, like two more worlds, and it's built onto this one.", g.example(p))
+	say("\n\n**Its files** are in this chat's folder. `index.html` is the game. Each thing has a file of its own%s, and `plan.js` and `tune.js` hold the names and how hard it is, so one thing can be changed by hand. With Hydra on, write here what else you want in it, like two more worlds, and it's built onto this one. To have something in it changed, switch on Let it use this computer (Session, Connectors) first.", g.example(p))
 	return b.String()
 }
 
@@ -632,6 +632,9 @@ func (g *gameWork) triedOut(v *gameVersion) string {
 	}
 	return s
 }
+
+// gameShut stands under a reply of a model that has no tools, in a chat with a game: it sees nothing of the game's files.
+const gameShut = "This model can't open the game's files. To have something in the game changed, switch on Let it use this computer (Session, Connectors); for more worlds, monsters or weapons, switch on Hydra. Then write that again."
 
 func gameMinutesWords(secs float64) string {
 	if n := int(secs/60 + .5); n > 1 {

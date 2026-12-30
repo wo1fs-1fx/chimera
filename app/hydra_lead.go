@@ -168,9 +168,6 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, m hydraMessage) bo
 		gen.hydra = why
 	}
 	gen.mu.Unlock()
-	if way == nil && !gone && gameOfChat(s) != "" && !l.hasTools(s) {
-		gen.addNote("This model can't open the game's files. To have it change something in there, switch on Let it use this computer (Session, Connectors) and write that again.")
-	}
 	return !gone && way != nil && g.becomesRun(gen, l, way, why)
 }
 

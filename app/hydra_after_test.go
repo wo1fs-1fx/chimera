@@ -80,7 +80,7 @@ func TestARunFromTheWebCountsAsTheWeb(t *testing.T) {
 	}
 	const js = `const app = require("fs").readFileSync("web/app.js", "utf8"), cut = (name) => { const at = app.search(new RegExp("^function " + name + "\\(", "m")); return app.slice(at, app.indexOf("\n}\n", at) + 3); };
 const markHeldPages = new Function(app.match(/^const ownPage = .*$/m)[0] + "\n" + cut("readsWeb") + cut("markHeldPages") + "return markHeldPages;")();
-const run = (web) => ({ role: "assistant", long_run: { hydra: true, web } }), msgs = [{ role: "assistant" }, run(false), run(true), { role: "assistant" }];
+const run = (web) => ({ role: "assistant", long_run: { hydra: true, kind: "hydra-table", web } }), msgs = [{ role: "assistant" }, run(false), run(true), { role: "assistant" }];
 markHeldPages(msgs);
 console.log(msgs.map((m) => m._held || "-").join(" "));`
 	if out, err := exec.Command(node, "-e", js).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "- - - web" {
