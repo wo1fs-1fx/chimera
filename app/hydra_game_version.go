@@ -787,7 +787,12 @@ func (g *gameWork) triedOut(v *gameVersion) string {
 }
 
 // gameShut stands under a reply of a model that has no tools, in a chat with a game: it sees nothing of the game's files.
-const gameShut = "This model can't open the game's files. To have something in the game changed, or more put into it, switch on Hydra, or Let it use this computer (Session, Connectors), and write that again."
+// What helps comes behind it, and with Hydra on that's to say what's wanted.
+const (
+	gameShut       = "This model can't open the game's files."
+	gameShutSwitch = " To have something in the game changed, or more put into it, switch on Hydra, or Let it use this computer (Session, Connectors), and write that again."
+	gameShutSay    = " To have something in the game changed, or more put into it, say what and how, as in \"make the hero's coat red\" or \"add a world on the moon\": then Hydra does it."
+)
 
 func gameMinutesWords(secs float64) string {
 	if n := int(secs/60 + .5); n > 1 {

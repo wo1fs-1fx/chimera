@@ -800,6 +800,20 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 			t.Errorf("%s: changed %v", name, changed)
 		}
 	}
+	// A question about it goes to one computer, whose model can't open the game's files: that's said once in the chat, when
+	// Hydra has decided, and with Hydra on nobody is told to switch it on.
+	for _, m := range s.Messages {
+		if strings.Contains(m.Note, gameShut) {
+			t.Errorf("said of a message that all computers did: %q", m.Note)
+		}
+	}
+	for i, message := range []string{"Which monster is the hardest?", "And why is that?"} {
+		o.next(toolsSay(`{"way": "one", "why": "It's a question."}`), toolsSay("Alba Beast A."))
+		hydraSends(t, a, chatReq{SessionID: s.ID, Message: message})
+		if s, _ = a.sessions.Get(s.ID); strings.Contains(s.Messages[len(s.Messages)-1].Note, gameShut) != (i == 0) || strings.Contains(s.Messages[len(s.Messages)-1].Note, "switch on Hydra") {
+			t.Errorf("%q has the note %q", message, s.Messages[len(s.Messages)-1].Note)
+		}
+	}
 	// and of any other a model says it
 	o.next(toolsSay(`{"way": "game", "why": "It's a big pixel game."}`), toolsSay("Action."))
 	gen = hydraSends(t, a, chatReq{Message: "Make me a pixel art game with a few worlds and one weapon."})
