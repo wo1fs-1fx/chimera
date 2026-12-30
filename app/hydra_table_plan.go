@@ -328,7 +328,7 @@ func (p *tablePlan) faults() (bad []string) {
 			continue
 		}
 		name := strings.TrimSpace(c.Name)
-		if tableOwnColumn.MatchString(name) {
+		if p.ownColumn(name) {
 			continue // it's there by itself
 		}
 		own++
@@ -551,7 +551,7 @@ func (p *tablePlan) tidy() {
 			continue
 		}
 		c.Name = line(c.Name, 40)
-		if c.Name == "" || tableOwnColumn.MatchString(c.Name) || asked && strings.TrimSpace(c.Asked) == "" && !needed[squashed(c.Name)] || len(cols) == tableColumnsMost ||
+		if c.Name == "" || p.ownColumn(c.Name) || asked && strings.TrimSpace(c.Asked) == "" && !needed[squashed(c.Name)] || len(cols) == tableColumnsMost ||
 			slices.ContainsFunc(cols, func(o *tableColumn) bool { return squashed(o.Name) == squashed(c.Name) }) {
 			continue
 		}
@@ -642,6 +642,11 @@ func (p *tablePlan) withoutColumns(row string) string {
 		}
 	}
 	return row
+}
+
+// ownColumn is whether a column only says again what a row is called, or where its page is.
+func (p *tablePlan) ownColumn(name string) bool {
+	return tableOwnColumn.MatchString(name) || squashed(name) == squashed(articleRe.ReplaceAllString(strings.TrimSpace(p.One), "")) && p.One != ""
 }
 
 // strangeNames are the names a sentence has and the message doesn't: words with a capital that don't begin it, or with one

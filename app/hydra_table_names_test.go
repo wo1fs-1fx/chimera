@@ -213,6 +213,9 @@ func TestALongerNameIsAnotherThing(t *testing.T) {
 	if pg := (&tablePage{title: "Harbor 8 Plus - all it can do", lines: []string{"The Harbor 8 is smaller."}}); pg.speaksOf(all[0], all...) || !pg.speaksOf(all[1], all...) {
 		t.Error("a page about the larger one is taken for one about the smaller")
 	}
+	if pg := (&tablePage{title: "Cedar, a maker of phones", lines: []string{"It holds most of Harbor 8.", "Employees: 985,155"}}); pg.speaksOf(all[0], all...) || !pg.speaksOf(all[0]) || !pg.speaksOf(all[3], all...) {
+		t.Error("a page about its parent is taken for one about it")
+	}
 	if g := all[2]; !g.named("Go is a language.") || g.named("They go home.") || !all[3].named("the cedar") {
 		t.Errorf("short names: %q", g.marks)
 	}

@@ -200,6 +200,12 @@ func TestOneThingUnderTwoNames(t *testing.T) {
 	if len(in) != 3 || len(out) != 1 || out[0].name != "The Harbor X kit" || out[0].why != "it's the same as Harbor X" {
 		t.Errorf("%d rows, left out %+v", len(in), out)
 	}
+	// Three values from one page, and all alike: that page speaks of one thing, whatever both are called.
+	r.p.Columns = append(r.p.Columns, aColumn(tableNumber, "People", ""))
+	r.things = []*tableThing{aRow("Harbor Oil", aFigure(415.52), aFigure(4.75), aFigure(488019)), aRow("Norland Petroleum", aFigure(415.52), aFigure(4.75), aFigure(488019)), aRow("Elk Oil 2", aFigure(415.52), aFigure(4.75), aFigure(488019))}
+	if in, out = r.rows(); len(in) != 2 || len(out) != 1 || out[0].name != "Norland Petroleum" {
+		t.Errorf("%d rows, left out %+v", len(in), out)
+	}
 }
 
 // What a sentence says has to stand in the lines it names, and what is the most of all in the counted ones.

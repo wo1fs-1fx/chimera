@@ -480,6 +480,10 @@ func TestThePlanOfATable(t *testing.T) {
 	if q.tidy(); q.Row != "Each row is one maker." {
 		t.Errorf("what a row is: %q", q.Row)
 	}
+	q = &tablePlan{message: "makers with their revenue", Row: "Each row is one maker.", One: "a maker", Columns: []*tableColumn{{Name: "Maker", Kind: tableWords, Asked: "makers"}, {Name: "Revenue", Kind: tableNumber, Unit: "US dollars", Asked: "revenue"}}}
+	if q.tidy(); len(q.Columns) != 1 || q.Columns[0].Name != "Revenue" { // what a row is called is there by itself
+		t.Errorf("%d columns", len(q.Columns))
+	}
 	// The message says "AI" and a row is a model, whatever somebody calls the subject.
 	for _, x := range []struct{ message, row, want string }{
 		{"twelve open AI models for programming", "Each row is one open AI model for programming.", "AI models"},

@@ -211,6 +211,9 @@ func (p *tablePage) speaksOf(t *tableThing, all ...*tableThing) bool {
 	if it && t.longer(" "+strings.Join(nameTokens(title), " ")+" ", all) != nil {
 		return false
 	}
+	if !it && slices.ContainsFunc(all, func(o *tableThing) bool { return o != t && o.named(title) }) { // a page about its parent has the parent's figures
+		return false
+	}
 	return it || !other && slices.ContainsFunc(p.lines, t.named)
 }
 
@@ -1061,7 +1064,8 @@ func (r *tableRun) oneColumn() {
 	}
 }
 
-// double is the row a thing is the same as, under another name: all they both have is alike, down to the page.
+// double is the row a thing is the same as, under another name: all they both have is alike, down to the page. With three
+// alike the names needn't have a word in common: what one page says of itself isn't said of two.
 func (r *tableRun) double(t *tableThing, in []*tableThing) *tableThing {
 	for _, o := range in {
 		alike, both, telling := 0, 0, 0
@@ -1077,7 +1081,7 @@ func (r *tableRun) double(t *tableThing, in []*tableThing) *tableThing {
 				}
 			}
 		}
-		if both >= 2 && alike == both && telling > 0 && r.p.mayBeOne(t, o) {
+		if alike == both && telling > 0 && (both >= 2 && r.p.mayBeOne(t, o) || both >= 3 && t.aside == o.aside && r.p.figures(t.name) == r.p.figures(o.name)) {
 			return o
 		}
 	}
