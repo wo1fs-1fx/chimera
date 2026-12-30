@@ -24,6 +24,7 @@ type hydraWay struct {
 	when     string // what it's right for, for the question
 	sure     string // a second question, for what takes all computers a good while ("": none), and
 	saysSure string // the word its answer has to begin with
+	web      bool   // what comes of it stands on the web
 	phases   func(l *hydraLead) []RunPhase
 	work     func(l *hydraLead) hydraEnd
 }
@@ -55,7 +56,7 @@ func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, m hyd
 	if way, why := l.alike(ctx, gen, m); way != nil || why != "" || ctx.Err() != nil { // a why alone: one computer does it
 		return way, why
 	}
-	if !mayBeMore(l.goal) && hydraMoreGameWay(l.app, s) == nil { // "make it bigger" says little, but not where there's a game
+	if !mayBeMore(l.goal) && longRunOf(s) == nil { // "now with Nevada as well" says little, but not where there's a table
 		return nil, "it's one thing, so one computer does it"
 	}
 	return l.askWay(ctx, gen, l.hydraWays(s), m)

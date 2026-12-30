@@ -57,9 +57,16 @@ func (l *hydraLead) inPieces() hydraEnd {
 	var jobs []hydraJob[string]
 	var cutOff sync.Mutex
 	for _, p := range cut.Pieces {
-		takes := estimateTokens(l.pieceWords(cut, p)) + 4096
+		words := l.pieceWords(cut, p, l.lately)
+		if !l.anyHolds(estimateTokens(words) + pieceRoom) { // where windows are small, whoever writes gets the chat so far in short
+			words = l.pieceWords(cut, p, l.before)
+		}
+		takes := estimateTokens(words) + pieceRoom
+		if !l.anyHolds(takes) {
+			takes = 0 // nobody has room for sure: they try
+		}
 		jobs = append(jobs, hydraJob[string]{Key: p.key(), Fit: func(on hydraLane) bool { return on.holds(takes) }, Do: func(ctx context.Context, on hydraLane) (string, error) {
-			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Notes: true, Web: true, Words: l.pieceWords(cut, p)}
+			q := hydraPrompt{Phase: "pieces", Title: p.Title, Doing: "writing", Notes: true, Web: true, Words: words}
 			said, err := l.send(ctx, on, q)
 			if why := pieceFault(said.Msg); err == nil && why != "" {
 				if err = errors.New(why); breaksOff(said.Msg) {
@@ -75,14 +82,14 @@ func (l *hydraLead) inPieces() hydraEnd {
 				again, err := l.send(ctx, on, q)
 				if err == nil && pieceFault(again.Msg) == "" && len(cut.slips(p, again.Text)) < len(slips) && 2*len(again.Text) > len(said.Text) { // half may go when it's all there twice, but not nearly all
 					l.says(said.Chat, "mended")
-					return again.Text, nil
+					return linkCites(again.Text, said.Hits), nil
 				}
 				if ctx.Err() != nil {
 					return "", ctx.Err()
 				}
 				l.says(said.Chat, strings.TrimSuffix(slips[0], "."))
 			}
-			return said.Text, err
+			return linkCites(said.Text, said.Hits), err
 		}, Done: func(text string) {
 			p.text = text
 			l.soFar(cut.Pieces)
@@ -111,10 +118,47 @@ func (l *hydraLead) inPieces() hydraEnd {
 	if len(broken) > 0 {
 		end.Note = strings.TrimSpace(end.Note + " Breaks off in the middle: " + andList(broken) + ".")
 	}
-	if end.Says = end.Note; end.Note == "" {
-		l.phase("join", 0, "")
-	}
+	end.Says = end.Note
+	l.phase("join", 0, "") // also with one missing: what's there is put together
 	return end
+}
+
+const pieceRoom = 4096 // tokens for what's written
+
+func (l *hydraLead) anyHolds(tokens int) bool {
+	return slices.ContainsFunc(l.lanes(), func(on hydraLane) bool { return on.holds(tokens) })
+}
+
+var pieceCite = regexp.MustCompile(`\[(\d{1,3}(?:\s*,\s*\d{1,3})*)\](\()?`)
+
+// linkCites has the numbers a piece cites lead to their pages. Each writer's own search numbers from 1, and the list of them
+// stays in that step's chat: put together, [1] would mean another page in each text, and none of them would be named.
+func linkCites(text string, hits []DocHit) string {
+	at := map[string]string{}
+	for i, h := range hits {
+		if n := max(h.N, i+1); strings.HasPrefix(h.Path, "http") && !strings.ContainsAny(h.Path, "() <>") {
+			at[fmt.Sprint(n)] = h.Path
+		}
+	}
+	if len(at) == 0 {
+		return text
+	}
+	return eachLine(text, func(line string) string {
+		return pieceCite.ReplaceAllStringFunc(line, func(cite string) string {
+			if strings.HasSuffix(cite, "(") || strings.Count(line[:strings.Index(line, cite)], "`")%2 == 1 { // a link already, or code
+				return cite
+			}
+			var out []string
+			for _, n := range strings.Split(strings.Trim(cite, "[]"), ",") {
+				n = strings.TrimSpace(n)
+				if at[n] == "" {
+					return cite
+				}
+				out = append(out, "["+n+"]("+at[n]+")")
+			}
+			return strings.Join(out, " ")
+		})
+	})
 }
 
 // soFar has the reply show the first pieces while the others are still written: as many as stand there without a gap, so
@@ -239,10 +283,10 @@ func pieceFault(m SessionMessage) string {
 	return ""
 }
 
-func (l *hydraLead) pieceWords(cut *hydraCut, p *hydraPiece) string {
+func (l *hydraLead) pieceWords(cut *hydraCut, p *hydraPiece, lately string) string {
 	before := ""
-	if l.lately != "" {
-		before = l.lately + "\n"
+	if lately != "" {
+		before = lately + "\n"
 	}
 	if p.Ask == "" { // all of it, in its own words
 		return before + l.goal

@@ -2913,15 +2913,17 @@ function markLaterPages(msgs) {
 function readsWeb(m) {
   if (!m) return "";
   const pieces = m.orchestra || {}; // what the pieces of its plan had (orchestra_chat.go)
-  if ((m.doc_hits || []).some((h) => h && h.collection === "web") || pieces.web) return "web";
+  if ((m.doc_hits || []).some((h) => h && h.collection === "web") || pieces.web || (m.long_run && m.long_run.web)) return "web";
   const calls = (m.rounds || []).flatMap((r) => (r && r.calls) || []).filter(Boolean);
   if (calls.some((c) => !c.error && (["web_search", "read_url", "download_file", "look_up", "find_pictures"].includes(c.name) || c.web)
     || c.name === "run_command" && String(c.result || "").slice(0, 600).includes("It could use the internet"))) return "web";
   return calls.some((c) => c.past) || pieces.past ? "files" : "";
 }
+// The page of a table that Hydra looked up is Chimera's own (hydra_table_page.html), and what's in it are only words to it.
+const ownPage = (m) => !!(m && m.long_run && m.long_run.hydra);
 function markHeldPages(msgs) {
   let seen = "";
-  for (const m of msgs) { seen = seen === "web" ? seen : readsWeb(m) || seen; m._held = seen; }
+  for (const m of msgs) { const was = seen; seen = seen === "web" ? seen : readsWeb(m) || seen; m._held = ownPage(m) ? was : seen; }
 }
 const heldTip = (held) => WAITS[held] ? WAITS[held][1] : held === "files" ? "This chat has read files from outside its folder, so a page written since runs only when you ask: what a file said may have steered it."
   : "This chat has read pages from the web, so a page written since runs only when you ask: what a page said may have steered it.";
@@ -4056,7 +4058,7 @@ const drawnKey = (m) => `${m.status}|${(m.content || "").length}|${(m.files || [
 // Whether this reply's pages wait for a click, and why: it, or a message before it, brought in the web, or a
 // file from past the chat's folder.
 function afterWeb(el, m) {
-  let why = m ? readsWeb(m) || m._held || "" : "";
+  let why = m ? (!ownPage(m) && readsWeb(m)) || m._held || "" : "";
   for (let p = el && el.previousElementSibling; p && why !== "web"; p = p.previousElementSibling) if (p._m) why = readsWeb(p._m) || why;
   return why || pageWaits(m, el); // or it may keep Chimera from answering (held.js)
 }
