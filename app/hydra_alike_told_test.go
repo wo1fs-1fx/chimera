@@ -277,3 +277,41 @@ func TestTwoListsThroughTheNetwork(t *testing.T) {
 		}
 	}
 }
+
+// Rows with line breaks in them, pasted into the message, are as many things as there are rows, with Hydra and in a long task.
+func TestPastedRowsBecomeAPile(t *testing.T) {
+	goal := "Answer each of these reviews in 90 words.\n\nid,name,review\n" + lots(31, 44, "@,Ana,\"I bought it on day @.\n\nIt broke, on day @.\"\n")
+	row := regexp.MustCompile(`(?m)^\| (\d+) \| Ana \| I bought it on day (\d+)\.<br><br>It broke, on day (\d+)\. \|$`)
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for _, o := range by {
+		o.says = func(q pileAsked) string {
+			last := q.msgs[len(q.msgs)-1].Content
+			if q.kind == "question" {
+				return `{"pile": true, "list": "A", "one": "review", "many": "reviews", "form": "text", "words": 300}`
+			}
+			reply := ""
+			for _, m := range row.FindAllStringSubmatch(last, -1) {
+				if m[1] == m[2] && m[2] == m[3] {
+					reply += "[[" + m[1] + "]]\nSorry for day " + m[1] + ".\n\n"
+				}
+			}
+			return reply
+		}
+	}
+	good := func(text string) bool {
+		for n := 31; n <= 44; n++ {
+			if !strings.Contains(text, fmt.Sprintf("%d. Sorry for day %d.", n, n)) {
+				return false
+			}
+		}
+		return strings.Count(text, "Sorry for day") == 14
+	}
+	gen := alikeSends(t, a, chatReq{Message: goal})
+	if s, r := hydraDone(t, a, gen.sessionID); r == nil || !good(s.Messages[1].Content) {
+		t.Errorf("with Hydra: %+v\n%s", r, s.Messages[1].Content)
+	}
+	run := pileTask(t, a, goal)
+	if rec := pileEnds(t, a, run); rec.Pile == nil || rec.Pile.Count != 14 || !good(replyOf(t, a, run).Content) {
+		t.Errorf("a long task: %+v\n%s", rec.Pile, replyOf(t, a, run).Content)
+	}
+}
