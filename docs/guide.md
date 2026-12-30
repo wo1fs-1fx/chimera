@@ -313,6 +313,12 @@ When all of them do it, [a run](#a-long-run-in-one-chat) stands where the reply 
 
 Files, styles and skills, an open program and **Thinking** go with a message as they always do. With an [engine](#your-own-big-model-and-files) picked, the engine answers what's for one computer, and the other computers share the big jobs. With **Offline** on, Hydra is away, since nothing leaves this computer then.
 
+### A web page is tried out
+
+With Hydra on, a web page that one computer built is tried out before the reply is done. A program opens it in a hidden browser, in a wide window and one as narrow as a phone, and uses its buttons, fields and lists as you would. If something breaks, the model that wrote the page mends it. The page is then compared with how it was, step by step, and a repair that loses something is taken back.
+
+The line under the reply says how it went. It takes from ten seconds to a few minutes and needs Chrome. **Stop** ends it and leaves the page whole. A program can't tell whether a button does what it says, only that nothing breaks: have a look yourself.
+
 ### A pixel game that grows
 
 Ask for a pixel art game with several worlds, like *a pixel game about a lighthouse keeper who flees the rising sea, two worlds, four monsters, two weapons and a boss, really detailed*, and all your computers make it together.
