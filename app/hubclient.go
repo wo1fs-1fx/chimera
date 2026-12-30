@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // HubClient is how a device talks to the network's hub.
@@ -232,6 +233,35 @@ func (c *HubClient) Submit(ctx context.Context, req submitReq) (string, error) {
 	}
 	_, err := c.call(ctx, "POST", "/v1/steps", req, &out)
 	return out.ID, err
+}
+
+// HandIn is Submit for whoever may call it off meanwhile. It doesn't wait then, and what the host has taken by that time is called off
+// as soon as its answer comes. Such a step ran on for nobody, on a computer that others waited for (Dec 30 2026: ten of 600 times).
+func (c *HubClient) HandIn(ctx context.Context, req submitReq, most time.Duration) (string, error) {
+	type answer struct {
+		id  string
+		err error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), most)
+		defer cancel()
+		id, err := c.Submit(sctx, req)
+		got <- answer{id, err}
+	}()
+	select {
+	case a := <-got:
+		return a.id, a.err
+	case <-ctx.Done():
+	}
+	go func() {
+		if a := <-got; a.err == nil {
+			cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = c.Cancel(cctx, a.id)
+		}
+	}()
+	return "", ctx.Err()
 }
 
 func (c *HubClient) Cancel(ctx context.Context, id string) error {

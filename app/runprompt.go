@@ -124,10 +124,10 @@ func (a *App) runPrompt(ctx context.Context, req submitReq, emit func(genEvent),
 	} else if a.config().Joined() {
 		c, err := a.node.client()
 		if err == nil {
-			sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			var id string
-			id, serr = c.Submit(sctx, req)
-			cancel()
+			if id, serr = c.HandIn(ctx, req, 15*time.Second); serr != nil && ctx.Err() != nil {
+				return genEvent{Type: "cancelled"}
+			}
 			if serr == nil {
 				if stepID != nil {
 					stepID(id)

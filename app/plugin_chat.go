@@ -209,9 +209,10 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 		if err == nil {
 			sreq := submitReq{Kind: "run_plugin", Plugin: choice.ID, Input: input, Target: req.Target, Private: req.Private,
 				Purpose: "Head: " + choice.Name}
-			sctx, sc := context.WithTimeout(ctx, 30*time.Second)
-			id, serr := c.Submit(sctx, sreq)
-			sc()
+			id, serr := c.HandIn(ctx, sreq, 30*time.Second)
+			if serr != nil && ctx.Err() != nil {
+				return finish(genEvent{Type: "cancelled"})
+			}
 			if serr == nil {
 				gen.mu.Lock()
 				gen.stepID = id

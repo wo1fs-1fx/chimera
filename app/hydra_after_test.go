@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"maps"
+	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"strings"
@@ -170,4 +172,57 @@ func TestABigJobCallsYourOtherComputers(t *testing.T) {
 	l.stop()
 	<-over
 	waitUntil(t, "the host to hear that it's over", func() bool { return !busy() })
+}
+
+// Stop, or a run that needs a step no more, may come while the step is being handed in. Whoever stopped it doesn't wait for the host, and
+// what the host has taken by then is called off: it ran to its end for nobody, in ten of 600 runs of the test above.
+func TestAStepCalledOffAsItsHandedIn(t *testing.T) {
+	hub := helperTestHub(t)
+	taken, answer := make(chan struct{}), make(chan struct{})
+	routes := hub.routes()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method != "POST" || q.URL.Path != "/v1/steps" {
+			routes.ServeHTTP(w, q)
+			return
+		}
+		rr := httptest.NewRecorder()
+		routes.ServeHTTP(rr, q) // the host has it, and its answer is still on its way
+		close(taken)
+		<-answer
+		maps.Copy(w.Header(), rr.Header())
+		w.WriteHeader(rr.Code)
+		_, _ = w.Write(rr.Body.Bytes())
+	}))
+	t.Cleanup(srv.Close)
+	hub.mu.Lock()
+	hub.st.Devices["a"] = &hubDevice{ID: "a", Name: "Studio", Owner: "Alex", Token: "tok-a", online: true, lending: true, lastSeen: time.Now(), slots: 1, ollamaOK: true,
+		models: []ModelInfo{{Name: "eyes:12b", ParamsB: 12, Caps: []string{"completion"}, CtxMax: 32768, Context: 32768, Fits: "comfortable"}}}
+	hub.tokens["tok-a"] = "a"
+	hub.mu.Unlock()
+	a, _ := switchApp(t)
+	a.updateConfig(func(c *Config) { c.HubAddress, c.Token, c.DeviceName, c.Owner = srv.URL, "tok-a", "Studio", "Alex" })
+	ctx, stop := context.WithCancel(t.Context())
+	over := make(chan genEvent, 1)
+	go func() {
+		over <- a.runPrompt(ctx, submitReq{Model: "eyes:12b", Target: "a", Messages: []ChatMessage{{Role: "user", Content: "Write."}}}, func(genEvent) {}, nil)
+	}()
+	<-taken
+	stop()
+	select {
+	case ev := <-over:
+		if ev.Type != "cancelled" {
+			t.Errorf("it ended with %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("whoever stopped it waits for the host")
+	}
+	close(answer)
+	waitUntil(t, "the host to hear that nobody wants it", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		for _, st := range hub.steps {
+			return st.Status == "cancelled"
+		}
+		return false
+	})
 }
