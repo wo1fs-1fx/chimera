@@ -551,12 +551,25 @@ func (r *pageRig) keep(cc *cdpConn, m cdpMsg) bool {
 			NetworkID string `json:"networkId"`
 			Type      string `json:"resourceType"` // "" from one that's asked about documents alone
 			Request   struct {
-				URL    string `json:"url"`
-				Method string `json:"method"`
+				URL     string            `json:"url"`
+				Method  string            `json:"method"`
+				Headers map[string]string `json:"headers"`
 			} `json:"request"`
 		}
 		if json.Unmarshal(m.Params, &p) != nil || p.RequestID == "" {
 			return true
+		}
+		head := func(name string) string {
+			for k, v := range p.Request.Headers {
+				if strings.EqualFold(k, name) {
+					return v
+				}
+			}
+			return ""
+		}
+		want, first := p.Request.Method, p.Request.Method == "OPTIONS" // Chrome asks first whether a page may send JSON there, or a key
+		if first {
+			want = firstOf(head("Access-Control-Request-Method"), want)
 		}
 		if l != nil {
 			l.mu.Lock()
@@ -565,18 +578,22 @@ func (r *pageRig) keep(cc *cdpConn, m cdpMsg) bool {
 		}
 		if l != nil && ((p.Type == "" || p.Type == "Document") && l.leaving(p.FrameID, p.NetworkID, p.Request.URL, p.Request.Method) || r.tried.Load() && staysHome(l.base, p.Request.URL, p.Request.Method)) {
 			go r.answer(cc, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
-		} else if l != nil && r.walks.Load() && staysHome(l.base, p.Request.URL, p.Request.Method) && !r.asItOpens(p.Request.URL, p.Request.Method) {
-			asks := p.Request.Method == "GET" || p.Request.Method == "HEAD"
-			l.mu.Lock()
-			if l.stayed++; asks {
-				l.unheard++
+		} else if l != nil && r.walks.Load() && staysHome(l.base, p.Request.URL, want) && !r.asItOpens(p.Request.URL, want) {
+			asks := want == "GET" || want == "HEAD"
+			if !first {
+				l.mu.Lock()
+				if l.stayed++; asks || home(p.Request.URL) { // it hears nothing, or not what its server at home would say
+					l.unheard++
+				}
+				l.mu.Unlock()
 			}
-			l.mu.Unlock()
-			if asks {
+			if asks && !first {
 				go r.answer(cc, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
 			} else {
 				go r.answer(cc, "Fetch.fulfillRequest", map[string]any{"requestId": p.RequestID, "responseCode": 200, "body": base64.StdEncoding.EncodeToString([]byte(`{"ok": true, "success": true}`)),
-					"responseHeaders": []map[string]string{{"name": "Content-Type", "value": "application/json"}, {"name": "Access-Control-Allow-Origin", "value": "*"}}})
+					"responseHeaders": []map[string]string{{"name": "Content-Type", "value": "application/json"}, {"name": "Access-Control-Allow-Origin", "value": firstOf(head("Origin"), "*")},
+						{"name": "Access-Control-Allow-Credentials", "value": fmt.Sprint(head("Origin") != "")}, {"name": "Access-Control-Allow-Methods", "value": firstOf(head("Access-Control-Request-Method"), "*")},
+						{"name": "Access-Control-Allow-Headers", "value": firstOf(head("Access-Control-Request-Headers"), "*")}}})
 			}
 		} else {
 			go r.answer(cc, "Fetch.continueRequest", map[string]any{"requestId": p.RequestID})
@@ -586,11 +603,15 @@ func (r *pageRig) keep(cc *cdpConn, m cdpMsg) bool {
 	return false
 }
 
+// timeInRe is the time in an address, or a number made up, which keeps a browser from giving back what it has: "/state?t=1767078000123".
+var timeInRe = regexp.MustCompile(`\d{10,}(?:\.\d+)?|\b0\.\d{8,}`)
+
 // asItOpens is whether a page only asks for what it has asked for before anything was pressed.
 func (r *pageRig) asItOpens(u, method string) bool {
 	if method != "GET" && method != "HEAD" {
 		return false
 	}
+	u = timeInRe.ReplaceAllString(u, "0")
 	if !r.presses.Load() {
 		r.atHome.Store(u, true)
 		return true

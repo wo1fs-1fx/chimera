@@ -422,15 +422,25 @@ func TestNotesWhereNoModelAnswers(t *testing.T) {
 // What stands behind a name is taken apart by a program, and only what a model calls a note goes.
 func TestThePiecesBehindAName(t *testing.T) {
 	for s, want := range map[string]string{
-		"Zion":                           "",
-		"Cedar Mills, they never answer": "Cedar Mills|they never answer",
-		"Heat, 1995 (dad's favorite)":    "Heat|1995; Heat, 1995|dad's favorite",
-		"Tower Bridge - walked over it":  "Tower Bridge|walked over it",
-		"Bank of Harland owes me $4,200": "Bank of Harland|owes me $4,200",
-		"Moors, Inc.":                    "",
-		"Eat, pray, love":                "Eat|pray; Eat, pray|love",
-		"The Moor: The Uncut Edition":    "The Moor|The Uncut Edition",
-		"Harbor Bank (Alex, his boss)":   "Harbor Bank|Alex, his boss",
+		"Zion":                                    "",
+		"Cedar Mills, they never answer":          "Cedar Mills|they never answer",
+		"Heat, 1995 (dad's favorite)":             "Heat|1995; Heat, 1995|dad's favorite",
+		"Tower Bridge - walked over it":           "Tower Bridge|walked over it",
+		"Bank of Harland owes me $4,200":          "Bank of Harland|owes me $4,200",
+		"Moors, Inc.":                             "",
+		"Eat, pray, love":                         "Eat|pray; Eat, pray|love",
+		"The Moor: The Uncut Edition":             "The Moor|The Uncut Edition",
+		"Harbor Bank (Alex, his boss)":            "Harbor Bank|Alex, his boss",
+		"Dune (seen twice) Part Two":              "Dune|seen twice",
+		"Renault, ne paie jamais : appeler Julie": "Renault|ne paie jamais; Renault, ne paie jamais|appeler Julie",
+		"„Der Schwarm“, Geschenk von Mia":         "„Der Schwarm“|Geschenk von Mia",
+		"Borel Bakery,never answers":              "Borel Bakery|never answers",
+		"Cedar Freight -call Alex":                "Cedar Freight|call Alex",
+		"Kettle at 2,499":                         "",
+		"cedar freight they owe me money":         "cedar freight|they owe me money",
+		"bread and butter pudding":                "",
+		"ボッシュ、返事が来ない":                             "ボッシュ|返事が来ない",
+		"トヨタ（支払いが遅い）":                             "トヨタ|支払いが遅い",
 	} {
 		var got []string
 		for _, x := range ownPieces(0, s) {

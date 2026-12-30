@@ -9,7 +9,9 @@ const walkKitJS = `(() => {
   if (window.__chimeraWalk) return "{}";
   const tidy = (s) => String(s == null ? "" : s).replace(/\s+/g, " ").trim();
   const state = /^(is-|has-|js-|in$|on$|show|shown|visible|active|open|opened|reveal|revealed|current|loaded|ready)/;
-  const K = { els: [], tidy, state };
+  const K = { els: [], tidy, state, told: 0 };
+  // What a press says through a socket goes nowhere, as whatever else it sends (pageRig.keep sees no sockets): "lamp off" would put it out.
+  if (window.WebSocket) WebSocket.prototype.send = function () { K.told++; };
   K.name = (el) => {
     let n = el.tagName.toLowerCase();
     if (el.id) return n + "#" + el.id;
@@ -716,11 +718,11 @@ const walkPressJS = `(async (a) => {
   const links = () => [...document.querySelectorAll("a[href]")].filter((l) => { const b = l.getBoundingClientRect(); return K.shows(l) && K.opacity(l) > .3 && b.right > 2 && b.left < innerWidth - 2 && b.top < innerHeight && b.bottom > 0; }).length;
   let n = K.stir.n; await K.wait(130); const noise = K.stir.n - n, seen = links(), y0 = scrollY, h0 = location.hash;
   const dialogs = new Set(document.querySelectorAll("dialog[open]")), focus = document.activeElement;
-  n = K.stir.n;
+  n = K.stir.n; K.told = 0;
   el.click();
   await K.wait(300);
   out.noise = noise; out.more = links() - seen;
-  out.changed = K.stir.n - n > noise * 3 + (noise ? 2 : 0) || Math.abs(scrollY - y0) > 2 || location.hash !== h0 || document.activeElement !== focus && document.activeElement !== el && document.activeElement !== document.body;
+  out.changed = K.stir.n - n > noise * 3 + (noise ? 2 : 0) || K.told > 0 || Math.abs(scrollY - y0) > 2 || location.hash !== h0 || document.activeElement !== focus && document.activeElement !== el && document.activeElement !== document.body;
   const drawn = document.querySelector("canvas,video,iframe"); out.drawn = !!drawn;
   // One that says it opens something, and goes on saying so once it has: nothing tells how to close it.
   const says = K.words(el);

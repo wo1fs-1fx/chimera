@@ -542,14 +542,17 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 	broke := func(m pageMark) (said []string) {
 		log.mu.Lock()
 		defer log.mu.Unlock()
+		// It didn't get what it had asked for, and what broke for that isn't its fault. What breaks without that as well is said then, so this
+		// time isn't kept.
+		if log.unheard > m.unheard {
+			log.exceptions, log.errors = log.exceptions[:min(m.exceptions, len(log.exceptions))], log.errors[:min(m.errors, len(log.errors))]
+			return nil
+		}
 		for _, x := range append(append([]string(nil), log.exceptions[min(m.exceptions, len(log.exceptions)):]...), log.errors[min(m.errors, len(log.errors)):]...) {
 			if !knownErrs[x] {
 				knownErrs[x] = true
 				said = append(said, x)
 			}
-		}
-		if log.unheard > m.unheard { // it didn't get what it had asked for, and what broke for that isn't its fault
-			return nil
 		}
 		return said
 	}
