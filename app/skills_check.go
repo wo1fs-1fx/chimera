@@ -25,6 +25,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -163,8 +164,10 @@ type pageRig struct {
 	// tried: its page is used with real clicks (hydra_tried_round.go), so nothing goes out that would really do something.
 	tried atomic.Bool
 	// walks: check_site goes through a page and sends its forms (page_walk.go). What a script would send to somebody gets an
-	// "ok" here, and goes nowhere.
-	walks atomic.Bool
+	// "ok" here, and goes nowhere. presses: it has begun to press things. What a page asked a program here or a computer at home for
+	// until then (atHome), like the lists of a site that's being built, it may ask for again; anything else may be a lamp.
+	walks, presses atomic.Bool
+	atHome         sync.Map
 	// said is how much of what a script gives back is kept, when that's more than a skill's
 	// test has to say (0): Remus's checks (twins_try.go).
 	said int

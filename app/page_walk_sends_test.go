@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,14 +26,15 @@ func TestTheWalkSendsNoFormToAnybody(t *testing.T) {
 		return `<form id="` + id + `"><label>Name <input name="who" required></label><button>Send ` + id + `</button><p role="status"></p></form>
 <script>document.getElementById("` + id + `").onsubmit = async (e) => { e.preventDefault(); const p = e.target.querySelector("p"); try { const r = await fetch("` + to + `", { method: "POST", body: new FormData(e.target) }); p.textContent = r.ok && (await r.json()).ok ? "Thank you, we got it." : "Error: it failed."; window.said = p.textContent; document.title = "` + id + ` " + p.textContent; } catch (x) { p.textContent = "Error: we can't be reached."; window.said = p.textContent; } };</script>`
 	}
-	w := walkedSite(t, map[string]string{"index.html": walkTestPage("Contact", form("contact", "https://forms.example.com/f/abc")+`<button onclick="fetch('`+lamp.URL+`/off')">Lamp off</button>`)})
+	w := walkedSite(t, map[string]string{"index.html": walkTestPage("Contact", form("contact", "https://forms.example.com/f/abc")+form("local", lamp.URL+"/take")+
+		`<p id="lamp"></p><button onclick="fetch('`+lamp.URL+`/off')">Lamp off</button><script>fetch("`+lamp.URL+`/state").then((r) => { document.getElementById("lamp").textContent = "The lamp is " + (r.ok ? "there." : "away."); });</script>`)})
 	mu.Lock()
 	defer mu.Unlock()
-	if len(came) > 0 {
+	if len(came) == 0 || slices.ContainsFunc(came, func(s string) bool { return s != "GET /state" }) { // what it shows as it opens it gets, each time
 		t.Errorf("the lamp got %q", came)
 	}
 	said := mustJSON(w)
-	if !strings.Contains(said, `"forms":1`) || strings.Contains(said, "can't be reached") || strings.Contains(said, "it failed") || strings.Contains(said, "contact is") {
+	if !strings.Contains(said, `"forms":2`) || strings.Contains(said, "Failed to fetch") || strings.Contains(said, "can't be reached") || strings.Contains(said, "it failed") || strings.Contains(said, "contact is") {
 		t.Errorf("the walk: %s", said)
 	}
 }

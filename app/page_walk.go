@@ -512,6 +512,8 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 		_, _ = r.cc.call(context.WithoutCancel(ctx), "Emulation.setScriptExecutionDisabled", map[string]any{"value": false}) // off after one that ran without end
 	}()
 	pattern := map[string]any{"urlPattern": "*", "requestStage": "Request"}
+	r.presses.Store(false)
+	r.atHome.Clear()
 	r.walks.Store(true)                                                                                             // its forms are sent, and nobody gets them
 	_, _ = r.cc.call(ctx, "Fetch.enable", map[string]any{"patterns": []any{pattern}})                               // it stays where it is (keep)
 	_, _ = r.cc.call(ctx, "Browser.setDownloadBehavior", map[string]any{"behavior": "deny", "eventsEnabled": true}) // a button that gives a file, or asks for one, did something
@@ -545,6 +547,9 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 				knownErrs[x] = true
 				said = append(said, x)
 			}
+		}
+		if log.stayed > m.stayed { // it didn't get what it had asked for, or nobody got what it sent: what broke for that isn't its fault
+			return nil
 		}
 		return said
 	}
@@ -632,6 +637,7 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 	overFaults(over, add)
 
 	// Used, at a computer's size and then what only a phone shows.
+	r.presses.Store(true)
 	type pressable struct {
 		At   string `json:"at"`
 		Key  string `json:"key"`
@@ -684,7 +690,7 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 				add("press", 1, p.At, "pressing %s%s breaks: %s", p.At, where, capRunes(storage(e), 240))
 			}
 			log.mu.Lock()
-			went := len(log.left)+len(log.dialogs)+len(log.went) > 0
+			went := len(log.left)+len(log.dialogs)+len(log.went) > 0 || log.stayed > m.stayed
 			log.left, log.dialogs, log.went = nil, nil, nil
 			log.mu.Unlock()
 			works[p.Sig] = works[p.Sig] || v.Changed || went || v.Opened != ""

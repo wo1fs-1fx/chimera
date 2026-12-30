@@ -565,8 +565,11 @@ func (r *pageRig) keep(cc *cdpConn, m cdpMsg) bool {
 		}
 		if l != nil && ((p.Type == "" || p.Type == "Document") && l.leaving(p.FrameID, p.NetworkID, p.Request.URL, p.Request.Method) || r.tried.Load() && staysHome(l.base, p.Request.URL, p.Request.Method)) {
 			go r.answer(cc, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
-		} else if l != nil && r.walks.Load() && staysHome(l.base, p.Request.URL, p.Request.Method) {
-			if home(p.Request.URL) {
+		} else if l != nil && r.walks.Load() && staysHome(l.base, p.Request.URL, p.Request.Method) && !r.asItOpens(p.Request.URL, p.Request.Method) {
+			l.mu.Lock()
+			l.stayed++
+			l.mu.Unlock()
+			if p.Request.Method == "GET" || p.Request.Method == "HEAD" {
 				go r.answer(cc, "Fetch.failRequest", map[string]any{"requestId": p.RequestID, "errorReason": "Aborted"})
 			} else {
 				go r.answer(cc, "Fetch.fulfillRequest", map[string]any{"requestId": p.RequestID, "responseCode": 200, "body": base64.StdEncoding.EncodeToString([]byte(`{"ok": true, "success": true}`)),
@@ -578,6 +581,19 @@ func (r *pageRig) keep(cc *cdpConn, m cdpMsg) bool {
 		return true
 	}
 	return false
+}
+
+// asItOpens is whether a page only asks for what it has asked for before anything was pressed.
+func (r *pageRig) asItOpens(u, method string) bool {
+	if method != "GET" && method != "HEAD" {
+		return false
+	}
+	if !r.presses.Load() {
+		r.atHome.Store(u, true)
+		return true
+	}
+	_, had := r.atHome.Load(u)
+	return had
 }
 
 // answer sends Chrome what keep decided, off the loop that reads its events.

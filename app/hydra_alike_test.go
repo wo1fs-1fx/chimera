@@ -221,7 +221,7 @@ func TestASlowOnesPartIsDoneTwiceInTheRun(t *testing.T) {
 		t.Fatalf("the slow one's: %q", alikeSteps(r, "parts"))
 	}
 	again := slices.IndexFunc(r.Steps, func(st RunStep) bool { return st.Title == r.Steps[slow].Title && st.Device != "Attic" })
-	if again < 0 || r.Steps[again].Status != "done" || r.Steps[again].Chat == r.Steps[slow].Chat || len(r.Steps) != 9 {
+	if again < 0 || r.Steps[again].Status != "done" || r.Steps[again].Chat == r.Steps[slow].Chat || len(r.Steps) != 10 { // with the last look at all of them
 		t.Errorf("done by somebody else: %q", alikeSteps(r, "parts"))
 	}
 	if n := len(a.gens.ofRun(s.ID)); n != 0 {

@@ -119,6 +119,7 @@ type pageLog struct {
 	dialogs   []string
 	left      []string
 	goesOn    int // how often it went to another page, or to itself, before it had loaded
+	stayed    int // how often something it asked for, or sent, was kept here (pageRig.walks)
 	calledOff map[string]bool
 	asks      int // how often it has asked for anything, while it's tried out (asked, hydra_tried_round.go)
 	// check_page's steps (engine_tools_page_steps.go): what the page did besides breaking, in
