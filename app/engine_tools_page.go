@@ -94,6 +94,7 @@ type pageFacts struct {
 type pageLog struct {
 	mu         sync.Mutex
 	base       string // the page's folder address, for paths in it
+	own        string // and its own path there, when it's opened by that: errors in it are "the page"'s then (hydra_tried_round.go)
 	folder     string // the chat's folder, to tell a missing file from a refused one
 	page       string // its own text, to say on which of its lines a shader's mistake stands (page_shader.go)
 	badMap     bool   // its import map isn't JSON (importMapWords)
@@ -233,7 +234,7 @@ func (l *pageLog) notThere(u string) string {
 
 func (l *pageLog) short(u string) string {
 	if rest, ok := strings.CutPrefix(u, l.base); ok {
-		if rest == "" {
+		if rest == "" || rest == l.own {
 			return "the page"
 		}
 		if p, err := url.PathUnescape(rest); err == nil {

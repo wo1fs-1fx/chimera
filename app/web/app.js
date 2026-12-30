@@ -3939,6 +3939,8 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: that isn't done yet") ? "It answered before doing it, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: nothing was changed in ") ? "It said something was changed there, but nothing was, so Chimera had it answer again" // in an open program (programs_slips.go)
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
+      : String(r.pick_up).startsWith("[Chimera: before the person gets this, your page was") ? "Chimera tried its page out, and had it mend what broke" // hydra_tried.go
+      : String(r.pick_up).startsWith("[Chimera: before the person gets this, your change was") ? "Its change was tried out too, and taken back"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, Remus") ? "Remus went over it before you got it, and Romulus went on from what he found" // twins_tools.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this") ? "Its page broke when Chimera ran it, so Romulus went on to put that right"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
@@ -4627,6 +4629,17 @@ function holdCode(body, held) {
   }
 }
 
+// How a program tried a page out, with Hydra on (hydra_tried.go), in one line.
+function triedWords(t) {
+  const mended = [...new Set(t.mended)], broke = [...new Set(t.broke)], used = t.used ? `: ${plural(t.used, "button or field", "buttons and fields")}` : "";
+  if (!mended.length && !broke.length) return `Tried out at two sizes${used}, nothing broke.`;
+  let s = `Tried out at two sizes${used}.`;
+  if (mended.length) s += ` ${plural(mended.length, "thing")} broke and ${mended.length === 1 ? "is" : "are"} mended: ${listWords(mended)}.`;
+  if (broke.length) s += ` ${mended.length ? `${broke.length} more` : plural(broke.length, "thing")} broke: ${listWords(broke)}.`;
+  if (t.back) return `${s} Its mend was taken back, since with it ${t.back}. So the page is as it was${mended.length ? " before that" : ""}.`;
+  return t.not ? `${s} That isn't mended: ${t.not}.` : s;
+}
+
 // How the play of the page in a reply went (page_play.go): under the reply, with Ask it to
 // fix that when it broke.
 function fillPageCheck(el, m) {
@@ -4637,8 +4650,12 @@ function fillPageCheck(el, m) {
   const key = JSON.stringify(pc) + (m.as_written ? "|changed" : "");
   if (box._key === key) return;
   box._key = key;
-  const secs = pc.secs ? ` (${pc.secs.toFixed(0)} s)` : "";
-  if (pc.why) {
+  const secs = pc.secs ? ` (${pc.secs.toFixed(0)} s)` : "", tried = pc.tried, fix = '<button type="button" class="btn small" data-msg-act="fixpage">Ask it to fix that</button>';
+  if (tried) { // what it found stands last among the problems; the play may have met more, or something may look off
+    const rest = (pc.problems || []).slice(0, Math.max(0, (pc.problems || []).length - (tried.broke || []).length)), more = [...rest, ...(pc.hints || [])];
+    box.className = `page-told ${pc.ok ? "ok" : "bad"}`;
+    box.innerHTML = `<span class="led ${pc.ok ? "ice" : "brick"}"></span><span>${esc(triedWords(tried))}${rest.length ? " But when it was played for a few seconds, something did:" : ""}${more.length ? `<span class="pt-more">${more.map((p) => `<span>${esc(p)}</span>`).join("")}</span>` : ""}${pc.ok && !more.length ? "" : fix}</span>`;
+  } else if (pc.why) {
     box.className = "page-told off";
     box.innerHTML = `<span class="led off"></span><span>Chimera couldn't play the page it wrote: ${esc(pc.why)}.${noBrowser(pc.why)}</span>`;
   } else if (pc.ok) {
@@ -7389,6 +7406,12 @@ async function msgAction(t) {
     case "plan": openPlan(el); break; // plans.js
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
       const pc = el._m.page_check || {}, p = $("#prompt"), typed = p.value.trim();
+      if (pc.tried && pc.tried.file) { // a page in the chat's folder is mended there, with its tools
+        p.value = `Chimera tried out \`${pc.tried.file}\` the way somebody would who has just got it, and this broke:\n${(pc.problems || []).map((x) => `- ${x}`).join("\n")}\n\nMend that in its files, and change nothing else.${typed ? `\n\n${typed}` : ""}`;
+        p.dispatchEvent(new Event("input", { bubbles: true }));
+        p.focus();
+        break;
+      }
       const kept = pc.held && (pc.kept || []).length ? `\n\nChimera kept it from reaching ${listWords(pc.kept)} while it played (that's Chimera's doing, not the page's), so leave alone what only that would explain.` : "";
       p.value = `The page you wrote ${(pc.problems || []).length ? "breaks when it runs" : "runs, but something in it looks off"}. Chimera played it in a hidden Chrome (${pc.played || "it pressed keys and tapped it"}) and found:\n${[...(pc.problems || []), ...(pc.hints || [])].map((x) => `- ${x}`).join("\n")}${kept}\n\n${fixAsk(el)}`; // edits to the page, or the whole page (page_edit.go)
       if (typed) p.value = typed.startsWith(p.value) ? typed : `${p.value}\n\n${typed}`; // what you had typed goes with it
