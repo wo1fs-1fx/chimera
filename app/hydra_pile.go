@@ -90,11 +90,11 @@ type pile struct {
 	title, one, many string
 	things           []pileThing
 	made             bool   // a model wrote the list
-	notes            string // what the person keeps for their chats, as a chat's model is told it: every part gets that, too
 	today            string // the day and the time it was asked at, as the chat's message has it: so does every part
 	common           string // the request without its things: what every part gets
 	short            int    // characters that were left out in the middle of it, since it's too long for a part
 	rest             string // what follows the last of them and may still be a piece of it
+	notes            string // what the person keeps for their chats, "" for a long task's (hydra_alike.go)
 	head             string // what it takes to read a thing: a table's first lines
 	inJSON           bool   // the things are objects in JSON themselves
 	asked            string // the request's own words, without its things and what was said before it
@@ -127,6 +127,14 @@ type pile struct {
 	each    float64     // parts for each computer, when it's more than pilePartsEach
 
 	ids map[string]bool // what those go by that have more than a number (hydra_pile_names.go)
+}
+
+// tells is what whoever does something of it is told first, with the person's notes behind it, as in a chat.
+func (p *pile) tells(words string) string {
+	if p.notes == "" {
+		return words
+	}
+	return words + "\n\n" + p.notes
 }
 
 // pileField is a field of an answer.

@@ -1,10 +1,15 @@
 package main
 
-// asset_tools_chrome.go: a browser for checking pages, for a Mac that has none. Chimera plays the pages models write,
-// tests skills, opens pages for check_page and makes PDFs in a hidden Chrome (cdp.go): the person's own Google Chrome,
-// Chromium or Microsoft Edge, which always comes first. A Mac with Safari alone has none of them, and all of that stood
-// still there. One click now gets Google's Chrome for Testing, which Google makes for this use. It doesn't bring itself
-// up to date, so each Chimera names one version, by its size and SHA-256.
+// asset_tools_chrome.go: a browser for checking pages, for a Mac. Chimera plays the pages models write, tries the pieces
+// of a game, tests skills, opens pages for check_page and makes PDFs in a hidden Chrome (cdp.go). It was made for a Mac
+// with Safari alone, where all of that stood still, and there it still does it all. Since Dec 29 2026 it's offered beside
+// the person's own Google Chrome, Chromium or Microsoft Edge too, and once it's here it comes before them: while a hidden
+// one runs from the person's, macOS takes that app for open and hands it a click in the Dock, and nothing opens. This one
+// is another app to macOS (com.google.chrome.for.testing), so it's in nobody's way. When it doesn't start, the person's
+// does the work as before.
+//
+// One click gets Google's Chrome for Testing, which Google makes for this use. It doesn't bring itself up to date, so each
+// Chimera names one version, by its size and SHA-256.
 //
 // It's in Chimera's data folder, for Chimera alone, and nothing of it shows on the Mac:
 //
@@ -30,15 +35,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
 	ownChromeVersion = "159.0.8154.112"
 	ownChromeProgram = "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
 	ownChromeRoom    = 396_000_000 // unpacked, besides its download
-	ownChromeStart   = 90 * time.Second
 )
 
 // What's fetched, and where from (tests stand in their own). Google gives an md5 with it, no SHA-256: this one is of a
@@ -51,7 +57,7 @@ var (
 )
 
 var chromeSpec = assetToolSpec{ID: "chrome", Name: "Browser for checking pages", SizeGB: 0.4, Anywhere: true, From: "Google",
-	What:    "Chimera plays the pages and games that models write, tests skills and makes PDFs in a hidden browser: your own Google Chrome, Chromium or Microsoft Edge, or this one on a Mac without them. It's for Chimera alone: it has no window, and it isn't put with your apps.",
+	What:    "A hidden browser for Chimera alone, to try out the pages and games that models write, test skills and make PDFs. With it your own Chrome always opens when you click it, also while Chimera tests a page or a game. Without it Chimera uses Google Chrome, Chromium or Microsoft Edge if you have one, and a click on that may open nothing for a moment. It has no window, and it isn't put with your apps.",
 	License: "It's Google's Chrome for Testing. You get it from Google, under Google's terms: google.com/chrome/terms.",
 	WhyNot:  ownChromeUnsupported, Offered: (*App).ownChromeOffered, Now: (*App).ownChromeNow}
 
@@ -102,7 +108,7 @@ func ownChrome() (exe, version string) {
 	return ownChromeIn(filepath.Join(dir, version)), version
 }
 
-// ownChromePath is Chimera's own browser, for chromePath when there's none of the person's.
+// ownChromePath is Chimera's own browser, for chromePath.
 func ownChromePath() string {
 	exe, _ := ownChrome()
 	return exe
@@ -117,40 +123,52 @@ func ownChromeApp(exe string) string {
 	return filepath.Dir(filepath.Dir(filepath.Dir(exe)))
 }
 
-// ownChromeOffered says whether its row shows: on a Mac with no browser to check pages with, or with Chimera's own.
-func (a *App) ownChromeOffered() bool {
-	if ownChromeUnsupported() != "" {
-		return false
-	}
-	t := a.assetTools
-	t.mu.Lock()
-	r := t.jobs["chrome"]
-	coming := r != nil && (r.state == "running" || r.state == "waiting")
-	t.mu.Unlock()
-	return coming || ownChromePath() != "" || chromePath() == ""
-}
+// ownChromeOffered says whether its row shows: on every Mac it runs on, whatever browser is there.
+func (a *App) ownChromeOffered() bool { return ownChromeUnsupported() == "" }
 
 // ownChromeNow is what its row says of it.
 func (a *App) ownChromeNow() (ready bool, note string) {
 	exe, version := ownChrome()
-	switch used := chromePath(); {
+	used, theirs := chromePath(), personsChrome()
+	switch {
 	case exe == "":
 		return false, ""
-	case used != "" && ownChromeApp(used) == "":
-		return true, "Chimera uses your own browser now, so this one isn't needed. You can delete its folder: " + tildePath(ownChromeDir()) + "."
+	case ownChromeNotAsked(exe):
+		return true, "CHIMERA_CHROME names another browser, and Chimera goes by that, so this one isn't used now."
+	case ownChromeIsDown(exe) && used != exe:
+		return false, "It didn't start the last time, so Chimera uses your own " + browserName(used) + " for now. Install gets it anew."
+	case ownChromeIsDown(exe):
+		return false, "It didn't start the last time. Install gets it anew."
 	case version != ownChromeVersion:
 		return true, "This Chimera has a newer one. This one works as it is until then."
+	case theirs != "":
+		return true, "Chimera uses this one now and leaves your own " + browserName(theirs) + " alone."
 	}
 	return true, ""
 }
 
+// chromeThere says whether there's a browser that starts to check pages with, whosever it is.
+func chromeThere() bool {
+	used := chromePath()
+	return used != "" && (!ownChromeIsDown(used) || personsChrome() != "")
+}
+
+// ownChromeNotAsked says whether CHIMERA_CHROME names another browser than exe, Chimera's own.
+func ownChromeNotAsked(exe string) bool {
+	p := os.Getenv("CHIMERA_CHROME")
+	return p != "" && p != exe
+}
+
+// browserName is what a browser of the person's is called: its program has the name of its app, "Google Chrome".
+func browserName(exe string) string { return filepath.Base(exe) }
+
 func ownChromeNeed() toolNeed {
 	exe, version := ownChrome()
-	if used := chromePath(); version == ownChromeVersion || exe != "" && ownChromeApp(used) == "" {
+	if exe != "" && (ownChromeNotAsked(exe) || version == ownChromeVersion && !ownChromeIsDown(exe)) {
 		return toolNeed{}
 	}
 	what := "Google's Chrome for Testing " + majorVersion(ownChromeVersion)
-	if exe != "" {
+	if exe != "" && version != ownChromeVersion {
 		what = "its newer version"
 	}
 	if sizeIs(ownChromeZip(), ownChromeSize) { // from a try that failed later on
@@ -170,7 +188,8 @@ func ownChromeZip() string {
 // put where Chimera looks for it.
 func (t *AssetTools) installOwnChrome(ctx context.Context, r *assetJobRun) error {
 	dir, zip := ownChromeDir(), ownChromeZip()
-	if fileExists(ownChromeIn(filepath.Join(dir, ownChromeVersion))) {
+	place := filepath.Join(dir, ownChromeVersion)
+	if exe := ownChromeIn(place); fileExists(exe) && !ownChromeIsDown(exe) {
 		return nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -205,13 +224,13 @@ func (t *AssetTools) installOwnChrome(ctx context.Context, r *assetJobRun) error
 		}
 		return err // the download stays, for Try again
 	}
-	place := filepath.Join(dir, ownChromeVersion)
 	if err := os.RemoveAll(place); err != nil {
 		return err
 	}
 	if err := stubborn(func() error { return os.Rename(next, place) }); err != nil { // it has just run
 		return err
 	}
+	ownChromeFell(ownChromeIn(place), nil)
 	_ = os.Remove(zip)
 	dropOldChromes()
 	t.app.browserCame()
@@ -225,11 +244,16 @@ func ownChromeStarts(ctx context.Context, exe string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, ownChromeStart)
 	defer cancel()
-	h, err := startHeadless(ctx, exe, 800, 600)
+	h, err := startThisChrome(ctx, exe, 800, 600)
 	if err != nil {
 		return err
 	}
 	defer h.stop()
+	return h.opensAPage(ctx)
+}
+
+// opensAPage has it work something out in its first page.
+func (h *headless) opensAPage(ctx context.Context) error {
 	broke := func(err error) error {
 		select {
 		case <-h.exited:
@@ -278,24 +302,12 @@ func (a *App) browserCame() {
 }
 
 // dropOldChromes removes what the browser in use took the place of: older versions, and what's left of their downloads.
-// Not while one of them runs: a little after the next start, then.
+// Not while one of them runs: a little after the next start, then. What an unfinished install of the version this Chimera
+// names has left stays, whichever browsers are here: its row goes on from it.
 func dropOldChromes() {
 	dir := ownChromeDir()
 	entries, _ := os.ReadDir(dir)
 	_, used := ownChrome()
-	if used == "" {
-		if chromePath() == "" {
-			return // what came of it is gone on from
-		}
-		for _, e := range entries { // the person has a browser of their own by now, and nothing offers to go on with this one
-			if n := e.Name(); n == ".next" || strings.HasPrefix(n, "chrome-") {
-				if err := os.RemoveAll(filepath.Join(dir, n)); err == nil {
-					log.Printf("Removed what an unfinished install of the browser for checking pages left (%s)", n)
-				}
-			}
-		}
-		return
-	}
 	for _, e := range entries {
 		v := e.Name()
 		if z, ok := strings.CutPrefix(v, "chrome-"); ok {
@@ -308,6 +320,127 @@ func dropOldChromes() {
 			log.Printf("Removed an older browser for checking pages (%s)", e.Name())
 		}
 	}
+}
+
+// ---------- one that doesn't start ----------
+
+const (
+	ownChromeRest = 10 * time.Minute // until one that didn't start is tried again
+	ownChromeLook = 3 * time.Second  // for its first page: it's there in a tenth of that
+)
+
+// How long its start may take: the install's, and a page's where the person has a browser that can open it (shorter in a test).
+var (
+	ownChromeStart = 90 * time.Second
+	ownChromeWait  = 10 * time.Second
+)
+
+// startOwnChrome starts Chimera's own browser, once more when it ends right away, as startThisChrome does. One with a part
+// missing may be up for a moment and end with its first page: that's one that doesn't start, too. Whether its pages do what
+// they should is for those who open them.
+func startOwnChrome(ctx context.Context, exe string, width, height int, extra ...string) (h *headless, err error) {
+	for range 2 {
+		if h, err = tryHeadless(ctx, exe, width, height, extra...); err == nil {
+			look, over := context.WithTimeout(ctx, ownChromeLook)
+			err = h.opensAPage(look)
+			over()
+			if !errors.Is(err, errChromeStopped) {
+				return h, nil
+			}
+			h.stop()
+			err = errChromeAtStart
+		}
+		if !errors.Is(err, errChromeAtStart) || ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, err
+}
+
+// ownChromeDown is Chimera's own browser if it didn't start the last time, and when that was.
+var ownChromeDown struct {
+	sync.Mutex
+	exe  string
+	at   time.Time
+	slow bool // it's being started beside the work (ownChromeSlow)
+}
+
+// ownChromeFell notes how a start of Chimera's own browser went, and says whether it was the browser that didn't start: with
+// a full disk, or with Chimera quitting, no other would start either.
+func ownChromeFell(exe string, err error) bool {
+	d := &ownChromeDown
+	d.Lock()
+	defer d.Unlock()
+	if errors.Is(err, errChromeAtStart) || errors.Is(err, errChromeLate) {
+		if d.exe != exe {
+			log.Printf("The browser for checking pages didn't start: %v (%s)", err, exe)
+		}
+		d.exe, d.at = exe, time.Now()
+		return true
+	}
+	if err == nil && d.exe == exe {
+		d.exe = ""
+	}
+	return false
+}
+
+// ownChromeSlow starts one that took too long once more, beside the work and with all the time it wants, so that it can be
+// used again. macOS looks a program over before its first start, and now and then again: that took up to 31 seconds on a busy
+// Mac, and began anew each time the start was cut off (Dec 29 2026).
+func ownChromeSlow(exe string) {
+	d := &ownChromeDown
+	d.Lock()
+	defer d.Unlock()
+	if d.slow {
+		return
+	}
+	d.slow = true
+	go func() {
+		if ownChromeStarts(aSkillsTest(context.Background()), exe) == nil { // nobody has to wait for it
+			ownChromeFell(exe, nil)
+		}
+		d.Lock()
+		d.slow = false
+		d.Unlock()
+	}()
+}
+
+// ownChromeIsDown says whether it didn't start the last time.
+func ownChromeIsDown(exe string) bool {
+	d := &ownChromeDown
+	d.Lock()
+	defer d.Unlock()
+	return exe != "" && d.exe == exe
+}
+
+// ownChromeRests says whether that was only a short while ago: another one is used then, if there is one.
+func ownChromeRests(exe string) bool {
+	d := &ownChromeDown
+	d.Lock()
+	defer d.Unlock()
+	return exe != "" && d.exe == exe && time.Since(d.at) < ownChromeRest
+}
+
+// ---------- what a click on the person's does meanwhile ----------
+
+// clickWords is what a pixel game's run says while hidden ones come and go from the person's own browser on a Mac, all
+// through its pieces: as long as one is there macOS takes that browser for open, and hands it a click that opens nothing. ""
+// where that isn't so: on other systems, and with Chimera's own.
+func clickWords() string {
+	used := chromePath()
+	if used == "" || used == ownChromePath() || ownChromeUnsupported() != "" || os.Getenv("CHIMERA_CHROME") != "" {
+		return ""
+	}
+	return "While pieces are tried, a click on " + browserName(used) + " may open nothing for a moment: Models → Browse has a browser just for this."
+}
+
+// withClicks is a line of the run's block with that behind it, no longer than such a line may be (hydraLead.phase).
+func withClicks(says string) string {
+	clicks := clickWords()
+	if clicks == "" || says == "" {
+		return firstOf(says, clicks)
+	}
+	return shortLine(sentence(says), 298-utf8.RuneCountInString(clicks)) + " " + clicks
 }
 
 // ---------- hidden for good ----------

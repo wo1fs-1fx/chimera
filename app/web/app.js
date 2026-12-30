@@ -1138,7 +1138,7 @@ function renderLibrarySettings() {
   const n = S.network, box = $("#settings-library");
   let html = `<h2 class="section-title">Library</h2>`;
   if (!n.joined) {
-    html += `<p class="fine">Join a network to share what works. Replies you give a thumbs up become reusable code, Blender scripts and lessons for everyone's long tasks.</p>`;
+    html += `<p class="fine">Join a network to share what works. Replies you give a thumbs up become reusable code, Blender scripts and lessons. For now only long tasks that a script starts reuse them.</p>`;
   } else if (n.admin) {
     const st = n.library || {};
     html += `<p class="fine">This computer hosts the network, so it reviews the library. ${plural(st.total || 0, "entry", "entries")}: ${st.verified || 0} verified, ${st.unverified || 0} being checked, ${st.flagged || 0} flagged.</p>
@@ -2925,7 +2925,7 @@ function readsWeb(m) {
   return calls.some((c) => c.past) || pieces.past ? "files" : "";
 }
 // The page of a table that Hydra looked up is Chimera's own (hydra_table_page.html), and what's in it are only words to it.
-const ownPage = (m) => !!(m && m.long_run && m.long_run.hydra);
+const ownPage = (m) => !!(m && m.long_run && m.long_run.kind === "hydra-table");
 function markHeldPages(msgs) {
   let seen = "";
   for (const m of msgs) { const was = seen; seen = seen === "web" ? seen : readsWeb(m) || seen; m._held = ownPage(m) ? was : seen; }
@@ -4283,14 +4283,16 @@ function syncRegen() {
   const all = $$(".msg.assistant", $("#messages"));
   all.forEach((el, i) => {
     const r = $('[data-msg-act="regen"]', el), m = el._m;
-    if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && !m.long_run && (chat.current || liveUnsaved(el)));
+    if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && (!m.long_run || lrNothing(m)) && (chat.current || liveUnsaved(el)));
   });
-  // A message with a run after it stays as it's written: the run and its steps would go with it (GenManager.Start).
+  // A message with a run after it stays as it's written: the run and its steps would go with it (GenManager.Start). One whose
+  // box was open by then keeps the box, with what's typed in it, and says why it can't be sent any more.
   let run = false;
   for (const el of $$("#messages > .msg").reverse()) {
-    run = run || !!(el._m && el._m.long_run);
-    const b = $('[data-msg-act="edit"]', el);
+    run = run || !!(el._m && el._m.long_run && !lrNothing(el._m));
+    const b = $('[data-msg-act="edit"]', el), form = $(":scope > .edit-form", el);
     if (b) setProp(b, "hidden", run);
+    if (form) { setProp($("[type=submit]", form), "disabled", run); setText($(".fine", form), run ? EDIT_NOT : EDIT_SAYS); }
   }
   syncChange();
 }
@@ -4564,6 +4566,7 @@ function renderMessages(sess) {
   hydraBusy();
   renderChatHead();
   box.scrollTop = box.scrollHeight;
+  lrOpens(box); // what came of a run is in sight (long-run.js)
 }
 
 // drawCompacted marks a compacted chat: what the model gets as a summary is dimmed, and a line marks
@@ -6137,7 +6140,8 @@ function sendUnsent(el, text) {
   send();
 }
 
-// Changes a message of yours and sends it again: what came after it goes.
+// Changes a message of yours and sends it again: what came after it goes, once Chimera has taken it.
+const EDIT_SAYS = "The replies after it are replaced.", EDIT_NOT = "What your computers made after it would go with it. Copy this into a new message instead.";
 function editMessage(el) {
   if (chat.busy || (!chat.current && !liveUnsaved(el))) return;
   const m = el._m, idx = Number(el.dataset.index);
@@ -6146,7 +6150,7 @@ function editMessage(el) {
   el.classList.add("editing");
   const form = document.createElement("form");
   form.className = "edit-form";
-  form.innerHTML = `<textarea class="field" rows="3"></textarea><div class="btn-row"><button class="btn small primary" type="submit">Send again</button><button class="btn small quiet" type="button" data-edit-cancel>Cancel</button><span class="fine">The replies after it are replaced.</span></div>`;
+  form.innerHTML = `<textarea class="field" rows="3"></textarea><div class="btn-row"><button class="btn small primary" type="submit">Send again</button><button class="btn small quiet" type="button" data-edit-cancel>Cancel</button><span class="fine">${EDIT_SAYS}</span></div>`;
   $("textarea", form).value = m.content;
   const wasHidden = bubble.hidden; // a message of files alone has no words to show
   bubble.hidden = true;
@@ -6161,10 +6165,10 @@ function editMessage(el) {
     e.preventDefault();
     if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; } // the box stays, with what you typed
     const text = ta.value.trim();
-    if (!text || needsModel()) return;
+    if (!text || $("[type=submit]", form).disabled || needsModel()) return; // (a run after it: syncRegen)
     if (liveUnsaved(el)) { sendUnsent(el, text); return; }
-    let n = el.nextSibling;
-    while (n) { const next = n.nextSibling; n.remove(); n = next; }
+    const after = [], count = chat.count; // what came after it, till Chimera has taken the change
+    while (el.nextSibling) { after.push(el.nextSibling); el.nextSibling.remove(); }
     const user = messageEl({ role: "user", content: text, attached: m.attached, attached_in: m.attached_in, files_note: m.files_note, _session: m._session }, idx);
     el.replaceWith(user);
     const body = chatBody({ message: text, edit_at: idx });
@@ -6179,6 +6183,13 @@ function editMessage(el) {
       live.on = (ev) => { on(ev); if (ev.type === "started" && chat.sess && chat.sess.compact === c) { chat.sess.compact = null; $$(".msg.compacted", $("#messages")).forEach((x) => x.classList.remove("compacted")); } };
     }
     await postReply("/api/chat", body, live);
+    if (!reply.isConnected || !liveUnsaved(reply)) return;
+    reply.replaceWith(...after); // refused (a reply is being written in another window, say): all is as it was, with the box and what's typed in it, and the chat is looked at
+    user.replaceWith(el);
+    chat.count = count;
+    syncRegen();
+    toast(reply._m.error, true);
+    liveMark("open");
   });
 }
 
@@ -9532,7 +9543,7 @@ function renderLibrary() {
   const st = (S && S.network.library) || {};
   if (lib.joined) {
     const total = lib.admin ? st.total || 0 : (st.verified || 0) + (st.unverified || 0);
-    $("#lib-sub").innerHTML = `${plural(total, "entry", "entries")}: <b>${st.verified || 0} verified</b>, ${st.unverified || 0} being checked${lib.admin ? `, ${st.flagged || 0} flagged` : ""}. Saved from replies you gave a thumbs up; long tasks reuse them instead of asking a model again.`;
+    $("#lib-sub").innerHTML = `${plural(total, "entry", "entries")}: <b>${st.verified || 0} verified</b>, ${st.unverified || 0} being checked${lib.admin ? `, ${st.flagged || 0} flagged` : ""}. Saved from replies you gave a thumbs up. For now only long tasks that a script starts reuse them.`;
   }
   if (!lib.loaded) { setHTML(list, `<p class="blank">Loading…</p>`); setHTML(review, ""); return; }
   if (lib.error) { setHTML(list, `<div class="empty"><p>${esc(lib.error)}</p></div>`); setHTML(review, ""); return; }
@@ -9551,7 +9562,7 @@ function renderLibrary() {
   if (!rest.length) {
     empty = lib.q ? `<p class="blank">Nothing matches “${esc(lib.q)}”.</p>`
       : lib.status ? `<p class="blank">No entries here.</p>`
-      : `<div class="empty"><p>Nothing saved yet. Give a reply a thumbs up in Chat and say what worked: the network's biggest model turns it into a reusable entry, checks it, and long tasks start reusing it.</p></div>`;
+      : `<div class="empty"><p>Nothing saved yet. Give a reply a thumbs up in Chat and say what worked: the network's biggest model turns it into a reusable entry and checks it. For now only long tasks that a script starts reuse them.</p></div>`;
   }
   setHTML(list, rest.map(entryHTML).join("") + empty);
 }
@@ -9585,7 +9596,7 @@ async function addLibraryEntry() {
   if (!body.title || !body.content.trim()) { toast("Give it a title and some content.", true); return; }
   try {
     await api("POST", "/api/library", body);
-    toast("Added. It's checked before long tasks use it.");
+    toast("Added. It's checked before it's used.");
     $("#lib-add").reset();
     $("#lib-add").hidden = true;
     loadLibrary();

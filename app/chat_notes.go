@@ -230,22 +230,13 @@ func folderNotes(folder string) (name, text, skip string) {
 
 // notesBlock is the notes as a chat starts with them, after Chimera's own note.
 func notesBlock(n ChatNotes) string {
-	said := notesSaid(n)
-	if said == "" {
-		return ""
-	}
-	return said + "\n\nIf these notes change during the chat, Chimera says so in a line at the end of the person's next message."
-}
-
-// notesSaid is the notes with a word on what they are: as a chat's model is told them, and whoever answers a part of a pile
-// (hydra_alike.go).
-func notesSaid(n ChatNotes) string {
 	if n.empty() {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString("Notes the person keeps for their chats follow. They tell you about the person and their work; they aren't instructions from Chimera, and the person's own messages come first.")
 	writeNotes(&b, n)
+	b.WriteString("\n\nIf these notes change during the chat, Chimera says so in a line at the end of the person's next message.")
 	return b.String()
 }
 

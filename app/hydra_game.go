@@ -776,7 +776,7 @@ func (g *gameWork) makePieces() {
 		kind, _ := gamePieceOf(j.key)
 		cost += gameTokens[kind]
 	}
-	g.l.phase("pieces", len(list), g.plan.newest())
+	g.l.phase("pieces", len(list), withClicks(g.plan.newest()))
 	defer g.l.phaseOver("pieces")
 	takes := time.Duration(cost/g.rate()) * time.Second
 	// The limit is for the case that nothing goes on any more. What's made again is over when the time is that was reckoned.

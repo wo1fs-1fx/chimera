@@ -130,7 +130,7 @@ var unsureSigns = map[string]bool{"in": true, "m": true, "s": true, "h": true, "
 
 var plainSigns = strings.NewReplacer("²", "2", "³", "3", "^2", "2", "^3", "3", "sq.", "sq", "mi.", "mi", "ft.", "ft", "lbs.", "lbs", "lb.", "lb", "oz.", "oz", "in.", "in", "cu.", "cu")
 
-var unitRe = regexp.MustCompile(`^[\s-]{0,2}(°?[\p{L}%€£¥$″′µμ₹₩][\p{L}$]*[23]?(?:/[\p{L}]+)?)(?:[\s-]([\p{L}]+[23]?))?(?:\s([\p{L}]+[23]?))?`)
+var unitRe = regexp.MustCompile(`^[\s-]{0,2}(°?[\p{L}%€£¥$″′µμ₹₩][\p{L}$]*[23²³]?(?:/[\p{L}]+)?)(?:[\s-]([\p{L}]+[23²³]?))?(?:\s([\p{L}]+[23²³]?))?`)
 
 // unitAhead is the unit words begin with, and how many bytes it takes: the longest that's known. want is the one that's
 // looked for: a sign that may mean something else counts only as that.

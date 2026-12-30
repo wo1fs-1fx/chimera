@@ -653,7 +653,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		return "Nothing was checked: " + err.Error(), "Couldn't check " + shown, true
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /preview/{token}/{path...}", ts.app.servePreview)
+	mux.HandleFunc("GET /preview/{token}/{path...}", ts.app.servePlayed)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
@@ -711,7 +711,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		params any
 	}{
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Log.enable", nil}, {"Network.enable", nil},
-		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + "\n" + webgpuHookJS + map[bool]string{true: "\n" + threeHookJS + "\n" + loopsHookJS}[ts.set >= toolSetSite]}},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + "\n" + pageStorageJS + "\n" + webgpuHookJS + map[bool]string{true: "\n" + threeHookJS + "\n" + loopsHookJS}[ts.set >= toolSetSite]}},
 	} {
 		if _, err := cc.call(cctx, c.method, c.params); err != nil {
 			return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true

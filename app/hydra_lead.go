@@ -44,6 +44,8 @@ type hydraLane struct {
 	room                int  // the longest text it takes, in tokens; 0: nobody knows
 	sees                bool // it can be shown pictures
 	here                bool // it isn't lent: it runs here, outside the network
+	busy                bool // all of its places had something to do as last heard
+	starts              bool // its model is an engine that isn't up: that takes minutes
 }
 
 func (l hydraLane) key() string           { return fmt.Sprintf("%s %v %d", l.device, l.here, l.seat) }
@@ -79,12 +81,13 @@ type hydraPrompt struct {
 	Phase, Title, Doing string // its row (runStepReq)
 	Chat                string // the chat it goes on in; "" begins a new one
 	Words               string
-	Pics                []string      // pictures that go with it, files on this computer: only to a lane that sees
-	Think               bool          // a little; nobody thinks otherwise
-	Web                 bool          // it may look something up first, as a chat's own messages do, where the chat may
-	Notes               bool          // your notes go with it, as with a chat's own messages: for what you'll read
-	Most                time.Duration // an answer that takes longer is called off; hydraMost when 0
-	Tokens              int           // and one that's longer is cut off there; 0: as long as its window has room
+	Pics                []string         // pictures that go with it, files on this computer: only to a lane that sees
+	Think               bool             // a little; nobody thinks otherwise
+	Web                 bool             // it may look something up first, as a chat's own messages do, where the chat may:
+	LookUp              []SessionMessage // for what's asked in the last of these, without Hydra's words around it; its Words when there are none
+	Notes               bool             // your notes go with it, as with a chat's own messages: for what you'll read
+	Most                time.Duration    // an answer that takes longer is called off; hydraMost when 0
+	Tokens              int              // and one that's longer is cut off there; 0: as long as its window has room
 }
 
 type hydraSaid struct {
@@ -110,6 +113,9 @@ const (
 var (
 	errHydraLong = errors.New("it took too long")
 	errHydraTold = errors.New("somebody stopped it") // in the step's own chat: it isn't begun again
+
+	// errHydraAtWork is why nothing else begins in a chat whose run is still going.
+	errHydraAtWork = errors.New("your computers are still at work on this chat's last message: stop that first, or send this one in a new chat")
 )
 
 // ---------- from a message to a run ----------
@@ -117,9 +123,9 @@ var (
 // hydraMessage is what a message sent with Hydra on comes with.
 type hydraMessage struct {
 	text    string
-	called  []string      // the skills it calls by /name
-	history []ChatMessage // what the reply's model will be sent
-	ready   func()        // has this computer readied for a model of Ollama's, as before a reply
+	called  []string                  // the skills it calls by /name
+	history []ChatMessage             // what the reply's model will be sent
+	ready   func(ctx context.Context) // has this computer readied for a model of Ollama's, as before a reply
 }
 
 // hydraTakes looks at a message sent with Hydra on, and has all computers do it when that's better. Then its reply has
@@ -158,39 +164,45 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, m hydraMessage) bo
 	way, why := l.pick(ctx, gen, s, m)
 	gen.mu.Lock()
 	gone = gen.cancelled
-	if way == nil {
+	if way == nil && !gone { // stopped, nobody has decided anything
 		gen.hydra = why
 	}
 	gen.mu.Unlock()
-	if way == nil && !gone && gameOfChat(s) != "" && !l.hasTools(s) {
-		gen.addNote("This model can't open the game's files. To have it change something in there, switch on Let it use this computer (Session, Connectors) and write that again.")
-	}
 	return !gone && way != nil && g.becomesRun(gen, l, way, why)
 }
 
 const (
 	hydraLately = 60_000 // characters of the chat so far that go to everybody who writes,
-	hydraShort  = 2500   // and of a message that's shortened
+	hydraShort  = 2500   // of a message there's no room for any more,
+	hydraNewest = 8      // when it's one of so many last ones: an older one stays out then
 )
 
-// lastWhole is the chat's last messages for whoever writes on in it: what you said and the last reply whole, as long as they
-// fit together, the newest first, and the replies before that in short.
+// lastWhole is the chat so far for whoever writes on in it, whole as long as it fits together, as for a reply without Hydra:
+// first of all the last reply, which "make them funnier" is about, then what you said, then the other replies, each time the
+// newest first.
 func lastWhole(h []ChatMessage) string {
-	h = h[max(0, len(h)-8):]
-	said, left, replied := make([]string, len(h)), hydraLately, false
-	for i := len(h) - 1; i >= 0; i-- {
-		most := hydraShort
-		if h[i].Role != "assistant" || !replied {
-			most = max(left, hydraShort)
-		}
-		replied = replied || h[i].Role == "assistant"
-		said[i] = truncate(h[i].Content, most)
-		left -= len(said[i])
+	n, last := len(h), len(h)-1
+	for last > 0 && h[last].Role != "assistant" {
+		last--
 	}
+	said, left := make([]string, n), hydraLately
+	takes := func(which func(i int) bool) {
+		for i := n - 1; i >= 0; i-- {
+			if which(i) && (len(h[i].Content) <= left || left > hydraShort || i >= n-hydraNewest) {
+				said[i] = truncate(h[i].Content, max(left, hydraShort))
+				left -= len(said[i])
+			}
+		}
+	}
+	takes(func(i int) bool { return i == last })
+	takes(func(i int) bool { return i != last && h[i].Role == "user" })
+	takes(func(i int) bool { return i != last && h[i].Role != "user" })
 	var b strings.Builder
 	b.WriteString("Earlier in this chat:\n")
 	for i, m := range h {
-		fmt.Fprintf(&b, "\n[%s]\n%s\n", m.Role, said[i])
+		if said[i] != "" {
+			fmt.Fprintf(&b, "\n[%s]\n%s\n", m.Role, said[i])
+		}
 	}
 	b.WriteString("\n---\n")
 	return b.String()
@@ -244,6 +256,9 @@ func (l *hydraLead) lead(way *hydraWay) {
 	defer l.app.hydraGoing.Delete(l.run)
 	defer l.app.underWay("your computers are at work on “" + titleFrom(l.goal) + "”")()
 	defer l.stop()
+	if l.app.askHub(false) {
+		l.app.node.heartbeat() // who is free: as last heard, whoever said how it's done is still at that
+	}
 	l.over(way.work(l))
 }
 
@@ -254,6 +269,12 @@ func (a *App) hydraLeads(chat string) bool { _, ok := a.hydraGoing.Load(chat); r
 func (a *App) hydraLeadsRun(chat string, r *LongRun) bool {
 	l := a.hydraLeadOf(chat)
 	return l != nil && l.began.Equal(r.Began) || l == nil && a.hydraLeads(chat)
+}
+
+// ranForNothing is whether nothing came of a run of Hydra's that's over, or it was stopped before anything had. Its message can be
+// sent again then, or changed, as with any reply (GenManager.Start, and lrNothing in web/long-run.js).
+func (m *SessionMessage) ranForNothing() bool {
+	return m.LongRun != nil && m.LongRun.Hydra && m.Content == "" && m.LongRun.Made == 0
 }
 
 func (a *App) hydraLeadOf(chat string) *hydraLead {
@@ -310,6 +331,7 @@ func (req chatReq) hydraAsker() hydraAsker {
 // hydraHere is this computer, beyond what its network knows of it.
 type hydraHere struct {
 	up     bool                      // an engine is starting, running or stopping: it has the graphics chip to itself
+	holds  bool                      // its memory is full of a cable pair's layers, which its host may not have heard of, or be gone
 	runs   func(name string) bool    // whether it's this one, and still running
 	models []ModelInfo               // all of its Ollama's models, shared or not
 	places func(m ModelInfo) (n int) // how many answers at once one gives
@@ -323,7 +345,7 @@ func (a *App) hydraLanes(q hydraAsker) []hydraLane {
 	if _, _, _, snap := a.node.view(true); snap != nil && a.askHub(false) { // with the host out of reach nobody gets anything
 		devices = snap.Devices
 	}
-	here := hydraHere{up: a.engines.AnyRunning(), runs: a.engines.GoesOn, models: a.annotate(a.ollama.State().Models), places: a.hydraPlaces}
+	here := hydraHere{up: a.engines.AnyRunning(), holds: a.cable.Holding() != "", runs: a.engines.GoesOn, models: a.annotate(a.ollama.State().Models), places: a.hydraPlaces}
 	return hydraLanesOf(devices, cfg, here, q)
 }
 
@@ -357,7 +379,7 @@ func hydraLanesOf(devices []DeviceView, cfg Config, here hydraHere, q hydraAsker
 func hydraLanesHere(me *DeviceView, cfg Config, here hydraHere, q hydraAsker, others bool) []hydraLane {
 	lends := me != nil && me.takesPart()
 	switch {
-	case q.engine, me != nil && me.holdsLayers():
+	case q.engine, here.holds, me != nil && me.holdsLayers():
 		return nil
 	case here.up:
 		if m, ok := hydraModel(modelsOf(me), q.want, false, func(m ModelInfo) bool { return m.Engine && here.runs != nil && here.runs(m.Name) }); lends && ok {
@@ -404,7 +426,7 @@ func (d DeviceView) seats(m ModelInfo) []hydraLane {
 	if m.Places > 0 { // more would only wait for each other there
 		n = min(n, m.Places)
 	}
-	return hydraSeats(hydraLane{device: d.ID, name: d.Name, owner: d.Owner}, m, n)
+	return hydraSeats(hydraLane{device: d.ID, name: d.Name, owner: d.Owner, busy: d.Busy >= n}, m, n)
 }
 
 // withoutSmall leaves out models that are far smaller than the biggest: they'd be the quickest, and write most of it.
@@ -424,7 +446,8 @@ func tooSmallBeside(params, top float64) bool {
 const hydraSeatsMost = 4 // at one computer
 
 func hydraSeats(l hydraLane, m ModelInfo, n int) (seats []hydraLane) {
-	l.model, l.params, l.speed, l.loaded, l.room, l.sees = m.Name, m.ParamsB, m.Speed(), m.Loaded, m.CtxMax, m.HasCap("vision")
+	l.model, l.params, l.speed, l.loaded, l.room = m.Name, m.ParamsB, m.Speed(), m.Loaded, m.CtxMax
+	l.sees, l.starts = m.HasCap("vision"), m.Engine && !m.Loaded
 	for i := range clampInt(n, 1, hydraSeatsMost) {
 		l.seat = i
 		seats = append(seats, l)
@@ -451,8 +474,8 @@ func hydraModel(models []ModelInfo, want string, named bool, takes func(ModelInf
 }
 
 // planners is who plans, the best first: the chat's own model where it was picked, then elsewhere; then this owner's
-// computers before others', one whose model is loaded before one that has to load it, and the quicker one. Small ones don't
-// take part at all (withoutSmall).
+// computers before others', one whose model is loaded before one that has to load it, and the quicker one. Whoever is at
+// something already comes last, since that may take minutes, and small ones don't take part at all (withoutSmall).
 func (l *hydraLead) planners() []hydraLane {
 	lanes := slices.DeleteFunc(l.lanes(), func(x hydraLane) bool { return x.seat > 0 })
 	owner := l.app.config().Owner
@@ -468,6 +491,9 @@ func (l *hydraLead) planners() []hydraLane {
 		}
 		if x.loaded {
 			n += 1e6
+		}
+		if x.busy {
+			n -= 1e8
 		}
 		return n + x.speed
 	}
@@ -494,7 +520,7 @@ func (l *hydraLead) ask(ctx context.Context, on hydraLane, q hydraPrompt) (said 
 		return said, err
 	}
 	g := l.app.gens
-	req := chatReq{SessionID: q.Chat, Message: q.Words, Model: on.model, Target: on.device, Here: on.here, Private: l.req.Private, Thinking: "off", Detail: "off", plain: true,
+	req := chatReq{SessionID: q.Chat, Message: q.Words, Model: on.model, Target: on.device, Here: on.here, Private: l.req.Private, Thinking: "off", Detail: "off", plain: true, lookUp: q.LookUp,
 		NoWeb: l.req.NoWeb || l.noWeb || !q.Web, NoNotes: l.noNote || !q.Notes, Step: &runStepReq{Run: l.run, Phase: q.Phase, Title: q.Title, Doing: q.Doing, Tokens: q.Tokens}}
 	if q.Think {
 		req.Thinking = "low"

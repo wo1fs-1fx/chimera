@@ -70,7 +70,7 @@ func (l *hydraLead) alike(ctx context.Context, gen *generation, m hydraMessage) 
 	if len(req.history) > 0 && req.earlier == "" { // one computer has all of it
 		return nil, alikeTooMuch
 	}
-	p.each, p.notes, p.today = alikeEach, notesSaid(l.app.notesNow(s)), s.Messages[n].TimeLine // one computer would be told them, so all are
+	p.each, p.notes, p.today = alikeEach, notesBlock(l.app.notesNow(s)), s.Messages[n].TimeLine
 	h := &alikeRun{l: l, r: l.app.tasks.newPileRun(l.run, req, p, l.alone), at: map[*pileGo]*alikeGo{}, sent: map[int]bool{}}
 	h.r.seen, h.r.like = h, l.lent(l.req.Model)
 	places := h.r.places()

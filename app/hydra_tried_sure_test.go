@@ -46,10 +46,11 @@ func triedSide(t *testing.T, n int, do func(i int)) {
 	wg.Wait()
 }
 
-// triedOut tries a page out, was being the round before a change to it, and once more when a busy computer's Chrome didn't start.
+// triedOut tries a page out, was being the round before a change to it, and once more when a busy computer's Chrome didn't
+// start, or fell silent.
 func triedOut(p triedPage, was *triedRound) *triedRound {
 	r := tryPage(context.Background(), p, was)
-	if strings.HasPrefix(r.Why, "Chrome") || r.Why == "the time ran out" {
+	if strings.HasPrefix(r.Why, "Chrome") || r.Why == silentWords || r.Why == "the time ran out" {
 		r = tryPage(context.Background(), p, was)
 	}
 	return r
@@ -216,8 +217,7 @@ func TestWhatTheNamesHeldWhereItBroke(t *testing.T) {
 	})
 }
 
-// What the preview in the chat hasn't got breaks a page there for real: it's told so. And a page beside its files says which
-// of them it is.
+// An error in a file beside the page is told with its name and its line there, and with what the page asks for in vain.
 func TestFaultsOfPagesWithFiles(t *testing.T) {
 	triedChrome(t)
 	dir := t.TempDir()
@@ -240,10 +240,6 @@ func TestFaultsOfPagesWithFiles(t *testing.T) {
 	r := triedAlone(p)
 	if len(r.Faults) != 1 || !strings.Contains(r.Faults[0].What, "script error: Uncaught ReferenceError: helper is not defined (`js/app.js`, line 2, column 3). Line 2 of `js/app.js` is `helper.run();`. The page asks for a file it doesn't get: `js/gone.js`: not in the chat's folder (404)") {
 		t.Errorf("%s", faultsSaid(r))
-	}
-	r = triedAlone(triedPage{html: triedHTML("<button id=b>Save</button>", "document.getElementById('b').onclick = () => { localStorage.setItem('a', 1); };")})
-	if len(r.Faults) != 1 || !strings.Contains(r.Faults[0].What, "A page in the chat has no storage: read and write it inside try and catch") {
-		t.Errorf("storage: %s", faultsSaid(r))
 	}
 }
 

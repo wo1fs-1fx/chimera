@@ -419,7 +419,8 @@ type AssetToolView struct {
 	SizeGB  float64       `json:"size_gb"`
 	License string        `json:"license,omitempty"`
 	From    string        `json:"from,omitempty"`
-	Where   string        `json:"where"` // "this Mac" or "this PC"
+	Where   string        `json:"where"`           // "this Mac" or "this PC"
+	There   bool          `json:"there,omitempty"` // what it's for can be done here, with it or without it: there's a browser
 	Job     *AssetToolJob `json:"job,omitempty"`
 }
 
@@ -550,8 +551,11 @@ func (t *AssetTools) view(s assetToolSpec, p assetToolPaths, free int64) AssetTo
 	default:
 		v.State = "missing"
 	}
-	if ready && s.ID == "blender" {
+	switch {
+	case ready && s.ID == "blender":
 		v.Note = t.app.blenderNote() // which Blender it is
+	case s.ID == "chrome":
+		v.There = chromeThere()
 	}
 	if !ready || older {
 		if len(need.parts) > 0 {

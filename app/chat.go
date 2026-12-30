@@ -252,8 +252,10 @@ type chatReq struct {
 	// Step: the message is a step of a long run, whose chat shows it (long_run.go). A later message in the step's chat
 	// goes on with it.
 	Step *runStepReq `json:"step,omitempty"`
-	// plain: Hydra's own prompt to one of the computers. A /name in it is only quoted, and calls no skill.
-	plain bool
+	// plain: Hydra's own prompt to one of the computers. A /name in it is only quoted, and calls no skill. lookUp: what's asked
+	// in it, the last of these, where something may have to be looked up on the web for it.
+	plain  bool
+	lookUp []SessionMessage
 
 	phone bool // it came from a paired phone (phoneOf)
 }
@@ -417,7 +419,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	if g.app.hydraLeads(sess.ID) {
-		return nil, errors.New("your computers are still at work on this chat's last message: stop that first, or send this one in a new chat")
+		return nil, errHydraAtWork
 	}
 	userAt := time.Now()
 	var kept SessionMessage   // the message answered again, or changed: it keeps its files
@@ -454,8 +456,13 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		kept = sess.Messages[k]
 		cut = k
 	}
-	if slices.ContainsFunc(sess.Messages[cut:], func(m SessionMessage) bool { return m.LongRun != nil }) {
-		return nil, errors.New("this chat holds a run and its steps, which would go with it: send a new message instead, or start the run again")
+	var steps []string // of a run that nothing came of: their chats go with it
+	for i := range sess.Messages[cut:] {
+		if m := &sess.Messages[cut+i]; m.LongRun != nil && !m.ranForNothing() {
+			return nil, errors.New("this chat holds a run and its steps, which would go with it: send a new message instead, or start the run again")
+		} else if m.LongRun != nil {
+			steps = append(steps, g.app.stepsOf(sess.ID, m.LongRun)...)
+		}
 	}
 	req.Detail = g.app.detailNow(req, text) // the same from here to what it has made
 	var undos []fileChange                  // what they changed in files, while it can still be put back
@@ -515,6 +522,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		} else if _, can := g.app.toolsModel(req); !can {
 			gen.addNote(programsNeed)
 		}
+	}
+	if !isEngine && !withTools && req.Step == nil && kept.By == "" && gameOfChat(sess) != "" && !slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool { return strings.Contains(m.Note, gameShut) }) {
+		gen.addNote(gameShut) // once in a chat; a message that Hydra takes becomes a run, which has notes of its own
 	}
 	filesFor := engine
 	if withTools {
@@ -871,6 +881,9 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		g.mu.Unlock()
 		return nil, err
 	}
+	for _, id := range steps {
+		_ = g.app.deleteChat(id)
+	}
 	if gen.run != "" {
 		g.app.stepBegins(gen.run, sess.ID, req.Step, sess.Title, lastAsked(sess.Messages))
 	}
@@ -892,22 +905,28 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	// only when the reply may load a model here. Stop works meanwhile: the reply then ends as
 	// soon as it starts (each run checks gen.cancelled as it sets its own cancel).
 	here := req.Here || req.Offline || req.Target == ""
-	giveWay := func() {
+	ready := func(ctx context.Context) {
 		if req.Step != nil && !here { // a run's step on another computer: nothing begins here
 			return
 		}
+		say := func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }
+		g.app.engines.StopAllTyped(ctx, say, here)
+		if here { // how a reply goes is decided by the models there are, so Chimera's own Ollama is up first
+			g.app.ollama.soon(ctx, say)
+		}
+	}
+	giveWay := func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		gen.mu.Lock()
 		if gen.cancelFn == nil {
 			gen.cancelFn = cancel
 		}
-		gen.mu.Unlock()
-		say := func(s string) { gen.emit(genEvent{Type: "status", Reason: s}) }
-		g.app.engines.StopAllTyped(ctx, say, here)
-		if here { // how a reply goes is decided by the models there are, so Chimera's own Ollama is up first
-			g.app.ollama.soon(ctx, say)
+		if gen.cancelled { // while Hydra looked at it, say
+			cancel()
 		}
+		gen.mu.Unlock()
+		ready(ctx)
 	}
 	// Pictures for an Ollama model are readied as the reply starts (run), once it's known
 	// whether they go as pictures or as lines; with Best available and one picture, a Head may
@@ -969,7 +988,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	go func() {
-		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, hydraMessage{text: text, called: calledNames(called), history: history, ready: giveWay}) { // all your computers do it (hydra_lead.go)
+		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, hydraMessage{text: text, called: calledNames(called), history: history, ready: ready}) { // all your computers do it (hydra_lead.go)
 			return
 		}
 		if leftOut != "" {

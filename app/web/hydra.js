@@ -43,9 +43,9 @@ function hydraWho() {
     if (!m || (named && normModel(m.name) !== want && (d.models || []).some((x) => normModel(x.name) === want))) continue; // the picked one doesn't take part, and another would push it out there
     out.push(seats(d, m, false));
   }
-  const own = () => { // this computer: an engine that's up, if it's lent; nothing beside the chat's own engine; else its Ollama, lending or not
+  const own = () => { // this computer: an engine that's up, if it's lent; nothing beside the chat's own engine or a cable pair's layers; else its Ollama, lending or not
     const lends = me && takesPart(me);
-    if (engineFor($("#sel-model").value) || (me && layers(me))) return null;
+    if (engineFor($("#sel-model").value) || S.device.holding || (me && layers(me))) return null;
     if (up) { const m = lends && best(me.models, (x) => x.engine && (S.engines || []).some((e) => e.id === x.name && hydraEngineUp(e))); return m ? seats(me, m, true) : null; }
     if (me && me.gives_way && out.length) return null;
     const m = best(ollamaModels(), (x) => !x.engine, true);
@@ -62,7 +62,7 @@ const hydraReached = () => !!S.network.joined && !S.network.away; // with the ho
 
 // hydraAbsent is why this computer isn't among them, "" when there's nothing to say.
 function hydraAbsent(who) {
-  if (!who.length || who.some((w) => w.here)) return "";
+  if (!S || who.some((w) => w.here)) return "";
   const eng = engineFor($("#sel-model").value) || (S.engines || []).find(hydraEngineUp);
   return eng ? `This computer isn't among them while ${eng.name} ${hydraEngineUp(eng) ? "is running on it" : "has this chat"}.` : hydraNeeded() ? "This computer isn't among them while another program of yours needs it." : "";
 }
@@ -73,7 +73,7 @@ function hydraNote(on, who) {
   const cant = hydraCant();
   if (cant) return cant;
   if (!on) return `One computer does everything. With Hydra on, big jobs go to all of them: ${HYDRA_BIG}.`;
-  if (!who.length) return S ? "No computer has a model for this yet." : "";
+  if (!who.length) return !S ? "" : hydraAbsent(who) ? "No other computer is lending right now, so one computer does everything." : "No computer has a model for this yet.";
   return `You can leave it on: a question, a letter or a page still comes from one computer. Only big jobs go to all of them: ${HYDRA_BIG}.${who.length === 1 && who[0].here ? " No other computer is lending right now, so this one does those too." : ""}`;
 }
 

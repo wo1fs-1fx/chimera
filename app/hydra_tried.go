@@ -10,8 +10,10 @@ package main
 // whole page is held against how it was (hydra_tried_same.go). The change stays when something is mended, nothing new breaks
 // and nothing that was there is gone; otherwise the page goes back to how it was. No model is asked what it thinks is wrong.
 //
-// It goes back once, or up to three times with "Keep improving" (chatReq.Better). All of it happens before the person gets
-// the reply, and under it stands how it went (PageCheck.Tried). Stop ends it at any moment, and leaves a page that's whole.
+// It goes back once, or up to three times with "Keep improving" (chatReq.Better), and once more when the last change stayed
+// and something still breaks: often that lay behind what's mended now, and nobody could have told of it before. All of it
+// happens before the person gets the reply, and under it stands how it went (PageCheck.Tried). Stop ends it at any moment, and
+// leaves a page that's whole.
 
 import (
 	"context"
@@ -53,12 +55,14 @@ type PageTried struct {
 // triedWork is a page on its way through this.
 type triedWork struct {
 	page   triedPage
-	more   int  // times it may still go back
+	more   int  // times it may still go back,
+	once   bool // and that it has gone once more after a change that stayed
 	files  bool // it's in the chat's folder
 	began  time.Time
-	first  *triedRound
-	best   triedVersion // what the page goes back to: the newest that's better than the one before in every way
-	now    triedVersion // what's worked on: best, or one that only got further
+	best   triedVersion  // what the page goes back to: the newest that's better than the one before in every way
+	now    triedVersion  // what's worked on: best, or one that only got further
+	passed []*triedRound // the rounds of all that best came from: what they found and it hasn't is mended,
+	since  []*triedRound // and of those between best and now
 	used   map[string]bool
 	back   string      // what the last change had cost, in the person's words,
 	lost   []triedLoss // and in full,
@@ -84,7 +88,7 @@ func (w *triedWork) begins(ctx context.Context, p triedPage, v triedVersion) (ok
 		}
 		return false
 	}
-	w.first, w.best, w.now = v.round, v, v
+	w.best, w.now = v, v
 	w.counts(v.round)
 	return true
 }
@@ -120,22 +124,33 @@ func (w *triedWork) changed(ctx context.Context, p triedPage, v triedVersion) (s
 	w.counts(v.round)
 	switch {
 	case is.kept():
+		w.passed, w.since = append(append(w.passed, w.since...), w.now.round), nil
 		w.best, w.now = v, v
+		w.onceMore()
 		return true
-	case is.further() && w.more > 0: // the next thing lies behind what it got past
+	case is.further() && (w.more > 0 || !w.once): // the next thing lies behind what it got past
+		w.since = append(w.since, w.now.round)
 		w.now = v
+		w.onceMore()
 		return true
 	case len(is.Lost) > 0:
 		w.lost, w.back = is.Lost, is.Lost[0].short()
 	case len(is.Came) > 0:
 		w.came, w.back = is.Came, "something else broke: "+is.Came[0].Short
 	default:
-		w.not = "its change didn't mend it"
+		w.not = triedNoMend
 	}
 	return false
 }
 
-// tried is how it went, for the person, and the faults that are left, for whoever is to mend them later.
+// onceMore lets the page go back once more than it would, after a change that stays.
+func (w *triedWork) onceMore() {
+	if w.more == 0 && !w.once {
+		w.more, w.once = 1, true
+	}
+}
+
+// tried is how it went, all goes together, for the person, and the faults that are left, for whoever is to mend them later.
 func (w *triedWork) tried() (t *PageTried, left []string) {
 	n := 0
 	for sig := range w.used {
@@ -144,8 +159,13 @@ func (w *triedWork) tried() (t *PageTried, left []string) {
 		}
 	}
 	t = &PageTried{Used: n, File: w.page.rel, Secs: time.Since(w.began).Seconds()}
-	for _, f := range w.first.Faults {
-		if !slices.ContainsFunc(w.best.round.Faults, func(o *triedFault) bool { return o.Key == f.Key || o.Kind == f.Kind && afterTheSame(o, f) }) {
+	told := map[string]bool{}
+	for _, r := range w.passed {
+		for _, f := range r.Faults {
+			if told[f.Key] || slices.ContainsFunc(w.best.round.Faults, func(o *triedFault) bool { return o.Key == f.Key || o.Kind == f.Kind && afterTheSame(o, f) }) {
+				continue
+			}
+			told[f.Key] = true
 			t.Mended = append(t.Mended, f.Short)
 		}
 	}
@@ -187,8 +207,12 @@ func (f *triedFault) told(p triedPage) string {
 // They go on from "your page was", and from "your change was".
 const (
 	triedLead = `tried out in a hidden browser, the way somebody would who has just got it: in a window %d pixels wide and in one of %d, its buttons and fields were used with the mouse and the keys. %s`
+	triedRest = `tried out again the same way, with your change in it, which stays. %s`
 	triedBack = `tried out as well, and it's taken back: %s as before it. It did this besides:`
+	triedVain = `tried out as well. It didn't mend this, so it's taken back: %s as before it.`
 )
+
+const triedNoMend = "its change didn't mend it" // triedWork.not
 
 const triedPutRight = `Find what causes %s and put that right, wherever else in the page it does the same too, with as few changes as that takes. Change nothing else. What's there now has to be there afterwards, and go on doing what it does: all of it is tried out again and held against how it was, and a change that takes something away is taken back.`
 
@@ -196,8 +220,9 @@ const triedPutRight = `Find what causes %s and put that right, wherever else in 
 func (w *triedWork) message() (words string, again bool) {
 	faults := w.now.round.Faults[:min(len(w.now.round.Faults), triedFaultsMost)]
 	var b strings.Builder
+	are := map[bool]string{true: "the files are", false: "the page is"}[w.files]
 	if again = w.lost != nil || w.came != nil; again {
-		fmt.Fprintf(&b, triedBack, map[bool]string{true: "the files are", false: "the page is"}[w.files])
+		fmt.Fprintf(&b, triedBack, are)
 		for _, l := range w.lost[:min(len(w.lost), 4)] {
 			b.WriteString("\n- " + asSentence(l.said(w.now.round)))
 		}
@@ -205,6 +230,10 @@ func (w *triedWork) message() (words string, again bool) {
 			b.WriteString("\n- " + sentence(f.told(w.page)))
 		}
 		b.WriteString("\n\nSo this is still to be put right, without that:")
+	} else if again = w.files && w.not == triedNoMend; again { // it still knows what it did; a page in a reply is asked about anew
+		fmt.Fprintf(&b, triedVain, are)
+	} else if w.files && len(w.passed)+len(w.since) > 0 {
+		fmt.Fprintf(&b, triedRest, map[bool]string{true: "This still breaks:", false: "These things still break:"}[len(faults) == 1])
 	} else {
 		fmt.Fprintf(&b, triedLead, triedWide, triedNarrow, map[bool]string{true: "This broke:", false: "These things broke:"}[len(faults) == 1])
 	}
@@ -256,7 +285,7 @@ func (g *GenManager) tryReply(ctx context.Context, gen *generation, better bool,
 	first := content
 	for w.goesBack() && ctx.Err() == nil {
 		w.more--
-		say("Having it mended: " + w.now.round.Faults[0].Short + "…")
+		say(map[bool]string{true: "Having it mended: ", false: "Having the rest mended: "}[w.now.round == w.best.round && len(w.passed) == 0] + w.now.round.Faults[0].Short + "…")
 		words, again := w.message()
 		told := map[bool]string{true: "Your change was ", false: "Your page was "}[again] + words + "\n\n"
 		next, why := mend(ctx, w.now.text, told, "")
@@ -573,9 +602,9 @@ func (t *triedFiles) ends() {
 	w := t.work
 	if was := w.now.files; was != w.best.files {
 		w.best.files.putBack(t.g.app, t.folder, func(rel string, data []byte, _ bool) bool { return string(was.files[rel].data) == string(data) })
-		w.not = firstOf(w.not, "its change didn't mend it")
+		w.not = firstOf(w.not, triedNoMend)
 	}
-	if w.back != "" || w.not == "its change didn't mend it" {
+	if w.back != "" || w.not == triedNoMend {
 		t.taken = triedBackMark + "tried out as well, and it's taken back: the files are as they were before it."
 		if w.back != "" {
 			t.taken = triedBackMark + "tried out as well, and it's taken back, since " + strings.TrimSuffix(w.back, ".") + ". The files are as they were before it."

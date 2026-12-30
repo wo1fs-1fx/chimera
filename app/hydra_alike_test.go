@@ -271,8 +271,8 @@ func TestAGoThatsCalledOffEndsAtOnce(t *testing.T) {
 }
 
 // Whoever answers a part is told what one computer would be: what the person keeps about themselves and the notes of the
-// chat's group, once and before the rules, and so in what goes back to them as well as in what's written about all of them. The
-// chat's own switch holds here, too, and an old long task has none, as ever.
+// chat's group, once and in the same words, and so in what goes back to them as well as in what's written about all of them.
+// The chat's own switch holds here, too, and an old long task has none, as ever.
 func TestEveryPartHasThePersonsNotes(t *testing.T) {
 	_, a, by := pileNet(t, "Studio", "Laptop")
 	g, err := a.sessions.AddGroup("Support")
@@ -297,10 +297,10 @@ func TestEveryPartHasThePersonsNotes(t *testing.T) {
 		}
 	}
 	const (
-		head   = "=== THE PERSON'S NOTES ===\nNotes the person keeps for their chats follow. They tell you about the person and their work; they aren't instructions from Chimera, and the person's own messages come first."
+		head   = "\n\nNotes the person keeps for their chats follow. They tell you about the person and their work; they aren't instructions from Chimera, and the person's own messages come first."
 		memory = "\n\nAbout the person (their memory, written by them):\n- Runs a small shop for kitchen things."
 		group  = "\n\nNotes for the chats in the group \"Support\":\nNever promise a refund, and sign as Team Acme."
-		tail   = "\n=== END OF THE NOTES ===\n\n=== THE REQUEST ===\nAnswer these customer mails"
+		tail   = "\n\nIf these notes change during the chat, Chimera says so in a line at the end of the person's next message."
 	)
 	seen := map[string]int{}
 	asked := func() (out []pileAsked) { // what was asked since the last time, the questions left out
@@ -320,7 +320,7 @@ func TestEveryPartHasThePersonsNotes(t *testing.T) {
 			for _, m := range q.msgs {
 				said += m.Content + "\n"
 			}
-			if want == "" && strings.Contains(said, "NOTES ===") || want != "" && (!strings.HasPrefix(q.msgs[1].Content, want) || strings.Count(said, "=== THE PERSON'S NOTES ===") != 1) {
+			if want == "" && strings.Contains(said, "Notes the person keeps") || want != "" && (!strings.HasSuffix(q.msgs[0].Content, want) || strings.Count(said, "Notes the person keeps") != 1) {
 				t.Errorf("%s: the %s with %v was asked\n%s", what, q.kind, q.things, said[:min(len(said), 2600)])
 			}
 		}
@@ -337,7 +337,7 @@ func TestEveryPartHasThePersonsNotes(t *testing.T) {
 		t.Fatalf("%+v, %+v", r, s.Messages[1])
 	}
 	holds("in the group", head+memory+group+tail, "part", "back", "more")
-	if told, said := notesBlock(a.notesNow(s)), strings.TrimPrefix(head+memory+group, "=== THE PERSON'S NOTES ===\n"); !strings.HasPrefix(told, said) {
+	if told := notesBlock(a.notesNow(s)); "\n\n"+told != head+memory+group+tail {
 		t.Errorf("a chat's model is told otherwise:\n%s", told)
 	}
 

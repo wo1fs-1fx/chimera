@@ -16,12 +16,13 @@ func atWork(t *testing.T, a *App, o *toolsOllama) *generation {
 	t.Helper()
 	o.next(toolsSay(inPieces), toolsSay(threePieces))
 	begun := make(chan bool, 4)
+	waits, _ := heldUp(t)
 	o.answers = func(said string) string {
 		if strings.Contains(said, "Write about spring") {
 			return "Buds."
 		}
 		begun <- true
-		time.Sleep(3 * time.Second)
+		waits()
 		return "Late."
 	}
 	gen := hydraSends(t, a, chatReq{Message: seasons})
@@ -59,7 +60,7 @@ func TestHydraRunEndsWithItsChat(t *testing.T) {
 func TestHydraRunAsChimeraQuits(t *testing.T) {
 	a, o := switchApp(t)
 	gen := atWork(t, a, o)
-	a.hydraQuits(5 * time.Second)
+	a.Shutdown()
 	s, err := a.sessions.Get(gen.sessionID)
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +97,44 @@ func TestStopAtTheLastMoment(t *testing.T) {
 	one := &generation{id: "g", sessionID: s.ID, status: "running", subs: map[chan genEvent]struct{}{}}
 	if a.gens.hydraTakes(one, chatReq{Model: "eyes:12b", Here: true, Hydra: true}, hydraMessage{text: seasons}) || one.cancelFn != nil || one.hydra != "It is one text." {
 		t.Errorf("%v, %q", one.cancelFn != nil, one.hydra)
+	}
+}
+
+// Stopped before anything had come of it, a run leaves its message as any reply does: it can be answered again, or changed, and
+// the chats of its steps go with it. A run that has something in it stays.
+func TestARunThatNothingCameOf(t *testing.T) {
+	a, o := switchApp(t)
+	for _, again := range []chatReq{{Regenerate: true}, {Message: "Write two texts about winter.", EditAt: new(int)}} {
+		slow, begun := toolsSay(threePieces), make(chan bool, 1)
+		slow.wait, slow.then = 5*time.Second, func(map[string]any) { begun <- true }
+		o.next(toolsSay(inPieces), slow, toolsSay("Snow."))
+		gen := hydraSends(t, a, chatReq{Message: seasons})
+		<-begun
+		if err := a.stopRun(gen.sessionID); err != nil {
+			t.Fatal(err)
+		}
+		_, r := hydraDone(t, a, gen.sessionID)
+		again.SessionID, again.Model, again.Here = gen.sessionID, "eyes:12b", true
+		next, err := a.gens.Start(again)
+		if err != nil {
+			t.Fatalf("%+v: %v", again, err)
+		}
+		waitSaved(t, a, next)
+		s, _ := a.sessions.Get(gen.sessionID)
+		if len(s.Messages) != 2 || s.Messages[0].Content != firstOf(again.Message, seasons) || s.Messages[1].Content != "Snow." || len(r.Steps) != 1 {
+			t.Errorf("%+v after %+v", s.Messages, r)
+		}
+		if _, err := a.sessions.Get(r.Steps[0].Chat); err == nil {
+			t.Error("the chat of its step is left, and in no list")
+		}
+	}
+	gen := atWork(t, a, o)
+	if err := a.stopRun(gen.sessionID); err != nil {
+		t.Fatal(err)
+	}
+	hydraDone(t, a, gen.sessionID)
+	if _, err := a.gens.Start(chatReq{SessionID: gen.sessionID, Regenerate: true, Model: "eyes:12b", Here: true}); err == nil {
+		t.Error("what a run had done went for another reply")
 	}
 }
 
@@ -177,6 +216,8 @@ func TestARunsFolderIsNobodyElses(t *testing.T) {
 func TestPiecesCallNoSkills(t *testing.T) {
 	a, o := switchApp(t)
 	a.skills.installBuiltins()
+	a.updateConfig(func(c *Config) { c.SkillsAuto = true }) // nor do its words pick one, where Settings lets them
+	o.summary = "kanban-board"
 	o.next(toolsSay("A page."))
 	gen := hydraSends(t, a, chatReq{Message: "/signal a page for my farm"})
 	if s, _ := a.sessions.Get(gen.sessionID); len(s.Messages[0].Skills) == 0 && s.Messages[0].SkillLine == "" {

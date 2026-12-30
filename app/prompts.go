@@ -265,11 +265,10 @@ const pileMoreAsk = "=== THE REQUEST ===\n%s\n=== END OF THE REQUEST ===\n\n=== 
 // pileMoreAgain is added when a model wrote nothing but the answers once more.
 const pileMoreAgain = "\n\nNo answer comes up again in it. Begin with what's missing at once."
 
-// pileMessages is a part as its model gets it: the person's notes and the request without its list, which are the same for
-// every part, then its own things, and the form of their answers.
+// pileMessages is a part as its model gets it: the request without its list, which is the same for every part, then its
+// own things, and the form of their answers.
 func pileMessages(p *pile, things []int) []ChatMessage {
 	var b strings.Builder
-	b.WriteString(p.notesFirst())
 	fmt.Fprintf(&b, "=== THE REQUEST ===\n%s\n=== END OF THE REQUEST ===\n\nYour part is %d of the %d %s: %s. Do these and no others.\n\n", p.request(), len(things), len(p.things), p.many, p.names(things))
 	if p.head != "" {
 		b.WriteString(p.head + "\n")
@@ -305,20 +304,12 @@ func pileMessages(p *pile, things []int) []ChatMessage {
 			fmt.Fprintf(&b, "(After it the request goes on: “%s” If that's still a piece of number %s, it belongs to it. If it's said about all of them, it doesn't.)\n", p.rest, p.label(i))
 		}
 	}
-	return []ChatMessage{{Role: "system", Content: pilePartPrompt}, {Role: "user", Content: strings.TrimRight(b.String(), "\n") + "\n\n---\n" + pileFormAsk(p, things)}}
+	return []ChatMessage{{Role: "system", Content: p.tells(pilePartPrompt)}, {Role: "user", Content: strings.TrimRight(b.String(), "\n") + "\n\n---\n" + pileFormAsk(p, things)}}
 }
 
 // request is the request without its things as every part reads it, with the day it was asked at below it, as below any message
 // of a chat: "which of these are overdue today" is one that a part has to know the day for.
 func (p *pile) request() string { return withNotesLine(p.common, p.today) }
-
-// notesFirst is the person's notes as they stand before the request, "" without any.
-func (p *pile) notesFirst() string {
-	if p.notes == "" {
-		return ""
-	}
-	return "=== THE PERSON'S NOTES ===\n" + p.notes + "\n=== END OF THE NOTES ===\n\n"
-}
 
 // pileFormAsk is the form of a part's answers: objects in JSON, which a program also makes tables of, or texts with
 // their number before them. It stands at the end, where a model has it before its eyes as it begins to write.

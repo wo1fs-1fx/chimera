@@ -168,8 +168,8 @@ type chromeInstall struct {
 // newChromeInstall is newInstallRig on a Mac with no browser to check pages with, and a stand-in one to download.
 func newChromeInstall(t *testing.T) *chromeInstall {
 	t.Helper()
-	oldAt := ownChromeAt.Load()
-	t.Cleanup(func() { ownChromeAt.Store(oldAt) })
+	oldAt, oldStart, oldWait := ownChromeAt.Load(), ownChromeStart, ownChromeWait
+	t.Cleanup(func() { ownChromeAt.Store(oldAt); ownChromeStart, ownChromeWait = oldStart, oldWait })
 	r := &chromeInstall{installRig: newInstallRig(t), log: filepath.Join(t.TempDir(), "browser.log"), lsreg: filepath.Join(t.TempDir(), "lsregister.log")}
 	r.dir = filepath.Join(r.app.dataDir, "chrome")
 	t.Setenv("CHIMERA_CHROME", "")
@@ -214,12 +214,13 @@ func (r *chromeInstall) starts(t *testing.T) (all []standInStart) {
 	return all
 }
 
-// personsBrowser is a Chrome of the person's own, put with their apps.
-func personsBrowser(t *testing.T) string {
+// personsBrowser is a browser of the person's own, put with their apps. It always starts, whatever the one that's installed
+// is made to do.
+func personsBrowser(t *testing.T, name string) string {
 	t.Helper()
-	p := filepath.Join(systemApplications, "Google Chrome.app", "Contents", "MacOS", "Google Chrome")
+	p := filepath.Join(systemApplications, name+".app", "Contents", "MacOS", name)
 	must(t, os.MkdirAll(filepath.Dir(p), 0o755))
-	must(t, os.WriteFile(p, []byte("#!/bin/sh\nexit 1\n"), 0o755))
+	must(t, os.WriteFile(p, []byte("#!/bin/sh\nexec env STANDIN_BROWSER= \"$STANDIN_BROWSER_RUNS\" '-test.run=^TestStandInBrowser$' -- \"$@\"\n"), 0o755))
 	return p
 }
 
@@ -348,41 +349,216 @@ func TestStandInWrites(t *testing.T) {
 	must(t, os.WriteFile(p, []byte("x"), 0o644))
 }
 
-// The person's own browser always comes first, and the row shows only where there's none, or where Chimera's own is.
-func TestThePersonsOwnBrowserComesFirst(t *testing.T) {
+// On a Mac hidden ones are started from Chimera's own browser once it's here, and from the person's as long as it isn't. Its
+// row is offered beside theirs too, says why one would want it, and what it says is so in every case.
+func TestChimerasOwnBrowserComesFirst(t *testing.T) {
 	r := newChromeInstall(t)
-	theirs := personsBrowser(t)
+	theirs := personsBrowser(t, "Google Chrome")
 	if p := chromePath(); p != theirs {
-		t.Fatalf("Chimera uses %q", p)
+		t.Fatalf("without its own, Chimera uses %q", p)
 	}
-	if v := r.view("chrome"); v.ID != "" {
-		t.Errorf("a row with a browser of the person's own here: %+v", v)
+	v := r.view("chrome")
+	if v.State != "missing" || v.Note != "" || v.Needs != "Google's Chrome for Testing 159 ("+gbWords(ownChromeSize)+" download)" || !v.There ||
+		!strings.Contains(v.What, "your own Chrome always opens when you click it, also while Chimera tests a page or a game") {
+		t.Errorf("its row beside a browser of the person's own: %+v", v)
+	}
+	if n := r.host.gets.Load(); n != 0 {
+		t.Errorf("%d downloads that nobody asked for", n)
 	}
 	if cmd := chromeCommand(theirs, t.TempDir(), []string{"--headless=new"}); cmd.Path != theirs || !slices.Equal(cmd.Args, []string{theirs, "--headless=new"}) || cmd.Env != nil {
 		t.Errorf("theirs isn't started as it is: %v %v", cmd.Args, cmd.Env)
 	}
-	must(t, os.RemoveAll(filepath.Join(systemApplications, "Google Chrome.app")))
+
 	r.installed(t, "chrome")
-	personsBrowser(t)
-	if p := chromePath(); p != theirs {
-		t.Errorf("with both, Chimera uses %q", p)
+	own := ownChromeIn(filepath.Join(r.dir, ownChromeVersion))
+	for _, name := range []string{"Google Chrome", "Microsoft Edge"} {
+		must(t, os.RemoveAll(systemApplications))
+		theirs = personsBrowser(t, name)
+		if p := chromePath(); p != own {
+			t.Errorf("with both, Chimera uses %q", p)
+		}
+		if v = r.view("chrome"); v.State != "ready" || v.Needs != "" || v.Note != "Chimera uses this one now and leaves your own "+name+" alone." {
+			t.Errorf("the row with both: %+v", v)
+		}
 	}
-	v := r.view("chrome")
-	if v.State != "ready" || v.Needs != "" || !strings.HasPrefix(v.Note, "Chimera uses your own browser now, so this one isn't needed. You can delete its folder: ") || !strings.HasSuffix(v.Note, "/chrome.") {
-		t.Errorf("the row with both: %+v", v)
-	}
+
 	// Named with CHIMERA_CHROME, that one and no other.
-	t.Setenv("CHIMERA_CHROME", "/no/chrome/here")
-	if p := chromePath(); p != "" {
-		t.Errorf("one was asked for that isn't there, and Chimera uses %q", p)
+	for name, uses := range map[string]string{theirs: theirs, "/no/chrome/here": ""} {
+		t.Setenv("CHIMERA_CHROME", name)
+		if p := chromePath(); p != uses {
+			t.Errorf("%s was asked for, and Chimera uses %q", name, p)
+		}
+		if v = r.view("chrome"); v.State != "ready" || v.Needs != "" || v.There != (uses != "") || v.Note != "CHIMERA_CHROME names another browser, and Chimera goes by that, so this one isn't used now." {
+			t.Errorf("the row with %s asked for: %+v", name, v)
+		}
 	}
+	t.Setenv("CHIMERA_CHROME", "")
+
+	// Elsewhere nothing of it: one that came along with the data folder of a Mac isn't started, and there's no row.
 	for _, system := range []string{"linux/amd64", "windows/amd64", "darwin/amd64"} {
 		old := assetPlatform
 		assetPlatform = system
+		if p := chromePath(); p != theirs {
+			t.Errorf("on %s Chimera uses %q", system, p)
+		}
 		if r.app.ownChromeOffered() || system != "darwin/amd64" && slices.ContainsFunc(toolSpecs(), func(s assetToolSpec) bool { return s.ID == "chrome" }) {
 			t.Errorf("a row on %s", system)
 		}
 		assetPlatform = old
+	}
+
+	// Deleted, it's theirs again.
+	must(t, os.RemoveAll(r.dir))
+	if p := chromePath(); p != theirs {
+		t.Errorf("without its own any more, Chimera uses %q", p)
+	}
+	if v = r.view("chrome"); v.State != "missing" || v.Note != "" || v.Needs == "" {
+		t.Errorf("the row once it's deleted: %+v", v)
+	}
+}
+
+// When Chimera's own browser doesn't start, the person's does the work as it did before, and so do the next ones, without
+// trying the other each time. The row says so, and Install gets it anew. After a while it's tried again by itself.
+func TestABrowserOfChimerasThatDoesntStart(t *testing.T) {
+	r := newChromeInstall(t)
+	theirs := personsBrowser(t, "Google Chrome")
+	r.installed(t, "chrome")
+	own := ownChromeIn(filepath.Join(r.dir, ownChromeVersion))
+	good, err := os.ReadFile(own)
+	must(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	defer cancel()
+	check := func() string { // what a page is opened in, or why it isn't
+		t.Helper()
+		h, err := startHeadless(ctx, chromePath(), 640, 480)
+		if err != nil {
+			return err.Error()
+		}
+		defer h.stop()
+		return firstOf(ownChromeOf(h), h.cmd.Path)
+	}
+	tries := filepath.Join(t.TempDir(), "tries")
+	breaks := func(how string) { // a command, or what the stand-in is to do
+		t.Helper()
+		if strings.HasPrefix(how, "ends") {
+			how = strings.Replace(strings.TrimPrefix(string(good), "#!/bin/sh\n"), "exec ", "exec env STANDIN_BROWSER='"+how+"' ", 1)
+		}
+		must(t, os.RemoveAll(tries))
+		must(t, os.WriteFile(own, []byte("#!/bin/sh\necho >> '"+tries+"'\n"+how+"\n"), 0o755))
+	}
+	tried := func() int { b, _ := os.ReadFile(tries); return strings.Count(string(b), "\n") }
+	anew := "Google's Chrome for Testing 159 (" + gbWords(ownChromeSize) + " download)"
+
+	if got := check(); got != own {
+		t.Fatalf("a page was opened in %s", got)
+	}
+	slow := func() bool { ownChromeDown.Lock(); defer ownChromeDown.Unlock(); return ownChromeDown.slow }
+	for _, how := range []string{"exit 1", "ends", "ends in a page", "exec sleep 60"} {
+		breaks(how)
+		hangs := strings.Contains(how, "sleep")
+		ownChromeStart, ownChromeWait = 60*time.Second, 60*time.Second
+		if hangs {
+			ownChromeStart, ownChromeWait = 500*time.Millisecond, 500*time.Millisecond
+		}
+		got := check()
+		waitWithin(t, "the slow start to be over", 60*time.Second, func() bool { return !slow() })
+		times := tried()
+		if got != theirs || !hangs && times != 2 { // one that ends is started once more
+			t.Fatalf("%s: a page was opened in %s, after %d tries of Chimera's own", how, got, times)
+		}
+		if got := check(); got != theirs || tried() != times {
+			t.Errorf("%s: the next page was opened in %s, after %d tries", how, got, tried())
+		}
+		if v := r.view("chrome"); v.State != "missing" || v.Needs != anew || !v.There || v.Note != "It didn't start the last time, so Chimera uses your own Google Chrome for now. Install gets it anew." {
+			t.Errorf("%s: its row: %+v", how, v)
+		}
+		ownChromeDown.at = time.Now().Add(-ownChromeRest) // a while later
+		must(t, os.WriteFile(own, good, 0o755))
+		if v := r.view("chrome"); v.State != "missing" || v.Note != "It didn't start the last time. Install gets it anew." {
+			t.Errorf("%s: its row before it's tried again: %+v", how, v)
+		}
+		ownChromeWait = 60 * time.Second
+		if got := check(); got != own {
+			t.Errorf("%s: a while later a page was opened in %s", how, got)
+		}
+		if v := r.view("chrome"); v.State != "ready" || v.Needs != "" || v.Note != "Chimera uses this one now and leaves your own Google Chrome alone." {
+			t.Errorf("%s: its row once it starts again: %+v", how, v)
+		}
+	}
+
+	// One that's only slow, since macOS looks it over first, is used again as soon as that's over.
+	breaks("sleep 1\n" + strings.TrimPrefix(string(good), "#!/bin/sh\n"))
+	ownChromeStart, ownChromeWait = 60*time.Second, 500*time.Millisecond
+	if got := check(); got != theirs {
+		t.Errorf("while it's slow, a page was opened in %s", got)
+	}
+	ownChromeWait = 60 * time.Second
+	waitWithin(t, "the slow start to be over", 60*time.Second, func() bool { return !slow() })
+	if got := check(); got != own {
+		t.Errorf("after that a page was opened in %s", got)
+	}
+
+	// Broken for good, one click gets another.
+	breaks("exit 1")
+	check()
+	gets := r.host.gets.Load()
+	if v := r.installed(t, "chrome"); v.State != "ready" || v.Needs != "" || r.host.gets.Load() != gets+1 {
+		t.Errorf("Install: %+v, after %d downloads", v, r.host.gets.Load()-gets)
+	}
+	if got := check(); got != own {
+		t.Errorf("after it a page was opened in %s", got)
+	}
+
+	// With no other here, it's what there is.
+	must(t, os.RemoveAll(systemApplications))
+	breaks("exit 1")
+	if got := check(); got != errChromeAtStart.Error() || chromePath() != own {
+		t.Errorf("with no other: %s, and Chimera uses %q", got, chromePath())
+	}
+	if v := r.view("chrome"); v.State != "missing" || v.Needs != anew || v.There || v.Note != "It didn't start the last time. Install gets it anew." {
+		t.Errorf("its row with no other: %+v", v)
+	}
+}
+
+// What a hidden one fails for that isn't its own fault doesn't count against Chimera's: its time was over, Chimera quits.
+func TestWhatIsntTheBrowsersFault(t *testing.T) {
+	r := newChromeInstall(t)
+	personsBrowser(t, "Google Chrome")
+	r.installed(t, "chrome")
+	own := chromePath()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if h, err := startHeadless(ctx, own, 640, 480); err == nil {
+		h.stop()
+		t.Error("one started for somebody who had stopped it")
+	}
+	chromes.Lock()
+	chromes.closed = true
+	chromes.Unlock()
+	h, err := startHeadless(context.Background(), own, 640, 480)
+	chromes.Lock()
+	chromes.closed = false
+	chromes.Unlock()
+	if err == nil {
+		h.stop()
+		t.Error("one started while Chimera quits")
+	}
+	if p := chromePath(); p != own || ownChromeIsDown(own) {
+		t.Errorf("Chimera uses %q", p)
+	}
+}
+
+// The install starts what it downloaded, and no other in its place: one that doesn't work isn't put there because the
+// person's own does.
+func TestTheInstallTriesItsOwnBrowser(t *testing.T) {
+	r := newChromeInstall(t)
+	theirs := personsBrowser(t, "Google Chrome")
+	t.Setenv("STANDIN_BROWSER", "dies")
+	if v := r.installed(t, "chrome"); v.State != "failed" || v.Note != "it's downloaded, but it didn't work here: Chrome stopped as it started" {
+		t.Errorf("its row: %+v", v)
+	}
+	if p := chromePath(); p != theirs {
+		t.Errorf("Chimera uses %q", p)
 	}
 }
 
@@ -495,28 +671,120 @@ func TestAnOlderBrowserOfChimerasIsBroughtUpToDate(t *testing.T) {
 	}
 }
 
-// What an install that didn't end leaves is gone on from, until the person has a browser of their own: its row is gone
-// then, so it goes.
-func TestAnUnfinishedBrowserMakesRoomForTheirOwn(t *testing.T) {
+// What an install that didn't end leaves is gone on from, with a browser of the person's own there or without: its row
+// offers that. What's left of a version that this Chimera doesn't name is no use.
+func TestAnUnfinishedBrowserIsGoneOnFrom(t *testing.T) {
 	r := newChromeInstall(t)
-	must(t, os.MkdirAll(filepath.Join(r.dir, ".next", "half"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(r.dir, ".next", "half"), 0o755)) // one may be going on
 	must(t, os.MkdirAll(filepath.Join(r.dir, "notes"), 0o755))
 	must(t, os.WriteFile(ownChromeZip()+".incomplete", []byte("half"), 0o644))
-	all := func() (names []string) {
-		entries, _ := os.ReadDir(r.dir)
-		for _, e := range entries {
-			names = append(names, e.Name())
+	kept := dirNames(t, r.dir)
+	for _, with := range []string{"no browser", "one of their own"} {
+		must(t, os.WriteFile(filepath.Join(r.dir, "chrome-158.0.8000.99.zip.incomplete"), []byte("half"), 0o644))
+		dropOldChromes()
+		if got := dirNames(t, r.dir); len(got) != 3 || !slices.Equal(got, kept) {
+			t.Errorf("with %s: %v, not %v", with, got, kept)
 		}
-		return names
+		personsBrowser(t, "Google Chrome")
 	}
-	dropOldChromes()
-	if got := all(); len(got) != 3 {
-		t.Errorf("with no browser here: %v", got)
+}
+
+const clickOnChrome = " While pieces are tried, a click on Google Chrome may open nothing for a moment: Models → Browse has a browser just for this."
+
+// On a Mac whose person's own Chrome tries the pieces, the block's line says what that does to a click on it, from the first
+// piece on and once. When the run is over that's gone, and the reply has nothing of it.
+func TestAPixelGameSaysWhatAClickOnChromeDoes(t *testing.T) {
+	hidden := chromePath()
+	if hidden == "" || ownChromeUnsupported() != "" {
+		t.Skip("no Chrome here, or no Mac that Chimera has a browser for")
 	}
-	personsBrowser(t)
-	dropOldChromes()
-	if got := all(); !slices.Equal(got, []string{"notes"}) {
-		t.Errorf("with one of their own: %v", got)
+	apps := systemApplications
+	defer func() { systemApplications = apps }()
+	systemApplications = t.TempDir()
+	theirs := filepath.Join(systemApplications, "Google Chrome.app", "Contents", "MacOS", "Google Chrome")
+	must(t, os.MkdirAll(filepath.Dir(theirs), 0o755))
+	must(t, os.WriteFile(theirs, []byte("#!/bin/sh\nexec '"+hidden+"' \"$@\"\n"), 0o755))
+	t.Setenv("CHIMERA_CHROME", "")
+	a := gameApp(t)
+	says := func(l *hydraLead) (string, int) {
+		s, err := a.sessions.Get(l.run)
+		must(t, err)
+		r := longRunOf(s)
+		return r.Says, r.Made
+	}
+	begun, held := make(chan bool, 99), make(chan bool)
+	stand := &gameStand{before: func(ctx context.Context, _ hydraLane, q hydraPrompt) error { // the last monster never comes
+		if q.Phase == "pieces" {
+			begun <- true
+			<-held
+		}
+		if strings.Contains(q.Title, "Alba Beast F") {
+			<-ctx.Done()
+		}
+		return ctx.Err()
+	}}
+	s, r := gameAsksFor(t, a, stand, "", chatReq{Message: "A pixel game with two worlds, six monsters and one weapon."}, func(l *hydraLead) {
+		<-begun
+		if now, _ := says(l); now != "A made-up line on how it goes."+clickOnChrome {
+			t.Errorf("as the pieces begin: %q", now)
+		}
+		close(held)
+		now, made := says(l)
+		for end := time.Now().Add(60 * time.Second); made == 0 && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			now, made = says(l)
+		}
+		for end := time.Now().Add(20 * time.Second); !strings.HasPrefix(now, "A first version") && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			now, _ = says(l)
+		}
+		if now != "A first version can be played: 2 worlds and 5 monsters."+clickOnChrome && now != "A first version can be played: 2 worlds and 4 monsters."+clickOnChrome {
+			t.Errorf("with a first version: %q", now)
+		}
+		must(t, a.stopRun(l.run))
+	})
+	if m := s.Messages[1]; r.Made != 1 || strings.Contains(r.Says+m.Content+m.Note, "click on") {
+		t.Errorf("brought %d times, and at the end it says %q: %s%s", r.Made, r.Says, m.Content, m.Note)
+	}
+}
+
+// It's said only where it's so: not with the browser Chimera gets for this, nor elsewhere, nor with one that's asked for by
+// its name. Whatever stands before it, it isn't cut off.
+func TestAClickOnChromeIsSpokenOfOnlyWhereItsSo(t *testing.T) {
+	r := newChromeInstall(t)
+	if got := withClicks("Two worlds"); got != "Two worlds" {
+		t.Errorf("with no browser: %q", got)
+	}
+	theirs := personsBrowser(t, "Google Chrome")
+	long := strings.TrimSpace(strings.Repeat("The sea is rising, and he runs. ", 12))
+	for says, want := range map[string]string{"Two worlds": "Two worlds." + clickOnChrome, "": strings.TrimSpace(clickOnChrome)} {
+		if got := withClicks(says); got != want {
+			t.Errorf("%q: %q", says, got)
+		}
+	}
+	if got := withClicks(long); !strings.HasSuffix(got, "…"+clickOnChrome) || shortLine(got, 300) != got {
+		t.Errorf("behind a long line: %q", got)
+	}
+	old := assetPlatform
+	for _, system := range []string{"linux/amd64", "windows/amd64"} {
+		assetPlatform = system
+		if got := withClicks("Two worlds"); got != "Two worlds" {
+			t.Errorf("on %s: %q", system, got)
+		}
+	}
+	assetPlatform = old
+	t.Setenv("CHIMERA_CHROME", theirs)
+	if got := withClicks("Two worlds"); got != "Two worlds" {
+		t.Errorf("with one that's asked for by name: %q", got)
+	}
+	t.Setenv("CHIMERA_CHROME", "")
+	r.installed(t, "chrome")
+	if got := withClicks("Two worlds"); got != "Two worlds" {
+		t.Errorf("with Chimera's own: %q", got)
+	}
+	must(t, os.RemoveAll(systemApplications))
+	must(t, os.RemoveAll(r.dir))
+	personsBrowser(t, "Microsoft Edge")
+	if got := withClicks("Two worlds"); !strings.Contains(got, "a click on Microsoft Edge may open nothing") {
+		t.Errorf("with another one: %q", got)
 	}
 }
 
