@@ -319,7 +319,7 @@ Files, styles and skills and an open program go with a message as they always do
 
 With Hydra on, a web page that one computer built is tried out before the reply is done. A program opens it in a hidden browser, in a wide window and one as narrow as a phone, and uses its buttons, fields and lists as you would. If something breaks, the model that wrote the page mends it. The page is then compared with how it was, step by step, and a repair that loses something is taken back.
 
-The line under the reply says how it went. It takes from ten seconds to a few minutes and needs Chrome. **Stop** ends it and leaves the page whole. A program can't tell whether a button does what it says, only that nothing breaks: have a look yourself.
+The line under the reply says how it went. It takes from ten seconds to a few minutes and needs Chrome, or on a Mac the **Browser for checking pages** from **Models → Browse**. **Stop** ends it and leaves the page whole. A program can't tell whether a button does what it says, only that nothing breaks: have a look yourself.
 
 ### A pixel game that grows
 
@@ -1133,7 +1133,7 @@ Chimera starts an Ollama of its own when none is running, so you should see this
 <details>
 <summary><b>On my Mac a click on Chrome opens nothing</b></summary>
 
-Chimera tries pages and games out in a hidden browser. When that's your own Google Chrome, Chromium or Edge, macOS takes it for open as long as a hidden one runs, and hands your click to that one. It's over in seconds, but while your computers make [a pixel game](#a-pixel-game-that-grows) it can happen again and again.
+Chimera tries pages and games out in a hidden browser. When that's your own Google Chrome, Chromium or Edge, macOS takes it for open as long as a hidden one runs, and hands your click to that one. It's over in seconds, but while [a page is tried out](#a-web-page-is-tried-out) or your computers make [a pixel game](#a-pixel-game-that-grows) it can happen again and again.
 
 **Models → Browse → Picture and 3D tools → Browser for checking pages** gets a browser just for this: Google's Chrome for Testing, about 200 MB to download. Only Chimera uses it, it never shows, and from then on your own opens whenever you click it. Should it ever not start, Chimera uses yours again, and its row says so and offers to get it anew.
 
