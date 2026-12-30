@@ -621,8 +621,9 @@ func (g *gameWork) names() {
 	if g.old == nil && g.l.before != "" { // it may have been named earlier in the chat
 		words = g.l.before + "\n" + words
 	}
+	fit := g.quickFirst()
 	for i := range n {
-		jobs = append(jobs, hydraJob[gameHeard]{Key: fmt.Sprint(i), Fit: g.quick, Do: func(ctx context.Context, on hydraLane) (h gameHeard, err error) {
+		jobs = append(jobs, hydraJob[gameHeard]{Key: fmt.Sprint(i), Fit: fit, Do: func(ctx context.Context, on hydraLane) (h gameHeard, err error) {
 			said, err := g.l.send(ctx, on, hydraPrompt{Phase: "plan", Title: "What there is by that name", Doing: "thinking", Words: words, Most: 2 * time.Minute})
 			if err != nil {
 				return h, err
@@ -666,6 +667,14 @@ func (g *gameWork) names() {
 // quick is whether a lane isn't much slower than the quickest: for a short question it isn't worth waiting for one that is.
 func (g *gameWork) quick(on hydraLane) bool { return !g.slow(on) }
 
+// quickFirst is quick for a while. After that the slower ones may too: the quick ones have something else to do.
+func (g *gameWork) quickFirst() func(on hydraLane) bool {
+	at := time.Now()
+	return func(on hydraLane) bool { return g.quick(on) || time.Since(at) > gameQuickOnly }
+}
+
+const gameQuickOnly = 12 * time.Second
+
 // draft has one plan made, and only its faulty parts sent back. Each that's better than the one before is told.
 func (g *gameWork) draft(ctx context.Context, on hydraLane, i int, way string, better func(*gameDraft)) error {
 	ask := ""
@@ -679,6 +688,9 @@ func (g *gameWork) draft(ctx context.Context, on hydraLane, i int, way string, b
 	var best *gameDraft
 	var parts []string // that were asked for again
 	for k := 0; ; k++ {
+		if err != nil && strings.TrimSpace(said.Text) == "" { // called off, or its computer went away: that's no plan that can't be read
+			break
+		}
 		raw := gameJSONOf(said.Text, parts)
 		unread := raw == nil && best != nil // then its old faults are still the ones to mend
 		if !unread {
@@ -817,7 +829,7 @@ func (g *gameWork) vote(drafts []*gameDraft) *gamePlan {
 		}
 	}
 	more := g.old != nil
-	points := g.prefer("plan", pairs, g.quick, 90*time.Second, func(p gamePair, a, b int) hydraPrompt {
+	points := g.prefer("plan", pairs, g.quickFirst(), 90*time.Second, func(p gamePair, a, b int) hydraPrompt {
 		one, two := drafts[a].plan.toCompare(more), drafts[b].plan.toCompare(more)
 		words := fmt.Sprintf(gameVoteWords, g.goal, one, two)
 		if more {

@@ -470,6 +470,17 @@ func gameAsksFor(t *testing.T, a *App, stand *gameStand, chat string, req chatRe
 	}, do)
 }
 
+// gameDone waits until the run in a chat is over, also on a computer with much else to do.
+func gameDone(t *testing.T, a *App, chat string) (*Session, *LongRun) {
+	t.Helper()
+	for end := time.Now().Add(4 * time.Minute); a.hydraLeads(chat); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("it's still being led")
+		}
+	}
+	return hydraDone(t, a, chat)
+}
+
 // gameAsksBy is gameAsksFor by a way of its own.
 func gameAsksBy(t *testing.T, a *App, stand *gameStand, chat string, req chatReq, by func(s *Session) *hydraWay, do func(l *hydraLead)) (*Session, *LongRun) {
 	t.Helper()
@@ -503,7 +514,7 @@ func gameAsksBy(t *testing.T, a *App, stand *gameStand, chat string, req chatReq
 	}
 	select {
 	case <-done:
-	case <-time.After(110 * time.Second):
+	case <-time.After(4 * time.Minute): // it takes seconds, but for a computer that has forty other things to do
 		l.stop()
 		t.Fatal("it doesn't come to an end")
 	}

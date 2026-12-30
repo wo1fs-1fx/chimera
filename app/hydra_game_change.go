@@ -395,7 +395,7 @@ func (g *gameWork) change() hydraEnd {
 // whichParts asks which parts of the game a message is about, and what's to be different about them. nil when nobody could say.
 func (g *gameWork) whichParts() *gameWish {
 	q := fmt.Sprintf(gameWhichWords, g.goal, g.old.listed())
-	job := hydraJob[*gameWish]{Key: "which", Fit: g.quick, Do: func(ctx context.Context, on hydraLane) (*gameWish, error) {
+	job := hydraJob[*gameWish]{Key: "which", Fit: g.quickFirst(), Do: func(ctx context.Context, on hydraLane) (*gameWish, error) {
 		p := hydraPrompt{Phase: "plan", Title: "Which parts that is", Doing: "thinking", Words: q, Most: g.most(on, 1500)}
 		said, err := g.l.send(ctx, on, p)
 		for k := 0; err == nil; k++ {
@@ -579,10 +579,11 @@ func (g *gameWork) changeParts(w *gameWish) {
 	g.l.phase("pieces", len(w.parts), "")
 	until := gameUntil(4*g.longest(9000), 5*time.Minute, time.Hour)
 	var jobs []hydraJob[*gameMade]
+	fit := g.quickFirst()
 	for _, x := range w.parts {
 		kind, _ := gamePieceOf(x.key)
 		jobs = append(jobs, hydraJob[*gameMade]{Key: x.key,
-			Fit:  func(on hydraLane) bool { return kind != "world" && kind != "boss" && kind != "hero" || g.quick(on) },
+			Fit:  func(on hydraLane) bool { return kind != "world" && kind != "boss" && kind != "hero" || fit(on) },
 			Done: g.keep,
 			Do:   func(ctx context.Context, on hydraLane) (*gameMade, error) { return g.changedPiece(ctx, on, x, until) }})
 	}

@@ -752,7 +752,7 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 	}
 	// one that counts them is known by a program
 	gen := hydraSends(t, a, chatReq{Message: "Make me a pixel art game with two worlds, three monsters and one weapon."})
-	s, r := hydraDone(t, a, gen.sessionID)
+	s, r := gameDone(t, a, gen.sessionID)
 	if n := looked(); n > 0 {
 		t.Errorf("somebody was asked %d times", n)
 	}
@@ -764,6 +764,9 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 	}
 	for _, st := range r.Steps {
 		x, err := a.sessions.Get(st.Chat)
+		if st.Phase == "plan" && st.Status == "stopped" && st.Says == "" { // two others were right before it
+			continue
+		}
 		if err != nil || len(x.Messages) < 2 || st.Status != "done" || st.Says == "" {
 			t.Errorf("a step: %+v (%v)", st, err)
 		}
@@ -774,7 +777,7 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 	// The later message in the chat goes on with that game.
 	o.next(toolsSay(`{"way": "more", "why": "The game gets two weapons more."}`))
 	hydraSends(t, a, chatReq{SessionID: s.ID, Message: "Two more weapons, please."})
-	s, now := hydraDone(t, a, s.ID)
+	s, now := gameDone(t, a, s.ID)
 	if now == nil || now.Kind != "hydra-more" || now.State != "done" || now.Folder != r.Folder || len(s.Messages) != 4 || !strings.Contains(s.Messages[3].Content, "**What's new:** 2 weapons (") {
 		t.Fatalf("%+v: %+v", now, s.Messages)
 	}
@@ -788,7 +791,7 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 	o.next()
 	was := readAll(t, r.Folder)
 	hydraSends(t, a, chatReq{SessionID: s.ID, Message: "Make Alba Beast A blue"})
-	s, now = hydraDone(t, a, s.ID)
+	s, now = gameDone(t, a, s.ID)
 	if n := looked(); now == nil || now.Kind != "hydra-change" || now.State != "done" || n > 0 || !strings.Contains(gameReply(s), "- The monster Alba Beast A: it is blue.") {
 		t.Fatalf("asked %d times: %+v: %s", n, now, gameReply(s))
 	}
@@ -800,7 +803,7 @@ func TestAMessageBecomesAPixelGame(t *testing.T) {
 	// and of any other a model says it
 	o.next(toolsSay(`{"way": "game", "why": "It's a big pixel game."}`), toolsSay("Action."))
 	gen = hydraSends(t, a, chatReq{Message: "Make me a pixel art game with a few worlds and one weapon."})
-	if _, r = hydraDone(t, a, gen.sessionID); r == nil || r.Kind != "hydra-game" || r.State != "done" || looked() != 1 {
+	if _, r = gameDone(t, a, gen.sessionID); r == nil || r.Kind != "hydra-game" || r.State != "done" || looked() != 1 {
 		t.Errorf("asked %d times: %+v", looked(), r)
 	}
 }
