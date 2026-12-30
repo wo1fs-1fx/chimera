@@ -290,3 +290,95 @@ func TestTwoColumnsTheMessageWants(t *testing.T) {
 		t.Errorf("%q is left, with %s in the last row", r.p.Columns[0].Name, r.things[4].cells[0].Value)
 	}
 }
+
+// A page about many says the same of several, each in a row of its own: a cat from Norland with long hair isn't the other one from
+// there. Only what a page says of itself is said of one thing.
+func TestWhatAPageSaysOfMany(t *testing.T) {
+	r := &tableRun{l: &hydraLead{}, p: &tablePlan{Columns: []*tableColumn{aColumn(tableWords, "Origin", ""), aColumn(tableWords, "Body", ""), aColumn(tableWords, "Coat", "")}}}
+	cat := func(name string) *tableThing {
+		line := "Breed: " + name + " | Origin: Norland | Body: sturdy | Coat: long"
+		c := func(v string) tableCell {
+			return tableCell{Value: v, Words: line, URL: "https://cats.example/all", How: tableOnce}
+		}
+		return aRow(name, c("Norland"), c("sturdy"), c("long"))
+	}
+	r.things = []*tableThing{cat("Fern Longhair"), cat("Moor Longhair"), cat("Ragtail"), cat("Mossback")}
+	if in, out := r.rows(); len(in) != 4 || len(out) > 0 {
+		t.Errorf("of four cats there are %d, left out %+v", len(in), out)
+	}
+	for _, x := range r.things { // the same from a page about one
+		for k := range x.cells {
+			x.cells[k].Words = []string{"It comes from Norland.", "Body: sturdy", "Coat: long"}[k]
+		}
+	}
+	if in, _ := r.rows(); len(in) != 1 {
+		t.Errorf("one cat under four names has %d rows", len(in))
+	}
+}
+
+// A plan may take a limit from the message as it stands there, or write it out. It counts in the column's measure all the same.
+func TestALimitInTheMessagesMeasure(t *testing.T) {
+	for _, x := range []struct {
+		message, unit, limit string
+		in, out              float64
+	}{
+		{"All makers with a revenue of more than 50 billion dollars", "billion US dollars", `"least": 50000000000, "most": null, "asked": "more than 50 billion dollars"`, 394, 12},
+		{"All makers with a revenue of more than 50 billion dollars", "billion US dollars", `"least": 50, "most": null, "asked": "more than 50 billion dollars"`, 394, 12},
+		{"All makers with a revenue of more than 50 billion dollars", "US dollars", `"least": 50, "most": null, "asked": ""`, 394e9, 12e9},
+		{"All films that made over $500 million", "million US dollars", `"least": "500000000", "most": null, "asked": "over $500 million"`, 1200, 80},
+		{"All hills higher than 14,000 feet", "m", `"least": 14000, "most": null, "asked": "higher than 14,000 feet"`, 4401, 3000},
+		{"All hills higher than 14,000 feet", "m", `"least": 4267, "most": null, "asked": "higher than 14,000 feet"`, 4401, 3000},
+		{"All laptops with 3 ports under 3 lbs", "kg", `"least": null, "most": 3, "asked": "under 3 lbs"`, 1.2, 2.5},
+		{"All laptops with 3 ports under 3 lbs", "ports", `"least": 3, "most": null, "asked": "with 3 ports"`, 3, 2},
+		{"All boats under 1 kg", "grams", `"least": null, "most": 1000, "asked": "under 1 kg"`, 900, 1200},
+	} {
+		p, bad := readTablePlan(fmt.Sprintf(`{"title": "T", "row": "Each row is one of these things.", "one": "thing", "belongs": ["it is one"], "out": [], "many": 0, "listed": [], "subject": "other", "columns": [{"name": "Amount", "asked": "", "kind": "number", "unit": %q, "counts": "the newest", "look": ["amount"]}], "limits": [{"column": "Amount", %s}], "order": "", "corners": [], "lists": [], "searches": []}`, x.unit, x.limit), x.message)
+		if p == nil || len(p.Limits) != 1 {
+			t.Fatalf("%q with %s: %q", x.message, x.limit, bad)
+		}
+		r := &tableRun{p: p}
+		if why := r.beyond(aRow("In", aFigure(x.in))); why != "" {
+			t.Errorf("%q with %s: %s", x.message, x.limit, why)
+		}
+		if r.beyond(aRow("Out", aFigure(x.out))) == "" {
+			t.Errorf("%q with %s: %v %s is in it", x.message, x.limit, x.out, x.unit)
+		}
+	}
+}
+
+// A river has a source and a museum a website. Where the message asks for it, that's a column like any other, and the table's own
+// links stand under another word. "With sources" means these.
+func TestTheSourceOfARiver(t *testing.T) {
+	plan := func(name, asked, counts, look string) string {
+		return fmt.Sprintf(`{"title": "T", "row": "Each row is one of these things.", "one": "thing", "belongs": ["it is one"], "out": [], "many": 0, "listed": [], "subject": "other", "columns": [{"name": "Length", "asked": "length", "kind": "number", "unit": "km", "counts": "all of it"}, {"name": %q, "asked": %q, "kind": "words", "counts": %q, "look": [%q]}], "limits": [], "order": "", "corners": [], "lists": [], "searches": []}`, name, asked, counts, look)
+	}
+	for _, x := range []struct {
+		message, name, asked, counts, look string
+		stays                              bool
+	}{
+		{"All rivers with their length, source and mouth", "Source", "source", "where it rises, as the page says", "source", true},
+		{"All rivers with their length, source and mouth", "Source", "source", "the lake or region", "source", true},
+		{"All museums with their length and website", "Website", "website", "the address of its own website", "website", true},
+		{"All rivers with their length, with sources", "Sources", "with sources", "the web pages the figures were taken from", "source", false},
+		{"All rivers with their length", "Source", "", "the page", "source", false},
+		{"All rivers with their length and a link", "Link", "a link", "the link to its page", "link", false},
+	} {
+		if p, bad := readTablePlan(plan(x.name, x.asked, x.counts, x.look), x.message); p == nil || len(p.Columns) == 2 != x.stays {
+			t.Errorf("%q, a column %s (%s): it stays: %v, and whoever planned is told %q", x.message, x.name, x.counts, !x.stays, bad)
+		}
+	}
+	p, _ := readTablePlan(plan("Source", "source", "where it rises", "source"), "All rivers with their length and source")
+	if len(p.Columns) != 2 {
+		return
+	}
+	r := &tableRun{l: &hydraLead{}, p: p}
+	r.l.ctx, r.l.stop = context.WithCancel(context.Background())
+	defer r.l.stop()
+	in := []*tableThing{aRow("Elk", aFigure(2850), tableCell{Value: "Moor Hills", URL: "https://rivers.example/elk"})}
+	if s := r.reply(in, nil, nil, true); !strings.Contains(s, "| Length (km) | Source | Page |") || !strings.Contains(s, "| Elk | 2,850 | Moor Hills | [") {
+		t.Error(s)
+	}
+	if s := string(r.csv(in)); !strings.Contains(s, "Length (km),Source,Page\n") {
+		t.Error(s)
+	}
+}

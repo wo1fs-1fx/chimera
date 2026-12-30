@@ -139,3 +139,82 @@ func TestATableOfModelsAndPrograms(t *testing.T) {
 		t.Error("parks aren't software")
 	}
 }
+
+// A record doesn't know everything it has a figure for: Hugging Face gives one day to all that's older than its records and adds up
+// nothing for who has a model in two forms, and GitHub knows the day a program came there and not every license. What it doesn't
+// know isn't said, and a program's own article is read as well.
+func TestWhatARecordDoesntKnow(t *testing.T) {
+	newTableWorld(t)
+	repoStandIn(t)
+	inner, wiki := hfBase, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		old := func(more string) string {
+			return `{"id": "acme/Elder-7B", "createdAt": "2022-03-02T23:29:04.000Z", "likes": 9000, "downloads": 800000, "pipeline_tag": "text-generation"` + more + `}`
+		}
+		switch p := r.URL.Path; {
+		case p == "/api/models" && r.URL.Query().Get("filter") == "":
+			fmt.Fprint(rw, "["+old("")+`, {"id": "acme/Newer-7B", "createdAt": "2023-05-01T10:00:00.000Z", "pipeline_tag": "text-generation"}]`)
+		case p == "/api/models":
+			fmt.Fprint(rw, "[]")
+		case p == "/api/models/acme/Elder-7B":
+			fmt.Fprint(rw, old(`, "safetensors": {"total": 7248023552, "totalFileSize": 14496104878}, "siblings": [{"rfilename": "consolidated.safetensors", "size": 14496078512}, {"rfilename": "model-00001-of-00002.safetensors", "size": 7496078512}, {"rfilename": "model-00002-of-00002.safetensors", "size": 7000000000}]`))
+		case p == "/search/repositories":
+			fmt.Fprint(rw, `{"items": [{"full_name": "acme/tide", "name": "tide", "html_url": "https://code.example/acme/tide", "description": "Mirror of its source", "language": "C", "created_at": "2019-03-18T00:00:00Z", "pushed_at": "2026-12-01T00:00:00Z", "stargazers_count": 11501, "owner": {"login": "acme"}, "license": {"spdx_id": "NOASSERTION"}}]}`)
+		case p == "/acme/tide/HEAD/README.md":
+			fmt.Fprint(rw, "# tide\nOnly a mirror.")
+		case p == "/w/api.php":
+			fmt.Fprint(rw, `{"query": {"pages": [{"title": "Tide", "description": "Serverless relational database management system"}], "redirects": [{"from": "tide", "to": "Tide"}]}}`)
+		case p == "/wiki/Tide":
+			rw.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(rw, `<html><head><title>Tide - Wikipedia</title></head><body><table><tr><th scope="row">Initial release</th><td>17 August 2000</td></tr><tr><th scope="row">License</th><td>Public domain</td></tr><tr><th scope="row">Written in</th><td>C</td></tr></table><p>`+strings.Repeat("Many programs use it. ", 14)+`</p></body></html>`)
+		default:
+			http.NotFound(rw, r)
+		}
+	}))
+	defer srv.Close()
+	hfBase, codeAPI, codeRaw, wiki = srv.URL, srv.URL, srv.URL, srv.URL
+	defer func() { hfBase = inner }()
+	wikiBaseFor = func() string { return wiki }
+	l, m := tableLead(t)
+	table := func(message, one, subject, since string) *tableRun {
+		p := &tablePlan{message: message, Row: "Each row is one " + one + ".", One: one, Title: one, Subject: subject, Columns: []*tableColumn{{Name: "Came out", Kind: tableDate, Asked: "came out", Look: []string{"released", "online"}}}}
+		if since != "" {
+			p.Limits = []*tableLimit{{Column: "Came out", Least: since}}
+		}
+		p.tidy()
+		return l.newTable(p)
+	}
+	ctx := context.Background()
+	words := func(pages []*tablePage) string {
+		var all []string
+		for _, p := range pages {
+			all = append(all, p.lines...)
+		}
+		return strings.Join(all, "\n")
+	}
+	r := table("AI models with the day they came out", "AI model", "AI models", "")
+	things := r.p.gather(r.findRepos(ctx))
+	if len(things) != 2 || !strings.Contains(things[0].repo.says, "before March 2022") {
+		t.Fatalf("%d models, %s", len(things), things[0].repo.says)
+	}
+	if got := words(r.web.repoPages(ctx, things[0].repo)); strings.Contains(got, "2022") || strings.Contains(got, "29.0 GB") || !strings.Contains(got, "14.5 GB") {
+		t.Errorf("a model older than the records: %s", got)
+	}
+	if things = r.p.gather(table("AI models that came out since 2022", "AI model", "AI models", "2022").findRepos(ctx)); len(things) != 1 || things[0].names[0] != "Newer-7B" {
+		t.Errorf("since 2022: %s", thingNames(things))
+	}
+	r = table("open source programs with the year they came out", "program", "software", "") // its article has another word for what it is
+	things = r.known(r.p.gather(r.findRepos(ctx)))
+	pages, _ := r.pagesFor(ctx, things[0])
+	if got := words(pages); !strings.Contains(got, "At GitHub since: 2019-03-18") || strings.Contains(got, "NOASSERTION") || !strings.Contains(got, "Initial release: 17 August 2000") || !strings.Contains(got, "License: Public domain") {
+		t.Errorf("a program that's older than GitHub: %s", got)
+	}
+
+	// The models that a message lists itself are looked up at Hugging Face as well, each by its name.
+	p := &tablePlan{message: "The license of these AI models:\n- Elder 7B\n- Newer-7B\n- Nobody-3B", Row: "Each row is one of these AI models.", One: "AI model", Subject: "AI models", Listed: []string{"Elder 7B", "Nobody-3B"}, Columns: []*tableColumn{{Name: "License"}}}
+	p.tidy()
+	ownModels(m, "", "", func(string) bool { return true })
+	if own := l.newTable(p).ownList(); len(own) != 3 || own[0].repo == nil || own[0].repo.id != "acme/Elder-7B" || own[1].repo == nil || own[2].repo != nil {
+		t.Errorf("of the list: %+v", own)
+	}
+}

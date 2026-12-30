@@ -82,7 +82,7 @@ func TestFiguresThatLookWrongAreTold(t *testing.T) {
 	area := func(n float64, words string) tableCell {
 		return tableCell{Value: plainFigure(n), Num: n, Words: words, URL: "https://a.example/", Was: "17,098,246 mi²"}
 	}
-	r.things[0].cells[0] = area(44284254, "Norland | Total in km2 (mi2): 17,098,246 (6,601,667)")
+	r.things[0].cells[0] = area(44284254, "Norland | Total (mi2): 17,098,246")
 	r.things[1].cells[0] = area(24, "Sudland has an area of 24 (in millions of km²)")
 	r.things[2].cells[0] = area(25000000, "Eastland covers 25,000,000 km², of which 9,650,000 km² are land")
 	in, got := look("1 | A: 17098246\n2 | A: 24 million\n3 | A: 9.65 million")

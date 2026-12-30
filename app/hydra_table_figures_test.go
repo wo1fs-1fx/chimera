@@ -315,3 +315,367 @@ func TestATableWithYearsBeforeChrist(t *testing.T) {
 		t.Errorf("the page can't sort by it: %v", err)
 	}
 }
+
+// heldFigure is an answer, the words it's said to stand in, and what the cell holds then, "" for an empty one.
+type heldFigure struct {
+	form               tableForm
+	c                  *tableColumn
+	value, words, want string
+}
+
+func holdFigures(t *testing.T, all []heldFigure) {
+	t.Helper()
+	for i, x := range all {
+		h, why := x.c.check(x.value, x.words, x.form)
+		if why != "" {
+			h.cell.Value = ""
+		}
+		if h.cell.Value != x.want {
+			t.Errorf("%d. %s (%s), %q in %q: %q and not %q. %s", i+1, x.c.Name, x.c.Unit, x.value, x.words, h.cell.Value, x.want, why)
+		}
+	}
+}
+
+var germanForm = tableForm{lang: "de", mark: ',', sure: true}
+
+func figureColumn(name, unit string, look ...string) *tableColumn {
+	return aColumn(tableNumber, name, unit, look...)
+}
+
+// The cell holds the figure the reader gave. Another one of the line takes its place only where it says the same, as far as
+// both are rounded: in the column's millions, or in its unit.
+func TestAnotherFigureOfTheLine(t *testing.T) {
+	en, billion, visitors := pointForm, figureColumn("Parameters", "billion", "parameters"), figureColumn("Visitors", "million visitors a year", "visitors")
+	revenue, ounces, miles := figureColumn("Revenue", "billion US dollars", "revenue"), figureColumn("Weight", "ounces", "weight"), figureColumn("Area", "square miles", "area")
+	holdFigures(t, []heldFigure{
+		{en, billion, "1.6T", "Harbor V4 has 1.6T parameters (49B activated), and Harbor V4 Flash has 284B parameters (13B activated)", "1,600"},
+		{en, billion, "2.8T total", "Parameters: 2.8T total / 104B active", "2,800"},
+		{en, billion, "31,577,937,344", "Total parameters: 31,577,937,344, 3B of them active", "31.58"},
+		{en, figureColumn("Context", "thousands of tokens", "context"), "1M tokens", "Context: 1M tokens, 128K of them for output", "1,000"},
+		{en, visitors, "2,498,075", "It had 2,498,075 visitors in 2024, and 4.5 million in 2019.", "2.498"},
+		{en, visitors, "652,503", "The city has 652,503 people, and 1 million live around it.", "0.6525"},
+		{en, revenue, "$383,285 million", "Revenue rose to $391.0 billion in 2024 from $383,285 million in 2023.", "383.3"},
+		{en, revenue, "$980 million", "It made $980 million in 2024 and $1.0 billion in 2023.", "0.98"},
+		{en, ounces, "450 g", "Weight: 440 g (15.5 oz) body only, 450 g (15.9 oz) with battery", "15.9"},
+		{en, ounces, "440 g", "Weight: 440 g, 450 g (15.9 oz) with battery", "15.5"},
+		{en, miles, "437,367 km2", "Country: Harland | Total: 438,317 km2 (169,235 sq mi) | Land: 437,367 km2 (168,868 sq mi)", "168,868"},
+		// that one is still taken where it's the same
+		{en, billion, "56,823,261,843", "Parameters counted in its files: 56,823,261,843 (56.8 billion)", "56.8"},
+		{en, billion, "35", "Harbor has 35 layers and 35B parameters.", "35"},
+		{en, billion, "5", "It has a 5-layer drafter with 0.85B parameters.", ""}, // no five billionths
+		{en, miles, "380 km2", "Its area is 380 km2 (150 sq mi).", "150"},
+		{en, figureColumn("Distance", "km"), "100 miles", "It lies 100 miles (160 km) from here.", "160"},
+		{en, figureColumn("Height", "m"), "2,227", "Name: Harbor Tower | Height m: 678.9 | Height ft: 2,227", "678.9"},
+	})
+}
+
+// "Total in km2 (mi2)" over "17,098,246 (6,601,667)": the unit in the brackets is that of the figure in brackets.
+func TestTwoUnitsInOneHeading(t *testing.T) {
+	en, area, areaMiles := pointForm, figureColumn("Area", "km²", "total area"), figureColumn("Area", "square miles", "total area")
+	row, month := "1 | Country: Harland | Total in km2 (mi2): 17,098,246 (6,601,667) | Land in km2 (mi2): 16,376,870 (6,323,142)", "Month: Lowest °C (°F) | Jan: −15.4 (4.3) | Feb: −15 (5)"
+	holdFigures(t, []heldFigure{
+		{en, area, "17,098,246", row, "17,098,246"},
+		{en, area, "17,098,246 km2", row, "17,098,246"},
+		{en, area, "17,098,246 (6,601,667)", row, "17,098,246"},
+		{en, areaMiles, "6,601,667", row, "6,601,667"},
+		{en, areaMiles, "17,098,246", row, "6,601,667"},
+		{en, figureColumn("Height", "m"), "828", "Name: Harbor Tower | Height m (ft): 828 (2,717) | Year: 2010", "828"},
+		{en, figureColumn("Height", "feet"), "2,717", "Name: Harbor Tower | Height ft (m): 2,717 (828) | Year: 2010", "2,717"},
+		{en, figureColumn("Low", "°C"), "−15.4", month, "-15.4"}, // it may stand in the row's own name
+		{en, figureColumn("Low", "°F"), "4.3", month, "4.3"},
+		{en, figureColumn("Density", "people per km²"), "19,428", "City: Cedar | Density per km2 (per sq mi): 19,428 (50,320)", "19,428"},
+		{en, figureColumn("Speed", "km/h"), "130", "Name: Harbor | Top speed km/h (mph): 130 (81)", "130"},
+		{en, area, "17,098", "Lakes by area in km2 (sq mi) | Lake: Cedar | Area: 17,098 (6,601)", "17,098"},
+		{en, areaMiles, "6,601", "Lakes by area in km2 (sq mi) | Lake: Cedar | Area: 17,098 (6,601)", "6,601"},
+		{en, figureColumn("Result", "m"), "8.95", "Name: Alex | Result/m: 8.95", "8.95"},
+		{en, area, "593", "Park: Cedar | Area km2 (2020): 593", "593"},
+	})
+}
+
+// "(In millions, except per share amounts)" stands over the figures of nearly every American company: in a caption, in a
+// title, in the corner of the headings or in the line above the table.
+func TestInMillionsOverAWholeTable(t *testing.T) {
+	en, income, billions, share := pointForm, figureColumn("Net income", "US dollars", "net income"), figureColumn("Net income", "billion US dollars", "net income"), figureColumn("Earnings per share", "US dollars", "earnings per share", "diluted")
+	corner, sold := "($ in millions, except earnings per share) | ", "Sales of cameras (in thousands) | Model: Harbor X1 | Price: $1,299 | Units: 45"
+	holdFigures(t, []heldFigure{
+		{en, income, "$101,832", "INCOME STATEMENTS (In millions, except per share amounts) (Unaudited) | Net income | June 30, 2025: $101,832 | June 30, 2024: $88,136", "101,832,000,000"},
+		{en, billions, "$101,832 million", "INCOME STATEMENTS (In millions) (Unaudited) | Net income | June 30, 2025: $101,832 | June 30, 2024: $88,136", "101.8"},
+		{en, billions, "$31,910", corner + "Net income | $31,910 | $26,422 | $19,309 | 21% | 65%", "31.91"},
+		{en, share, "$1.30", corner + "Diluted earnings per share | $1.30 | $1.08 | $0.78 | 20% | 67%", "1.3"}, // no million dollars a share
+		{en, share, "$13.64", "INCOME STATEMENTS (In millions, except per share amounts) (Unaudited) | Diluted | June 30, 2025: $13.64 | June 30, 2024: $11.80", "13.64"},
+		{en, share, "$6.11", "(In billions, except per share data) | Diluted | 2025: $6.11 | 2024: $6.16", ""}, // nobody can tell
+		{en, figureColumn("Net sales", "US dollars", "net sales"), "$391.0", "(In billions, except per share data) | Net sales | 2025: $391.0 | 2024: $383.3", "391,000,000,000"},
+		{en, figureColumn("GDP", "billion US dollars", "gdp"), "$5,471,299", "GDP (million US$) by country | Country: Harland | 2026: $5,471,299", "5,471"},
+		{en, income, "(1,234)", "($ in millions) | Net income | (1,234 | ) | (1,100 | )", "-1,234,000,000"},
+		{en, income, "1,234", "($ in millions) | Net income | (1,234 | ) | (1,100 | )", ""},
+		{en, figureColumn("Revenue", "US dollars", "revenue"), "$5,200", "(in millions of Canadian dollars) | Revenue | 2025: $5,200 | 2024: $4,900", ""},
+		{tableForm{lang: "fr", mark: ',', sure: true}, figureColumn("Ventes", "millions d'euros", "ventes"), "312,5", "Société: Acme | Ventes (en millions d'euros): 312,5", "312.5"},
+		{en, figureColumn("Revenue", "US dollars", "revenue"), "391,035", "(in millions) | Year: 2025 | Revenue (US$): 391,035 | Net income (US$): 112,010", "391,035,000,000"},
+		// what the caption says may be meant for another column than this one
+		{en, figureColumn("Employees", "employees", "employees"), "161,000", "Largest companies by revenue (in billions) | Name: Acme | Revenue: 391 | Employees: 161,000", ""},
+		{en, figureColumn("Price", "US dollars", "price"), "$1,299", sold, ""},
+		{en, figureColumn("Units sold", "", "units", "sales"), "45", sold, "45,000"},
+		{en, figureColumn("Inhabitants", "people", "inhabitants"), "652", "Towns (in thousands) | Town: Cedar | Inhabitants: 652", ""},
+		{en, figureColumn("Inhabitants", "people", "inhabitants"), "652 thousand", "Towns (in thousands) | Town: Cedar | Inhabitants: 652", "652,000"},
+		{en, figureColumn("Population", "people", "population"), "652", "Population (in thousands) | Town: Cedar | 2020: 652 | 2010: 640", "652,000"},
+		{en, figureColumn("Length", "m", "length"), "1,250", "Golden Mile | 1,250 | 12", ""},
+	})
+	row := func(cells ...string) string {
+		return "<tr><td>" + strings.Join(cells, "</td><td>") + "</td></tr>"
+	}
+	head := "<tr><th></th><th>2025</th><th>2024</th></tr>"
+	body := row("Net sales", "$416,161", "$391,035") + row("Net income", "$112,010", "$93,736") + row("Basic", "$7.49", "$6.11") + row("Diluted", "$7.46", "$6.08")
+	for name, table := range map[string]string{
+		"a caption":          "<table><caption>INCOME STATEMENTS (In millions, except per share amounts) (Unaudited)</caption>" + head + body,
+		"a line above it":    "<p>(In millions, except per share amounts)</p><table>" + head + body,
+		"titles over it":     `<table><tr><td colspan="3">ACME</td></tr><tr><td colspan="3">STATEMENTS OF INCOME</td></tr><tr><td colspan="3">(In millions, except per share data)</td></tr>` + row("", "2025", "2024") + body,
+		"its corner":         "<table>" + row("($ in millions, except per share amounts)", "FY 2025", "FY 2024") + body,
+		"a corner as such":   "<table><tr><th>($ in millions, except per share amounts)</th><th>2025</th><th>2024</th></tr>" + body,
+		"a row under those":  "<table>" + head + `<tr><td></td><td colspan="2">(in millions)</td></tr>` + body,
+		"a long caption":     "<table><caption>Acme CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS AND COMPREHENSIVE INCOME FOR THE YEARS SHOWN (Unaudited) (In millions, except number of shares, which are reflected in thousands, and per-share amounts)</caption>" + head + body,
+		"a title with words": `<table><tr><th colspan="3">Acme Annual Income (Millions of US $)</th></tr>` + head + body,
+	} {
+		p, err := readTablePage(tableAnswer{url: "https://acme.example/income", kind: "text/html", body: []byte(`<html lang="en"><body><h1>Acme</h1><p>` + strings.Repeat("Acme makes boats, in good years and in bad ones. ", 8) + "</p>" + table + "</table></body></html>")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range p.lines {
+			if strings.Contains(l, "$112,010") {
+				holdFigures(t, []heldFigure{{p.form, income, "$112,010", l, "112,010,000,000"}})
+			} else if strings.Contains(l, "$7.46") { // two of them don't say that a share is something else, and then nobody can tell
+				holdFigures(t, []heldFigure{{p.form, share, "$7.46", l, map[bool]string{true: "7.46"}[name != "a title with words" && name != "a row under those"]}})
+			}
+		}
+		if !strings.Contains(strings.ToLower(strings.Join(p.lines, "\n")), "millions") {
+			t.Errorf("with %s nobody is told that they're millions: %q", name, p.lines)
+		}
+	}
+	// and what says it only of a part of them
+	for table, want := range map[string]string{
+		"<p>This park attracts millions.</p><table><tr><th>Year</th><th>Rangers</th></tr>" + row("2025", "45") + row("2024", "44") + row("2023", "40") + row("2022", "38"):                                                              "Year: 2025 | Rangers: 45",
+		"<table>" + head + `<tr><td colspan="3">Sales (in millions)</td></tr>` + row("North", "$391", "$383") + `<tr><td colspan="3">Employees</td></tr>` + row("North", "1,200", "1,100"):                                              "Employees | North | 2025: 1,200 | 2024: 1,100",
+		"<table><tr><th>Population (in thousands)</th><th>Town</th><th>Schools</th></tr>" + row("652", "Cedar", "12") + row("512", "Elk", "9") + row("333", "Oak", "7") + row("111", "Moss", "3"):                                       "Population (in thousands): 652 | Town: Cedar | Schools: 12",
+		"<p>(in millions)</p><table>" + head + row("Net sales", "$416,161", "$391,035") + row("Net income", "$112,010", "$93,736") + "</table><table><tr><th>Model</th><th>Price</th></tr>" + row("X1", "$1,299") + row("X2", "$1,499"): "Model: X1 | Price: $1,299",
+	} {
+		lines, _ := linesAndLists(table+"</table>", "https://acme.example/")
+		if !strings.Contains("\n"+strings.Join(lines, "\n")+"\n", "\n"+want+"\n") {
+			t.Errorf("%q isn't in %q", want, lines)
+		}
+	}
+}
+
+// A loss is no profit, and it freezes at −5 degrees, whichever sign a page writes and wherever its money stands.
+func TestAMinusBeforeAFigure(t *testing.T) {
+	en, fr := pointForm, tableForm{lang: "fr", mark: ',', sure: true}
+	profit, heat, growth, height := figureColumn("Net income", "billion US dollars", "profit"), figureColumn("Temperature", "°C"), figureColumn("Growth", "%"), figureColumn("Height", "m")
+	loss := "Net income: US$−8.162 billion (2025)"
+	holdFigures(t, []heldFigure{
+		{en, profit, "US$−8.162 billion", loss, "-8.162"},
+		{en, profit, "−8.162 billion USD", loss, "-8.162"},
+		{en, profit, "-US$8.162 billion", loss, "-8.162"},
+		{en, profit, "8.162 billion", loss, ""},
+		{en, profit, "–$8.162 billion", "Net income: –$8.162 billion (2025)", "-8.162"},
+		{en, profit, "$-8.162 billion", "Net income: $-8.162 billion (2025)", "-8.162"},
+		{en, profit, "− 0.3", "Year: 2023 | Net profit (US$ bn): − 0.3", "-0.3"},
+		{germanForm, heat, "–5 °C", "Mittlere Temperatur im Januar: –5 °C", "-5"},
+		{fr, heat, "– 5 °C", "Température moyenne : –\u00a05 °C", "-5"},
+		{fr, heat, "5 °C", "Température moyenne : –\u00a05 °C", ""},
+		{en, growth, "–1.2", "Company: Acme | Growth (%): –1.2", "-1.2"},
+		{en, growth, "(1.2)", "Company: Acme | Growth (%): (1.2)", "-1.2"},
+		{en, height, "-423 m", "Elevation: -423 m (-1,388 ft)", "-423"},
+		// and what is no minus
+		{germanForm, figureColumn("Umsatz", "Milliarden US-Dollar"), "US-$ 5,2 Mrd.", "Umsatz: US-$ 5,2 Mrd. (2025)", "5.2"},
+		{en, height, "300 m", "It stands 200–300 m high.", "300"},
+		{en, height, "300 m", "It stands 200−300 m high.", "300"},
+		{en, height, "670 m", "It stands 658 –670 m high.", "670"},
+		{en, height, "828 m", "Harbor Tower – 828 m", "828"},
+		{en, height, "5 mm", "Accuracy: +/-5 mm", "0.005"},
+		{en, profit, "$6 billion", "It made $5-$6 billion.", "6"},
+		{en, figureColumn("Rooms", ""), "5", "– 5 rooms and 3 baths", "5"},
+	})
+}
+
+// Thousands and millions as other languages say them: without them the bare digits stand there, and nobody notices.
+func TestThousandsInOtherLanguages(t *testing.T) {
+	visitors, people, cost := figureColumn("Visitors", "visitors a year"), figureColumn("People", ""), figureColumn("Cost", "US dollars")
+	of := func(lang string) tableForm { return tableForm{lang: lang, mark: ','} }
+	east := tableForm{lang: "zh", mark: '.'}
+	holdFigures(t, []heldFigure{
+		{of("pl"), visitors, "700 tysięcy", "W 2013 roku przyciągnęło 700 tysięcy odwiedzających.", "700,000"},
+		{of("pl"), visitors, "700", "W 2013 roku przyciągnęło 700 tysięcy odwiedzających.", ""},
+		{of("pl"), visitors, "2,5 miliona", "Muzeum odwiedza rocznie 2,5 miliona osób.", "2,500,000"},
+		{of("nb"), visitors, "1,2 mill.", "Museet har 1,2 mill. besøkende i året.", "1,200,000"},
+		{of("da"), visitors, "250 tusind", "Museet har 250 tusind besøgende om året.", "250,000"},
+		{of("cs"), visitors, "120 tisíc", "Ročně přijede 120 tisíc návštěvníků.", "120,000"},
+		{of("ru"), visitors, "5 миллионов", "Ежегодно его посещают 5 миллионов человек.", "5,000,000"},
+		{of("hu"), visitors, "1,5 millió", "Évente 1,5 millió látogató jön.", "1,500,000"},
+		{of("ro"), visitors, "120 de mii", "Are 120 de mii de vizitatori pe an.", "120,000"},
+		{of("tr"), visitors, "120 bin", "Yılda 120 bin ziyaretçi gelir.", "120,000"},
+		{of("el"), visitors, "1,2 εκατ.", "Έχει 1,2 εκατ. επισκέπτες.", "1,200,000"},
+		{east, people, "1400多万人", "全市人口1400多万人。", "14,000,000"},
+		{east, people, "1400", "全市人口1400多万人。", ""},
+		{east, people, "3千人", "職員は約3千人である。", "3,000"},
+		{east, people, "2兆", "予算は2兆である。", ""},
+		{pointForm, cost, "$1.5-million", "The hall cost $1.5-million to build.", "1,500,000"},
+		{pointForm, visitors, "between about 2 and 3 million", "Between about 2 and 3 million people come each year.", "2,000,000"},
+		{pointForm, visitors, "2 to almost 3 million", "Each year 2 to almost 3 million people come.", "2,000,000"},
+		// words that say nothing of the kind in English
+		{pointForm, people, "3 mill buildings", "It has 3 mill buildings and a bridge.", "3"},
+		{pointForm, people, "4", "It has 4 bin lorries.", "4"},
+		{pointForm, people, "10", "It filed its Form 10-K with 10 parts.", "10"},
+	})
+}
+
+// Much of America writes no zero before a point.
+func TestAPointWithoutAZero(t *testing.T) {
+	en, average, made := pointForm, figureColumn("Batting average", ""), figureColumn("Field goals", "%")
+	holdFigures(t, []heldFigure{
+		{en, average, ".371", "Rank: 1 | Player: Alex* | BA: .371", "0.371"},
+		{en, average, "0.371", "Rank: 1 | Player: Alex* | BA: .371", "0.371"},
+		{en, average, "371", "Rank: 1 | Player: Alex* | BA: .371", ""},
+		{en, figureColumn("Blocks per game", "blocks per game", "BPG"), ".7", "Year: Career | GP: 1,622 | BPG: .7 | PPG: 26.8", "0.7"},
+		{en, figureColumn("Thickness", "mm"), ".28 in", "Thickness: .28 in", "7.11"},
+		{en, figureColumn("Price", "US dollars"), "$.99", "It sells for $.99 each.", "0.99"},
+		{en, made, ".417", "Year: 2003 | FG%: .417 | 3P%: 1.000", ""}, // that's 41.7 percent
+		{en, made, "1.000", "Year: 2003 | FG%: .417 | 3P%: 1.000", ""},
+		{en, figureColumn("Fee", "%"), ".75", "Fund: Harbor | Fee (%): .75", "0.75"},
+		{en, figureColumn("Buoys", ""), "5", "It is No.5 of them.", "5"},
+	})
+}
+
+// A measure in two parts with the points, hyphens and halves people write.
+func TestMeasuresInTwoParts(t *testing.T) {
+	en, fr := pointForm, tableForm{lang: "fr", mark: ',', sure: true}
+	cm, minutes, inches, m := figureColumn("Height", "cm"), figureColumn("Running time", "minutes"), figureColumn("Width", "inches"), figureColumn("Height", "m")
+	holdFigures(t, []heldFigure{
+		{germanForm, figureColumn("Laufzeit", "Minuten"), "2 Std. 32 Min.", "21. August 2008 | 2 Std. 32 Min. | Action", "152"},
+		{en, minutes, "2 hr. 15 min.", "Running time: 2 hr. 15 min.", "135"},
+		{fr, minutes, "1 h 52", "Durée : 1 h 52", "112"},
+		{fr, minutes, "1 h 05", "Le film dure 1 h 05 en tout.", "65"},
+		{en, cm, "6 ft 2 + 1 ⁄ 2 in (189 cm)", "Height: 6 ft 2 + 1 ⁄ 2 in (189 cm)", "189"}, // as Wikipedia's pages come
+		{en, cm, "6 ft. 8 in.", "Height: 6 ft. 8 in.", "203"},
+		{en, cm, "6-foot-8", "The 6-foot-8 forward joined the team in 2014.", "203"},
+		{en, cm, `6'8"`, `Height: 6'8", weight 250 lbs`, "203"},
+		{en, figureColumn("Weight", "kg"), "12 lbs. 8 oz.", "Weight: 12 lbs. 8 oz.", "5.67"},
+		{en, inches, "5½ in", "Width: 5½ in", "5.5"},
+		{en, inches, "12¾", "Width: 12¾ in (324 mm)", "12.75"},
+		{en, inches, "5 3/16 in", "Width: 5 3/16 in", "5.1875"},
+		{en, figureColumn("Duration", "hours"), "2½ hours", "The tour takes 2½ hours.", "2.5"},
+		{en, figureColumn("Visitors", "million visitors a year"), "1½ million", "It has 1½ million visitors a year.", "1.5"},
+		// two things said one after the other
+		{en, minutes, "2 hours", "It took 2 hours. 30 minutes later all was over.", "120"},
+		{en, minutes, "24 h", "It is open 24 h 365 days.", "1,440"},
+		{en, m, "200 m", "The tower is 200 m. 50 cm of snow fell.", "200"},
+		{en, m, "3 m", `Name: Harbor 5 | Angle: 51° 50' 35" | Height: 3 m`, "3"},
+	})
+	for _, a := range figuresOf(`Angle: 51° 50' 35", and "Harbor 5" is one`, m.unit, en) {
+		if a.unit.known() {
+			t.Errorf("%q is taken for %s", a.text, a.unit.of)
+		}
+	}
+}
+
+// Whose dollars they are may stand before the sign, or in the heading.
+func TestWhoseDollarsTheyAre(t *testing.T) {
+	en, price, canadian := pointForm, figureColumn("Price", "US dollars", "price"), figureColumn("Price", "Canadian dollars", "price")
+	ca := tableForm{lang: "en", region: "ca", mark: '.'}
+	holdFigures(t, []heldFigure{
+		{en, price, "CAD $1,299", "Price: CAD $1,299", ""},
+		{en, price, "$2,199", "Price: AU $2,199 (body only)", ""},
+		{en, price, "NT $35,900", "Price: NT $35,900", ""},
+		{en, price, "HK $9,999", "Price: HK $9,999", ""},
+		{en, price, "MXN $24,999", "Precio: MXN $24,999", ""},
+		{en, price, "$1,299", "Name: Harbor X1 | Price (CAD): $1,299", ""},
+		{en, price, "$2,199", "Name: Harbor X1 | Price (AU$): $2,199", ""},
+		{en, canadian, "CAD $1,299", "Price: CAD $1,299", "1,299"},
+		{en, canadian, "$1,299", "Name: Harbor X1 | Price (CAD): $1,299", "1,299"},
+		{ca, price, "$999", "Name: Harbor X1 | Price (USD): $999 | Price (CAD): $1,299", "999"},
+		{ca, price, "US $999", "It sells for US $999.", "999"},
+		// these are still American
+		{en, price, "$1,299", "Price: US $1,299", "1,299"},
+		{en, price, "$1,299", "Price: $1,299 (CAD $1,749)", "1,299"},
+		{en, price, "$1,299", "RRP $1,299", "1,299"},
+		{en, price, "$1,299", "A $1,299 camera", "1,299"},
+		{en, price, "$1,299,000", "Los Angeles, CA $1,299,000", "1,299,000"},
+	})
+}
+
+// A count of 2000 may look like a year, and the year behind it isn't the count.
+func TestTheYearBehindACount(t *testing.T) {
+	en, employees := pointForm, figureColumn("Employees", "employees", "employees")
+	holdFigures(t, []heldFigure{
+		{en, employees, "2000 (2019)", "Number of employees: 2000 (2019)", "2,000"},
+		{en, employees, "1950 employees in 2021", "It had 1950 employees in 2021.", "1,950"},
+		{en, figureColumn("Capacity", "seats"), "2000 (1998)", "Capacity: 2000 (1998)", "2,000"},
+		{en, employees, "2000 employees in 3 offices", "It has 2000 employees in 3 offices.", "2,000"},
+		{en, employees, "2025: 1,967,367", "Name: Acme | Employees (2025): 1,967,367", "1,967,367"}, // a year in front still only leads in
+		{en, employees, "2019: 2000", "2019: 2000 people work there", "2,000"},
+		{en, employees, "In 2025 it had 1,967,367", "In 2025 it had 1,967,367 of them.", "1,967,367"},
+	})
+}
+
+// Answers that were right and never got into the table, most of them seen in real runs.
+func TestRightFiguresThatWereThrownAway(t *testing.T) {
+	en, employees, age := pointForm, figureColumn("Employees", "employees", "employees"), figureColumn("Age", "years", "age")
+	use, speed, share := figureColumn("Verbrauch", "l/100 km"), figureColumn("Speed", "km/h"), figureColumn("Water", "%")
+	holdFigures(t, []heldFigure{
+		{en, employees, "628,893", "The number of employees fell by 2.7% to 628,893.", "628,893"},
+		{en, figureColumn("Visitors", "visitors a year"), "1.2 million", "Visitors rose 12% to 1.2 million in 2024.", "1,200,000"},
+		{en, employees, "663,000", "Year: 2025 | Revenue (US$ bn): 363 | Employees (k): 663", "663,000"},
+		{en, employees, "663", "Year: 2025 | Revenue (US$ bn): 363 | Employees (k): 663", ""},
+		{en, figureColumn("Revenue", "billion US dollars"), "¥48.04 trillion (US$303.42 billion)", "Revenue: ¥48.04 trillion (US$303.42 billion) (2025)", "303.42"},
+		{germanForm, use, "5,3 l/100 km", "Verbrauch (kombiniert): 5,3 l/100 km", "5.3"},
+		{germanForm, use, "5,3", "Modell: Harbor | Verbrauch (l/100 km): 5,3", "5.3"},
+		{en, speed, "12 m/s", "Top speed: 12 m/s", "43.2"},
+		{en, speed, "120", "Name: Harbor | Speed (km/h): 120 in 2024", "120"},
+		{en, figureColumn("Yield", "t/ha"), "7.5 t/ha", "Yield: 7.5 t/ha", "7.5"},
+		{en, age, "42", "Born: December 30, 1984 (age 42)", "42"},
+		{germanForm, age, "42", "Name: Harbor | Alter: 42", "42"},
+		{en, age, "42", "It stands on page 42.", ""},
+		{en, figureColumn("Area", "square feet"), "1,200 sq. ft.", "Size: 1,200 sq. ft.", "1,200"},
+		{en, figureColumn("Area", "km²"), "593 sq.km", "Area: 593 sq.km", "593"},
+		{en, figureColumn("Display", "inches"), `15.6"`, `Display: 15.6" Full HD`, "15.6"},
+		{en, figureColumn("Homicide rate", "homicides per 100,000 people"), "5.8", "It has a rate of 5.8 per 100,000 inhabitants.", "5.8"},
+		{en, share, "4.2", "Country: Harland | % water: 4.2", "4.2"},
+	})
+}
+
+// An answer that says more than a whole number isn't that number, however near it is: a score beside how many tasks there
+// were, a height read as 2.227 beside the rank 2.
+func TestAWholeNumberBesideTheAnswer(t *testing.T) {
+	en, score := pointForm, figureColumn("Score", "points", "score")
+	holdFigures(t, []heldFigure{
+		{en, score, "88.7%", "Model: Harbor 2 | Score: 88.7% | Tasks: 89", ""}, // the page has percent, and the column points
+		{en, score, "2.8%", "3 | Team: Harbor | Share of titles: 2.8%", ""},
+		{en, figureColumn("Height", "", "height"), "2,227", "2 | Name: Harbor Tower | Height ft: 2,227 | Floors: 118", ""},
+		{en, score, "4.6", "Rank: 5 | App: Harbor | Score: 4.6 out of 5", "4.6"},
+		{en, figureColumn("People", ""), "4,984,525", "It had 5 million people, 4,984,525 to be exact.", "4,984,525"},
+	})
+}
+
+// "8400/1200 terr./7200 mar." is a park with what of it is land and what is sea: the last one isn't all of it.
+func TestSeveralFiguresWithStrokes(t *testing.T) {
+	es, size := tableForm{lang: "es", mark: ',', sure: true}, figureColumn("Superficie", "ha")
+	holdFigures(t, []heldFigure{
+		{es, size, "8400/1200 terr./7200 mar.", "Parque nacional: Cedro | Superficie (ha): 8400/1200 terr./7200 mar.", ""},
+		{es, size, "10\u202f021/8703 mar./1318 terr.", "Parque nacional: Alce | Superficie (ha): 10\u202f021/8703 mar./1318 terr.", ""},
+		{pointForm, figureColumn("Visitors", "visitors a year"), "2023/24: 1,967,367", "Season 2023/24: 1,967,367 visitors", "1,967,367"},
+		{pointForm, figureColumn("Power", "W"), "15 W/12 W", "Wireless charging (15 W/12 W (Mini))", "15"},
+	})
+}
+
+// What figures are in may stand in a cell of its own: "thousands" in statistics, a $ in the statements of American companies.
+func TestAUnitInACellOfItsOwn(t *testing.T) {
+	en, people, income := pointForm, figureColumn("Population", "people", "population"), figureColumn("Net income", "billion US dollars", "net income")
+	holdFigures(t, []heldFigure{
+		{en, people, "652", "Population | thousands | 652 | 640", "652,000"},
+		{en, people, "652", "Indicator: Population | Unit: thousands | 2024: 652 | 2023: 640", "652,000"},
+		{germanForm, figureColumn("Umsatz", "Milliarden Euro", "umsatz"), "45.332", "Umsatz | Mio. € | 45.332 | 43.210", "45.33"},
+		{en, income, "$31,910 million", "(In millions, except per share data) | Net income | $ | 31,910 | $ | 19,309", "31.91"},
+		{en, figureColumn("Earnings per share", "US dollars", "diluted"), "$1.30", "(In millions, except per share data) | Diluted | $ | 1.30 | $ | 0.78", "1.3"},
+		{en, figureColumn("Margin", "%", "margin"), "12.4", "Million € | Margin before special items | % | 2024: 12.4 | 2023: 11.3", "12.4"},
+		{en, figureColumn("Wins", ""), "12", "Name: Alex | Group: B | Wins: 12", "12"}, // no billions
+		{en, figureColumn("Floors", ""), "45", "Harbor Tower | Stone | 45 | 1950", "45"},
+		{en, figureColumn("Employees", "employees"), "161,000", "Company: Acme | Currency: USD | Employees: 161,000", "161,000"},
+	})
+}

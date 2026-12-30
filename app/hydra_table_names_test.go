@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -240,5 +244,230 @@ func TestANameTakesItsLineAlong(t *testing.T) {
 	things := r.known(p.gather(found))
 	if len(things) != 1 || !strings.HasSuffix(things[0].article, "/wiki/Elk_Canyon_National_Park") || !strings.Contains(r.brief(things[0], 240), "The newest is Elk Canyon National Park") {
 		t.Errorf("%q, %s, %s", things[0].name, things[0].article, r.brief(things[0], 240))
+	}
+}
+
+// wikiKnows has Wikipedia know some articles, by their title and its few words on them, and where other titles lead.
+func wikiKnows(t *testing.T, about, led map[string]string) *tableWorld {
+	w := newTableWorld(t)
+	wiki := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/w/api.php" {
+			name := strings.ReplaceAll(strings.TrimPrefix(r.URL.Path, "/wiki/"), "_", " ")
+			rw.Header().Set("Content-Type", "text/html")
+			fmt.Fprintf(rw, "<html><head><title>%[1]s - Wikipedia</title></head><body><p>%[1]s: %[2]s. %[3]s</p></body></html>", name, about[name], strings.Repeat("Much is known of it. ", 14))
+			return
+		}
+		var pages, redirects []map[string]any
+		for _, name := range strings.Split(q.Get("titles"), "|") {
+			if to := led[name]; to != "" {
+				redirects, name = append(redirects, map[string]any{"from": name, "to": to}), to
+			}
+			if says, ok := about[name]; ok {
+				pages = append(pages, map[string]any{"title": name, "description": says})
+			} else {
+				pages = append(pages, map[string]any{"title": name, "missing": true})
+			}
+		}
+		json.NewEncoder(rw).Encode(map[string]any{"query": map[string]any{"pages": pages, "redirects": redirects, "search": []any{}}})
+	}))
+	t.Cleanup(wiki.Close)
+	wikiBaseFor = func() string { return wiki.URL }
+	return w
+}
+
+// thingsOfAList is what a page's lists of links and figures give, once Wikipedia was asked.
+func thingsOfAList(t *testing.T, r *tableRun, m *tableModels, lists ...[][3]string) []*tableThing {
+	t.Helper()
+	page := `<html><head><title>All of them</title></head><body><p>` + strings.Repeat("There are many of them. ", 14) + `</p>`
+	for _, rows := range lists {
+		page += `<table><tr><th>Name</th><th>People</th></tr>`
+		for _, x := range rows {
+			page += fmt.Sprintf(`<tr><td><a href="%s/wiki/%s">%s</a></td><td>%s</td></tr>`, wikiBaseFor(), x[1], x[0], x[2])
+		}
+		page += "</table>"
+	}
+	pg, err := readTablePage(tableAnswer{url: "https://atlas.example/all", kind: "text/html", body: []byte(page + "</body></html>")})
+	if err != nil || len(pg.lists) != len(lists) {
+		t.Fatalf("%v: %+v", err, pg)
+	}
+	m.hook = func(context.Context, hydraLane, hydraPrompt) (string, error, bool) {
+		return "LISTS: L1, L2\nNONE", nil, true
+	}
+	found, err := r.namesOn(context.Background(), hydraLane{}, pg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.known(r.p.gather(found))
+}
+
+func thingNames(things []*tableThing) string {
+	var names []string
+	for _, x := range things {
+		names = append(names, x.name)
+	}
+	slices.Sort(names)
+	return strings.Join(names, "; ")
+}
+
+// Many a town's name ends with another town's. The program puts a camera's short name to the one with its maker, and once made
+// South Cedar Bay of Cedar Bay, with the wrong one's people.
+func TestATownWhoseNameEndsWithAnothers(t *testing.T) {
+	rows := [][3]string{{"Cedar Bay", "Cedar_Bay", "873,965"}, {"South Cedar Bay", "South_Cedar_Bay", "66,105"}, {"South Moor", "South_Moor", "92,726"}, {"Elk Falls", "Elk_Falls", "3,898,747"}, {"East Elk Falls", "East_Elk_Falls", "118,786"}, {"East Pine", "East_Pine", "30,034"}, {"Super Moor Kart", "Super_Moor_Kart", "10"}, {"New Super Moor Kart", "New_Super_Moor_Kart", "20"}, {"New Tide", "New_Tide", "30"}}
+	about := map[string]string{}
+	for _, x := range rows {
+		about[x[0]] = "Town in Norland"
+	}
+	wikiKnows(t, about, nil)
+	l, m := tableLead(t)
+	p := &tablePlan{message: "all towns in Norland with their people", Row: "Each row is one town.", One: "town", Columns: []*tableColumn{{Name: "People", Kind: tableNumber, Unit: "people", Look: []string{"population"}}}}
+	p.tidy()
+	things := thingsOfAList(t, l.newTable(p), m, rows)
+	if want := "Cedar Bay; East Elk Falls; East Pine; Elk Falls; New Super Moor Kart; New Tide; South Cedar Bay; South Moor; Super Moor Kart"; thingNames(things) != want {
+		for _, one := range things {
+			t.Logf("%s: %+v", one.name, one.facts)
+		}
+		t.Fatalf("of nine there are: %s", thingNames(things))
+	}
+	// Two pages' sentences may still name one camera in two ways.
+	short := func(a, b string) int {
+		q := *p
+		return len(q.gather([]tableFound{{name: "Harbor X-T1", by: a}, {name: "X-T1", by: b}, {name: "Harbor X-E2", by: a}}))
+	}
+	if short("model 0", "model 1") != 2 || short("https://a.example", "https://a.example") != 2 || short("model 0", "model 0") != 3 {
+		t.Error("the short name of a camera")
+	}
+	if q := *p; len(q.gather([]tableFound{{name: "Cedar Bay", by: "model 0"}, {name: "South Cedar Bay", by: "model 1"}, {name: "South Moor", by: "model 1"}})) != 3 { // no maker is called South
+		t.Error("two towns, each named by another one")
+	}
+	// Nor is a line about the one a line about the other.
+	of := func(name string) *tableThing {
+		return things[slices.IndexFunc(things, func(x *tableThing) bool { return x.name == name })]
+	}
+	for _, x := range []struct{ name, value, line, want string }{
+		{"Cedar Bay", "66,105", "South Cedar Bay has 66,105 people.", ""},
+		{"Cedar Bay", "66,105", "Name: South Cedar Bay | People: 66,105", ""},
+		{"Cedar Bay", "873,965", "Cedar Bay has 873,965 people, and South Cedar Bay 66,105.", "873,965"},
+		{"South Cedar Bay", "66,105", "South Cedar Bay has 66,105 people.", "66,105"},
+	} {
+		if cell, why, _ := p.Columns[0].hold(tableSaid{x.value, []int{1}}, []tableLine{{x.line, "a"}}, of(x.name), things); cell.Value != x.want {
+			t.Errorf("%s from %q: %q, %s", x.name, x.line, cell.Value, why)
+		}
+	}
+	if (&tablePage{title: "South Cedar Bay", lines: []string{"66,105 people"}}).speaksOf(of("Cedar Bay"), things...) {
+		t.Error("a page about South Cedar Bay is taken for one about Cedar Bay")
+	}
+}
+
+// A list that has two in rows of their own means two, also when both rows lead to one page, or have one name but for the brackets,
+// or for the word that says what they are.
+func TestTwoRowsOfOneListAreTwo(t *testing.T) {
+	wikiKnows(t, map[string]string{"Beings of the moor": "Beings in a game", "Tide Bridge": "Bridge in Norland", "Cedar Island": "Island in Norland", "Cedar Island (Westland)": "Island in Westland", "Moor College": "College in Norland", "Moor University": "University in Norland", "The Lantern": "Novel", "The Lantern Book": "Children's book"}, nil)
+	for one, x := range map[string]struct {
+		rows [][3]string
+		want string
+	}{
+		"being":                 {[][3]string{{"Fernling", "Beings_of_the_moor#Fernling", "1"}, {"Mossback", "Beings_of_the_moor#Mossback", "2"}, {"Brineel", "Beings_of_the_moor#Brineel", "3"}, {"Emberfox", "Beings_of_the_moor#Emberfox", "4"}}, "Brineel; Emberfox; Fernling; Mossback"},
+		"bridge":                {[][3]string{{"Second Tide Bridge", "Tide_Bridge", "1"}, {"Third Tide Bridge", "Tide_Bridge", "2"}, {"Tide Bridge V", "Tide_Bridge", "3"}, {"Tide Bridge", "Tide_Bridge", "4"}}, "Second Tide Bridge; Third Tide Bridge; Tide Bridge; Tide Bridge V"},
+		"island":                {[][3]string{{"Cedar Island", "Cedar_Island", "1"}, {"Cedar Island (Westland)", "Cedar_Island_(Westland)", "2"}, {"Elk", "Elk", "3"}, {"Fern", "Fern", "4"}}, "Cedar Island; Cedar Island (Westland); Elk; Fern"},
+		"college or university": {[][3]string{{"Moor College", "Moor_College", "1"}, {"Moor University", "Moor_University", "2"}, {"Elk", "Elk", "3"}, {"Fern", "Fern", "4"}}, "Elk; Fern; Moor College; Moor University"},
+		"book":                  {[][3]string{{"The Lantern", "The_Lantern", "1"}, {"The Lantern Book", "The_Lantern_Book", "2"}, {"Elk", "Elk", "3"}, {"Fern", "Fern", "4"}}, "Elk; Fern; The Lantern; The Lantern Book"},
+	} {
+		l, m := tableLead(t)
+		p := &tablePlan{message: "all of them with their people", Row: "Each row is one of them.", One: one, Columns: []*tableColumn{{Name: "People", Kind: tableNumber}, {Name: "Area", Kind: tableNumber}, {Name: "Land", Kind: tableWords}}}
+		p.tidy()
+		r := l.newTable(p)
+		things := thingsOfAList(t, r, m, x.rows)
+		if got := thingNames(things); got != x.want {
+			t.Errorf("%s: %s", one, got)
+			continue
+		}
+		// Whoever looks them over, or at the rows, may call them the same as often as they like.
+		m.hook = func(context.Context, hydraLane, hydraPrompt) (string, error, bool) {
+			return "1: SAME 2\n2: SAME\n3: SAME 2\n4: SAME 3", nil, true
+		}
+		if things = r.lookAll(things); len(things) != 4 {
+			t.Errorf("%s: looked over there are %d", one, len(things))
+		}
+		for _, x := range things { // all alike, as far as a long row's words go
+			c := tableCell{Value: "1,234", Num: 1234, Words: "Land: Norland | … | People: 1,234", URL: "https://atlas.example/all", How: tableOnce}
+			x.cells, x.read, x.got, x.belongs, x.doubts = []tableCell{c, c, {Value: "Norland", Words: c.Words, URL: c.URL, How: tableOnce}}, true, true, true, map[int]string{}
+		}
+		r.things = things
+		r.twins()
+		if in, out := r.rows(); len(in) != 4 {
+			t.Errorf("%s: %d rows, left out %+v", one, len(in), out)
+		}
+	}
+	// A small model doubles a word now and then: that's one all the same.
+	p := &tablePlan{message: "x", One: "Nationalpark", Columns: []*tableColumn{{Name: "Größe"}}}
+	p.tidy()
+	if got := p.gather([]tableFound{{name: "Nationalpark Elchwatt", by: "model 0"}, {name: "Nationalpark Nationalpark Elchwatt", by: "model 0"}, {name: "Elchwatt", by: "model 0"}}); len(got) != 1 {
+		t.Errorf("one park is %s", thingNames(got))
+	}
+}
+
+// One thing comes with its number and without, or with a Roman one. Wikipedia leads both to one article, and whoever looks them over
+// says that they're the same. The X100S and the 8 Plus stay what they are.
+func TestOneThingWithAndWithoutItsNumber(t *testing.T) {
+	led := map[string]string{"Harbor OS 10.15 Elk": "Harbor OS Elk", "Last Moor 7": "Last Moor VII", "Harbor X100S": "Harbor X100", "Harbor 8 Plus": "Harbor 8", "Harbor Tide": "Harbor Tide 9"}
+	wikiKnows(t, map[string]string{"Harbor OS Elk": "Version of an operating system", "Last Moor VII": "Version of a game", "Harbor X100": "Version of a camera", "Harbor 8": "Version of a phone", "Harbor Tide 9": "Version of a boat"}, led)
+	l, m := tableLead(t)
+	p := &tablePlan{message: "all versions with their year", Row: "Each row is one version.", One: "version", Columns: []*tableColumn{{Name: "Year", Kind: tableYear}}}
+	p.tidy()
+	r := l.newTable(p)
+	var found []tableFound
+	for i, n := range []string{"Harbor OS 10.15 Elk", "Harbor OS Elk", "Last Moor 7", "Last Moor VII", "Harbor X100", "Harbor X100S", "Harbor 8", "Harbor 8 Plus", "Harbor Tide", "Harbor Tide 9"} {
+		found = append(found, tableFound{name: n, by: fmt.Sprint("model ", i)})
+	}
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) { // what's alike but for its number is the same
+		var out []string
+		first := map[string]string{}
+		for _, x := range regexp.MustCompile(`(?m)^(\d+)\. ([^|\n]+)`).FindAllStringSubmatch(q.Words, -1) {
+			alone := strings.Join(strings.Fields(regexp.MustCompile(`\bVII\b|[\d.]+`).ReplaceAllString(x[2], "")), " ")
+			if n := first[alone]; n != "" {
+				out = append(out, x[1]+": SAME "+n)
+				continue
+			}
+			first[alone] = x[1]
+			out = append(out, x[1]+": IN")
+		}
+		return strings.Join(out, "\n"), nil, true
+	}
+	if got := thingNames(r.lookAll(r.known(p.gather(found)))); got != "Harbor 8; Harbor 8 Plus; Harbor OS Elk; Harbor Tide; Harbor Tide 9; Harbor X100; Harbor X100S; Last Moor VII" {
+		t.Errorf("there are: %s", got)
+	}
+	for _, x := range []struct {
+		a, b string
+		same bool
+	}{{"Harbor X5 Mark II", "Harbor X5 II", true}, {"Harbor X5 MkII", "Harbor X5 II", true}, {"Harbor X5", "Harbor X5 II", false}, {"Last Moor V", "Last Moor 5", true}, {"Last Moor V", "Last Moor", false}, {"Second Moor War", "Moor War II", true}} {
+		if (p.figures(x.a) == p.figures(x.b)) != x.same {
+			t.Errorf("%s and %s: %q, %q", x.a, x.b, p.figures(x.a), p.figures(x.b))
+		}
+	}
+}
+
+// Lists of firms begin with a sign for each, and lists of elements too. What it stands for is the name.
+func TestACodeIsNoName(t *testing.T) {
+	for head, rows := range map[string][][3]string{"Symbol</th><th>Company</th><th>Based in": {{"ACM", "Acme Tools", "Norland"}, {"BO", "Borel", "Westland"}, {"CDR", "Cedar Freight", "Norland"}, {"D", "Dune Optics", "Eastland"}},
+		"Sym.</th><th>Element</th><th>Place": {{"Hy", "Hydrogen", "1"}, {"He", "Helium", "2"}, {"B", "Boron", "5"}, {"C", "Carbon", "6"}},
+		"IATA</th><th>Airport</th><th>Town":  {{"ELK", "Elk Field", "Elk"}, {"MOO", "Moor Field", "Moor"}, {"PIN", "Pine Field", "Pine"}, {"TID", "Tide Field", "Tide"}}} {
+		page := "<html><title>All</title><body><p>" + strings.Repeat("There are many of them. ", 14) + "</p><table><tr><th>" + head + "</th></tr>"
+		want := []string{}
+		for _, x := range rows {
+			page += "<tr><td>" + x[0] + "</td><td>" + x[1] + "</td><td>" + x[2] + "</td></tr>"
+			want = append(want, x[1])
+		}
+		pg, err := readTablePage(tableAnswer{url: "https://a.example/", kind: "text/html", body: []byte(page + "</table></body></html>")})
+		if err != nil || len(pg.lists) != 1 {
+			t.Fatalf("%v: %+v", err, pg)
+		}
+		var got []string
+		for _, it := range pg.lists[0].rows {
+			got = append(got, it.name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("its rows are %q", got)
+		}
 	}
 }

@@ -193,17 +193,22 @@ func (r *tableRun) pagesFor(ctx context.Context, t *tableThing) (pages []*tableP
 		links = append([]string{t.article}, slices.DeleteFunc(slices.Clone(links), func(l string) bool { return strings.HasPrefix(l, wikiBaseFor()) })...)
 	}
 	for _, link := range links[:min(len(links), 3)] {
-		if len(pages) > 1 || slices.ContainsFunc(t.facts, func(f tableLine) bool { return samePlace(f.url, link) }) {
+		if len(pages) > 1 && link != t.article || slices.ContainsFunc(t.facts, func(f tableLine) bool { return samePlace(f.url, link) }) {
 			continue
 		}
 		if p, err := r.web.read(ctx, link); err == nil && (link == t.article || p.speaksOf(t, r.things...)) {
 			pages = append(pages, p)
 		}
 	}
-	if len(pages) == 0 {
-		return r.searched(ctx, t, t.name+" "+r.p.One, nil)
+	if len(pages) > 0 {
+		return pages, true
 	}
-	return pages, true
+	if pages, went = r.searched(ctx, t, t.name+" "+r.p.One, nil); len(pages) == 0 && t.maybe != "" { // whoever reads it says whether it's that one
+		if p, err := r.web.read(ctx, t.maybe); err == nil {
+			return []*tablePage{p}, true
+		}
+	}
+	return pages, went
 }
 
 // speaksOf is whether a page is about a thing, or says something of it. One about a later version of it speaks of that,
@@ -1068,13 +1073,17 @@ func (r *tableRun) oneColumn() {
 }
 
 // double is the row a thing is the same as, under another name: all they both have is alike, down to the page. With three
-// alike the names needn't have a word in common: what one page says of itself isn't said of two.
+// alike the names needn't have a word in common: what one page says of itself isn't said of two. What a list says of each in a
+// row of its own is no sign of that.
 func (r *tableRun) double(t *tableThing, in []*tableThing) *tableThing {
 	for _, o := range in {
+		if t.twoOf(o) {
+			continue
+		}
 		alike, both, telling := 0, 0, 0
 		for k := range t.cells {
 			a, b := t.cells[k], o.cells[k]
-			if a.empty() || b.empty() {
+			if a.empty() || b.empty() || a.Words != b.Words && strings.Contains(a.Words, " | ") && strings.Contains(b.Words, " | ") {
 				continue
 			}
 			if both++; a.Value == b.Value && a.URL == b.URL {
@@ -1156,7 +1165,7 @@ func (r *tableRun) twins() {
 	var b strings.Builder
 	for i, t := range in {
 		for _, o := range in[:i] {
-			if len(pairs) == tableTwinsMost || t.aside != "" && o.aside != "" && t.aside != o.aside || r.p.figures(t.name) != r.p.figures(o.name) || !r.alikeRows(o, t) {
+			if len(pairs) == tableTwinsMost || t.aside != "" && o.aside != "" && t.aside != o.aside || t.twoOf(o) || r.p.figures(t.name) != r.p.figures(o.name) || !r.alikeRows(o, t) {
 				continue
 			}
 			pairs = append(pairs, [2]*tableThing{o, t})

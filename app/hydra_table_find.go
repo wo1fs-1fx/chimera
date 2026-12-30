@@ -30,10 +30,12 @@ type tableThing struct {
 	bare    map[string]bool // those of one ordinary word, as "long" is for Long Lake: they count only with a capital
 	aside   string          // what stands in brackets behind its name and tells it from others of that name (tellApart)
 	by      map[string]bool // who named it
+	rows    map[string]bool // the lists it has a row of its own in
 	facts   []tableLine     // what lists say of it
 	links   []string        // pages of its own, as lists led to them
 	article string          // Wikipedia's page about it
 	what    string          // and its few words on it
+	maybe   string          // the page of just its name, where those don't say that it's one of the kind
 	repo    *tableRepo      // its place at Hugging Face or GitHub (hydra_table_repos.go)
 	place   int             // in the message's own list, from 1 on; 0 for none
 
@@ -45,6 +47,7 @@ type tableFound struct {
 	name, link, line string
 	at               string // the page the line stands on
 	by               string // who named it
+	row              string // the list it has a row of its own in
 	repo             *tableRepo
 	place            int // in the message's own list
 }
@@ -136,11 +139,22 @@ func asideOf(name string) string {
 
 // key is what all forms of a name share.
 func (p *tablePlan) key(name string) string {
-	k := strings.Join(p.thingTokens(name), "")
+	k, aside := strings.Join(p.thingTokens(name), ""), ""
 	if p.apart[k] {
-		k += "\n" + asideOf(name)
+		aside = asideOf(name)
+	}
+	if p.kinds[k] {
+		aside = strings.TrimSpace(aside + " " + strings.Join(p.kindOf(name), " "))
+	}
+	if p.apart[k] || p.kinds[k] {
+		k += "\n" + aside
 	}
 	return k
+}
+
+// kindOf is the words of a name that say what kind of thing it is.
+func (p *tablePlan) kindOf(name string) []string {
+	return slices.DeleteFunc(nameTokens(namesAsideRe.ReplaceAllString(name, " ")), func(w string) bool { return !p.kind[w] })
 }
 
 // tellApart sees to it that two things which one place names alike stay two: a list with Springfield twice, each leading to
@@ -154,9 +168,9 @@ func (p *tablePlan) tellApart(found []tableFound) {
 		return ""
 	}
 	type at struct{ by, name string }
-	leads, asides, twice := map[at]string{}, map[at]string{}, map[at]bool{}
+	leads, asides, twice, kinds := map[at]string{}, map[at]string{}, map[at]bool{}, map[at][]string{}
 	for _, f := range found {
-		if k, to := (at{f.by, p.key(f.name)}), title(f); to != "" {
+		if k, to := (at{firstOf(f.row, f.by), p.key(f.name)}), title(f); to != "" {
 			if was, had := leads[k]; had && was != to {
 				twice[k] = true
 			}
@@ -164,15 +178,26 @@ func (p *tablePlan) tellApart(found []tableFound) {
 		}
 	}
 	for i, f := range found {
-		if to := title(f); to != "" && twice[at{f.by, p.key(f.name)}] {
+		if to := title(f); to != "" && twice[at{firstOf(f.row, f.by), p.key(f.name)}] {
 			found[i].name = to
 		}
 	}
+	if p.apart == nil {
+		p.apart, p.kinds = map[string]bool{}, map[string]bool{}
+	}
 	apart := func(name string) {
-		if p.apart == nil {
-			p.apart = map[string]bool{}
-		}
+		name, _, _ = strings.Cut(name, "\n")
 		p.apart[name] = true
+	}
+	for k := range twice { // also where only one of the pages has brackets: Cedar Island and Cedar Island (Norland)
+		apart(k.name)
+	}
+	for _, f := range found { // one who names Cedar College and Cedar University means two as well, and so does a list with a row for The Moor and one for The Moor Book
+		k, kind := at{firstOf(f.row, f.by), strings.Join(p.thingTokens(f.name), "")}, p.kindOf(f.name)
+		if was, had := kinds[k]; had && !slices.Equal(was, kind) && (f.row != "" || len(was) > 0 && len(kind) > 0 && !slices.ContainsFunc(kind, func(w string) bool { return slices.Contains(was, w) })) {
+			p.kinds[k.name] = true
+		}
+		kinds[k] = kind
 	}
 	which := map[string]string{} // the year or the generation in the brackets, whoever wrote it
 	for _, f := range found {
@@ -223,7 +248,9 @@ func (p *tablePlan) gather(found []tableFound) (all []*tableThing) {
 	by := map[string]*tableThing{}
 	found = slices.Clone(found)
 	for i := range found {
-		found[i].name = p.titleAlone(nameAlone(found[i].name))
+		if found[i].name = withoutPictures(found[i].name); found[i].place == 0 { // of the message's own nothing is taken off: The Moor, 1984 and The Moor, 2021 are two
+			found[i].name = p.titleAlone(nameAlone(found[i].name))
+		}
 	}
 	p.tellApart(found)
 	for _, f := range found {
@@ -243,7 +270,8 @@ func (p *tablePlan) gather(found []tableFound) (all []*tableThing) {
 		t.take(f)
 	}
 	all = slices.DeleteFunc(all, func(t *tableThing) bool { // a name alone that several things have is one of those
-		return t.aside == "" && p.apart[strings.Join(p.thingTokens(t.names[0]), "")] && len(t.links)+len(t.facts) == 0 && t.repo == nil && t.place == 0
+		k := strings.Join(p.thingTokens(t.names[0]), "")
+		return t.aside == "" && (p.apart[k] || p.kinds[k]) && len(t.links)+len(t.facts) == 0 && t.repo == nil && t.place == 0
 	})
 	return p.shortForms(all)
 }
@@ -252,6 +280,12 @@ func (t *tableThing) take(f tableFound) {
 	t.names = append(t.names, f.name)
 	if f.by != "" {
 		t.by[f.by] = true
+	}
+	if f.row != "" {
+		if t.rows == nil {
+			t.rows = map[string]bool{}
+		}
+		t.rows[f.row] = true
 	}
 	if f.link != "" && !slices.Contains(t.links, f.link) && len(t.links) < 4 {
 		t.links = append(t.links, f.link)
@@ -272,6 +306,12 @@ func (t *tableThing) join(o *tableThing) {
 	t.names = append(t.names, o.names...)
 	for k := range o.by {
 		t.by[k] = true
+	}
+	for k := range o.rows {
+		if t.rows == nil {
+			t.rows = map[string]bool{}
+		}
+		t.rows[k] = true
 	}
 	for _, l := range o.links {
 		if !slices.Contains(t.links, l) {
@@ -295,7 +335,8 @@ func (t *tableThing) join(o *tableThing) {
 func hasDigit(s string) bool { return strings.ContainsAny(s, "0123456789") }
 
 // shortForms puts a short form to the only longer one it ends: "X-T1" to "Harbor X-T1", where what stands before it
-// begins other names too, as a maker's does.
+// begins other names too, as a maker's does. A list or a model that names both means two, Los Angeles and East Los Angeles. A
+// page's sentences may have both for one.
 func (p *tablePlan) shortForms(all []*tableThing) []*tableThing {
 	tokens := make([][]string, len(all))
 	leads := map[string]int{}
@@ -313,7 +354,7 @@ func (p *tablePlan) shortForms(all []*tableThing) []*tableThing {
 		to := -1
 		for k, b := range tokens {
 			n := len(b) - len(a)
-			if k == i || n < 1 || gone[k] || !slices.Equal(b[n:], a) || slices.ContainsFunc(b[:n], func(w string) bool { return leads[w] < 2 || docStop[w] }) {
+			if k == i || n < 1 || gone[k] || !slices.Equal(b[n:], a) || slices.ContainsFunc(b[:n], func(w string) bool { return leads[w] < 2 || docStop[w] }) || n == 1 && compassRe.MatchString(b[0]) || shared(all[i].by, all[k].by, "http") {
 				continue
 			}
 			if to >= 0 { // it could be either
@@ -336,33 +377,55 @@ func (p *tablePlan) shortForms(all []*tableThing) []*tableThing {
 	return out
 }
 
-// figures is the parts of a name that have a figure in them or say which version it is: two things whose differ are never
-// one.
-func (p *tablePlan) figures(name string) string {
-	return strings.Join(slices.DeleteFunc(p.thingTokens(name), func(w string) bool { return !hasDigit(w) }), " ") + " " + namedVersions(name)
+var compassRe = regexp.MustCompile(`^(?:north|south|east|west)(?:ern)?$`)
+
+// shared is whether two have one place in common, but one that begins like that.
+func shared(a, b map[string]bool, but string) bool {
+	for k := range a {
+		if b[k] && !strings.HasPrefix(k, but) {
+			return true
+		}
+	}
+	return false
 }
 
-// versionWordRe is a word that makes another thing of a name: a Harbor 8 Plus is no Harbor 8. "Mark II" and "II" are one.
-var versionWordRe = regexp.MustCompile(`^(?:mark|mk)?(plus|pro|max|mini|ultra|air|lite|slim|nano|neo|turbo|super|ti|se|fe|xl|jr|junior|ii|iii|iv|vi|vii|viii|ix)$`)
+// twoOf is whether one list has both, each in a row of its own: then it means two, whatever else they share.
+func (t *tableThing) twoOf(o *tableThing) bool { return shared(t.rows, o.rows, "-") }
 
-func namedVersions(name string) string {
+// figures is the parts of a name that have a figure in them or say which version it is, a Roman one and a word for one as
+// that figure: two things whose differ are never one.
+func (p *tablePlan) figures(name string) string {
 	var out []string
+	own := p.thingTokens(name)
 	for _, w := range nameTokens(name) {
 		if m := versionWordRe.FindStringSubmatch(w); m != nil {
+			if i := slices.Index(versionNumbers, m[1]); i >= 0 {
+				m[1] = strconv.Itoa(i%9 + 2)
+			}
 			out = append(out, m[1])
+		} else if hasDigit(w) && slices.Contains(own, w) {
+			out = append(out, w)
 		}
 	}
 	return strings.Join(out, " ")
 }
 
-// oneArticle puts together what Wikipedia has one article for, but X100 and X100S, which share theirs, stay two.
+// versionWordRe is a word that makes another thing of a name: a Harbor 8 Plus is no Harbor 8. "Mark II" and "II" are one, and
+// so are "VII" and "7".
+var (
+	versionNumbers = strings.Fields("ii iii iv v vi vii viii ix x second third fourth fifth sixth seventh eighth ninth tenth")
+	versionWordRe  = regexp.MustCompile(`^(?:mark|mk)?(plus|pro|max|mini|ultra|air|lite|slim|nano|neo|turbo|super|ti|se|fe|xl|jr|junior|ii|iii|iv|v|vi|vii|viii|ix|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)$`)
+)
+
+// oneArticle puts together what Wikipedia has one article for, but X100 and X100S, which share theirs, stay two, and so do two
+// rows of one list.
 func (p *tablePlan) oneArticle(all []*tableThing) (out []*tableThing) {
 	by := map[string][]*tableThing{}
 next:
 	for _, t := range all {
 		if t.article != "" {
 			for _, o := range by[t.article] {
-				if t.aside == o.aside && slices.ContainsFunc(t.names, func(a string) bool {
+				if t.aside == o.aside && !t.twoOf(o) && slices.ContainsFunc(t.names, func(a string) bool {
 					return slices.ContainsFunc(o.names, func(b string) bool { return p.figures(a) == p.figures(b) })
 				}) {
 					o.join(t)
@@ -432,6 +495,11 @@ func (p *tablePlan) settle(t *tableThing) {
 		}
 		if k := len(ws) - 1; k > 0 && hasDigit(ws[k]) && named(ws[k:]) { // the name without its maker
 			put(ws[k:])
+		}
+		if at := ownDashRe.FindStringIndex(s); at != nil && dashName(s) { // a page has it the other way round: "Harbor Rhapsody by Moor"
+			a, b := nameTokens(s[:at[0]]), nameTokens(s[at[1]:])
+			put(slices.Concat(b, a))
+			put(slices.Concat(b, []string{"by"}, a))
 		}
 	}
 	if m := strings.Join(nameTokens(namesAsideRe.ReplaceAllString(forms[0], " ")), " "); len(t.marks) == 0 && m != "" { // a film called 1917, a language called Go
@@ -572,6 +640,7 @@ func nameLines(answer string, most int) (out []string) {
 		}
 		answer = best
 	}
+	whole := dashesTell(strings.Split(answer, "\n"))
 	for _, l := range strings.Split(answer, "\n") {
 		if l = lineAlone(l); strings.HasPrefix(l, "#") || plantedFor(l) {
 			continue
@@ -582,9 +651,34 @@ func nameLines(answer string, most int) (out []string) {
 			}
 			continue
 		}
-		put(nameOfLine(l))
+		if !whole || !dashName(l) {
+			l = nameOfLine(l)
+		}
+		put(l)
 	}
 	return out
+}
+
+// dashName is whether what stands behind a dash is written like a name as well: "Moor - Harbor Rhapsody", and not "Elk
+// Canyon – the oldest of them all".
+func dashName(l string) bool {
+	at := ownDashRe.FindStringIndex(l)
+	return at != nil && at[0] > 1 && namedLike(l[at[1]:])
+}
+
+// dashesTell is whether some lines have one and the same name but for that: then it's a part of all their names, as the "Part
+// 1" and "Part 2" of a film are.
+func dashesTell(lines []string) bool {
+	was := map[string]string{}
+	return slices.ContainsFunc(lines, func(l string) bool {
+		if l = lineAlone(l); !dashName(l) {
+			return false
+		}
+		k := squashed(nameOfLine(l))
+		before, had := was[k]
+		was[k] = l
+		return had && before != l
+	})
 }
 
 // lineAlone is a line without its bullet or number and what makes it bold.
@@ -634,7 +728,6 @@ func (r *tableRun) find() ([]*tableThing, error) {
 	if own := r.ownList(); own != nil {
 		return own, nil
 	}
-	put(p.ownCandidates())
 	until := r.until(.34)
 	ctx, stop := context.WithDeadline(l.ctx, until)
 	defer stop()
@@ -722,6 +815,7 @@ func (r *tableRun) find() ([]*tableThing, error) {
 	mu.Lock()
 	all := slices.Clone(found)
 	mu.Unlock()
+	all = append(all, r.ownLooked()...)
 	r.count("names found", len(all))
 	things := p.gather(all)
 	if n := max(4*p.many, 2*tableLookEach); p.many > 0 && len(things) > n {
@@ -1112,7 +1206,7 @@ func (r *tableRun) namesOn(ctx context.Context, on hydraLane, pg *tablePage) (fo
 				if !aName(it.name) && !(it.link != "" && namedLike(it.name) && !notNamed.MatchString(it.name)) { // a long title that leads to a page of its own
 					continue
 				}
-				found = append(found, tableFound{name: it.name, link: it.link, line: it.line, at: pg.url, by: "list " + pg.url})
+				found = append(found, tableFound{name: it.name, link: it.link, line: it.line, at: pg.url, by: "list " + pg.url, row: fmt.Sprint(pg.url, " ", i)})
 			}
 		}
 	}
@@ -1165,14 +1259,15 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 	ask, made := map[*tableThing][]string{}, map[*tableThing]string{}
 	var names []string
 	for _, t := range things {
-		if t.repo != nil || len(names) >= 5*wikiTitlesAtOnce {
+		if t.repo != nil && t.repo.models && t.repo.made != "" || len(names) >= 5*wikiTitlesAtOnce { // GitHub doesn't know when a program came out
 			continue
 		}
-		for _, link := range t.links {
-			if strings.HasPrefix(link, wikiBaseFor()+"/wiki/") {
-				if s, err := url.PathUnescape(strings.TrimPrefix(link, wikiBaseFor()+"/wiki/")); err == nil {
-					ask[t] = append(ask[t], strings.ReplaceAll(s, "_", " "))
-				}
+		for _, s := range t.leadTo() {
+			if m := oneSideRe.FindStringSubmatch(s); m != nil && !oneSideRe.MatchString(t.names[0]) { // "Demographics of India" says little of what else is asked, and its own page says it all
+				s = m[1]
+			}
+			if !slices.Contains(ask[t], s) {
+				ask[t] = append(ask[t], s)
 			}
 		}
 		if len(ask[t]) == 0 {
@@ -1190,6 +1285,9 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 			if a, _, ok := strings.Cut(t.name, ", "); ok && slices.ContainsFunc(nameTokens(a), func(w string) bool { return p.kind[w] }) { // "Elk Canyon National Park, Norland"
 				ask[t] = append([]string{a}, ask[t]...)
 			}
+			if at := ownDashRe.FindStringIndex(t.name); at != nil && dashName(t.name) && !hasDigit(t.name[at[1]:]) { // the song of "Moor - Harbor Rhapsody"
+				ask[t] = append([]string{t.name[at[1]:]}, ask[t]...)
+			}
 			if own := p.thingTokens(t.name); len(own) == len(nameTokens(t.name)) && p.One != "" && t.aside == "" { // "Zion" alone is a hill
 				made[t] = t.name + " " + inCapitals(p.One)
 				ask[t] = append(ask[t], made[t])
@@ -1206,7 +1304,13 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 	for t, ns := range ask {
 		for i := len(ns) - 1; i >= 0; i-- { // the fuller name first
 			a := arts[ns[i]]
-			if a == nil || a.Props.Disambiguation != nil || a.ToSection || len(t.links) == 0 && !p.kin(a) {
+			if a == nil || a.Props.Disambiguation != nil || a.ToSection {
+				continue
+			}
+			if !slices.Contains(t.leadTo(), ns[i]) && !p.kin(a) { // no list of Wikipedia's led there
+				if ns[i] != made[t] {
+					t.maybe = firstOf(t.maybe, wikiPageURL(a.Title))
+				}
 				continue
 			}
 			// A name nobody gave may lead elsewhere: a park's name of long ago to the one it became.
@@ -1227,9 +1331,24 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 	return things
 }
 
+// oneSideRe is a page about one side of a place, to which lists of figures lead: "Economy of the United States".
+var oneSideRe = regexp.MustCompile(`^(?:Demographics|Population|Economy|GDP|Geography|Climate|Education|Energy|Health(?: ?care)?|History|Military|Politics|Religion|Telecommunications|Tourism|Transport(?:ation)?) (?:of|in) (?:the )?(.+)$`)
+
+// leadTo is the titles at Wikipedia that lists led to for a thing.
+func (t *tableThing) leadTo() (titles []string) {
+	for _, link := range t.links {
+		if s, wiki := strings.CutPrefix(link, wikiBaseFor()+"/wiki/"); wiki {
+			if s, err := url.PathUnescape(s); err == nil {
+				titles = append(titles, strings.ReplaceAll(s, "_", " "))
+			}
+		}
+	}
+	return titles
+}
+
 // kin is whether an article may be about a thing of the table's kind: Zion the park, not Zion the hill.
 func (p *tablePlan) kin(a *wikiArticle) bool {
-	if a.Description == "" {
+	if a.Description == "" || p.Subject == "software" && tableSoftware.MatchString(a.Description) {
 		return true
 	}
 	about := nameTokens(p.Row + " " + p.One + " " + p.Title + " " + strings.Join(p.Belongs, " ") + " " + strings.Join(p.Lists, " ")) // the lists are in English, as the article is
@@ -1415,18 +1534,27 @@ func (t *tableThing) backed() bool {
 	return t.article != "" || t.repo != nil || len(t.by) > 1 || t.meant()
 }
 
-// mayBeOne is whether two names can be one thing when a model says so: they have a word in common and the same figures.
+// mayBeOne is whether two names can be one thing when a model says so: they have a word in common and the same figures. Of two
+// with one article one may leave them out, Harbor OS Elk for Harbor OS 10.15 Elk.
 func (p *tablePlan) mayBeOne(a, b *tableThing) bool {
-	digits := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if r >= '0' && r <= '9' {
-				return r
+	if a.aside != b.aside || a.twoOf(b) {
+		return false
+	}
+	figures := func(name string) (words []string, digits string) {
+		for _, w := range strings.Fields(p.figures(name)) {
+			if d := strings.Trim(w, "abcdefghijklmnopqrstuvwxyz"); d == "" {
+				words = append(words, w)
+			} else {
+				digits += d
 			}
-			return -1
-		}, s)
+		}
+		return words, digits
 	}
 	x, y := p.thingTokens(a.name), p.thingTokens(b.name)
-	return digits(a.name) == digits(b.name) && namedVersions(a.name) == namedVersions(b.name) && a.aside == b.aside && (a.article != "" && a.article == b.article || slices.ContainsFunc(x, func(w string) bool { return slices.Contains(y, w) }))
+	v, m := figures(a.name)
+	w, n := figures(b.name)
+	one := a.article != "" && a.article == b.article
+	return slices.Equal(v, w) && (m == n && (one || slices.ContainsFunc(x, func(w string) bool { return slices.Contains(y, w) })) || one && (m == "") != (n == "") && slices.Equal(x[max(len(x)-1, 0):], y[max(len(y)-1, 0):]))
 }
 
 // missing asks what the list hasn't got yet. New names go the same way as the first.

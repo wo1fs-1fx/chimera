@@ -42,6 +42,7 @@ type tablePlan struct {
 	several map[string]bool // those of them that mean more than one: "parks"
 	firms   bool            // the rows are companies
 	apart   map[string]bool // names several things have, told apart by what stands behind them in brackets (tellApart)
+	kinds   map[string]bool // and those told apart by the word for what they are
 	many    int             // how many rows were asked for, 0 for all there are
 	kind    map[string]bool // the words that say what kind of thing it is, as nameTokens gives them
 	order   int             // the column it's sorted by, -1 for the name
@@ -328,7 +329,7 @@ func (p *tablePlan) faults() (bad []string) {
 			continue
 		}
 		name := strings.TrimSpace(c.Name)
-		if p.ownColumn(name) {
+		if p.ownColumn(c) {
 			continue // it's there by itself
 		}
 		own++
@@ -486,6 +487,26 @@ func (a tableAmount) in(unit tableUnit, scale float64) float64 {
 	return a.n
 }
 
+// asSaid is a limit in the column's own measure. The message's words for it say what it's in: of "over $500 million" 500000000
+// is 500 where the column holds millions, and of "higher than 14,000 feet" 14000 is 4267.2 where it holds meters.
+func (c *tableColumn) asSaid(limit, asked, message string) string {
+	want := figuresOf(limit, tableUnit{}, pointForm)
+	if tableKind(c) != tableNumber || len(want) == 0 || want[0].unit.known() || want[0].times > 1 {
+		return limit
+	}
+	unit, scale := columnUnit(c.Unit)
+	for _, words := range []string{asked, message} {
+		for _, a := range amountsOf(words, unit) {
+			for _, a := range a.reads() {
+				if (a.n == want[0].n || a.full() == want[0].n) && (a.unit.known() && a.unit.of == unit.of || a.times > 1) {
+					return strconv.FormatFloat(rounded(a.in(unit, scale), 6), 'f', -1, 64)
+				}
+			}
+		}
+	}
+	return limit
+}
+
 // saidIn is whether the message says a limit: the figure itself, also in another unit, or the year of a date.
 func (c *tableColumn) saidIn(message, limit string) bool {
 	if d := datesIn(limit); tableKind(c) != tableNumber && len(d) > 0 && len(limit) >= 4 && limit[:4] == d[0][:4] {
@@ -552,7 +573,7 @@ func (p *tablePlan) tidy() {
 			continue
 		}
 		c.Name = line(c.Name, 40)
-		if c.Name == "" || p.ownColumn(c.Name) || asked && strings.TrimSpace(c.Asked) == "" && !needed[squashed(c.Name)] || len(cols) == tableColumnsMost ||
+		if c.Name == "" || p.ownColumn(c) || asked && strings.TrimSpace(c.Asked) == "" && !needed[squashed(c.Name)] || len(cols) == tableColumnsMost ||
 			slices.ContainsFunc(cols, func(o *tableColumn) bool { return squashed(o.Name) == squashed(c.Name) }) {
 			continue
 		}
@@ -594,10 +615,10 @@ func (p *tablePlan) tidy() {
 			return true
 		}
 		if s := limitSaid(x.Least); cols[x.col].saidIn(p.message, s) {
-			x.least = s
+			x.least = cols[x.col].asSaid(s, x.Asked, p.message)
 		}
 		if s := limitSaid(x.Most); cols[x.col].saidIn(p.message, s) {
-			x.most = s
+			x.most = cols[x.col].asSaid(s, x.Asked, p.message)
 		}
 		return x.least == "" && x.most == ""
 	})
@@ -665,9 +686,29 @@ func (p *tablePlan) keptOut(says string) bool {
 	})
 }
 
-// ownColumn is whether a column only says again what a row is called, or where its page is.
-func (p *tablePlan) ownColumn(name string) bool {
+// ownColumn is whether a column only says again what a row is called, or where its page is. The source of a river and the
+// website of a museum are something else, where the message asks for them.
+func (p *tablePlan) ownColumn(c *tableColumn) bool {
+	name := strings.TrimSpace(c.Name)
+	if says := c.Counts + " " + strings.Join(c.Look, " "); strings.TrimSpace(c.Asked) != "" && (websiteRe.MatchString(name) || sourceRe.MatchString(name) && (risesRe.MatchString(says) || !ofFiguresRe.MatchString(says))) {
+		return false
+	}
 	return tableOwnColumn.MatchString(name) || squashed(name) == squashed(articleRe.ReplaceAllString(strings.TrimSpace(p.One), "")) && p.One != ""
+}
+
+var (
+	websiteRe   = regexp.MustCompile(`(?i)^web ?sites?$`)
+	sourceRe    = regexp.MustCompile(`(?i)^sources?$`)
+	risesRe     = regexp.MustCompile(`(?i)\b(?:rises?|begins?|starts?|springs?|headwaters?|flows?|origin\w*)\b`)
+	ofFiguresRe = regexp.MustCompile(`(?i)\b(?:pages?|links?|urls?|web|web ?sites?|cit\w*|references?|figures?|data|facts?|information|numbers?|values?|rows?|table|publications?|articles?|taken|found|looked)\b`) // that's a table's own source
+)
+
+// linkHead is what the column with each row's page is called.
+func (p *tablePlan) linkHead() string {
+	if slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return sourceRe.MatchString(c.Name) }) {
+		return "Page"
+	}
+	return "Source"
 }
 
 // strangeNames are the names a sentence has and the message doesn't: words with a capital that don't begin it, or with one

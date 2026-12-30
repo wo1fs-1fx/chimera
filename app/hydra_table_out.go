@@ -294,7 +294,7 @@ func (r *tableRun) csv(in []*tableThing) []byte {
 	more := slices.ContainsFunc(in, func(t *tableThing) bool {
 		return slices.ContainsFunc(t.cells, func(c tableCell) bool { return c.More != "" })
 	})
-	if head = append(head, "Source"); more {
+	if head = append(head, r.p.linkHead()); more {
 		head = append(head, "Notes")
 	}
 	_ = w.Write(head)
@@ -340,7 +340,7 @@ func (r *tableRun) markdown(in []*tableThing) string {
 		head = append(head, tableMarks.Replace(c.head()))
 		rule = append(rule, map[bool]string{true: "---:", false: "---"}[c.Kind == tableNumber || c.Kind == tableYear])
 	}
-	out := []string{tableRow(append(head, "Source")), "| " + strings.Join(append(rule, "---"), " | ") + " |"}
+	out := []string{tableRow(append(head, r.p.linkHead())), "| " + strings.Join(append(rule, "---"), " | ") + " |"}
 	for _, t := range r.sorted(in)[:min(len(in), tableRowsShown)] {
 		row := []string{tableMarks.Replace(t.name)}
 		for k, c := range t.cells {

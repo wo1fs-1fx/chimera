@@ -26,9 +26,30 @@ var (
 	exampleBeforeRe = regexp.MustCompile(`(?i)(?:\blike|\bsuch as|\be\.\s?g\.|\bfor example|\bfor instance|\bincluding|\bwie|\bz\.\s?B\.|\bzum Beispiel|\bcomme|\bcomo)(?:\s+(?:the|an?|die|der|das))?[\s,:;–-]*$`)
 	moreAfterRe     = regexp.MustCompile(`(?i)^\W{0,3}(?:etc\b|and (?:so on|others?|more|similar|the like)\b|or similar\b|\.{3}|…|usw\b|und (?:so weiter|andere|weitere)\b)`)
 	betweenOwnRe    = regexp.MustCompile(`\s*,\s*(?:(?:and|or|und|oder|et|y|e|&)\s+)?|\s+(?:and|or|und|oder|et|y|&)\s+`)
-	groupedLineRe   = regexp.MustCompile(`(?m)^[^:,\n]+:[^,\n]+,[^,\n]+,`)
 	justAMarkRe     = regexp.MustCompile(`^\W*\d*\W*$`)
+	ownNumberRe     = regexp.MustCompile(`^\W*\d+\W+`)
+	ownCommaRe      = regexp.MustCompile(`\s*,\s*(?:` + ownAnds + `\s+)?`)
+	ownAndRe        = regexp.MustCompile(`\s+` + ownAnds + `\s+`)
+	ownGoesOnRe     = regexp.MustCompile(`(?:,|\s` + ownAnds + `)\s*$`) // a line that goes on in the next
+	ownAndFirstRe   = regexp.MustCompile(`^\s*` + ownAnds + `\s+$`)     // or the next one with it
+	ownGroupRe      = regexp.MustCompile(`^\W*\pL[^:,\n]*:\s*`)         // "Utah: Arches, Zion", a line for each state
+	ownHeadingRe    = regexp.MustCompile(`^#+\s|:$`)
+	ownFirmRe       = regexp.MustCompile(`(?i)^(?:inc|incorporated|corp|co|ltd|llc|llp|lp|plc|gmbh|ag|s\.?a|n\.?v|jr|sr|d\.c)\.?\s*(?:$|[,;|(]|[–—-]\s|` + ownAnds + `\s)`) // of "Moors, Inc."
+	ownThousandRe   = regexp.MustCompile(`^\d{3}(?:\D|$)`)
+	ownPriceRe      = regexp.MustCompile(`(?i)(?:\s(?:for|at|für|à|por))?[\s,:;–—-]+(?:[$€£¥]\s?\d[\d.,]*|\d[\d.,]*\s?(?:[$€£¥]|(?:usd|eur|gbp|chf|dollars?|euros?)\b))\.?$`)
+	ownNameEndsRe   = regexp.MustCompile(`^["”»*_']* *(?:$|[\r\n\t,;:|(]|[–—-]\s|[$€£¥])`)
+	ownRemarkRe     = regexp.MustCompile(`^\p{Ll}`)
+	ownNotedRe      = regexp.MustCompile(`\s*[(\[](?:(\p{Ll}[^()\[\]]*)|[^()\[\]]*(?:@|[$€£¥]\s?\d|\d\s?[$€£¥])[^()\[\]]*)[)\]]\s*$`)
+	ownSmallRe      = regexp.MustCompile(`^(?:an?|the|and|or|of|to|in|on|at|by|for|from|with|without|into|over|under|upon|as|vs?\.?|n|de|la|le|les|du|des|del|della|di|da|do|dos|das|der|die|den|dem|und|von|vom|van|zu|zum|zur|am|im|el|los|las|y|e|et|og|och|en|i|och)$`) // what a name may have in it
+	ownTitleRe      = regexp.MustCompile(`^(?:the|an?|and|or|of|de|la|le|el|der|die|das|und|et|y|e)\b`)                                                                                                                                                                     // "The Moor, the Tide and the Harbor"
 )
+
+const ownAnds = `(?:and|or|und|oder|sowie|et|y|e|&|as well as|en|og|och|i|и|ve)`
+
+// ownMarks are what parts the cells of a line, and a name from what's said of it. Those of a pasted table come first.
+var ownMarks = []*regexp.Regexp{regexp.MustCompile(`\t`), regexp.MustCompile(`\s*\|\s*`), ownDashRe, regexp.MustCompile(`\s*;\s*`), regexp.MustCompile(`:(?:\s+|$)`), ownPauseRe}
+
+var ownDashRe, ownPauseRe = regexp.MustCompile(`\s+[–—-]\s+`), regexp.MustCompile(`\s*,\s*`)
 
 // wordPlaces is where some words stand in a text by themselves: of "Compare C with Go" the C behind the first word.
 func wordPlaces(text, words string) (at []int) {
@@ -52,50 +73,240 @@ func wordPlaces(text, words string) (at []int) {
 }
 
 // ownThings is the things the message itself lists, from the first the plan names to the last. None when they're only
-// examples, or when more are asked for than stand there.
+// examples, or when more are asked for than stand there. Where these two stand in their lines says how to read the others:
+// behind a number or a pupil's name, with a remark behind them, or many in one line. What stands beside a name makes no row,
+// and doesn't go out in a search with it.
 func (p *tablePlan) ownThings() (names []string) {
 	if len(p.Listed) < 2 {
 		return nil
 	}
 	m, first, last := p.message, strings.TrimSpace(p.Listed[0]), strings.TrimSpace(p.Listed[len(p.Listed)-1])
-	starts, ends := wordPlaces(m, first), wordPlaces(m, last)
-	if len(starts) == 0 || len(ends) == 0 || ends[len(ends)-1] <= starts[0] {
-		return nil
-	}
-	from, to := starts[0], ends[len(ends)-1]+len(last)
-	if exampleBeforeRe.MatchString(m[:from]) || moreAfterRe.MatchString(m[to:]) {
-		return nil
-	}
-	if line := strings.LastIndexByte(m[:from], '\n') + 1; justAMarkRe.MatchString(m[line:from]) { // only its bullet stands before it
-		from = line
-	}
-	var parts []string
-	begin, end := strings.LastIndexByte(m[:from], '\n')+1, len(m)
-	if i := strings.IndexByte(m[to:], '\n'); i >= 0 {
-		end = to + i
-	}
-	grouped := groupedLineRe.MatchString(m[begin:end]) // "Utah: Arches, Zion, Bryce Canyon", a line for each state
-	if text := m[from:to]; strings.Contains(text, "\n") && (grouped || strings.Count(text, "\n") > 1 || !strings.ContainsAny(text, ",;")) {
-		for _, l := range strings.Split(m[from:end], "\n") { // to the line's end: the plan may have copied only how the last one begins
-			if _, rest, ok := strings.Cut(l, ":"); grouped {
-				parts = append(parts, betweenOwnRe.Split(map[bool]string{true: rest, false: l}[ok], -1)...)
-			} else if !strings.HasSuffix(strings.TrimSpace(l), ":") {
-				parts = append(parts, l)
-			}
+	inList := func(name string, from int) []int { // not where the message only speaks of it: "I've been to Zion", "Acadia is the one I know best"
+		at := slices.DeleteFunc(wordPlaces(m, name), func(i int) bool { return i < from })
+		if in := slices.DeleteFunc(slices.Clone(at), func(i int) bool { return !ownNameEndsRe.MatchString(m[i+len(name):]) }); len(in) > 0 {
+			return in
 		}
-	} else if strings.Contains(text, ";") {
-		parts = strings.Split(strings.ReplaceAll(text, "\n", " "), ";")
-	} else {
-		parts = betweenOwnRe.Split(strings.ReplaceAll(text, "\n", " "), -1)
+		return at
 	}
+	starts := inList(first, 0)
+	if len(starts) == 0 || strings.Contains(first+last, "\n") {
+		return nil
+	}
+	at := starts[0]
+	ends := inList(last, at+len(first))
+	if len(ends) == 0 {
+		return nil
+	}
+	to := ends[len(ends)-1] + len(last)
+	if exampleBeforeRe.MatchString(m[:at]) || moreAfterRe.MatchString(m[to:]) {
+		return nil
+	}
+	from := len(strings.TrimRight(m[:at], "\"“„«'*_"))
+	text, begin := m[from:to], from
+	if strings.Contains(text, "\n") {
+		begin = strings.LastIndexByte(m[:from], '\n') + 1
+		rest, _, _ := strings.Cut(m[to:], "\n") // to the line's end: the plan may have copied only how the last one begins
+		text = m[begin:to] + rest
+	} else if !strings.Contains(first+last, ";") { // "Portland, Oregon; Salem, Oregon"
+		text = strings.ReplaceAll(text, ";", "\n")
+	}
+	lines := strings.Split(text, "\n")
+	end := lines[len(lines)-1]
+	i := strings.LastIndex(end, last)
+	head, tail := nameMarkRe.ReplaceAllString(lines[0][:at-begin], ""), lines[0][at-begin+len(first):]
+	lastHead, lastTail := nameMarkRe.ReplaceAllString(end[:i], ""), end[i+len(last):]
+	goOn := !slices.ContainsFunc(lines[:len(lines)-1], func(l string) bool { return !ownGoesOnRe.MatchString(l) })
+	comma, cell := beginsBy(ownPauseRe, tail), strings.HasSuffix(strings.TrimSpace(head), ",") // "1,Zion,Utah"
+	many := comma && strings.Contains(lastHead, ",") && !cell                                  // names in one line: the last stands behind others
+	var parts []string
+	switch {
+	case many && len(lines) > 1 && !slices.ContainsFunc(lines[1:], func(l string) bool { return squashed(l) != "" && !ownGroupRe.MatchString(l) }):
+		for _, l := range lines {
+			parts = append(parts, p.partsOf(ownGroupRe.ReplaceAllString(lineAlone(l), ""))...)
+		}
+	case len(lines) == 1, many, comma && goOn, ownAndFirstRe.MatchString(lastHead):
+		by := ", "
+		if goOn || len(lines[0]) > 66 { // a full line may end in the middle of a name
+			by = " "
+		}
+		parts = p.partsOf(strings.TrimSuffix(strings.Join(lines, by)[from-begin:], lastTail))
+	default:
+		parts = partOfLines(lines, [2]string{head, lastHead}, [2]string{tail, lastTail})
+	}
+	if len(parts) > 0 && (noteBehind(parts[0], first) || noteBehind(parts[len(parts)-1], last)) { // "Acme Tools owes me $4,200", without a mark
+		for i, s := range parts {
+			parts[i] = nameBefore(s)
+		}
+	}
+	whole := slices.ContainsFunc(p.Listed, dashName) || dashesTell(parts)
 	for _, s := range parts {
 		s, _, _ = strings.Cut(strings.Trim(s, "| \t\r"), "\t") // of a table that was pasted only what's named
-		if s = cutAtWord(strings.TrimPrefix(strings.Trim(nameOfLine(s), "\"“”`*_ ,;|"), "the "), tableOwnName); squashed(s) != "" {
+		if at := privateIn(s); at != nil {                     // a plan may have copied all of a line about somebody
+			s, _, _ = strings.Cut(s[:at[0]], "(")
+			for _, mark := range ownMarks {
+				s = upToMark(s, mark)
+			}
+		}
+		if s = ownPriceRe.ReplaceAllString(s, ""); !whole || !dashName(s) {
+			s = nameOfLine(s)
+		}
+		if s = cutAtWord(strings.TrimPrefix(strings.Trim(lineAlone(s), "\"“”`*_ ,;|"), "the "), tableOwnName); squashed(s) != "" {
 			names = append(names, s)
 		}
 	}
+	names = p.withoutRemarks(names)
 	if len(names) < 2 || p.many > len(names)+len(names)/4 {
 		return nil
+	}
+	return names
+}
+
+func beginsBy(mark *regexp.Regexp, s string) bool {
+	at := mark.FindStringIndex(s)
+	return at != nil && at[0] == 0
+}
+
+// partsNames is whether a mark stands between two names, or a name and what's said of it: not in brackets or quotes, in a
+// figure, or before the "Inc." of a company.
+func partsNames(s string, at []int) bool {
+	a, b := s[:at[0]], s[at[1]:]
+	if a == "" || strings.Count(a, "(") > strings.Count(a, ")") || strings.Count(a, "“") > strings.Count(a, "”") || strings.Count(a, `"`)%2 == 1 {
+		return false
+	}
+	return !strings.Contains(s[at[0]:at[1]], ",") || !ownFirmRe.MatchString(b) && !(at[1]-at[0] == 1 && figureDigit(a[len(a)-1]) && ownThousandRe.MatchString(b))
+}
+
+// upToMark is some words up to the first mark that parts them.
+func upToMark(s string, mark *regexp.Regexp) string {
+	for _, at := range mark.FindAllStringIndex(s, -1) {
+		if partsNames(s, at) {
+			return s[:at[0]]
+		}
+	}
+	return s
+}
+
+// partsOf cuts a line into the names in it. Where it has commas, an "and" parts two of them only before the last name:
+// Trinidad and Tobago is one country. What the plan names is never cut.
+func (p *tablePlan) partsOf(text string) (parts []string) {
+	var named [][2]int
+	for _, n := range p.Listed {
+		n = strings.TrimSpace(n)
+		for _, i := range wordPlaces(text, n) {
+			named = append(named, [2]int{i, i + len(n)})
+		}
+	}
+	marks := func(re *regexp.Regexp) [][]int {
+		return slices.DeleteFunc(re.FindAllStringIndex(text, -1), func(at []int) bool {
+			return !partsNames(text, at) || slices.ContainsFunc(named, func(n [2]int) bool { return at[0] >= n[0] && at[1] <= n[1] })
+		})
+	}
+	cuts, ands := marks(ownCommaRe), marks(ownAndRe)
+	if n := len(cuts); n > 0 {
+		ands = slices.DeleteFunc(ands, func(at []int) bool { return at[0] < cuts[n-1][1] })
+		ands = ands[max(len(ands)-1, 0):]
+	}
+	from := 0
+	for _, at := range append(cuts, ands...) {
+		parts, from = append(parts, text[from:at[0]]), at[1]
+	}
+	return append(parts, text[from:])
+}
+
+// partOfLines is what the lines of a list name, one thing a line. What stands before the first name and the last says where in
+// a line each stands, in the second cell of a pasted table or behind an author's name, and what stands behind them where it ends.
+func partOfLines(lines []string, heads, tails [2]string) (parts []string) {
+	cell, mark := 0, -1
+	for i, re := range ownMarks {
+		head, end := strings.TrimRight(heads[0], "\"“”'*_"), re.FindAllStringIndex(heads[1], -1)
+		if all := re.FindAllStringIndex(head, -1); len(all) > 0 && all[len(all)-1][1] == len(head) && len(end) == len(all) || i < 2 && re.MatchString(heads[0]+tails[0]) {
+			cell, mark = len(all), i
+			break
+		}
+	}
+	var ends []*regexp.Regexp
+	for _, s := range tails {
+		s = strings.TrimLeft(s, "\"“”'*_")
+		if at := namesAsideRe.FindStringIndex(s); at != nil && strings.TrimSpace(s[:at[0]]) == "" { // "Zion (Utah): hiking"
+			s = s[at[1]:]
+		}
+		if i := slices.IndexFunc(ownMarks, func(re *regexp.Regexp) bool { return beginsBy(re, s) }); i >= 0 {
+			ends = append(ends, ownMarks[i])
+		}
+	}
+	points := nameMarkRe.MatchString(lines[0]) && nameMarkRe.MatchString(lines[len(lines)-1])
+	for _, l := range lines {
+		s := lineAlone(l)
+		if squashed(s) == "" || ownHeadingRe.MatchString(s) || points && !nameMarkRe.MatchString(l) { // a heading over some of them
+			continue
+		}
+		if mark >= 0 {
+			cells := ownMarks[mark].Split(s, map[bool]int{true: -1, false: cell + 1}[mark < 2]) // behind a dash or a colon the name may have one of its own
+			if cell >= len(cells) {
+				continue
+			}
+			s = cells[cell]
+		} else if s = strings.TrimPrefix(s, heads[0]); justAMarkRe.MatchString(heads[0]) && hasDigit(heads[0]) { // "1 Zion"
+			s = ownNumberRe.ReplaceAllString(s, "")
+		}
+		for _, re := range ends {
+			s = upToMark(s, re)
+		}
+		parts = append(parts, s)
+	}
+	// And behind a comma what isn't written like a name, where several have that: "Acme Tools, owes me $4,200".
+	remark := func(s string) bool {
+		a := upToMark(s, ownPauseRe)
+		tail := strings.TrimLeft(s[len(a):], ", ")
+		return namedLike(a) && ownRemarkRe.MatchString(tail) && !ownTitleRe.MatchString(tail)
+	}
+	n := len(slices.DeleteFunc(slices.Clone(parts), func(s string) bool { return !remark(s) }))
+	for i, s := range parts {
+		if n > 1 && 3*n >= len(parts) && remark(s) {
+			parts[i] = upToMark(s, ownPauseRe)
+		}
+	}
+	return parts
+}
+
+// nameBefore is a line up to where it goes on in ordinary words: "Bank of Harland" of "Bank of Harland owes me $4,200".
+func nameBefore(s string) string {
+	ws := strings.Fields(s)
+	for i, w := range ws {
+		if i > 0 && ownRemarkRe.MatchString(w) && !ownSmallRe.MatchString(w) {
+			for i > 1 && ownSmallRe.MatchString(ws[i-1]) {
+				i--
+			}
+			return strings.TrimRight(strings.Join(ws[:i], " "), " ,;:")
+		}
+	}
+	return s
+}
+
+// noteBehind is whether a line goes on in ordinary words right behind its name.
+func noteBehind(line, name string) bool {
+	a := nameBefore(lineAlone(line))
+	return a != lineAlone(line) && squashed(a) == squashed(name)
+}
+
+// withoutRemarks takes off some names what's noted in brackets behind them, "Acme Tools (owes me $4,200)", since that would go out
+// with them. What says of which kind a thing is stays, "The Moor (film)", and so does what alone tells two of them apart.
+func (p *tablePlan) withoutRemarks(names []string) []string {
+	short := func(s string) string {
+		at := ownNotedRe.FindStringSubmatchIndex(s)
+		if at == nil || at[2] >= 0 && slices.ContainsFunc(nameTokens(s[at[2]:at[3]]), func(w string) bool { return p.kind[w] }) {
+			return s
+		}
+		return strings.TrimSpace(s[:at[0]])
+	}
+	n := map[string]int{}
+	for _, s := range names {
+		n[squashed(short(s))]++
+	}
+	for i, s := range names {
+		if a := short(s); squashed(a) != "" && n[squashed(a)] == 1 {
+			names[i] = a
+		}
 	}
 	return names
 }
@@ -131,8 +342,37 @@ func (p *tablePlan) ownCandidates() (all []tableFound) {
 	return all
 }
 
-// ownList is the rows where the message lists them itself. Somebody looks over some of them all the same: "cameras by these
-// ten makers" lists makers, and then it's none.
+// ownLooked is those of them that whoever looks them over lets stay. Until then nothing of them goes out: a class list beside
+// "a table of twenty poets" is full of children's names.
+func (r *tableRun) ownLooked() (stay []tableFound) {
+	all := r.p.ownCandidates()
+	things := r.p.gather(all)
+	for _, t := range things {
+		r.p.settle(t)
+	}
+	if len(things) == 0 || r.l.stopped() {
+		return nil
+	}
+	for _, t := range r.lookAside(things) {
+		for _, n := range t.names {
+			stay = append(stay, tableFound{name: n, by: "model message"})
+		}
+	}
+	return stay
+}
+
+// lookAside has some things looked over without a word on the page about those that are turned away.
+func (r *tableRun) lookAside(things []*tableThing) []*tableThing {
+	n, m := len(r.left), len(r.beside)
+	in := r.lookAll(things)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.left, r.beside = r.left[:n], r.beside[:m]
+	return in
+}
+
+// ownList is the rows where the message lists them itself. Somebody looks over some of them all the same, before any of them
+// is looked up: "cameras by these ten makers" lists makers, and then it's none.
 func (r *tableRun) ownList() []*tableThing {
 	names := r.p.ownThings()
 	if names == nil {
@@ -142,25 +382,25 @@ func (r *tableRun) ownList() []*tableThing {
 	r.count("names found", len(names))
 	var found []tableFound
 	for i, n := range names {
-		found = append(found, tableFound{name: n, by: "model message", place: i + 1})
+		found = append(found, tableFound{name: n, by: "model message", row: "message", place: i + 1})
 	}
-	things := r.known(r.p.gather(found))
-	slices.SortStableFunc(things, func(a, b *tableThing) int { return a.place - b.place })
+	things := r.p.gather(found)
+	for _, t := range things {
+		r.p.settle(t)
+	}
 	var some []*tableThing
 	for i := 0; i < len(things); i += max(len(things)/tableOwnSample, 1) {
 		c := *things[i] // whoever looks may put two of them together, which these aren't
 		c.names, c.links, c.facts, c.by = slices.Clone(c.names), slices.Clone(c.links), slices.Clone(c.facts), maps.Clone(c.by)
 		some = append(some, &c)
 	}
-	n, m := len(r.left), len(r.beside)
-	in := r.lookOver(some, "")
-	r.mu.Lock()
-	r.left, r.beside = r.left[:n], r.beside[:m]
-	r.mu.Unlock()
-	if 2*len(in) < len(some) && !r.l.stopped() {
+	if 2*len(r.lookAside(some)) < len(some) && !r.l.stopped() {
 		return nil
 	}
 	r.own = true
+	r.recordsOf(things)
+	things = r.known(things)
+	slices.SortStableFunc(things, func(a, b *tableThing) int { return a.place - b.place })
 	return things
 }
 

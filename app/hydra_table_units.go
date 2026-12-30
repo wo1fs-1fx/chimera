@@ -55,10 +55,10 @@ var tableSigns, tableUnitWords = func() (signs, words map[string]tableUnit) {
 	add("an area", 1, "m2 sqm qm м2", "square meter, square meters, square metre, square metres, sq m, quadratmeter, quadratmetern, mètres carrés, mètre carré, metro cuadrado, metros cuadrados, metro quadrato, metri quadrati, metro quadrado, metros quadrados, vierkante meter, kvadratmeter")
 	add("an area", 6.4516e-4, "in2", "square inch, square inches, sq in")
 	add("an area", 1e4, "ha га", "hectare, hectares, hektar, hectárea, hectáreas, ettaro, ettari")
-	add("an area", 1e6, "km2 qkm км2", "square kilometer, square kilometers, square kilometre, square kilometres, sq km, quadratkilometer, quadratkilometern, kilomètre carré, kilomètres carrés, kilómetro cuadrado, kilómetros cuadrados, chilometro quadrato, chilometri quadrati, quilômetro quadrado, quilômetros quadrados, quilómetro quadrado, quilómetros quadrados, vierkante kilometer, kvadratkilometer")
+	add("an area", 1e6, "km2 qkm sqkm км2", "square kilometer, square kilometers, square kilometre, square kilometres, sq km, quadratkilometer, quadratkilometern, kilomètre carré, kilomètres carrés, kilómetro cuadrado, kilómetros cuadrados, chilometro quadrato, chilometri quadrati, quilômetro quadrado, quilômetros quadrados, quilómetro quadrado, quilómetros quadrados, vierkante kilometer, kvadratkilometer")
 	add("an area", 4046.8564224, "ac", "acre, acres")
 	add("an area", .09290304, "ft2 sqft", "square foot, square feet, sq ft")
-	add("an area", 2589988.110336, "mi2", "square mile, square miles, sq mi, sq mile, sq miles, quadratmeilen, miles carrés, millas cuadradas")
+	add("an area", 2589988.110336, "mi2 sqmi", "square mile, square miles, sq mi, sq mile, sq miles, quadratmeilen, miles carrés, millas cuadradas")
 	add("a weight", 1e-6, "mg мг", "milligram, milligrams, milligramm")
 	add("a weight", .001, "g г gr", "gram, grams, gramme, grammes, gramm, gramo, gramos, grammo, grammi, grama, gramas")
 	add("a weight", 1, "kg кг", "kilogram, kilograms, kilo, kilos, kilogramme, kilogrammes, kilogramm, kilogramo, kilogramos, chilogrammo, chilogrammi, quilograma, quilogramas")
@@ -228,14 +228,14 @@ func moneySign(sign string, f tableForm) (u tableUnit, ok bool) {
 // the brackets of a heading.
 var unsureSigns = map[string]bool{"in": true, "m": true, "s": true, "h": true, "t": true, "l": true, "d": true, "ac": true, "A": true, "V": true, "min": true, "Min": true, "kt": true, "Rs": true, "won": true, "mi": true, "K": true, "J": true, "st": true, "an": true, "ore": true, "ora": true, "once": true, "mes": true, "RM": true, "SR": true, "FF": true, "Go": true, "To": true, "kb": true, "Kb": true, "Mb": true, "Gb": true, "gr": true, "bar": true, "francs": true, "lei": true, "rand": true, "dong": true, "ano": true, "dia": true, "ans": true, "tag": true, "tage": true, "metro": true, "AU": true, "Ft": true, "HP": true, "PS": true, "TRY": true, "PHP": true, "COP": true}
 
-var plainSigns = strings.NewReplacer("²", "2", "³", "3", "^2", "2", "^3", "3", "sq.", "sq", "mi.", "mi", "ft.", "ft", "lbs.", "lbs", "lb.", "lb", "oz.", "oz", "in.", "in", "cu.", "cu", "Std.", "Std", "Min.", "Min", "min.", "min", "Sek.", "Sek", "hrs.", "hrs", "hr.", "hr", "\u00a0", " ", "\u202f", " ")
+var plainSigns = strings.NewReplacer("²", "2", "³", "3", "^2", "2", "^3", "3", "sq.", "sq", "mi.", "mi", "ft.", "ft", "lbs.", "lbs", "lb.", "lb", "oz.", "oz", "fl.", "fl", "in.", "in", "cu.", "cu", "Std.", "Std", "Min.", "Min", "min.", "min", "Sek.", "Sek", "hrs.", "hrs", "hr.", "hr", "\u00a0", " ", "\u202f", " ")
 
 // withGaps is a pattern in which ~ stands for any space, also one that doesn't break.
 func withGaps(pattern string) *regexp.Regexp {
 	return regexp.MustCompile(strings.ReplaceAll(pattern, "~", `[\s\x{a0}\x{202f}\x{2009}]`))
 }
 
-var unitRe = withGaps(`^(?:~|-){0,2}(°?[\p{L}%‰€£¥$″′µμ₹₩₽₺₴₪₫₱฿₦₸₿][\p{L}$€£¥]*[23²³]?(?:/[\p{L}]+[23²³]?)?)(?:(?:~|-)([\p{L}⋅·]+[23²³]?))?(?:~([\p{L}]+[23²³]?))?`)
+var unitRe = withGaps(`^(?:~|-){0,2}(°?[\p{L}%‰€£¥$″′µμ₹₩₽₺₴₪₫₱฿₦₸₿][\p{L}$€£¥]*[23²³]?(?:/[\p{L}]+[23²³]?)?)(?:(?:\.?(?:~|-)|\.)([\p{L}⋅·]+[23²³]?))?(?:\.?~([\p{L}]+[23²³]?))?`)
 
 // oneUnit is the single unit words begin with, and how many bytes it takes: the longest that's known. want is the one
 // that's looked for: a sign that may mean something else counts only as that.
@@ -275,7 +275,7 @@ func oneUnit(s string, want tableUnit) (u tableUnit, n int) {
 			if !ok && strings.HasSuffix(low, "ern") { // Kubikmetern
 				got, ok = tableUnitWords[low[:len(low)-1]]
 			}
-			if ok && (unsureSigns[words] || unsureSigns[low]) && got.of != want.of {
+			if ok && (unsureSigns[words] || unsureSigns[low]) && got.of != want.of && !(strings.HasPrefix(want.of, got.of+" per ") && (strings.HasPrefix(s[to:], "/") || perWordRe.MatchString(s[to:]))) { // 12 m/s where a speed is looked for
 				ok = false
 			}
 			if ok && got.of == want.of || ok && !u.known() {
@@ -372,7 +372,8 @@ func perAhead(s string, bare bool) (by tableUnit, per string, n int) {
 	return tableUnit{}, "", 0
 }
 
-var perPerson = map[string]string{"capita": "person", "head": "person", "kopf": "person", "inhabitant": "person", "habitant": "person", "habitante": "person", "abitante": "person", "einwohner": "person", "people": "person", "persona": "person", "personne": "person"}
+var perPerson = map[string]string{"capita": "person", "head": "person", "kopf": "person", "inhabitant": "person", "habitant": "person", "habitante": "person", "abitante": "person", "einwohner": "person", "people": "person", "persona": "person", "personne": "person",
+	"inhabitants": "person", "population": "person", "residents": "person", "persons": "person", "habitants": "person", "habitantes": "person", "abitanti": "person", "einwohnern": "person"}
 
 // inProportion puts a unit and what it's for each of together: km and h, or people and km2.
 func inProportion(u, by tableUnit) (tableUnit, string) {

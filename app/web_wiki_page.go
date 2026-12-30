@@ -13,6 +13,7 @@ var (
 	wikiBodyRe   = regexp.MustCompile(`(?i)<div\b[^>]*\bid="mw-content-text"[^>]*>`)
 	wikiDataRe   = regexp.MustCompile(`(?i)\sdata-(?:mw|parsoid)[\w-]*=(?:"[^"]*"|'[^']*')`) // what its editor needs, tags in it and all
 	wikiEndRe    = regexp.MustCompile(`(?i)<div\b[^>]*\bclass="(?:printfooter|navbox)\b|<div\b[^>]*\bid="catlinks"`)
+	wikiHeadRe   = regexp.MustCompile(`(?i)<h2\b[^>]*\bid="|<h2\b[^>]*>\s*<span\b[^>]*\bclass="mw-headline"`) // a heading of the article itself, not of a box or a menu
 	wikiTitleRe  = regexp.MustCompile(`(?is)<h1\b[^>]*\bid="firstHeading"[^>]*>.*?</h1\s*>`)
 	wikiMarksRe  = regexp.MustCompile(`(?is)<sup\b[^>]*\bclass="[^"]*\b(?:reference|Inline-Template)\b[^"]*"[^>]*>.*?</sup\s*>`)
 	wikiEditRe   = regexp.MustCompile(`^\[ ?edit(?: ?\| ?edit source)? ?\]$`)
@@ -28,8 +29,12 @@ func wikiBody(page string) (body string, ok bool) {
 	page = wikiDataRe.ReplaceAllString(page, "")
 	at := wikiBodyRe.FindStringIndex(page)
 	body = page[at[1]:]
-	if end := wikiEndRe.FindStringIndex(body); end != nil {
-		body = body[:end[0]]
+	from := 0 // behind its last heading: an article about a battle has such a box of links at its top as well
+	if all := wikiHeadRe.FindAllStringIndex(body, -1); len(all) > 0 {
+		from = all[len(all)-1][0]
+	}
+	if end := wikiEndRe.FindStringIndex(body[from:]); end != nil {
+		body = body[:from+end[0]]
 	}
 	return wikiTitleRe.FindString(page[:at[0]]) + "\n" + wikiMarksRe.ReplaceAllString(body, ""), true
 }

@@ -197,3 +197,25 @@ func TestEachColumnHasItsLines(t *testing.T) {
 		t.Errorf("%d lines, and none says when it was founded", len(got))
 	}
 }
+
+// Wikipedia's articles on battles have a box of links at their top like those that end other articles, and go on after it.
+func TestAnArticleWithABoxAtItsTop(t *testing.T) {
+	box := `<div role="navigation" class="navbox"><ul><li><a href="/wiki/Battle_of_Elk_Hill">Elk Hill</a></li><li><a href="/wiki/Battle_of_Oak_Bridge">Oak Bridge</a></li></ul></div>`
+	page := `<html lang="en"><head><title>Battle of Cedar Creek - Wikipedia</title></head><body><h1 id="firstHeading">Battle of Cedar Creek</h1><div id="mw-content-text"><div class="mw-parser-output">` +
+		`<table class="infobox"><tr><th>Date</th><td>July 1–3, 1863</td></tr><tr><th>Place</th><td>Harland</td></tr><tr><th>Result</th><td>Nobody won</td></tr></table>` + box +
+		`<p>` + strings.Repeat("Both sides came from far away, and the creek was high that summer. ", 30) + `</p><h2 id="After">After it</h2><p>There were 23,049 men missing.</p><h2>References</h2><p>A book.</p>` + box +
+		`<div class="printfooter">Retrieved from here</div></div></div></body></html>`
+	p, err := readTablePage(tableAnswer{url: "https://en.example.org/wiki/Battle_of_Cedar_Creek", kind: "text/html", body: []byte(page)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(p.lines, "\n")
+	for _, want := range []string{"Date: July 1–3, 1863", "the creek was high that summer", "There were 23,049 men missing."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q isn't in the article: %q", want, cutAtWord(text, 300))
+		}
+	}
+	if strings.Contains(text, "Retrieved from") || strings.Count(text, "Elk Hill") > 1 {
+		t.Errorf("what ends it is still there: %q", text[max(len(text)-300, 0):])
+	}
+}

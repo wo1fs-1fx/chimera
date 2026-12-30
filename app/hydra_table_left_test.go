@@ -227,3 +227,60 @@ func TestOneThingInTwoLanguages(t *testing.T) {
 		t.Errorf("%d of one", len(got))
 	}
 }
+
+// A list of countries by their people leads to "Demographics of Norland", which says nothing of its capital. The country's own
+// article is read instead, but never another place of that name.
+func TestAPageAboutOneSideOfACountry(t *testing.T) {
+	wikiKnows(t, map[string]string{"Demographics of Norland": "Overview of the people", "Norland": "Country in the north", "Economy of the Elk Isles": "National economy", "Elk Isles": "Island country in the west",
+		"Cedar, Westland": "Town in Westland", "Cedar": "Country house in Eastland", "Reading": "Taking in the meaning of letters", "Lantern": "1897 novel by Mara Ellery", "Tide (country)": "Country in the south", "Demographics of Tide (country)": "Overview"}, nil)
+	l, _ := tableLead(t)
+	p := &tablePlan{message: "all countries with their capital", Row: "Each row is one country.", One: "country", Columns: []*tableColumn{{Name: "Capital"}}}
+	p.tidy()
+	r := l.newTable(p)
+	wiki := wikiBaseFor() + "/wiki/"
+	things := r.known(p.gather([]tableFound{
+		{name: "Norland", by: "list a", link: wiki + "Norland"}, {name: "Norland", by: "list b", link: wiki + "Demographics_of_Norland"}, // whichever list comes last
+		{name: "Elk Isles", by: "list b", link: wiki + "Economy_of_the_Elk_Isles"}, {name: "Tide", by: "list b", link: wiki + "Demographics_of_Tide_(country)"},
+		{name: "Cedar", by: "list c", link: wiki + "Cedar,_Westland"},                // not the house in Eastland
+		{name: "Reading", by: "list d", link: "https://atlas.example/towns/reading"}, // that's where another site leads: the article may be about something else
+		{name: "Lantern", by: "model 0"},
+	}))
+	for name, want := range map[string]string{"Norland": "Norland", "Elk Isles": "Elk_Isles", "Tide": "Tide_(country)", "Cedar": "Cedar,_Westland", "Reading": "", "Lantern": ""} {
+		for _, x := range things {
+			if x.name == name && strings.TrimPrefix(x.article, wiki) != strings.NewReplacer("(", "%28", ")", "%29", ",", "%2C").Replace(want) && strings.TrimPrefix(x.article, wiki) != want {
+				t.Errorf("%s: %q", name, x.article)
+			}
+		}
+	}
+	// Two lists of one page that lead to both of Norland's pages don't mean two countries.
+	l2, m := tableLead(t)
+	q := *p
+	if got := thingsOfAList(t, l2.newTable(&q), m, [][3]string{{"Norland", "Norland", "1"}, {"Elk Isles", "Elk_Isles", "2"}, {"Fern", "Fern", "3"}, {"Pine", "Pine", "4"}}, [][3]string{{"Norland", "Demographics_of_Norland", "5"}, {"Elk Isles", "Economy_of_the_Elk_Isles", "6"}, {"Fern", "Fern", "7"}, {"Pine", "Pine", "8"}}); thingNames(got) != "Elk Isles; Fern; Norland; Pine" {
+		t.Errorf("four countries are: %s", thingNames(got))
+	}
+	// Where a search finds nothing, the article of just that name is read after all: whoever reads it says whether it's one.
+	for _, x := range things {
+		if x.name != "Lantern" {
+			continue
+		}
+		if pages, went := r.pagesFor(context.Background(), x); len(pages) != 1 || !went || !strings.HasSuffix(pages[0].url, "/wiki/Lantern") {
+			t.Errorf("read for a novel: %+v", pages)
+		}
+	}
+}
+
+// Two years are no telephone number, and a telephone number is no title.
+func TestSeasonsInASearch(t *testing.T) {
+	newTableWorld(t)
+	l, _ := tableLead(t)
+	w := newTableWeb(l)
+	for q, want := range map[string]string{"Harbor League 2010-2011 season": "Harbor League 2010-2011 season", "Harbor League 2010/2011": "Harbor League 2010/2011", "Acme +1 555 010 4477 company": "Acme company", "Acme 555-010-4477": "Acme", "2010-2011 alex@acme.example": "2010-2011"} {
+		if got := w.searchFor(q); got != want {
+			t.Errorf("%q is searched for as %q", q, got)
+		}
+	}
+	sent := sentOut(t)
+	if _, err := w.articles(context.Background(), []string{"Acme +1 555 010 4477", "alex@acme.example", "Harbor League 2010-2011"}); err != nil || strings.Join(sent(), "|") != "Harbor League 2010-2011" {
+		t.Errorf("Wikipedia gets %q, %v", sent(), err)
+	}
+}

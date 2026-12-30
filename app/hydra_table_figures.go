@@ -197,6 +197,11 @@ func runsIn(s string) (runs []figureRun) {
 		}
 		r := figureRun{at: i}
 		j := digits(i)
+		if i > 0 && s[i-1] == '.' { // .371 and $.99, but not No.5
+			if before, _ := utf8.DecodeLastRuneInString(s[:i-1]); i == 1 || unicode.IsSpace(before) || strings.ContainsRune("([|:/~<>≈−–-+$€£", before) {
+				r.at, r.groups, r.marks = i-1, []string{"0"}, []rune{'.'}
+			}
+		}
 		r.groups = append(r.groups, s[i:j])
 		for {
 			m, size := utf8.DecodeRuneInString(s[j:])
@@ -304,41 +309,65 @@ type tableAmount struct {
 	mark   rune         // the mark that hangs on
 	head   bool         // its million stands in the heading over it
 	maybe  bool         // its million is only a letter, which may be something else
+	over   string       // the caption its million stands in, where that speaks of something too
+	bare   bool         // it's money by a $ alone, and a heading may say whose
 	odd    string       // letters right behind it that nobody here knows
 	to     *tableAmount // the other end of the range it begins: "3 to 4 million"
 	bound  string       // what's said right before it: "more than"
 }
 
 func (a tableAmount) full() float64 { return a.n * a.times }
-func (a tableAmount) base() float64 { return a.full()*max(a.unit.times, 0) + a.unit.plus }
+func (a tableAmount) base() float64 { return a.inBase(a.full()) + a.unit.plus }
+
+// inBase is so much of a figure's unit in the plainest one. A count has none, and is what it is.
+func (a tableAmount) inBase(x float64) float64 {
+	if !a.unit.known() {
+		return x
+	}
+	return x * a.unit.times
+}
 
 // off is how far a figure may be from what it was rounded from, in full.
 func (a tableAmount) off() float64 { return .505 * math.Pow(10, float64(-a.digits)) * a.times }
+
+// loose is that for one that may be rounded further, to its zeros: 380 km² (150 sq mi).
+func (a tableAmount) loose() float64 {
+	off := a.off()
+	for x := a.n; a.digits == 0 && x != 0 && math.Mod(x, 10) == 0; x /= 10 {
+		off *= 10
+	}
+	return off
+}
 
 // figureRe is a figure as Chimera writes it itself, in the numbers of lines and in its own texts.
 var figureRe = regexp.MustCompile(`\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?`)
 
 // moneyRe is a sign or a code right before a figure. The letters in front of a sign are part of it: NT$35,900 are no US
 // dollars.
-var moneyRe = withGaps(`((?:U\.S\.|\b(?:[A-Z]{1,3}|Mex))?[$€£¥￥₹₩₽₺₴₪₫₱฿₦₸₿৳]|(?:^|[^\p{L}])(?:[A-Z]{3}|Rs\.?|Re\.?|[Kk]r\.?|Fr\.?|SFr\.?|zł|Kč|Ft|Rp\.?|RM|Dhs\.?|NTD))~?[-−]?$`)
+var moneyRe = withGaps(`((?:U\.S\.|\b(?:[A-Z]{1,3}|Mex))?[$€£¥￥₹₩₽₺₴₪₫₱฿₦₸₿৳]|(?:^|[^\p{L}])(?:[A-Z]{3}|Rs\.?|Re\.?|[Kk]r\.?|Fr\.?|SFr\.?|zł|Kč|Ft|Rp\.?|RM|Dhs\.?|NTD))~?[-−–]?$`)
 
 var (
+	dollarCodeRe = withGaps(`(?:^|[^\p{L}])(U\.S\.|[A-Z]{3}|US|AU|NZ|HK|SG|NT|MX)~$`)          // CA $1,299,000 is as often a house in California
+	minusRe      = withGaps(`(?:[(|:=]~*(?:-|[−–]~?)|(?:^|(?:^|[^+])/~*|[^\d\s]~+)[-−–]|~−)$`) // before a figure below zero, but not in 200–300, 658 –670, +/-5 or "Tower – 828 m"
 	expRe        = withGaps(`^~?[×x·⋅*]~?10(?:\^~?([−–-]?\d{1,3})|([⁻⁰¹²³⁴⁵⁶⁷⁸⁹]+))`)
 	expERe       = regexp.MustCompile(`^[eE]([+-]?\d{1,2})\b`)
 	aroundRe     = withGaps(`^~?±~?\d[\d.,\x{202f}\x{2009} ]*`)
-	halfRe       = withGaps(`^~([1-9]\d?)/([1-9]\d?)(?:\D|$)`)
-	timesRe      = withGaps(`^(~?)(\p{L}+)(\.?)`)
+	halfRe       = withGaps(`^(?:~|~?\+~?)([1-9]\d?)~?[/⁄]~?([1-9]\d?)(?:\D|$)`) // 5 1/2, and 2 + 1 ⁄ 2 as Wikipedia's come
+	timesRe      = withGaps(`^(~de~|~|-)?(\p{L}+)(\.?)`)                         // 120 de mii, as Romanian has it
 	ofRe         = withGaps(`^~(?:of|de|di|von|d['’])~?`)
-	moneyCodeRe  = withGaps(`^~?\(?((?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|SGD|HKD|TWD|NTD|CNY|RMB|INR|PKR|KRW|SEK|NOK|DKK|BRL|MXN|ZAR|RUB|PLN|CZK|HUF|THB|IDR|MYR|ILS|AED|SAR|ARS|CLP|US|U\.S\.|Canadian|Australian|American))\)?(?:~?[^\p{L}\d\s]|~*$|~\p{L})`)
+	moneyCodeRe  = withGaps(`^~?\(?((?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|SGD|HKD|TWD|NTD|CNY|RMB|INR|PKR|KRW|SEK|NOK|DKK|BRL|MXN|ZAR|RUB|PLN|CZK|HUF|THB|IDR|MYR|ILS|AED|SAR|ARS|CLP|US|U\.S\.|Canadian|Australian|American))\)?(?:~?[^\p{L}\d\s$€£¥]|~*$|~\p{L})`)
 	moneyAfterRe = withGaps(`^~?([Kk]r|Fr|Rs)\.?(?:[^\p{L}]|$)`)
 	easternRe    = withGaps(`^~?([円元圓圆원])`)
 	perSaidRe    = withGaps(`(?:/|~(?:[Pp]er|[Ee]ach|[Ee]very|pro|par|por|je|an?|im|al)~).*$`)
 	ordinalRe    = regexp.MustCompile(`^(?:st|nd|rd|th|er|e|ème|º|ª)(?:\P{L}|$)`)
 	lettersRe    = regexp.MustCompile(`^\p{L}+`)
-	rangeRe      = withGaps(`(?i)^~?(?:to|–|—|-|bis|à|a|al|till|tot|do|or|oder|ou)~?$`)
-	betweenRe    = withGaps(`(?i)(?:between|zwischen|entre|tra|fra|mellan|mellem|tussen)~\S{0,4}$`)
+	rangeRe      = withGaps(`(?i)^~?(?:to|–|—|-|−|bis|à|a|al|till|tot|do|or|oder|ou)~?(?:(?:about|around|almost|nearly|over|etwa|rund|fast|circa|environ)~)?$`)
+	betweenRe    = withGaps(`(?i)(?:between|zwischen|entre|tra|fra|mellan|mellem|tussen)~(?:(?:an?~)?\p{L}+~)?\S{0,4}$`)
 	betweenAnd   = withGaps(`(?i)^~?(?:and|und|et|y|e|och|og|en)~$`)
-	partsRe      = withGaps(`(?i)^(?:,?~?(?:and|und|et|y|e)~|,~|~)?$`)
+	partsRe      = withGaps(`(?i)^(?:,?~?(?:and|und|et|y|e)~|,~|~|-)?$`)
+	shortPartRe  = regexp.MustCompile(`(?i)[\d\s\x{a0}\x{202f}-](?:h|hrs?|std|mins?|ft|lbs?)$`) // those that may have a point: 6 ft. 8 in.
+	notInchesRe  = regexp.MustCompile(`°[^|°]{0,8}$|(?:^|[\s(])["“„][^"”]*$`)                   // the 35 of 51° 50' 35", or the end of "Harbor 5"
+	footRe       = regexp.MustCompile(`(?i)\d-f(?:oo)?t-$`)                                     // 6-foot-8
 	boundRe      = withGaps(`(?i)(?:^|[^\p{L}])(less than|fewer than|under|below|up to|at most|more than|over|above|at least|weniger als|unter|bis zu|mehr als|über|mindestens|moins de|jusqu'à|plus de|au moins|menos de|hasta|más de|al menos|meno di|fino a|più di|almeno|<|>|≤|≥)~?$`)
 	lossRe       = withGaps(`(?:^|:~|\|~)[$€£¥]?\($`)
 	dashRe       = regexp.MustCompile(`^[.,][-–—]{1,2}`)           // 1.299,-
@@ -364,6 +393,10 @@ var timesWords = map[string]float64{"hundred": 100, "hundreds": 100, "hundert": 
 	"million": 1e6, "millions": 1e6, "mio": 1e6, "mn": 1e6, "m": 1e6, "mm": 1e6, "mln": 1e6, "millionen": 1e6, "millón": 1e6, "millones": 1e6, "milione": 1e6, "milioni": 1e6, "milhão": 1e6, "milhões": 1e6, "miljoen": 1e6, "miljon": 1e6, "miljoner": 1e6, "millioner": 1e6, "miljoonaa": 1e6, "milion": 1e6, "miliony": 1e6, "milionów": 1e6, "milionů": 1e6, "млн": 1e6, "milyon": 1e6, "juta": 1e6,
 	"billion": 1e9, "billions": 1e9, "bn": 1e9, "b": 1e9, "milliard": 1e9, "milliards": 1e9, "milliarde": 1e9, "milliarden": 1e9, "mrd": 1e9, "md": 1e9, "mds": 1e9, "mia": 1e9, "miliardo": 1e9, "miliardi": 1e9, "mld": 1e9, "miljard": 1e9, "miljarder": 1e9, "milliarder": 1e9, "miliard": 1e9, "miliardy": 1e9, "miliardów": 1e9, "bilhão": 1e9, "bilhões": 1e9, "млрд": 1e9, "milyar": 1e9, "miliar": 1e9,
 	"trillion": 1e12, "trillions": 1e12, "tn": 1e12, "trn": 1e12, "billionen": 1e12, "billón": 1e12, "billones": 1e12, "biljoen": 1e12, "biljoner": 1e12, "bilioni": 1e12, "trilhão": 1e12, "trilhões": 1e12, "трлн": 1e12, "triliun": 1e12,
+	"tysiąc": 1e3, "tysiące": 1e3, "tysięcy": 1e3, "tisíc": 1e3, "tisíce": 1e3, "tisuća": 1e3, "tusind": 1e3, "tuhatta": 1e3, "тысяча": 1e3, "тысячи": 1e3, "тысяч": 1e3, "тис": 1e3, "тисяч": 1e3, "ezer": 1e3, "mii": 1e3, "ribu": 1e3, "nghìn": 1e3, "ngàn": 1e3,
+	"mill": 1e6, "milj": 1e6, "miliona": 1e6, "milionu": 1e6, "milión": 1e6, "milióny": 1e6, "milióna": 1e6, "miliónov": 1e6, "milijuna": 1e6, "миллион": 1e6, "миллиона": 1e6, "миллионов": 1e6, "мільйона": 1e6, "мільйонів": 1e6, "millió": 1e6, "milioane": 1e6, "triệu": 1e6,
+	"хиляди": 1e3, "tisoč": 1e3, "tūkst": 1e3, "χιλιάδες": 1e3, "милиона": 1e6, "milijona": 1e6, "milijonov": 1e6, "miljonit": 1e6, "εκατ": 1e6, "εκατομμύρια": 1e6, "милиарда": 1e9, "milijarde": 1e9, "milijardi": 1e9, "δισ": 1e9, "δισεκατομμύρια": 1e9,
+	"mlrd": 1e9, "miliarda": 1e9, "miljardia": 1e9, "миллиард": 1e9, "миллиарда": 1e9, "миллиардов": 1e9, "мільярда": 1e9, "мільярдів": 1e9, "milliárd": 1e9, "miliarde": 1e9, "tỷ": 1e9, "триллиона": 1e12, "триллионов": 1e12, "trilyon": 1e12,
 	"lakh": 1e5, "lakhs": 1e5, "lac": 1e5, "lacs": 1e5, "crore": 1e7, "crores": 1e7, "cr": 1e7}
 
 // timesWord is by how much a word makes a figure bigger on a page of that form, 0 when it doesn't, and below 0 when
@@ -374,6 +407,10 @@ func timesWord(word string, f tableForm) float64 {
 	switch {
 	case len(w) == 2 && word == strings.ToUpper(word) && !strings.Contains(" BN CR MM ", " "+word+" "), (w == "md" || w == "mds") && f.lang != "" && f.lang != "fr": // MD, MN and TN are states
 		return 0
+	case w == "mill" && (f.lang == "en" || f.lang == ""): // "3 mill buildings"
+		return 0
+	case w == "bin": // a thousand in Turkish, and a box in English
+		return map[bool]float64{true: 1e3}[f.lang == "tr"]
 	case w == "mil": // a thousand in Spanish and Portuguese, a million in Czech and in short
 		switch f.lang {
 		case "es", "pt", "ca", "gl":
@@ -392,8 +429,9 @@ func timesWord(word string, f tableForm) float64 {
 	return 0
 }
 
-// eastern are the signs that make a figure bigger in Chinese, Japanese and Korean, written right behind it.
-var eastern = map[rune]float64{'万': 1e4, '萬': 1e4, '만': 1e4, '億': 1e8, '亿': 1e8, '억': 1e8}
+// eastern are the signs that make a figure bigger in Chinese, Japanese and Korean, written right behind it, also several
+// of them: 3千, 5千万. 多 only says that it's a little more: 1400多万.
+var eastern = map[rune]float64{'十': 10, '십': 10, '百': 100, '백': 100, '千': 1e3, '천': 1e3, '万': 1e4, '萬': 1e4, '만': 1e4, '億': 1e8, '亿': 1e8, '억': 1e8, '多': 1, '余': 1, '餘': 1}
 
 // amountsOf is every figure in some words nobody knows the page of, each with what it's measured in.
 func amountsOf(s string, want tableUnit) []tableAmount { return figuresOf(s, want, wordsForm(s)) }
@@ -487,7 +525,7 @@ func standsAsFigure(s string, at, end int) bool {
 	case (before == 'h' || before == 'H') && two >= '0' && two <= '9': // 1h52
 	case unicode.IsLetter(before) && before != 'x' && before < 0x2e80 && !moneyRe.MatchString(s[:at]):
 		return false
-	case before == '-' && unicode.IsLetter(two) && !moneyRe.MatchString(s[:at]):
+	case before == '-' && unicode.IsLetter(two) && !moneyRe.MatchString(s[:at]) && !footRe.MatchString(s[:at]):
 		return false
 	case (before == ':' || before == '/') && two >= '0' && two <= '9':
 		return false
@@ -502,7 +540,7 @@ func standsAsFigure(s string, at, end int) bool {
 // behind reads what stands around a figure's digits: its money, its exponent, its million, its unit. It gives where the
 // digits end that belong to it.
 func (a *tableAmount) behind(s string, want tableUnit, f tableForm) int {
-	from, before := a.at, s[:a.at]
+	from, before, below := a.at, s[:a.at], false
 	if m := moneyRe.FindStringSubmatchIndex(before); m != nil {
 		sign := strings.TrimLeft(before[m[2]:m[3]], " \t(|:/,;-–\u00a0\u202f")
 		sign = strings.TrimLeftFunc(sign, func(r rune) bool {
@@ -515,25 +553,42 @@ func (a *tableAmount) behind(s string, want tableUnit, f tableForm) int {
 			u, ok = tableUnit{of: "another kind of money", times: 1}, true // letters nobody knows in front of a sign
 		}
 		if ok && (!unsureSigns[sign] || u.of == want.of) { // PHP 8.4 is no money
-			a.unit, a.at = u, m[3]-len(sign)
+			a.unit, a.at, a.bare = u, m[3]-len(sign), sign == "$"
+			last, _ := utf8.DecodeLastRuneInString(sign)
+			below = strings.ContainsAny(before[m[3]:], "-−–") && !(before[m[3]:] == "-" && unicode.IsLetter(last)) // US$−8.1 billion, but not USD-2025
+			if m := dollarCodeRe.FindStringSubmatchIndex(s[:a.at]); m != nil && a.bare {                           // CAD $1,299
+				code := s[m[2]:m[3]]
+				u, ok := moneySign(code+"$", f)
+				if !ok {
+					u, ok = moneySign(code, f)
+				}
+				if ok && anyDollars(u.of) {
+					a.unit, a.at, a.bare = u, m[2], false
+				}
+			}
 		}
 	}
-	if b := strings.TrimRight(s[:a.at], " \u00a0\u202f"); strings.HasSuffix(b, "−") && b == s[:a.at] || strings.HasSuffix(s[:a.at], "-") && (a.at == 1 || strings.ContainsRune(" (:|/", rune(s[a.at-2]))) { // 200-300 is a range
-		a.n, a.at = -a.n, strings.LastIndexAny(s[:a.at], "−-")
-		if a.other != nil {
+	if i := strings.LastIndexAny(s[:a.at], "-−–"); i >= 0 && a.at-i <= len("−\u202f") && minusRe.MatchString(s[:a.at]) {
+		below, a.at = true, i
+	}
+	if below {
+		if a.n = -a.n; a.other != nil {
 			a.other = &figureRead{-a.other.n, a.other.digits}
 		}
 	}
 	if m := boundRe.FindStringSubmatch(s[:a.at]); m != nil {
 		a.bound = firstOf(boundWords[strings.ToLower(m[1])], "more than that")
 	}
+	half := func(by float64, end int) {
+		a.n, a.digits, a.end = a.n+by, min(len(strconv.FormatFloat(by, 'f', -1, 64))-2, 4), end
+	}
 	if r, size := utf8.DecodeRuneInString(s[a.end:]); brokenDigits[r] > 0 {
-		a.n, a.end = a.n+brokenDigits[r], a.end+size
+		half(brokenDigits[r], a.end+size)
 	} else if m := halfRe.FindStringSubmatchIndex(s[a.end:]); m != nil && a.digits == 0 {
 		x, _ := strconv.Atoi(s[a.end+m[2] : a.end+m[3]])
 		y, _ := strconv.Atoi(s[a.end+m[4] : a.end+m[5]])
 		if x < y && y <= 64 {
-			a.n, a.digits, a.end = a.n+float64(x)/float64(y), 2, a.end+m[5]
+			half(float64(x)/float64(y), a.end+m[5])
 		}
 	}
 	if m := aroundRe.FindStringIndex(s[a.end:]); m != nil {
@@ -555,6 +610,13 @@ func (a *tableAmount) behind(s string, want tableUnit, f tableForm) int {
 	}
 	unit := func(only bool) {
 		if a.unit.known() && !tableMoney[a.unit.of] {
+			return
+		}
+		if q, size := utf8.DecodeRuneInString(s[a.end:]); want.of == "a length" && strings.ContainsRune(`'’′"”″`, q) { // 6'8", 15.6"
+			next, _ := utf8.DecodeRuneInString(s[a.end+size:])
+			if feet := strings.ContainsRune("'’′", q); !notInchesRe.MatchString(s[:a.at]) && !(feet && unicode.IsLetter(next)) {
+				a.unit, a.end = tableUnitWords[map[bool]string{true: "foot", false: "inch"}[feet]], a.end+size
+			}
 			return
 		}
 		u, per, n := unitAhead(s[a.end:], want)
@@ -595,7 +657,7 @@ func (a *tableAmount) behind(s string, want tableUnit, f tableForm) int {
 			of = ""
 		}
 		if of != "" {
-			a.unit, a.end = tableUnit{of: of, times: 1}, a.end+m[3]
+			a.unit, a.end, a.bare = tableUnit{of: of, times: 1}, a.end+m[3], false
 		}
 	}
 	if m := moneyAfterRe.FindStringSubmatchIndex(s[a.end:]); m != nil && !a.unit.known() && a.per == "" { // 14 990 kr
@@ -613,7 +675,7 @@ func (a *tableAmount) behind(s string, want tableUnit, f tableForm) int {
 			}
 		}
 	}
-	if tableMoney[want.of] && strings.HasPrefix(s[a.end:], ")") && lossRe.MatchString(s[:a.at]) && a.n > 0 { // a loss, as accounts write it: (1,234)
+	if (tableMoney[want.of] || want.of == "a share") && strings.HasPrefix(strings.TrimLeft(s[a.end:], " |"), ")") && lossRe.MatchString(s[:a.at]) && a.n > 0 { // a loss, as accounts write it: (1,234), also with the bracket in a cell of its own
 		if a.n = -a.n; a.other != nil {
 			a.other = &figureRead{-a.other.n, a.other.digits}
 		}
@@ -627,13 +689,12 @@ func (a *tableAmount) behind(s string, want tableUnit, f tableForm) int {
 
 // bigger reads the words that make a figure bigger: "million", "Mrd.", "lakh crore", "hundred thousand", 万.
 func (a *tableAmount) bigger(s string, want tableUnit, f tableForm) {
-	if r, size := utf8.DecodeRuneInString(s[a.end:]); eastern[r] > 0 {
-		if next := s[a.end+size:]; next != "" && figureDigit(next[0]) { // 3億2千: more of it follows
+	for r, size := utf8.DecodeRuneInString(s[a.end:]); eastern[r] > 0 || r == '兆' || r == '조'; r, size = utf8.DecodeRuneInString(s[a.end:]) {
+		if next := s[a.end+size:]; eastern[r] == 0 || next != "" && figureDigit(next[0]) { // 3億2千: more of it follows, and 兆 isn't the same everywhere
 			a.odd = string(r)
 			return
 		}
 		a.times, a.end = a.times*eastern[r], a.end+size
-		return
 	}
 	for turn := range 2 {
 		m := timesRe.FindStringSubmatch(s[a.end:])
@@ -641,6 +702,9 @@ func (a *tableAmount) bigger(s string, want tableUnit, f tableForm) {
 			return
 		}
 		gap, word, dot := m[1], m[2], m[3]
+		if (gap == "-" && len(word) < 4) || len(gap) > 3 && f.lang != "ro" { // $1.5-million, but not Form 10-K
+			return
+		}
 		by := timesWord(word, f)
 		switch {
 		case word == "T" && f.lang == "de": // T€ are thousands
@@ -674,18 +738,25 @@ func (a *tableAmount) bigger(s string, want tableUnit, f tableForm) {
 	}
 }
 
-// joinedParts puts the parts of one measure together: 2h 15m, 6 ft 8 in, 8 days, 3 hours.
+// joinedParts puts the parts of one measure together: 2h 15m, 6 ft 8 in, 2 Std. 32 Min., 6-foot-8, 8 days, 3 hours.
 func joinedParts(s string, all []tableAmount) (out []tableAmount) {
+	hour, foot := tableUnitWords["hour"], tableUnitWords["foot"]
 	for _, b := range all {
-		if n := len(out); n > 0 && b.at >= out[n-1].end && partsRe.MatchString(s[out[n-1].end:b.at]) {
+		if n := len(out); n > 0 && b.at >= out[n-1].end {
 			a := &out[n-1]
+			between := s[a.end:b.at]
+			if strings.HasPrefix(between, ".") && shortPartRe.MatchString(s[:a.end]) {
+				between = between[1:]
+			}
 			small := b.unit
-			if a.unit.of == "a time" && a.unit.times == 3600 { // 2h 15m, 1h52
-				if !small.known() && b.times == 1 && b.at == a.end { // nothing stands between them
+			if !small.known() && b.times == 1 && b.odd == "" { // the smaller one is often left out: 1h52, 1 h 52, 6-foot-8
+				if a.unit == hour && b.n < 60 && (between == "" || a.n < 24 && b.end-b.at == 2 && strings.HasSuffix(s[:a.end], "h")) {
 					small = tableUnitWords["minute"]
+				} else if last, _ := utf8.DecodeLastRuneInString(s[:a.end]); a.unit == foot && b.n < 12 && (between == "" || between == "-" || between == " " && strings.ContainsRune("'’′", last)) {
+					small = tableUnitWords["inch"]
 				}
 			}
-			if a.unit.known() && !tableMoney[a.unit.of] && a.unit.of == small.of && a.unit.of != "a temperature" && small.times < a.unit.times && a.n > 0 && b.n >= 0 && a.other == nil && b.other == nil && b.n*b.times*small.times < a.unit.times*1.0001 && a.digits == 0 {
+			if partsRe.MatchString(between) && a.unit.known() && !tableMoney[a.unit.of] && a.unit.of == small.of && a.unit.of != "a temperature" && small.times < a.unit.times && a.n > 0 && b.n >= 0 && a.other == nil && b.other == nil && b.n*b.times*small.times < a.unit.times*1.0001 && a.digits == 0 {
 				whole := tableAmount{at: a.at, end: b.end, times: 1, digits: b.digits, unit: small, bound: a.bound}
 				whole.n = (a.full()*a.unit.times + b.full()*small.times) / small.times
 				whole.text = strings.TrimSpace(s[whole.at:whole.end])
@@ -712,7 +783,7 @@ func rangesIn(s string, all []tableAmount) {
 		if !rangeRe.MatchString(between) && !(betweenAnd.MatchString(between) && betweenRe.MatchString(s[:a.at])) {
 			continue
 		}
-		if a.unit.known() && b.unit.known() && a.unit.of != b.unit.of || a.yearLike() && b.yearLike() {
+		if a.unit.known() && b.unit.known() && a.unit.of != b.unit.of || a.yearLike() && b.yearLike() || a.unit.of == "a share" && !b.unit.known() { // "rose 12% to 1.2 million"
 			continue
 		}
 		if a.times == 1 && b.times > 1 && a.n < b.n && !a.head { // "3 to 4 million", but not "500 to 2 million"
@@ -734,11 +805,15 @@ func rangesIn(s string, all []tableAmount) {
 
 var (
 	headPartsRe = regexp.MustCompile(`[(\[]([^()\[\]]{1,40})[)\]]`)
+	exceptRe    = regexp.MustCompile(`(?i)[,;]? ?\b(?:except|unless|excluding (?:per|shares?|earnings|numbers?))\b[^()\[\]]*`) // "in millions, except per share amounts"
+	perShareRe  = regexp.MustCompile(`(?i)\bper[- ](?:[\w-]+ ){0,2}share\b|\bEPS\b|\b(?:je|pro) Aktie\b|\bpar action\b`)
 	inWordRe    = withGaps(`(?i)~(?:in|en|em|w|i)~([^()\[\]]{1,40})$`)
 	perTailRe   = withGaps(`~((?:per|pro|par|por)~[^()\[\]]{1,40})$`)
 	thousandRe  = withGaps(`^(?:x~?|×~?)?['’]?(?:1[,.]?)?000s?\b`)
 	tenToRe     = regexp.MustCompile(`^10(?:\^(\d{1,2})|([⁰¹²³⁴⁵⁶⁷⁸⁹]+))`)
-	headSkipRe  = withGaps(`(?i)^(?:in|en|em|of|de|d['’]|di|von|the|nominal|current|constant|adjusted|actual|estimated|est\.?|total|approx\.?|international|intl\.?|int'l|ppp|inflation|\d{4}|['’]s)(?:~|[,;/]|$)`)
+	headSkipRe  = withGaps(`(?i)^(?:d['’]|(?:in|en|em|of|de|di|von|the|all|amounts?|figures?|numbers?|values|are|shown|stated|expressed|unaudited|nominal|current|constant|adjusted|actual|estimated|est\.?|total|approx\.?|international|intl\.?|int'l|ppp|inflation|\d{4}|['’]s)(?:~|[,;/]|$))`)
+	unitHeadRe  = regexp.MustCompile(`(?i)^(?:units?(?: of measure\w*)?|(?:maß)?einheit|unité|unidad|unità|eenheid|currency|währung)$`)
+	headShareRe = regexp.MustCompile(`^%|[\p{L}\s]%$`) // "% water", "FG%"
 	headTailRe  = regexp.MustCompile(`[^\s\x{a0}\x{202f}()\[\]]+$`)
 )
 
@@ -753,14 +828,28 @@ type headSays struct {
 func (h headSays) nothing() bool { return !h.unit.known() && h.per == "" && h.times == 1 }
 
 // labelSays is what the heading over a figure says of it: its unit, and the million it has none of its own. "Revenue ($B)",
-// "Umsatz in Mio. €", "Größe [ha]", "Density /km2", "Population (millions)".
-func labelSays(label string, want tableUnit, f tableForm) (h headSays) {
-	return partSays(label, want, f, true)
+// "Umsatz in Mio. €", "Größe [ha]", "Density /km2", "Population (millions)". Of two units, "Total in km2 (mi2)" over
+// 17,098,246 (6,601,667), the second is that of the figure inside brackets. tail is as in partSays.
+func labelSays(label string, want tableUnit, f tableForm, tail, inside bool) headSays {
+	h := partSays(label, want, f, tail)
+	for _, m := range headPartsRe.FindAllStringIndex(label, -1) {
+		first, second := partSays(label[:m[0]], want, f, true).unit, partSays(label[m[0]:m[1]], want, f, true).unit
+		if first.known() && first.of == second.of && first != second {
+			if h.unit = first; inside {
+				h.unit = second
+			}
+			break
+		}
+	}
+	return h
 }
 
 // partSays is that for any words: in brackets, behind an "in", and as the last one of them where tail is set.
 func partSays(label string, want tableUnit, f tableForm, tail bool) (h headSays) {
-	h.times = 1
+	h.times, label = 1, exceptRe.ReplaceAllString(label, "")
+	if all, ok := pieceSays(label, want, f); ok && all.times > 1 && !all.maybe { // "$ in millions"
+		return all
+	}
 	take := func(piece string) {
 		got, ok := pieceSays(piece, want, f)
 		if !ok {
@@ -778,16 +867,19 @@ func partSays(label string, want tableUnit, f tableForm, tail bool) (h headSays)
 		take(m[1])
 	}
 	bare := strings.TrimRight(strings.TrimSpace(headPartsRe.ReplaceAllString(label, " ")), ".:")
+	if want.of == "a share" && !h.unit.known() && tail && headShareRe.MatchString(bare) {
+		h.unit = tableSigns["%"]
+	}
 	if m := perTailRe.FindStringSubmatch(bare); m != nil { // "Price per million tokens"
 		take(m[1])
 	} else if m := inWordRe.FindStringSubmatch(bare); m != nil {
 		take(m[1])
-	} else if i := strings.LastIndexByte(bare, '/'); tail && i >= 0 {
-		if take(bare[i:]); want.known() && h.unit.of != want.of { // "Result/m" is in meters
-			take(bare[i+1:])
+	} else if m, i := headTailRe.FindString(bare), strings.LastIndexByte(bare, '/'); tail && (i >= 0 || m != bare) {
+		for _, piece := range []string{m, bare[max(i, 0):], bare[i+1:]} { // "Top speed km/h", "Density /km2", and "Result/m" is in meters
+			if take(piece); i < 0 || h.unit.known() && (!want.known() || h.unit.of == want.of) {
+				break
+			}
 		}
-	} else if m := headTailRe.FindString(bare); tail && m != "" && m != bare {
-		take(m)
 	}
 	return h
 }
@@ -795,7 +887,7 @@ func partSays(label string, want tableUnit, f tableForm, tail bool) (h headSays)
 // pieceSays reads a piece of a heading that says nothing but units and millions; ok is false when it says anything else.
 func pieceSays(p string, want tableUnit, f tableForm) (h headSays, ok bool) {
 	h.times = 1
-	rest := strings.TrimSpace(p)
+	rest := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(p, "U.S.", "US"), "US $", "US$"))
 	count := !want.known() || tableMoney[want.of]
 	for turn := 0; rest != "" && turn < 8; turn++ {
 		if m := headSkipRe.FindString(rest); m != "" {
@@ -873,7 +965,7 @@ func pieceSays(p string, want tableUnit, f tableForm) (h headSays, ok bool) {
 // "GDP (million US$) by country | Country: Harland | 2026: 5,471,299".
 func captionOf(row string) string {
 	first, _, ok := strings.Cut(row, " | ")
-	if h := labelSays(first, tableUnit{}, tableForm{lang: "en"}); !ok || strings.Contains(first, ": ") || h.nothing() || h.maybe {
+	if h := labelSays(first, tableUnit{}, tableForm{lang: "en"}, true, false); !ok || strings.Contains(first, ": ") || h.nothing() || h.maybe {
 		return ""
 	}
 	return first
@@ -904,16 +996,17 @@ func labelOf(s string, at int) string {
 }
 
 // rowSays is what a row's beginning says of its figures: the caption of its table, or what it's named, as in "Key figure:
-// Revenue in Mio. € | 2024: 1.101,2 | 2025: 1.234,5".
-func rowSays(row string, want tableUnit, f tableForm) headSays {
-	if c := captionOf(row); c != "" {
-		return labelSays(c, want, f)
-	}
+// Revenue in Mio. € | 2024: 1.101,2 | 2025: 1.234,5". Of one without a heading (bare) only words that can mean nothing else
+// do: "Golden Mile | 1,250" says no miles.
+func rowSays(row string, want tableUnit, f tableForm, inside, bare bool) headSays {
 	first, _, _ := strings.Cut(row, " | ")
+	if c := captionOf(row); c != "" && !bare {
+		return labelSays(c, want, f, true, inside)
+	}
 	if _, named, ok := strings.Cut(first, ": "); ok {
 		first = named
 	}
-	if h := partSays(first, want, f, false); !h.maybe {
+	if h := labelSays(first, want, f, false, inside); !h.maybe {
 		return h
 	}
 	return headSays{times: 1}
@@ -922,35 +1015,124 @@ func rowSays(row string, want tableUnit, f tableForm) headSays {
 // underHeadings gives each figure of a row what the heading over it says, or the row's beginning, where it doesn't say that
 // itself.
 func underHeadings(s string, all []tableAmount, want tableUnit, f tableForm) {
-	row, looked := headSays{times: 1}, false
+	var rows [4]*headSays // what the row's beginning says of a figure: in brackets or not, with a heading or without
+	var cell *headSays    // and what a cell of its own says of those behind it
+	cellEnd := 0
+	over := "" // the caption, where it says more than what the figures are in: "Sales of cameras (in thousands)"
 	for i := range all {
 		a := &all[i]
 		if a.unit.known() && !tableMoney[a.unit.of] {
 			continue
 		}
-		label := labelOf(s, a.at)
-		if label == "" {
-			continue
+		label, row := labelOf(s, a.at), strings.Contains(s[:a.at], " | ")
+		if label == "" { // a cell without a heading has to begin with it: not the 30 of "June 30", nor a sentence's, nor one of the heading itself, "Bank (2026): 5,471"
+			before, rest := s[strings.LastIndex(s[:a.at], "|")+1:a.at], s[a.at:]
+			if rest, _, _ = strings.Cut(rest, " | "); !row || a.yearLike() || !a.unit.known() && strings.ContainsFunc(before, unicode.IsLetter) || strings.Contains(rest, ": ") {
+				continue
+			}
 		}
-		h := labelSays(label, want, f)
-		if h.nothing() && a.times == 1 && !a.unit.known() && strings.Contains(s[:a.at], " | ") {
-			if !looked {
-				row, looked = rowSays(s, want, f), true
+		inside := strings.LastIndexByte(s[:a.at], '(') > strings.LastIndexByte(s[:a.at], ')')
+		h := labelSays(label, want, f, true, inside)
+		if h.nothing() && row {
+			if cell == nil {
+				cell, cellEnd = unitCell(s, want, f)
 			}
-			if of := row.unit.of; of == want.of && of != "" || of == "" && (!want.known() || tableMoney[want.of]) {
-				h = row
+			if a.at > cellEnd && !a.unit.known() {
+				if a.unit = cell.unit; cell.times > 1 && a.times == 1 {
+					a.times, a.head = cell.times, true
+				}
+				if a.unit.known() && !tableMoney[a.unit.of] {
+					continue
+				}
 			}
+		}
+		money := h.times == 1 && h.per == "" && tableMoney[h.unit.of] // "Revenue (US$)" says nothing of the "(in millions)" over all of them
+		if (h.nothing() || money) && a.times == 1 && row {
+			k := map[bool]int{true: 1}[inside] + map[bool]int{true: 2}[label == ""]
+			if rows[k] == nil {
+				says := rowSays(s, want, f, inside, label == "")
+				if c := captionOf(s); says.times > 1 && !onlyMillions(c) {
+					over = c
+				}
+				rows[k] = &says
+			}
+			of, unit := rows[k].unit.of, h.unit
+			if money && rows[k].times > 1 && over == "" || !money && (of == want.of && of != "" || of == "" && (!want.known() || tableMoney[want.of]) || a.bare && anyDollars(of)) {
+				if h = *rows[k]; money {
+					h.unit = unit
+				} else if h.times > 1 {
+					a.over = over
+				}
+				if (a.unit.known() || tableMoney[want.of]) && a.digits > 1 && h.times > 1 { // money with cents may be a share's
+					switch share := perShareRe.MatchString(s); {
+					case h.times > 1e6: // "in billions, except per share data"
+						h.maybe = share
+					case share: // 13.64 "in millions, except per share amounts" is one of those
+						h.times = 1
+					default:
+						h.maybe = true
+					}
+				}
+			}
+		}
+		if h.unit.of == "a share" && a.digits == 3 && a.n <= 1 { // a player's .417 under "FG%" are 41.7
+			h.unit = tableUnit{}
 		}
 		if h.times > 1 && a.times == 1 {
 			a.times, a.head, a.maybe = h.times, true, h.maybe
 		}
 		if u, ok := moneyPer(a.unit, h.unit); ok {
 			a.unit = u
-		} else if !a.unit.known() {
+		} else if !a.unit.known() || a.bare && anyDollars(h.unit.of) { // "Price (CAD): $1,299"
 			a.unit = h.unit
 		}
 		a.per = firstOf(a.per, h.per)
 	}
+}
+
+// unitCell is what a cell of its own says of the figures behind it, and where it ends: "Population | thousands | 652", "Net
+// income | $ | 31,910", "Unit: Mio. €". A unit has to be the one that's looked for: in "Tower | Stone | 45" it's none, and
+// "Currency: USD" says nothing of how many work there.
+func unitCell(row string, want tableUnit, f tableForm) (h *headSays, end int) {
+	for i, cell := range strings.Split(row, " | ") {
+		end += len(cell)
+		label, says, headed := strings.Cut(cell, ": ")
+		if !headed {
+			says = cell
+		}
+		if i > 0 && len(says) <= 30 && (!headed || unitHeadRe.MatchString(label)) {
+			if got, ok := pieceSays(says, want, f); ok && !got.maybe && (got.times > 1 || got.unit.of == want.of && want.known()) {
+				return &got, end
+			}
+		}
+		end += len(" | ")
+	}
+	return &headSays{times: 1}, len(row)
+}
+
+// onlyMillions is whether some words say that figures are thousands or millions, and nothing else: "($ in millions, except
+// per share amounts)". inMillions is whether they do, or what they have in brackets does: "Net income (in millions)". Of a
+// caption or a title an "in millions" at the end counts as well, which in any other sentence may mean something else.
+func onlyMillions(s string) bool {
+	s = plainBrackets.Replace(exceptRe.ReplaceAllString(s, ""))
+	h, ok := pieceSays(s, tableUnit{}, tableForm{lang: "en"})
+	return ok && h.times > 1 && !h.maybe
+}
+
+var plainBrackets = strings.NewReplacer("(", " ", ")", " ", "[", " ", "]", " ", "#", " ")
+
+func inMillions(s string) bool {
+	return onlyMillions(s) || slices.ContainsFunc(headPartsRe.FindAllString(exceptRe.ReplaceAllString(s, ""), -1), onlyMillions)
+}
+
+func titleMillions(s string) bool {
+	h := partSays(s, tableUnit{}, tableForm{lang: "en"}, false)
+	return h.times > 1 && !h.maybe
+}
+
+// anyDollars is whether some kind of money is written with a $.
+func anyDollars(of string) bool {
+	return strings.HasSuffix(of, "dollars") || strings.HasSuffix(of, "pesos")
 }
 
 // moneyPer puts an amount of money together with what a heading says it's for each of: $3.00 under "per 1M tokens".

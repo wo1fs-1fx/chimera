@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -110,7 +114,7 @@ func TestTheThingsAMessageLists(t *testing.T) {
 		{"Weight and price of the Harbor X1, Harbor X2 (2014), Cedar Q and Elk 7, please", "Harbor X1", "Elk 7", "Harbor X1; Harbor X2 (2014); Cedar Q; Elk 7"},
 		{"Population of Portland, Oregon; Salem, Oregon; Cedar, Norland", "Portland, Oregon", "Cedar, Norland", "Portland, Oregon; Salem, Oregon; Cedar, Norland"},
 		{"The parks:\n\nIn the north: Arches, Zion, Bryce Canyon\nIn the south: Saguaro, Elk Canyon, Gull Point\n", "Arches", "Gull Point", "Arches; Zion; Bryce Canyon; Saguaro; Elk Canyon; Gull Point"},
-		{"Films with year and length:\n1. Lantern: The Way of Water\n2. The Harbor Is Not Enough (my favorite)\n3. Star Harbor – I've seen it twice\n4. A Very Long Title of a Film That Nobody Ever Could Remember Whole", "Lantern: The Way of Water", "A Very Long Title", "Lantern: The Way of Water; The Harbor Is Not Enough (my favorite); Star Harbor; A Very Long Title of a Film That Nobody Ever Could Remember Whole"},
+		{"Films with year and length:\n1. Lantern: The Way of Water\n2. The Harbor Is Not Enough (my favorite)\n3. Star Harbor – I've seen it twice\n4. A Very Long Title of a Film That Nobody Ever Could Remember Whole", "Lantern: The Way of Water", "A Very Long Title", "Lantern: The Way of Water; The Harbor Is Not Enough; Star Harbor; A Very Long Title of a Film That Nobody Ever Could Remember Whole"},
 		{"| Book | Author |\n|---|---|\n| The Lantern | Mara Ellery |\n| The Tide | Alex Rivera |\n| The Moor | Kim Sato |", "The Lantern", "The Moor", "The Lantern; The Tide; The Moor"},
 		{"Compare C, R, Go and C++ by year and maker", "C", "C++", "C; R; Go; C++"},
 		{"Twenty classic cameras like the Harbor X1, the Harbor X2 and the Cedar Q", "Harbor X1", "Cedar Q", ""},
@@ -167,5 +171,264 @@ func TestALongMessageMadeShort(t *testing.T) {
 	}
 	if s := "Short as it is"; shortMessage(s, 600) != s {
 		t.Error("a short one is cut")
+	}
+}
+
+// listedIn is the rows a program finds in a message that lists them itself, when the plan names the first and the last.
+func listedIn(message, first, last string) string {
+	p := &tablePlan{message: message, Row: "Each row is one of these things.", One: "thing", Listed: []string{first, last}, Columns: []*tableColumn{{Name: "Size"}}}
+	p.tidy()
+	return strings.Join(p.ownThings(), "; ")
+}
+
+// Many names have an "and", an "&" or a comma in them, and a list has one "and" before its last name.
+func TestNamesWithAnAndInThem(t *testing.T) {
+	for _, x := range []struct{ message, first, last, want string }{
+		{"Area of Elkland, Cedar and Moor, Westland, Harbor and Tide, Pineland", "Elkland", "Pineland", "Elkland; Cedar and Moor; Westland; Harbor and Tide; Pineland"},
+		{"Area of Elkland, Cedar and Moor and Harbor and Tide", "Elkland", "Harbor and Tide", "Elkland; Cedar and Moor; Harbor and Tide"},
+		{"Area of Elkland, Harbor and Tide,\nPineland and\nCedar", "Elkland", "Cedar", "Elkland; Harbor and Tide; Pineland; Cedar"},
+		{"Revenue of Acme & Acme, Borel, Cedar & Dune, Elk Mills and Company, Fern", "Acme & Acme", "Fern", "Acme & Acme; Borel; Cedar & Dune; Elk Mills and Company; Fern"},
+		{"Revenue of Acme & Acme and Cedar & Dune", "Acme & Acme", "Cedar & Dune", "Acme & Acme; Cedar & Dune"},
+		{"Length of Boat Story, Moors, Inc., Finding Nobody, Up", "Boat Story", "Up", "Boat Story; Moors, Inc.; Finding Nobody; Up"},
+		{"Length of “The Moor, the Tide and the Harbor”, “Heat” and “Up”", "The Moor, the Tide and the Harbor", "Up", "The Moor, the Tide and the Harbor; Heat; Up"},
+		{"Weight of the Harbor X1 (24 MP, 2014), the Harbor X2 for $1,299 and the Cedar Q", "Harbor X1", "Cedar Q", "Harbor X1 (24 MP, 2014); Harbor X2; Cedar Q"},
+		{"Compare Harbor S8, Harbor S8 plus and Harbor S9", "Harbor S8", "Harbor S9", "Harbor S8; Harbor S8 plus; Harbor S9"},
+		{"The reign of Ada I, Leo I and Max VI", "Ada I", "Max VI", "Ada I; Leo I; Max VI"},
+		{"Superficie de Elquera, Cedro y León, Marea y Pinar", "Elquera", "Pinar", "Elquera; Cedro y León; Marea; Pinar"},
+		{"Fläche von Elchstadt, Hafen und Moor, Zedern sowie Kiefern", "Elchstadt", "Kiefern", "Elchstadt; Hafen und Moor; Zedern; Kiefern"},
+		{"I've been to Zion and loved it. The size of Zion, Arches and Acadia, please", "Zion", "Acadia", "Zion; Arches; Acadia"},
+	} {
+		if got := listedIn(x.message, x.first, x.last); got != x.want {
+			t.Errorf("%q lists %q", x.message, got)
+		}
+	}
+}
+
+// What stands behind a dash is a part of some names, the "Part 1" of a film and the song behind its band, and says something of
+// others.
+func TestNamesWithADash(t *testing.T) {
+	films := "Harbor Tales and the Chamber; Harbor Tales and the Last Tide – Part 1; Harbor Tales and the Last Tide – Part 2; Up"
+	songs := "Moor - Harbor Rhapsody; Moor - Don't Stop the Tide; Cedar - Westland"
+	lines := func(s string) string { return "- " + strings.ReplaceAll(s, "; ", "\n- ") }
+	for _, x := range []struct{ message, first, last, want string }{
+		{"Length of:\n" + lines(films), "Harbor Tales and the Chamber", "Up", films},
+		{"Length of:\n" + lines(songs), "Moor - Harbor Rhapsody", "Cedar - Westland", songs},
+		{"Length of these songs:\n" + lines(songs), "Harbor Rhapsody", "Westland", "Harbor Rhapsody; Don't Stop the Tide; Westland"}, // without their bands
+		{"Length of:\n- Up – my favorite\n- Heat – seen it twice\n- Dune - long", "Up", "Dune", "Up; Heat; Dune"},
+	} {
+		if got := listedIn(x.message, x.first, x.last); got != x.want {
+			t.Errorf("%q lists %q", x.message, got)
+		}
+	}
+	for said, want := range map[string]string{films: films, songs: songs, "Elk Canyon – The Oldest; Red Canyon – red all over": "Elk Canyon; Red Canyon"} {
+		if got := strings.Join(nameLines("NAMES:\n"+strings.ReplaceAll(said, "; ", "\n")+"\nEND", 40), "; "); got != want {
+			t.Errorf("a model names %q", got)
+		}
+	}
+	// A page has the two the other way round.
+	p := &tablePlan{message: "x", One: "song", Columns: []*tableColumn{{Name: "Length"}}}
+	p.tidy()
+	song := p.gather([]tableFound{{name: "Moor - Westland", place: 1}})[0]
+	if p.settle(song); song.name != "Moor - Westland" || !song.named("Westland (Moor song)") || !song.named("Westland by Moor") || song.named("Westland is a country") {
+		t.Errorf("%s is known by %q", song.name, song.marks)
+	}
+	wikiKnows(t, map[string]string{"Westland": "1981 song by Moor"}, nil)
+	l, _ := tableLead(t)
+	if got := l.newTable(p).known([]*tableThing{song}); !strings.HasSuffix(got[0].article, "/wiki/Westland") {
+		t.Errorf("its article is %q", got[0].article)
+	}
+}
+
+// A list over several lines: pasted from a table, with notes, with prices, in groups, or names that go on in the next line.
+func TestAListInManyForms(t *testing.T) {
+	const parks = "Zion; Arches; Bryce Canyon; Acadia"
+	for how, x := range map[string]struct{ message, first, last, want string }{
+		"numbers before them":             {"Size:\n1\tZion\tUtah\n2\tArches\tUtah\n3\tBryce Canyon\tUtah\n4\tAcadia\tMaine", "Zion", "Acadia", parks},
+		"the same in Markdown":            {"Size:\n| # | Park | State |\n|---|---|---|\n| 1 | Zion | Utah |\n| 2 | Arches | Utah |\n| 3 | Bryce Canyon | Utah |\n| 4 | Acadia | Maine |", "Zion", "Acadia", parks},
+		"numbers without a mark":          {"Size:\n1 Zion\n2 Arches\n3 Bryce Canyon\n4 Acadia", "Zion", "Acadia", parks},
+		"parted by commas":                {"Size:\n1,Zion,Utah\n2,Arches,Utah\n3,Bryce Canyon,Utah\n4,Acadia,Maine", "Zion", "Acadia", parks},
+		"the author first":                {"Pages:\nMara Ellery\tThe Moor\nAlex Rivera\tEmma\nAlex Rivera\tThe Tide", "The Moor", "The Tide", "The Moor; Emma; The Tide"},
+		"notes behind them":               {"Size:\n- Zion: Utah, 1919, hiking\n- Arches: Utah, 1971, red rocks\n- Bryce Canyon: Utah, cold\n- Acadia: Maine, 1919", "Zion", "Acadia", parks},
+		"prices":                          {"Weight:\n- Harbor X1 $2,499\n- Harbor X2: 1.299 €\n- Cedar Q for $5,995", "Harbor X1", "Cedar Q", "Harbor X1; Harbor X2; Cedar Q"},
+		"on in the next line":             {"Size of:\nZion, Arches,\nBryce Canyon,\nAcadia", "Zion", "Acadia", parks},
+		"several in each line":            {"Size of\nZion, Arches\nBryce Canyon, Acadia", "Zion", "Acadia", parks},
+		"groups with a heading":           {"Size of these\n\n## Utah\n- Zion\n- Arches\n- Bryce Canyon\n\n## Maine\n- Acadia", "Zion", "Acadia", parks},
+		"groups with a word over them":    {"Size of these\n\nUtah\n- Zion\n- Arches\n- Bryce Canyon\n\nMaine\n- Acadia", "Zion", "Acadia", parks},
+		"groups in one line":              {"Size of these, Utah: Zion, Arches, Bryce Canyon; Maine: Acadia, Elk", "Zion", "Elk", parks + "; Elk"},
+		"a sentence that breaks a name":   {"Size of these parks, which I'd like to see one day: Zion, Arches, Bryce\nCanyon, Acadia", "Zion", "Acadia", parks},
+		"spoken of again":                 {"Size:\n- Zion\n- Arches\n- Bryce Canyon\n- Acadia\n\nAcadia is the one I know best.", "Zion", "Acadia", parks},
+		"figures that belong to the name": {"Weight:\n- Harbor Pro, 14 inch\n- Harbor Pro, 16 inch\n- Harbor Air, 13 inch", "Harbor Pro, 14 inch", "Harbor Air, 13 inch", "Harbor Pro, 14 inch; Harbor Pro, 16 inch; Harbor Air, 13 inch"},
+	} {
+		if got := listedIn(x.message, x.first, x.last); got != x.want {
+			t.Errorf("%s: %q", how, got)
+		}
+	}
+	// Whatever somebody writes, and whatever a plan takes for its first and last name.
+	bits := strings.Split("Zion|Bryce Canyon|Cedar and Moor|Moors, Inc.|, |,| and |&|\n|\n- |\n1. |\t| \\ |;|: | - | – |(|)|“|”|\"|$2,499|alex@acme.example|+1 555 010 4477|東京|#|**|1917|\r\n|\xff|e.g. ", "|")
+	bits = append(bits, "|", " | ")
+	any := rand.New(rand.NewSource(20))
+	for range 4000 {
+		var b strings.Builder
+		for range any.Intn(40) + 2 {
+			b.WriteString(bits[any.Intn(len(bits))])
+		}
+		m, name := b.String(), func() string { return bits[any.Intn(4)] }
+		if any.Intn(3) == 0 {
+			name = func() string { i := any.Intn(len(m)); return m[i:min(i+1+any.Intn(20), len(m))] }
+		}
+		if got := listedIn(m, name(), name()); strings.Contains(got, "@") {
+			t.Fatalf("%q in %q", got, m)
+		}
+	}
+}
+
+// ownPlan is a plan for a table whose rows the message lists itself, or, without a first and a last, doesn't.
+func ownPlan(one, first, last string) string {
+	listed := "[]"
+	if first != "" {
+		listed = fmt.Sprintf("[%q, %q]", first, last)
+	}
+	return fmt.Sprintf(`{"title": "A table", "row": "Each row is one of these things.", "one": %q, "belongs": ["it is one"], "out": [], "many": 0, "listed": %s, "subject": "other",
+ "columns": [{"name": "Size", "asked": "the size", "kind": "number", "unit": "km²", "counts": "the whole area", "look": ["area"]}, {"name": "Year", "asked": "the year", "kind": "year", "counts": "the first one", "look": ["established"]}], "limits": [], "order": "", "corners": [], "lists": [], "searches": []}`, one, listed)
+}
+
+// sentOut has the web answer that it knows nothing, and gives all it's asked for.
+func sentOut(t *testing.T) func() []string {
+	newTableWorld(t)
+	var mu sync.Mutex
+	var sent []string
+	web := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		mu.Lock()
+		sent = append(sent, strings.Split(q.Get("titles")+q.Get("srsearch")+q.Get("q")+q.Get("search"), "|")...)
+		mu.Unlock()
+		if q.Get("q") == "" {
+			json.NewEncoder(rw).Encode(map[string]any{"query": map[string]any{"pages": []any{}, "search": []any{}}})
+		}
+	}))
+	t.Cleanup(web.Close)
+	webSearchURLFor, wikiBaseFor = func() string { return web.URL + "/html/" }, func() string { return web.URL }
+	return func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(sent) }
+}
+
+// ownModels answers for the computers: the plan, what they know, and whether a line of those that are looked over stays.
+func ownModels(m *tableModels, plan, knows string, stays func(line string) bool) {
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		switch {
+		case q.Phase == "columns":
+			return plan, nil, true
+		case strings.HasPrefix(q.Title, "What it knows"):
+			return "NAMES:\n" + firstOf(knows, "NONE") + "\nEND", nil, true
+		case strings.HasPrefix(q.Title, "Which belong"):
+			var out []string
+			for _, x := range regexp.MustCompile(`(?m)^(\d+)\. (.*)$`).FindAllStringSubmatch(q.Words, -1) {
+				out = append(out, x[1]+": "+map[bool]string{true: "IN", false: "OUT"}[stays(x[2])])
+			}
+			return strings.Join(out, "\n"), nil, true
+		}
+		return "", nil, false
+	}
+}
+
+// A list of customers, or of who gives a talk on what, has more in it than anybody needs to know. Only the names of the rows are
+// looked up.
+func TestWhatStandsBesideANameStaysHere(t *testing.T) {
+	for _, x := range []struct{ message, one, first, last, private, rows string }{
+		{"My customers. The size and the year of each:\nAcme Tools,Alex Rivera,alex@acme.example,+1 555 010 4477\nBorel Bakery,Kim Sato,kim@borel.example,+1 555 010 1188\nDune Optics,Jo Park,jo@dune.example,+1 555 010 3355", "company", "Acme Tools", "Dune Optics", `Rivera|Alex|Sato|Kim|Park|Jo|@|555`, "Acme Tools, Borel Bakery, Dune Optics"},
+		{"My customers. The size and the year of each:\nAcme Tools,Alex Rivera,alex@acme.example,+1 555 010 4477\nBorel Bakery,Kim Sato,kim@borel.example,+1 555 010 1188\nDune Optics,Jo Park,jo@dune.example,+1 555 010 3355", "company", "Acme Tools,Alex Rivera,alex@acme.example,+1 555 010 4477", "Dune Optics,Jo Park,jo@dune.example,+1 555 010 3355", `Rivera|Alex|Sato|Kim|Park|Jo|@|555`, "Acme Tools, Borel Bakery, Dune Optics"},
+		{"My customers. The size and the year of each:\n- Acme Tools, owes me $4,200\n- Borel Bakery, paid\n- Cedar Freight, in court with them\n- Dune Optics, their boss is Jo Park", "company", "Acme Tools", "Dune Optics", `owes|paid|court|boss|Park|4,200`, "Acme Tools, Borel Bakery, Cedar Freight, Dune Optics"},
+		{"My customers. The size and the year of each:\n- Acme Tools\n- Borel Bakery, paid late\n- Cedar Freight, in court with them\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `paid|court`, "Acme Tools, Borel Bakery, Cedar Freight, Dune Optics"},
+		{"My customers. The size and the year of each:\n- Acme Tools (owes me $4,200)\n- Bank of Harland (paid late)\n- Dune Optics (call Alex)", "company", "Acme Tools", "Dune Optics", `owes|paid|call|Alex|4,200`, "Acme Tools, Bank of Harland, Dune Optics"},
+		{"My customers. The size and the year of each:\n- Acme Tools owes me $4,200\n- Bank of Harland pays late\n- Dune Optics", "company", "Acme Tools", "Dune Optics", `owes|pays|late|4,200`, "Acme Tools, Bank of Harland, Dune Optics"},
+		{"Who talks about which poet. The size and the year of each poet:\nMia Berg – Ida Moor\nNoah Lund – Finn Vale\nLeo Cruz – Sappho", "poet", "Ida Moor", "Sappho", `Berg|Lund|Cruz`, "Ida Moor, Finn Vale, Sappho"},
+	} {
+		sent := sentOut(t)
+		l, m := tableLead(t)
+		l.goal = x.message
+		ownModels(m, ownPlan(x.one, x.first, x.last), "", func(string) bool { return true })
+		p, err := l.tablePlanned("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := l.newTable(p)
+		things, _ := r.find()
+		var rows []string
+		for _, one := range things {
+			rows = append(rows, one.name)
+			r.pagesFor(context.Background(), one)
+		}
+		if strings.Join(rows, ", ") != x.rows {
+			t.Errorf("%q has the rows %q", x.message, rows)
+		}
+		all := sent()
+		for _, s := range all {
+			if regexp.MustCompile(x.private).MatchString(s) {
+				t.Errorf("goes out: %q", s)
+			}
+		}
+		if len(all) < 2*len(rows) {
+			t.Errorf("only %q was looked up", all)
+		}
+	}
+}
+
+// A list in a message that isn't the rows may be anybody's names. Somebody here looks it over before anything of it goes out.
+func TestAClassListStaysHere(t *testing.T) {
+	sent := sentOut(t)
+	l, m := tableLead(t)
+	l.goal = "My class:\n- Mia Berg\n- Noah Lund\n- Ada Hart\n- Leo Cruz\n- Ida Moor\n- Finn Vale\n- Lea Stone\n- Tom Reed\n- Eva Holm\n- Sappho\n\nA table of poets with the size and the year, so that each can pick one."
+	poets := regexp.MustCompile(`^(?:Sappho|Mara Ellery|Alex Rivera)`)
+	ownModels(m, ownPlan("poet", "", ""), "Mara Ellery\nAlex Rivera", poets.MatchString)
+	p, err := l.tablePlanned("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := l.newTable(p)
+	things, _ := r.find()
+	if len(things) != 3 || len(r.left) > 0 {
+		t.Errorf("%d poets, left out %+v", len(things), r.left)
+	}
+	all := strings.Join(sent(), "|")
+	if regexp.MustCompile(`Berg|Lund|Hart|Cruz|Moor|Vale|Stone|Reed|Holm`).MatchString(all) || !strings.Contains(all, "Sappho") {
+		t.Errorf("goes out: %q", all)
+	}
+	// Also where a plan takes the children for the rows.
+	sent = sentOut(t)
+	ownModels(m, ownPlan("poet", "Mia Berg", "Eva Holm"), "", poets.MatchString)
+	if p, err = l.tablePlanned(""); err != nil {
+		t.Fatal(err)
+	}
+	if own := l.newTable(p).ownList(); own != nil || len(sent()) > 0 {
+		t.Errorf("%d rows, and this goes out: %q", len(own), sent())
+	}
+}
+
+// Each thing of a person's list has a row of its own, also where Wikipedia has one article for two of them, or their names differ
+// only in the word that says what they are, or in a figure behind a comma.
+func TestTwoThingsOfYourList(t *testing.T) {
+	led := map[string]string{"Harbor Box X": "Harbor Box X and S", "Harbor Box S": "Harbor Box X and S", "Ada Moor": "The Moor sisters", "Ida Moor": "The Moor sisters"}
+	for one, list := range map[string][]string{
+		"console":               {"Tide Station 5", "Harbor Box X", "Harbor Box S"},
+		"pioneer":               {"Ada Moor", "Ida Moor", "Finn Vale"},
+		"college or university": {"Cedar College", "Cedar University", "Elk University"},
+		"book":                  {"The Moor", "The Moor Book", "Emma"},
+		"laptop":                {"Harbor Pro, 14 inch", "Harbor Pro, 16 inch", "Harbor Air, 13 inch"},
+		"film":                  {"The Moor, 1984", "The Moor, 2021", "Heat, 1995"},
+	} {
+		wikiKnows(t, map[string]string{"Harbor Box X and S": "Game consoles", "The Moor sisters": "Pioneers of flight"}, led)
+		l, m := tableLead(t)
+		l.goal = "The size and the year of these:\n- " + strings.Join(list, "\n- ")
+		ownModels(m, ownPlan(one, list[0], list[2]), "", func(string) bool { return true })
+		p, err := l.tablePlanned("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []string
+		for _, x := range l.newTable(p).ownList() {
+			rows = append(rows, x.name)
+		}
+		if !slices.Equal(rows, list) {
+			t.Errorf("of %q there are the rows %q", list, rows)
+		}
 	}
 }

@@ -22,7 +22,7 @@ type tableRepo struct {
 	id, url string
 	models  bool   // Hugging Face
 	by      string // who put it there
-	made    string // the day: 2026-12-03
+	made    string // the day: 2026-12-03, "" where nobody knows it
 	says    string // what's known of it, in a line
 	lines   []string
 }
@@ -39,6 +39,7 @@ type hubModel struct {
 	Tags        []string  `json:"tags"`
 	Safetensors struct {
 		Total float64 `json:"total"`
+		Bytes float64 `json:"totalFileSize"`
 	} `json:"safetensors"`
 	Gguf struct {
 		Total   float64 `json:"total"`
@@ -116,13 +117,40 @@ func coreName(id string) string {
 	return n
 }
 
+// day is when a model was put online. Everything that was there before Hugging Face kept the day has March 2, 2022 for it.
+func (m hubModel) day() string {
+	if d := m.Created.Format("2006-01-02"); d != "2022-03-02" {
+		return d
+	}
+	return ""
+}
+
+// recordsOf finds the place at Hugging Face of the AI models that the message lists itself.
+func (r *tableRun) recordsOf(things []*tableThing) {
+	if r.p.Subject != "AI models" {
+		return
+	}
+	ctx, stop := context.WithDeadline(r.l.ctx, r.until(.3))
+	defer stop()
+	for _, t := range things {
+		var ms []hubModel
+		q := r.web.searchFor(t.name)
+		if q == "" || !r.web.json(ctx, hfBase+"/api/models?search="+url.QueryEscape(q)+"&sort=downloads&direction=-1&limit=20"+hfFields, &ms) {
+			continue
+		}
+		if i := slices.IndexFunc(ms, func(m hubModel) bool { return m.formOf() == "" && r.p.key(coreName(m.ID)) == r.p.key(t.name) }); i >= 0 {
+			t.repo = ms[i].found().repo
+		}
+	}
+}
+
 func (r *tableRun) findModels(ctx context.Context) (found []tableFound) {
 	since := r.p.since()
 	all := map[string]hubModel{}
 	var order []string
 	take := func(ms []hubModel) {
 		for _, m := range ms {
-			if _, had := all[m.ID]; !had && m.ID != "" && m.Created.Format("2006-01-02") >= since {
+			if _, had := all[m.ID]; !had && m.ID != "" && m.day() >= since {
 				all[m.ID] = m
 				order = append(order, m.ID)
 			}
@@ -178,8 +206,8 @@ func (m hubModel) formOf() string {
 
 func (m hubModel) found() tableFound {
 	by, _, _ := strings.Cut(m.ID, "/")
-	x := &tableRepo{id: m.ID, url: hfBase + "/" + m.ID, models: true, by: by, made: m.Created.Format("2006-01-02")}
-	x.says = fmt.Sprintf("by %s, put online %s, %s, %s likes, %s downloads", by, x.made, firstOf(m.Kind, "no kind given"), fmtNum(m.Likes), fmtNum(m.Downloads))
+	x := &tableRepo{id: m.ID, url: hfBase + "/" + m.ID, models: true, by: by, made: m.day()}
+	x.says = fmt.Sprintf("by %s, put online %s, %s, %s likes, %s downloads", by, firstOf(x.made, "before March 2022"), firstOf(m.Kind, "no kind given"), fmtNum(m.Likes), fmtNum(m.Downloads))
 	if n := max(m.Safetensors.Total, m.Gguf.Total); n > 0 {
 		x.says += ", " + bigCount(n) + " parameters"
 	}
@@ -218,8 +246,11 @@ func (x ghRepo) found() tableFound {
 	g := &tableRepo{id: x.FullName, url: x.URL, by: x.Owner.Login, made: x.Created[:min(len(x.Created), 10)]}
 	about, _ := guardWebText(shortLine(x.About, 200))
 	g.says = fmt.Sprintf("%s. %s stars, by %s", about, fmtNum(x.Stars), x.Owner.Login)
-	g.lines = []string{"Record at GitHub: " + x.FullName + ", put online by " + x.Owner.Login, "Put online: " + dayWords(x.Created), "Last worked on: " + dayWords(x.Pushed),
-		"Stars: " + fmtNum(x.Stars), "Forks: " + fmtNum(x.Forks), "Mostly written in: " + firstOf(x.Language, "no language given"), "License: " + firstOf(x.License.Name, "none given"), "About: " + about}
+	g.lines = []string{"Record at GitHub: " + x.FullName + ", put online by " + x.Owner.Login, "At GitHub since: " + dayWords(x.Created) + ", which needn't be the day it came out", "Last worked on: " + dayWords(x.Pushed),
+		"Stars: " + fmtNum(x.Stars), "Forks: " + fmtNum(x.Forks), "Mostly written in: " + firstOf(x.Language, "no language given"), "About: " + about}
+	if x.License.Name != "NOASSERTION" { // that's one GitHub has no name for, and its other pages say which it is
+		g.lines = append(g.lines, "License: "+firstOf(x.License.Name, "none given"))
+	}
 	if len(x.Topics) > 0 {
 		topics, _ := guardWebText(strings.Join(x.Topics, ", "))
 		g.lines = append(g.lines, "Topics: "+topics)
@@ -307,7 +338,9 @@ func (m hubModel) fileLines(params float64) (out []string) {
 			out = append(out, fmt.Sprintf("Files of %s in the form %s%s: %s", m.ID, k, inBits(k), gigabytes(forms[k])))
 		}
 	}
-	if whole > 0 {
+	if m.Safetensors.Bytes > 0 { // of one that's there in two forms not both of them
+		out = append(out, fmt.Sprintf("Size of %s%s, by Hugging Face's own count: %s", m.ID, firstOf(inBits(coreForm(m.ID)), " as its makers put it online"), gigabytes(m.Safetensors.Bytes)))
+	} else if whole > 0 {
 		out = append(out, fmt.Sprintf("All files of %s%s: %s", m.ID, firstOf(inBits(coreForm(m.ID)), ", as its makers put them online"), gigabytes(whole)))
 	}
 	return out
@@ -337,6 +370,9 @@ func (w *tableWeb) repoPages(ctx context.Context, x *tableRepo) (pages []*tableP
 		return nil
 	}
 	lines := []string{"Record at Hugging Face: " + x.id + ", put online by " + x.by, "Put online: " + dayWords(x.made)}
+	if x.made == "" {
+		lines[1] = "Put online: before Hugging Face kept the day"
+	}
 	kind := firstOf(m.Kind, "none given")
 	if from, _, ok := strings.Cut(kind, "-to-"); ok {
 		kind += " (takes in " + strings.ReplaceAll(from, "-", " and ") + ")"

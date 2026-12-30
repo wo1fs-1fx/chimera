@@ -64,7 +64,8 @@ Newest first. Dates are given where the project's history records them. Every re
 - **A page that saves things works in a chat.** One that keeps a list or a best score in the browser could stop as it opened there. Now it runs, and what it saves goes along from one of its pages to the next. It's gone once you press **Reload** or open the chat again, and a line under the page says so. Opened as a file in a browser, it keeps it.
 - **Your own Chrome opens at every click.** On a Mac, **Browser for checking pages** (**Models → Browse**) is there for everyone now, not only where there's no Chrome: with it Chimera tests pages and games in a hidden browser of its own.
 - **Long tasks you have stay as they are.** The small model that planned them is only asked now whether a picture tool should take a message.
-- **A checked website sends nothing.** When a model checks a site (`check_site`), its forms are filled in and sent as before, but nothing reaches a form service or a device at home any more.
+- **A checked website sends nothing.** When a model checks a site (`check_site`), its forms are filled in and sent as before, but nothing reaches a form service or a device at home any more. And **Send** on a page that a model checks (`check_page`) no longer opens your mail program.
+- **Wikipedia's articles about battles are read whole.** They used to end after the first box, in every chat.
 - **For scripts:** `POST /api/chat` takes `hydra` and `better`.
 
 ### 1.5.6: no more boxes in a painting in layers

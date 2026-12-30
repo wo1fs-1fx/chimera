@@ -624,3 +624,73 @@ func TestWhatARowIsAbout(t *testing.T) {
 		}
 	}
 }
+
+// A reader who says only the year gets the page's day where that's the day of the same. Where the words have another day of
+// that year, nobody said which it is.
+func TestTheDayOfSomethingElse(t *testing.T) {
+	founded := aColumn(tableDate, "Founded", "", "founded", "established")
+	for _, x := range [][3]string{
+		{"1919", "The park was established in 1919, and its road opened on July 4, 1919.", "1919"},
+		{"1998", "Founded: 1998, went public on May 3, 1998", "1998"},
+		{"May 2014", "It was founded in May 2014 and opened its first shop on May 27, 2014.", "2014-05"},
+		{"2011 (highest point reached on March 14, 2011)", "Name: Harbor Tower | Founded: 2011 (highest point reached on March 14, 2011)", "2011"},
+		{"1919", "Its road opened on July 4, 1919, and the park itself on November 19, 1919.", "1919"},
+		{"November 19, 1919", "Its road opened on July 4, 1919, and the park itself on November 19, 1919.", "1919-11-19"},
+		{"1919", "Founded: November 19, 1919", "1919-11-19"}, // what the rule is for
+		{"1997", "Year: 1997 | Founded: May 2, 1997", "1997-05-02"},
+	} {
+		if h, why := founded.check(x[0], x[1], pointForm); why != "" || h.cell.Value != x[2] {
+			t.Errorf("%q in %q stands as %q and not as %s. %s", x[0], x[1], h.cell.Value, x[2], why)
+		}
+	}
+}
+
+// "5–21 August 2016" is two days, and the first is when it begins.
+func TestFromOneDayToAnother(t *testing.T) {
+	began := aColumn(tableDate, "Began", "", "began", "date")
+	for _, x := range [][3]string{
+		{"5 August 2016", "Games: Harbor City | Date: 5–21 August 2016", "2016-08-05"},
+		{"5–21 August 2016", "Games: Harbor City | Date: 5–21 August 2016", "2016-08-05"},
+		{"21 August 2016", "Games: Harbor City | Closed: 5–21 August 2016", "2016-08-21"},
+		{"2016", "Games: Harbor City | Date: 5–21 August 2016", "2016"},
+		{"1 July – 18 November 1916", "Date: 1 July – 18 November 1916 (4 months, 2 weeks and 3 days)", "1916-07-01"},
+		{"July 1, 1863", "Date: July 1–3, 1863", "1863-07-01"},
+		{"July 31, 2010", "It ran from July 31 to August 2, 2010.", "2010-07-31"},
+		{"28 December 2019", "Date: 28 December – 4 January 2020", "2019-12-28"},
+		{"5. August 2016", "Sie fanden vom 5. bis 21. August 2016 statt.", "2016-08-05"},
+		{"5.8.2016", "Datum: 5.8.–21.8.2016", "2016-08-05"},
+		{"5 de agosto de 2016", "Fecha: del 5 al 21 de agosto de 2016", "2016-08-05"},
+		{"4 January 2020", "12 rooms – 4 January 2020", "2020-01-04"},
+		{"1990", "Date: 1990–1995", "1990"},
+	} {
+		if h, why := began.check(x[0], x[1], pointForm); why != "" || h.cell.Value != x[2] {
+			t.Errorf("%q in %q stands as %q and not as %s. %s", x[0], x[1], h.cell.Value, x[2], why)
+		}
+	}
+}
+
+// The first of two years before Christ is one as well, whatever stands between them, and so are all under such a heading.
+func TestTheFirstOfTwoYearsBeforeChrist(t *testing.T) {
+	built := aColumn(tableYear, "Built", "", "built", "reign", "founded")
+	for _, x := range [][3]string{
+		{"between 1550 and 1292 BC", "It was built between 1550 and 1292 BC.", "1550 BC"},
+		{"1550", "It was built between 1550 and 1292 BC.", "1550 BC"},
+		{"1550 BC", "Der Tempel wurde zwischen 1550 und 1292 v. Chr. erbaut.", "1550 BC"},
+		{"1458", "It was left in 1458 or 1457 BC.", "1458 BC"},
+		{"1353", "Reign: c. 1353 – c. 1336 BC", "1353 BC"},
+		{"1279", "Built: 1279/78 BC", "1279 BC"},
+		{"1390s BC", "It dates from the 1390s BC.", "1390 BC"},
+		{"336 BC", "Temple: Cedar | Reign (BC): 336–323", "336 BC"},
+		{"1279", "Temple: Cedar | Reign (BC): 1279–1213", "1279 BC"},
+		// and these aren't
+		{"1922", "It was rebuilt in 1922 and 300 BC graves were found.", "1922"},
+		{"1922", "Temple: Cedar | Period: 13th century BC | Built: 1922", "1922"},
+		{"1886", "City: Vancouver, BC | Founded: 1886", "1886"},
+		{"1886", "Vancouver, BC: founded in 1886", "1886"},
+		{"1990", "Built: 1990 to 1995", "1990"},
+	} {
+		if h, why := built.check(x[0], x[1], pointForm); why != "" || h.cell.Value != x[2] {
+			t.Errorf("%q in %q stands as %q and not as %s. %s", x[0], x[1], h.cell.Value, x[2], why)
+		}
+	}
+}

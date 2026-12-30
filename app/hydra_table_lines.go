@@ -552,6 +552,19 @@ func (r *linesReader) tableDone(t *linesTable) {
 		r.lines = append(r.lines, cutAtWord(caption, tableLineMost))
 	}
 	head, body := columnNames(rows, wide)
+	over := caption // the words over all of it that say what its figures are in
+	if !titleMillions(caption) {
+		if over = overTable(rows); len(head) > 0 && head[0] == over {
+			head[0] = ""
+		}
+		if n := len(r.lines); over == "" && caption == "" && n > 0 && !strings.Contains(r.lines[n-1], " | ") && inMillions(r.lines[n-1]) { // the line right above it
+			over = strings.TrimLeft(r.lines[n-1], "# ")
+		}
+		if over == "" && len(head) > 0 && captionOf(strings.ReplaceAll(caption, ": ", ", ")+" | ") != "" { // or only its unit
+			over = caption
+		}
+	}
+	over = strings.ReplaceAll(over, ": ", ", ")
 	l := tableList{name: firstOf(caption, r.under)}
 	at, part := -1, ""
 	if len(body) >= tableListLeast && (len(head) > 0 || wide > 2) {
@@ -569,10 +582,11 @@ func (r *linesReader) tableDone(t *linesTable) {
 		}
 		if part != "" && len(head) > 0 {
 			line = part + " | " + line
-		} else if caption != "" && len(head) > 0 && captionOf(caption+" | ") != "" {
-			line = cutAtWord(caption, 160) + " | " + line
 		} else if s := strings.TrimLeft(line, "•·- "); part != "" && s != line { // "Population (2020)", and under it "• City: 652,503"
 			line = part + ", " + s
+		}
+		if over != "" && !strings.HasPrefix(line, over) {
+			line = cutAtWord(over, tableLineMost) + " | " + line
 		}
 		line = cutAtWord(line, tableRowMost)
 		r.lines = append(r.lines, line)
@@ -586,6 +600,27 @@ func (r *linesReader) tableDone(t *linesTable) {
 	if len(l.rows) >= tableListLeast {
 		r.lists = append(r.lists, l)
 	}
+}
+
+// overTable is what a table says itself of all its figures: a title over its headings, "Annual income (in millions)", or
+// words in their corner or right under them that say nothing else, "($ in millions) | Q3 | Q2".
+func overTable(rows [][]*linesCell) string {
+	begun := false
+	for _, row := range rows[:min(len(rows)-1, 6)] {
+		alone, s := fullCells(row) == 1, row[0].says()
+		for _, c := range row {
+			if alone && s == "" {
+				s = c.says()
+			}
+		}
+		if onlyMillions(s) || alone && !begun && titleMillions(s) {
+			return s
+		}
+		if begun = begun || !alone; !alone && s != "" { // a name stands in front: these are its rows, or its columns
+			break
+		}
+	}
+	return ""
 }
 
 // columnNames are a table's column headings, joined where there's more than one row of them, and the rows under them.
@@ -671,7 +706,7 @@ func rowLine(head []string, row []*linesCell) string {
 }
 
 var (
-	notNamesRe  = regexp.MustCompile(`(?i)^(?:rank|no\.?|#|image|photo|picture|logo|flag|ref|refs|references?|notes?|source|sources|date|year|coordinates|status)\b`)
+	notNamesRe  = regexp.MustCompile(`(?i)^(?:rank|sym(?:bol)?s?|tickers?|codes?|abbr\w*|iso|iata|icao|no\.?|#|image|photo|picture|logo|flag|ref|refs|references?|notes?|source|sources|date|year|coordinates|status)\b`)
 	mostDatesRe = regexp.MustCompile(`(?i)^(?:(?:early|mid|late|c\.|ca\.)\s*)?(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|q[1-4])?[a-z]*\.?\s*(?:\d{1,2},?\s*)?\d{4}\b|^\d{4}-\d\d`)
 )
 

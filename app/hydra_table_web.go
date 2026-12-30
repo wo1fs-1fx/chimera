@@ -456,14 +456,28 @@ func entriesOf(title string, es []webListEntry) tableList {
 var (
 	privateRe = regexp.MustCompile(`(?i)\S+@\S+|https?://\S+|\+?\d[\d ()./-]{7,}\d`)
 	quotingRe = regexp.MustCompile(`["“”„«»*|]|\b(?:site|inurl|intitle|filetype):\S*`)
+	twoYears  = regexp.MustCompile(`^(?:1\d|20)\d\d\W+(?:1\d|20)\d\d$`) // the season 2010-2011 is no telephone number
 )
+
+// privateIn is where an address or a telephone number stands in some words, nil for none.
+func privateIn(s string) []int {
+	for _, at := range privateRe.FindAllStringIndex(s, -1) {
+		if !twoYears.MatchString(s[at[0]:at[1]]) {
+			return at
+		}
+	}
+	return nil
+}
 
 const searchWordsMost = 12
 
 // searchFor is what's searched for, "" for nothing: only words of the subject. An address, a telephone number, and the names
 // of the person and their computers, where the message doesn't say them itself, stay here.
 func (w *tableWeb) searchFor(q string) string {
-	q = privateRe.ReplaceAllString(quotingRe.ReplaceAllString(q, " "), " ")
+	q = quotingRe.ReplaceAllString(q, " ")
+	for at := privateIn(q); at != nil; at = privateIn(q) {
+		q = q[:at[0]] + " " + q[at[1]:]
+	}
 	for _, n := range w.names {
 		if n = strings.TrimSpace(n); !wordsStand(w.goal, n) {
 			q = regexp.MustCompile(`(?i)(^|[^\pL\pN])`+regexp.QuoteMeta(n)+`(?:['’]s)?($|[^\pL\pN])`).ReplaceAllString(q, "$1 $2")
@@ -538,6 +552,7 @@ func (w *tableWeb) articles(ctx context.Context, names []string) (map[string]*wi
 	if !w.app.webOn() {
 		return nil, errWebOff
 	}
+	names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return privateIn(n) != nil }) // no title of an article
 	got, err := wikiArticles(ctx, names)
 	if len(names) > 0 {
 		w.heard(ctx, err)

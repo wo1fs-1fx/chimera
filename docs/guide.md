@@ -350,7 +350,7 @@ A question about the game, like *which boss has the most health?*, goes to one c
 Ask for a table of many real things, like *all national parks in Utah and Arizona with their size, the year they were founded and how many people come a year*, and your computers look them up together. You get it in the reply, as a page to sort, filter and search that works on a phone and offline, and as a CSV.
 
 - **The block first says what Chimera took a row to be.** If that's wrong, press **Stop** and say it another way.
-- **List the things yourself,** if you like: each gets a row, in your order. Where nothing was found, the row says so.
+- **List the things yourself,** if you like: each gets a row, in your order. Where nothing was found, the row says so. Only the names are looked up. What you wrote beside them, like a note, a price or an address, stays on your computers.
 - **Pick a value on the page** to see the words it was taken from and their address. Where the page says which year a figure is of, the year stands beside it.
 - **What no page says stays empty,** and so does a figure that can be read in two ways. Money is never converted. What was left out is listed with why.
 - **Keep improving** has a second computer read every value. Without it, a second one only looks at gaps and doubts.
