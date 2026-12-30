@@ -402,7 +402,7 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 		laid = laid.with(laid.plan, g.even(laid))
 	}
 	if g.hands() { // they changed something while it was played
-		laid = laid.with(g.planWith(laid.pieces), laid.tune.clone())
+		laid = laid.with(g.asChanged(g.planWith(laid.pieces), g.best()), laid.tune.clone())
 		laid.index = g.page
 		for name, x := range g.hand {
 			laid.tune.put(laid.plan, name, x)
@@ -414,7 +414,7 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 		return
 	}
 	folder, made := g.place()
-	there := "" // where it goes, when a game is there already
+	there, before := "", map[string][]byte{} // where it goes when a game is there already, and what's there of these files
 	switch {
 	case made > 0:
 		there = folder
@@ -427,6 +427,9 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 		whole := isGame(there)
 		for name, b := range files {
 			now, err := readReal(filepath.Join(there, filepath.FromSlash(name)))
+			if err == nil {
+				before[name] = now
+			}
 			was, ours := g.brought[name]
 			switch written := slices.Contains(gameWritten, name); {
 			case name == "index.html": // what's shown has to be among them
@@ -442,6 +445,7 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 		err = g.l.app.runBrings(context.Background(), g.l.run, runBrought{Folder: dir, Show: []string{"index.html"}})
 	}
 	if err != nil {
+		g.takesBack(there, files, before)
 		g.l.app.logRun(g.l.run, err)
 		g.last = "it couldn't be put into the chat's folder: " + strings.TrimSuffix(err.Error(), ".")
 		return
@@ -464,6 +468,34 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 	worlds, monsters, _, _, _ := laid.plan.counts(false)
 	phase := map[int]string{0: "pieces", 1: "pieces", 2: "play", 3: "mend"}[v.rank]
 	g.l.phase(phase, 0, withClicks(fmt.Sprintf("%s can be played: %s and %s", name, countOf(worlds, "world", "worlds"), countOf(monsters, "monster", "monsters"))))
+}
+
+// takesBack puts a folder back as it was when a version could only be copied into it in part: the disk is full, a file can't
+// be written. Half of a version is no game.
+func (g *gameWork) takesBack(folder string, files, before map[string][]byte) {
+	if folder == "" {
+		return
+	}
+	for name := range files { // first what's new: that makes room
+		if at := filepath.Join(folder, filepath.FromSlash(name)); before[name] == nil {
+			if st, err := os.Lstat(at); err == nil && st.Mode().IsRegular() {
+				_ = os.Remove(at)
+			}
+		}
+	}
+	for name := range before {
+		if files[name] == nil {
+			delete(before, name)
+		}
+	}
+	if err := writeGameFiles(folder, before); err != nil {
+		log.Printf("hydra: the game couldn't be put back as it was: %v", err)
+		return
+	}
+	if n := len(g.kept); n > 0 && g.keptNow {
+		_ = os.RemoveAll(filepath.Join(folder, gameBefore, g.kept[n-1]))
+		g.kept = g.kept[:n-1]
+	}
 }
 
 // place is the folder the run's versions are in, and how many there have been.

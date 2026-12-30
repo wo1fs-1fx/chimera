@@ -530,6 +530,7 @@ var gameStamp = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d$`)
 // keepsBefore copies what a version is about to take the place of, but for what Hydra put there itself. The last two times
 // stay.
 func (g *gameWork) keepsBefore(folder string, files map[string][]byte) {
+	g.keptNow = false
 	stamp := time.Now().Format("2006-01-02 15.04.05")
 	to, n := filepath.Join(folder, gameBefore, stamp), 0
 	for name, b := range files {
@@ -549,7 +550,7 @@ func (g *gameWork) keepsBefore(folder string, files map[string][]byte) {
 		return
 	}
 	slices.Sort(g.redone)
-	g.kept = append(g.kept, stamp)
+	g.kept, g.keptNow = append(g.kept, stamp), true
 	entries, _ := os.ReadDir(filepath.Join(folder, gameBefore))
 	var old []string
 	for _, e := range entries {

@@ -339,6 +339,24 @@ func TestAFolderNothingCanBeWrittenIn(t *testing.T) {
 	}
 }
 
+// A version that can only be copied in part, for a full disk or a file that can't be written, leaves the game as it was.
+func TestAVersionThatCannotBeCopied(t *testing.T) {
+	noChrome(t)
+	a := gameApp(t)
+	chat, dir := smallGame(t, a)
+	if err := os.Mkdir(filepath.Join(dir, "pieces", "weapon-brix-tool-a.js"), 0o755); err != nil { // nothing can be written there
+		t.Fatal(err)
+	}
+	before := readAll(t, dir)
+	s, r := gameAsksFor(t, a, &gameStand{}, chat, chatReq{Message: "One more weapon."}, nil)
+	if after := readAll(t, dir); !reflect.DeepEqual(after, before) {
+		t.Errorf("%d files, and there were %d", len(after), len(before))
+	}
+	if stamps, _ := keptIn(t, dir); r.Made != 0 || len(stamps) != 0 || !strings.Contains(gameReply(s), "The game stays as it was: it couldn't be put into the chat's folder: pieces/weapon-brix-tool-a.js couldn't be copied") {
+		t.Errorf("brought %d times, %q: %s", r.Made, stamps, gameReply(s))
+	}
+}
+
 // Where in a page the pieces have to be by, however somebody begins the game.
 func TestWhereAGameBegins(t *testing.T) {
 	for page, want := range map[string]string{

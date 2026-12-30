@@ -233,6 +233,7 @@ type gameWork struct {
 	page    []byte            // the page there, as somebody may have changed it
 	hand    map[string]any    // the numbers somebody set, and those the game had
 	kept    []string          // the copies of what was there before, and of which files one can't tell from the new ones what was in them
+	keptNow bool              // the last version made one
 	redone  []string
 	unread  []string // and which couldn't be read at all while versions were made
 	nofile  []string // the pieces of the game that's there whose files are gone
