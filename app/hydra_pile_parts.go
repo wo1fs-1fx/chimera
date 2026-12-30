@@ -844,6 +844,9 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 		taken, fresh := false, r.p.read(again, bad, ev.DoneReason == "length")
 		r.lasted(ev, fresh)
 		r.tryOut(g.ctx, fresh)
+		r.mu.Lock()
+		r.watch.saw(r.p, fresh) // those that couldn't be read before
+		r.mu.Unlock()
 		for i, a := range fresh {
 			if was, had := got[i]; had {
 				r.mu.Lock()
@@ -851,7 +854,12 @@ func (r *pileRun) mend(g *pileGo, ask submitReq, text string, got map[int]pileAn
 				r.mu.Unlock()
 			}
 			if was, had := got[i]; better(a, was, had, r.p) && (!had || a.text != was.text) {
-				got[i], taken = a, true
+				if got[i], taken = a, true; had {
+					r.mu.Lock()
+					r.watch.count(r.p, was, -1)
+					r.watch.count(r.p, a, 1)
+					r.mu.Unlock()
+				}
 			}
 		}
 		left, _ := r.p.faults(bad, got, then)     // by the rules it went back for: one that stays as it was isn't mended, though its rule may have been let go for that
@@ -932,7 +940,7 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 	came := 0
 	for i, a := range got {
 		was, had := r.got[i]
-		if a.whole() && (!had || !r.anew.IsZero() && r.p.strange(was) && !r.p.strange(a)) { // asked for once more only the language counts
+		if a.whole() && (!had || !r.anew.IsZero() && r.p.speaksRight(a, was)) { // asked for once more only the language counts
 			r.got[i] = a
 			came++
 		}

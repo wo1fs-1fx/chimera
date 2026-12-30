@@ -115,7 +115,7 @@ func tongueIn(text string, most bool) string {
 		switch {
 		case mine < its+2 && !(its == 0 && alone && 4*hits[best] >= len(words)), 2*mine < 3*its:
 			return ""
-		case len(kinds) > 1 && 30*its >= len(words) && !(most && mine >= 4*its):
+		case len(kinds) > 1 && 30*its >= len(words) && !(most && mine >= 4*its), its > 0 && len(words) < 12: // "Coq au vin de la maison, with rice"
 			return ""
 		}
 	}
@@ -143,8 +143,9 @@ var ofPeopleRe = regexp.MustCompile(`\bin (?:their|his|her|your) (?:own )?langua
 var writtenRe = regexp.MustCompile(`(?i)mail|message|ticket|review|comment|letter|question|[ei]nquir|feedback|\b(?:post|text)s?\b|nachricht|bewertung|rezension|kommentar|\bbriefe?\b|frage|avis|lettre|courriel|correo|mensaje|reseña|carta|pregunta|consulta|recension|messagg|domand|mensagem|avaliaç|pergunta|recensie|vraag`)
 
 // tongueRules is that rule, where the request itself has it: for the text of an answer that it's said of, else for any of them. Each
-// thing then knows its language. One that the request names besides will do as well: "but the French ones in English". There's none for
-// notes on people that are all in the person's own language: they say nothing of what those people speak.
+// thing then knows its language. One that the request names besides will do as well: "but the French ones in English". Notes on people
+// say nothing of what those people speak: there's none where they're all in one language, and else only for those that aren't in the
+// person's own, which may be somebody's words.
 func (p *pile) tongueRules() []pileRule {
 	if p.made || !wantsItsTongue(p.asked) || !p.thingsTongues() {
 		return nil
@@ -154,8 +155,13 @@ func (p *pile) tongueRules() []pileRule {
 		for _, th := range p.things {
 			in[th.tongue] = true
 		}
-		if delete(in, ""); len(in) == 1 && (len(own) == 0 || own[slices.Collect(maps.Keys(in))[0]]) {
+		if delete(in, ""); len(in) == 1 {
 			return nil
+		}
+		for i := range p.things {
+			if own[p.things[i].tongue] {
+				p.things[i].tongue = ""
+			}
 		}
 	}
 	p.spoken = namedTongues(p.asked)
@@ -198,16 +204,23 @@ func (p *pile) thingsTongues() (any bool) {
 	return any
 }
 
-// thingTongue is the language of a thing's own words: of the longest text in a row or an object, whose other fields are somebody
-// else's ("created_at", "in Bearbeitung"). A footer or an older mail below a mail may be longer than that and in another one, so the
-// first line that says anything has to fit.
+// thingTongue is the language of a thing's own words. In a row or an object that's the longest text, whose other fields are somebody
+// else's ("created_at", "in Bearbeitung"), and where another one is clearly in another language nobody can say: the customer's German
+// question beside a colleague's note. A footer or an older mail below a mail may be longer than that and in another one, so the first
+// line that says anything has to fit.
 func thingTongue(text string) string {
-	if longest := longestField(text); longest != "" {
-		text = longest
+	fields := textFields(text)
+	if len(fields) > 0 {
+		text = longestOf(fields)
 	}
 	is := tongueOf(text)
 	if is == "" {
 		return ""
+	}
+	for _, f := range fields {
+		if in := tongueOf(f); in != "" && in != is {
+			return ""
+		}
 	}
 	for _, l := range strings.Split(text, "\n") {
 		words, hits, most := tongueSplit(l), map[string]int{}, 0
@@ -229,9 +242,8 @@ func thingTongue(text string) string {
 	return is
 }
 
-// longestField is the longest text in an object or a table's row, "" for anything else.
-func longestField(text string) (longest string) {
-	var fields []string
+// textFields is the texts of an object or a table's row, none for anything else.
+func textFields(text string) (fields []string) {
 	switch text = strings.TrimSpace(text); {
 	case strings.HasPrefix(text, "{"):
 		for _, m := range fieldTextRe.FindAllStringSubmatch(text, -1) {
@@ -240,11 +252,14 @@ func longestField(text string) (longest string) {
 	case !strings.Contains(text, "\n"):
 		for _, mark := range []string{"|", "\t", ";"} {
 			if strings.Count(text, mark) > 1 {
-				fields = strings.Split(text, mark)
-				break
+				return strings.Split(text, mark)
 			}
 		}
 	}
+	return fields
+}
+
+func longestOf(fields []string) (longest string) {
 	for _, f := range fields {
 		if len(f) > len(longest) {
 			longest = f
@@ -292,7 +307,7 @@ func (p *pile) chatTongues(before []SessionMessage, notes ChatNotes) {
 	}
 	theirs := askedTongues(p.asked) // the languages they use
 	for k, s := range said[1:] {
-		l := lineWithWords(s) // below it may stand mails that others have written, too few for a list
+		l := firstSaid(s) // below it may stand mails that others have written, too few for a list
 		if at := strings.IndexByte(l, ':'); k == len(said)-2 {
 			maps.Copy(theirs, tonguesOf(s))
 		} else if at > 0 && at < 80 { // "Answer this mail: Hallo, kann ich …"
@@ -316,10 +331,10 @@ func (p *pile) chatTongues(before []SessionMessage, notes ChatNotes) {
 	p.near, p.theirs, p.rules = near, theirs, append(slices.Clone(p.rules), pileRule{Stray: true})
 }
 
-// lineWithWords is the first line of a text that has words in it.
-func lineWithWords(s string) string {
+// firstSaid is the first line of a message that says anything, after a "Hallo!".
+func firstSaid(s string) string {
 	for _, l := range strings.Split(s, "\n") {
-		if len(tongueSplit(l)) > 0 {
+		if n := len(tongueSplit(l)); n > 2 || n > 0 && strings.Contains(l, ":") {
 			return l
 		}
 	}
@@ -379,7 +394,7 @@ func askedTongues(s string) map[string]bool {
 var askingWords = func() map[string][]string {
 	out := map[string][]string{}
 	for tongue, words := range map[string]string{
-		"English":    `each every these those them all here next same answer reply respond write rewrite shorten sort sum up summarize summarise short shorter one two three line lines sentence sentences word words per briefly friendly politely kindly mail mails email emails review reviews ticket tickets message messages text texts product products customer customers now again more`,
+		"English":    `each every these those them all here next same answer reply respond write rewrite shorten sort sum up summarize summarise short shorter one two three line lines sentence sentences word words per briefly friendly politely kindly customer customers now again more`,
 		"German":     `jede jeden jeder jedes jedem diese dieser diesen alle hier nächsten nächste gleiche gleichen antworte beantworte beantworten schreibe schreib kürze sortiere fasse zusammen zusammenfassen kurz kürzer satz sätze sätzen zeile zeilen wort wörter pro je jeweils freundlich höflich nachricht nachrichten bewertung bewertungen kunde kunden text texte produkt produkte jetzt nochmal`,
 		"French":     `chaque chacun chacune tous toutes voici suivants même mêmes réponds répondez répondre écris écrivez rédige rédigez raccourcis trie résume résumez résumer court courte phrase phrases ligne lignes mot mots brièvement poliment gentiment avis message messages texte textes produit produits client clients maintenant encore`,
 		"Spanish":    `cada todos todas siguientes mismo misma responde contesta contestar responder escribe escribir acorta ordena resume resumir breve corta frase frases línea líneas palabra palabras brevemente amable amablemente correo correos reseña reseñas mensaje mensajes texto textos producto productos cliente clientes ahora`,
@@ -417,13 +432,18 @@ func namedTongues(s string) map[string]bool {
 			out[tongue] = true
 		}
 	}
-	for tongue, code := range map[string]string{"English": "EN", "German": "DE", "French": "FR", "Spanish": "ES", "Italian": "IT", "Portuguese": "PT", "Dutch": "NL"} {
+	for code, tongue := range codeTongues {
 		if containsWord(s, code) {
 			out[tongue] = true
 		}
 	}
 	return out
 }
+
+var codeTongues = map[string]string{"EN": "English", "DE": "German", "FR": "French", "ES": "Spanish", "IT": "Italian", "PT": "Portuguese", "NL": "Dutch"}
+
+// tongueFieldRe is what an export says of a row's or an object's language: "lang": "de", or a cell with nothing but "de".
+var tongueFieldRe = regexp.MustCompile(`(?i)(?:lang(?:uage)?|locale|sprache|langue|idioma|lingua|taal)"?\s*[:=]\s*"?(en|de|fr|es|it|pt|nl)\b|[|;\t]\s*(en|de|fr|es|it|pt|nl)\s*[|;\t]`)
 
 // tongueField is a field of an answer that's for one language, as "de", "reply_fr" or "german".
 func tongueField(name string) bool {
@@ -498,6 +518,15 @@ func (r pileRule) otherTongue(p *pile, a pileAnswer) string {
 	return what + " is in " + is + ", and the " + one + " is in " + a.tongue + ": " + why
 }
 
+// speaksRight is whether an answer that was asked for once more is in a language that will do, in the place of one that isn't. "See above."
+// and the mail's own question aren't it.
+func (p *pile) speaksRight(now, was pileAnswer) bool {
+	return p.strange(was) && !p.strange(now) && !now.echoes() && 2*len(now.text) >= len(was.text) && slices.ContainsFunc(p.rules, func(r pileRule) bool {
+		_, is, _ := r.tongueOf(p, now)
+		return is != ""
+	})
+}
+
 // strange is whether an answer is in a language that won't do, by the request's own rule or since nobody uses it, whatever there may be
 // for it (ruleWatch.slip).
 func (p *pile) strange(a pileAnswer) bool {
@@ -519,6 +548,9 @@ func (r pileRule) tongueOf(p *pile, a pileAnswer) (what, is string, wrong bool) 
 		if in != a.tongue && !wrong && (r.Tongue && !p.spoken[in] || r.Stray && !p.theirs[in]) {
 			if names == nil {
 				names = namedTongues(a.of)
+				for _, m := range tongueFieldRe.FindAllStringSubmatch(a.of, -1) {
+					names[codeTongues[strings.ToUpper(m[1]+m[2])]] = true
+				}
 				asks = len(names) == 0 && asksTongue(a.of)
 			}
 			if !names[in] && !asks {
@@ -533,6 +565,9 @@ func (r pileRule) tongueOf(p *pile, a pileAnswer) (what, is string, wrong bool) 
 	return what, is, wrong
 }
 
+// strayWords is how long an answer has to be for its language to be asked about: names for a menu and slogans may well be Italian.
+const strayWords = 12
+
 // tonguesIn is the texts of an answer that such a rule is about, each by what a model is told it's called, and with its language, as far
 // as that and its thing's are clear.
 func (r pileRule) tonguesIn(p *pile, a pileAnswer) (out [][2]string) {
@@ -540,7 +575,10 @@ func (r pileRule) tonguesIn(p *pile, a pileAnswer) (out [][2]string) {
 		return nil
 	}
 	put := func(what, text string) {
-		if in := tongueIn(withoutQuotes(text, a.of), true); in != "" {
+		if text = withoutQuotes(text, a.of); r.Stray && len(tongueSplit(text)) < strayWords {
+			return
+		}
+		if in := tongueIn(text, true); in != "" {
 			out = append(out, [2]string{what, in})
 		}
 	}
@@ -602,7 +640,7 @@ func (p *pile) writeIn(i int, in string) string {
 	if in != th.tongue || th.ai {
 		return said
 	}
-	text := firstOf(longestField(th.text), th.text)
+	text := firstOf(longestOf(textFields(th.text)), th.text)
 	for _, own := range []string{th.own, p.label(i)} { // "4. Can I get …", "T-107: Guten Tag"
 		text = strings.TrimPrefix(text, own)
 	}
