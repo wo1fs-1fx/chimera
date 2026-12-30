@@ -535,6 +535,7 @@ func (p *tablePlan) tidy() {
 		}
 	}
 	p.Belongs, p.Out = lines(p.Belongs, 8, 240), lines(p.Out, 8, 240)
+	p.Belongs = slices.DeleteFunc(p.Belongs, p.keptOut)
 	if p.many > 0 { // that it's among the twelve nobody can say who reads about one
 		among := func(s string) bool { return slices.Contains(countsIn(s), p.many) }
 		p.Belongs, p.Out = slices.DeleteFunc(p.Belongs, among), slices.DeleteFunc(p.Out, among)
@@ -642,6 +643,26 @@ func (p *tablePlan) withoutColumns(row string) string {
 		}
 	}
 	return row
+}
+
+// keptOut is whether a sentence lets in what the plan keeps out by name: "a national monument is in unless ..." beside
+// "national monuments, historic sites". Of the two the shorter one is what was meant.
+func (p *tablePlan) keptOut(says string) bool {
+	ws := slices.DeleteFunc(nameTokens(says), func(w string) bool { return w == "also" || w == "a" || w == "an" || w == "the" || w == "any" })
+	return slices.ContainsFunc(p.Out, func(out string) bool {
+		return slices.ContainsFunc(betweenOwnRe.Split(out, -1), func(one string) bool {
+			kind := nameTokens(articleRe.ReplaceAllString(strings.TrimSpace(one), ""))
+			if len(kind) == 0 || len(kind) > 4 || len(kind) >= len(ws) {
+				return false
+			}
+			for i, k := range kind {
+				if !sameStem(ws[i], k) {
+					return false
+				}
+			}
+			return !slices.ContainsFunc(ws[len(kind):], func(w string) bool { return w == "not" || w == "isnt" || w == "arent" || w == "out" || w == "never" })
+		})
+	})
 }
 
 // ownColumn is whether a column only says again what a row is called, or where its page is.

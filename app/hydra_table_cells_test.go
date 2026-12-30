@@ -480,6 +480,11 @@ func TestThePlanOfATable(t *testing.T) {
 	if q.tidy(); q.Row != "Each row is one maker." {
 		t.Errorf("what a row is: %q", q.Row)
 	}
+	// What it keeps out by name no other sentence of it lets in.
+	q = &tablePlan{message: "parks", Row: "Each row is one national park.", Belongs: []string{"it's called a national park", "a national monument is in unless the page also calls it a park", "a historic site is not one", "also closed ones", "a camera without a mirror, no reflex camera"}, Out: []string{"national monuments, historic sites and trails", "reflex cameras"}, Columns: []*tableColumn{{Name: "Size"}}}
+	if q.tidy(); strings.Join(q.Belongs, "; ") != "it's called a national park; a historic site is not one; also closed ones; a camera without a mirror, no reflex camera" {
+		t.Errorf("it belongs when: %q", q.Belongs)
+	}
 	q = &tablePlan{message: "makers with their revenue", Row: "Each row is one maker.", One: "a maker", Columns: []*tableColumn{{Name: "Maker", Kind: tableWords, Asked: "makers"}, {Name: "Revenue", Kind: tableNumber, Unit: "US dollars", Asked: "revenue"}}}
 	if q.tidy(); len(q.Columns) != 1 || q.Columns[0].Name != "Revenue" { // what a row is called is there by itself
 		t.Errorf("%d columns", len(q.Columns))
