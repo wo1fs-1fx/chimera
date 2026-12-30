@@ -346,7 +346,7 @@ func (r *tableRun) reply(in []*tableThing, out []tableLeft, says []string, final
 	parts = append(parts, r.markdown(in))
 	var notes []string
 	if n := len(in) - tableRowsShown; n > 0 {
-		notes = append(notes, fmt.Sprintf("And %d more in the page below.", n))
+		notes = append(notes, fmt.Sprintf("And %d more in the page above.", n))
 	}
 	for k, c := range r.p.Columns {
 		if s := r.alike(in, k); s != "" {
@@ -372,7 +372,7 @@ func (r *tableRun) reply(in []*tableThing, out []tableLeft, says []string, final
 		notes = append(notes, fmt.Sprintf("You asked for %d, and that's how many could be shown to belong.", r.p.many))
 	}
 	if final {
-		notes = append(notes, "The page below has all of it, to sort, filter and search. Pick a value there to see the words it was taken from.")
+		notes = append(notes, "The page above has all of it, to sort, filter and search. Pick a value there to see the words it was taken from.")
 	} else {
 		notes = append(notes, "It grows while the rest is being looked up.")
 	}

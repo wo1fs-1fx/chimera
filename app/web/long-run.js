@@ -366,7 +366,7 @@ function fillLongRun(el, m) {
   const body = $(".body", el), tools = $(".msg-tools", el), r = m.long_run, held = afterWeb(el, m), live = r.state === "working";
   if (!body._parts) { body._parts = [1, 2, 3].map(lrDiv()); body.replaceChildren(body._parts[1], body._parts[0], body._parts[2]); body.classList.add("lr-made"); } // what it made comes first: that's what you were waiting for
   const [said, pages, files] = body._parts, key = JSON.stringify([pagesWritten(m), r.made || 0, live, held]);
-  lrWords(said, m.content || "", live);
+  lrWords(said, m.content || "", live, held);
   if (pages._key !== key) { pages._key = key; lrPages(pages, m, held); }
   lrFiles(files, m);
   const nothing = lrNothing(m), copy = $('[data-msg-act="copy"]', tools);
@@ -379,11 +379,12 @@ function fillLongRun(el, m) {
 // lrWords has the run's words stand there as a written reply's do. They may come a piece at a time while the others are still
 // written (hydra_pieces.go): then what's there already stays as it is, with what's marked or opened in it, and only what's
 // new is put after it. live: more may come.
-function lrWords(box, words, live) {
-  if (box._words !== words) {
+function lrWords(box, words, live, held = "") { // held: the chat has read the web, so a page in them waits for a click
+  const key = `${held}\n${words}`;
+  if (box._words !== key) {
     const fresh = lrDiv()(), was = box._said || [];
-    fresh.innerHTML = words && md(words);
-    box._words = words;
+    fresh.innerHTML = words && md(words, { held });
+    box._words = key;
     box._said = [...fresh.children].map((x, i) => {
       const html = x.outerHTML, old = was[i];
       if (old && old.html === html) return old;

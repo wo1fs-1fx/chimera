@@ -188,7 +188,7 @@ The chat shows who does which piece, and under it what came of all of them. See 
 
 ### 8. Rate the replies
 
-Give a good reply a thumbs up and say what worked. The pool's biggest model turns it into a **Library** entry and checks it, and long tasks reuse entries that pass. Either thumb also copies your message and the reply to the host ([what a rating copies](#the-library)).
+Give a good reply a thumbs up and say what worked. The pool's biggest model turns it into a **Library** entry and checks it, and long tasks that a script starts reuse entries that pass. Either thumb also copies your message and the reply to the host ([what a rating copies](#the-library)).
 
 ## Using Chimera
 
@@ -319,7 +319,7 @@ Files, styles and skills and an open program go with a message as they always do
 
 With Hydra on, a web page that one computer built is tried out before the reply is done. A program opens it in a hidden browser, in a wide window and one as narrow as a phone, and uses its buttons, fields and lists as you would. If something breaks, the model that wrote the page mends it. The page is then compared with how it was, step by step, and a repair that loses something is taken back.
 
-The line under the reply says how it went. It takes from ten seconds to a few minutes and needs Chrome. **Stop** ends it and leaves the page whole. A program can't tell whether a button does what it says, only that nothing breaks: have a look yourself.
+The line under the reply says how it went. It takes from ten seconds to a few minutes and needs Chrome, or on a Mac the **Browser for checking pages** from **Models → Browse**. **Stop** ends it and leaves the page whole. A program can't tell whether a button does what it says, only that nothing breaks: have a look yourself.
 
 ### A pixel game that grows
 
@@ -331,7 +331,9 @@ Ask for a pixel art game with several worlds, like *a pixel game about a lightho
 - **How big it gets** goes by the numbers in your message, up to 8 worlds and 24 monsters. Where you give none, Chimera makes as much as your computers manage in about 25 minutes, or 40 with **Keep improving**.
 - **Stop** keeps the last version that plays.
 
-It needs Chrome on this computer. Changing something that's already in it, like "make the hero red", goes to one computer.
+It needs Chrome on this computer, or on a Mac the **Browser for checking pages** from **Models → Browse**. On a Mac without that one, a click on your own Chrome [may open nothing](#troubleshooting) for a moment while pieces are tried.
+
+Changing something that's already in it, like "make the hero red", goes to one computer. Its model can open the game's files once **Let it use this computer** is on, which Chimera offers as you write.
 
 ### A big table from the web
 
@@ -346,7 +348,7 @@ In our tries, checked by hand, 26 of 27 values were right for nine parks, and 13
 
 ### A pile, from the message or a file
 
-[The same job for many things](#a-pile-of-equal-things), like 96 mails to answer by your rules, can stand in the message or come as one text file (txt, md, csv, tsv or json, up to 300 KB): say in the message what to do with each. The answers stand under the run in your order, and you can read the first ones while the rest is written. In the end the line under the title says what has no answer or still breaks a rule.
+[The same job for many things](#a-pile-of-equal-things), like 96 mails to answer by your rules, can stand in the message or come as one text file (txt, md, csv, tsv or json, up to 300 KB): say in the message what to do with each. A model in Ollama takes a file once **Let it use this computer** is on, which Chimera offers as you attach it. The answers stand under the run in your order, and you can read the first ones while the rest is written. In the end the line under the title says what has no answer or still breaks a rule.
 
 A list that belongs together, like an agenda or a recipe, stays with one computer. Read the answers before you send them: no program sees whether a decision is right, and a stranger's mail may hold words meant to mislead a model.
 
@@ -358,7 +360,7 @@ A **long task** is the older way to share out a job, from before Hydra was a swi
 2. **Work.** Steps that don't depend on each other run at the same time, up to four at once. Each goes to the computer that will finish it soonest, judged by how long steps have really taken there, not by who has the biggest model. Every worker is told it is one small piece of a larger project, with rules that suit the kind of job: code, writing, research, Blender or general. When your message holds what the job is about, such as a contract, a table or a pile of mails, every worker gets all of it with its step. The computer you ask on takes steps too, while it's connected and nothing else goes on there, also with a model you don't share or that's too big to lend. When no step waits any more, it also does one that takes much longer on another computer: the step's line says **and here too**, and whichever is done first counts. As soon as you write to a model there, it gives its step to the others.
 3. **Combine.** The biggest model joins the pieces into one result.
 
-Steps that match a checked entry in the [library](#the-library) reuse it instead of asking a model. You can watch every step in the chat: which computer and model is on it, and what it wrote. Your own idle computers connect on their own to help, then stand down (**Settings → Lending → Let my devices help my long tasks**). One you disconnected by hand stays off meanwhile.
+Steps that match a checked entry in the [library](#the-library) reuse it instead of asking a model. You can watch every step in the chat: which computer and model is on it, and what it wrote. Your own idle computers connect on their own to help, then stand down (**Settings → Lending → Let my devices help with my big jobs**). One you disconnected by hand stays off meanwhile.
 
 <p align="center">
   <img src="screenshots/long-task-done.png" width="860" alt="The finished long task: each step shows its computer and model, followed by the page they made, running in the chat">
@@ -640,7 +642,7 @@ Each has a switch by the attachments for that message. In the chat, a turntable'
 - **write_file** creates or changes a file in the folder. Chimera keeps the old version of anything it replaces, in its data folder under `write-history`. A chat with no folder gets one the first time it writes, and a file the engine wrote in the chat itself, untouched since, can be written over again; a file you put there or changed needs it to say so.
 - **edit_file** changes part of a file there, swapping an exact stretch of its text for new text, so a small fix doesn't mean writing the whole file again (old versions kept the same way). Several changes to one file can go in one call: the ones that fit are made, and it's told of any that doesn't.
 - **run_script** runs a Python or Blender script from the folder in the same sandbox as the script checks (no internet, your home folder hidden, writes only to a copy), and copies pictures and models it made into `runs/<n>/` in the folder, where the next script finds them.
-- **check_page** opens a page it wrote in a hidden Chrome on your computer (your own Google Chrome, Chromium or Edge, or the **Browser for checking pages** that **Models → Browse** gets for a Mac without one) and tells it about script errors, missing files, whether the page drew anything and how tall it is, with `qwen3.8` describing a screenshot when there's room (an engine that sees is shown the screenshot itself). The screenshot is of the window at the page's top unless the engine scrolls to a part of it (a CSS selector, a `#id` after the page's name, or a number of pixels down) or asks for as much of the page as fits in one picture (up to 3,200 pixels of it, put together from windows as the page is scrolled). A query after the page's name (`game.html?level=2`) reaches the page's own scripts, as a link's would. When the page draws a 3D scene with three.js, it says what's in it and where the camera is, and what's wrong that brings no error: ground whose triangles face down, so nothing of it shows, a character whose mesh isn't tied to its own bones or that no animation moves, rocks torn into loose triangles, copies piled in one spot because they were never put in their places, a place or size that isn't a number (and which line of the page made it so), a scene with no light, and a picture drawn too wide or too narrow. When next to nothing can be seen, or half of the picture is burnt out to white, it measures why, step by step, and says what would put it right.
+- **check_page** opens a page it wrote in a hidden Chrome on your computer (on a Mac the **Browser for checking pages**, if you got it from **Models → Browse**, and otherwise your own Google Chrome, Chromium or Edge) and tells it about script errors, missing files, whether the page drew anything and how tall it is, with `qwen3.8` describing a screenshot when there's room (an engine that sees is shown the screenshot itself). The screenshot is of the window at the page's top unless the engine scrolls to a part of it (a CSS selector, a `#id` after the page's name, or a number of pixels down) or asks for as much of the page as fits in one picture (up to 3,200 pixels of it, put together from windows as the page is scrolled). A query after the page's name (`game.html?level=2`) reaches the page's own scripts, as a link's would. When the page draws a 3D scene with three.js, it says what's in it and where the camera is, and what's wrong that brings no error: ground whose triangles face down, so nothing of it shows, a character whose mesh isn't tied to its own bones or that no animation moves, rocks torn into loose triangles, copies piled in one spot because they were never put in their places, a place or size that isn't a number (and which line of the page made it so), a scene with no light, and a picture drawn too wide or too narrow. When next to nothing can be seen, or half of the picture is burnt out to white, it measures why, step by step, and says what would put it right.
   - It can open the page at a phone's size too (390 × 844, with touch), a tablet's or any other, and **use it before it looks**: click a button by its name on the page or its selector, fill in a form, pick from a drop-down list by its words, hold keys, drag, turn the mouse, scroll, and read a value from the page's scripts. Up to 30 steps, taking 30 seconds in all. Each step says what came of it: a button that does nothing, one with something over it, the script error a click brought. Links to other pages in the chat's folder are followed; a link that leaves the folder isn't, and nothing is downloaded.
   - At a phone's size it names what sticks out on the right, and says when the page lacks the tag that makes a phone lay it out at its own width.
   - A chat that started with an older build gets this, and each job's answer as it lands (below), with **Update this chat**.
@@ -918,7 +920,7 @@ What `fx` brings is in `fx.js` and `looks.js`, beside the page. It takes what a 
 |---|---|
 | `dark-ui` | A dark style kit: colours, buttons, menus, a dialog, a game HUD |
 
-- **Tested first.** Chimera opens each template in a hidden Chrome, the way a chat shows pages, and its test plays it: it presses keys, taps, scores and loses. A skill whose test fails isn't given to any model. Chimera's own were tested before it was built. On your computer, a skill is tested once when it's new and again whenever it has changed. Testing needs Google Chrome, Chromium or Edge; a Mac without one gets a browser for it on **Models → Browse**, under **Picture and 3D tools**.
+- **Tested first.** Chimera opens each template in a hidden Chrome, the way a chat shows pages, and its test plays it: it presses keys, taps, scores and loses. A skill whose test fails isn't given to any model. Chimera's own were tested before it was built. On your computer, a skill is tested once when it's new and again whenever it has changed. Testing needs Google Chrome, Chromium or Edge, or on a Mac the **Browser for checking pages** on **Models → Browse**, under **Picture and 3D tools**. Once that one is there, Chimera uses it for every test and leaves your own alone.
 - **Only when you ask.** A skill goes with a message only when you call it by name, so a template never changes what you asked for behind your back. When your words fit one ("make a platformer", "a landing page for my bakery"), Chimera suggests it under the message box: **Start from /platformer?** adds it, and **×** leaves it out for that message. In a chat with a game, "make it look like an old film" brings up **Use /fx?**. Engines like DeepSeek get the list of skills when a chat starts, and read one when you ask for it.
 - **Or picked for you.** **Settings → Chats → Pick skills by themselves** brings back the way it was before 1.1.0: when a message to one of your Ollama models (or another computer's) points at a skill, that model decides whether the skill fits, and if it does, the skill's notes and template go with your message; new engine chats are told to use a skill whenever one fits. A chat that started from a game isn't given another game's skill by its words later, so "make the zombies faster" changes your game instead of pulling in another; a `/name` still adds one.
 - **What went with it.** A line under your message says which skill went with it, and **Session → Files it's seen** lists it. If the model you picked can't hold the skill and its answer (a small model on a smaller computer, say), the skill is left out and the reply says why.
@@ -1024,7 +1026,7 @@ Every round Chimera writes a **brief**: anything that broke first, the settled p
 - **Keep only rounds that don't go backwards** (off until you turn it on). A round that breaks a settled part, or looks less like the target than the best round so far, isn't kept. Chimera then puts back only the subject's own files that the reply itself wrote with its tools (an engine's write_file and edit_file) and that nobody has changed since, and the line under the reply names each one. It never puts back a file you changed, what a reply without tools changed, or what **Picture it now** pictured; then it says it put nothing back, and why. (A page in a reply can't be put back: the reply still holds it.)
 - **The filmstrip** in Session shows the main view in every round. Click a round to open it: each view, what changed, ← and → for the other rounds, and **Compare with…** for two rounds side by side.
 - **Where it's kept.** In the chat's folder, in a hidden `.vmc` folder that the model's tools can't read or change. One chat keeps a visual memory in a folder: a second chat on the same folder is told whose it is and asked to use a folder of its own. Turning it off keeps it, and turning it on again carries on from it. Deleting the chat leaves the folder alone, and the next chat on it can carry it on.
-- **Needs** Blender for `.blend` files, Blender scripts and 3D models (the one Chimera finds, recorded when the memory starts), and a Chrome for pages (Google Chrome, Chromium, Edge, or the one **Models → Browse** gets for a Mac without any). A picture needs nothing more.
+- **Needs** Blender for `.blend` files, Blender scripts and 3D models (the one Chimera finds, recorded when the memory starts), and a Chrome for pages (Google Chrome, Chromium, Edge, or the one **Models → Browse** gets for a Mac). A picture needs nothing more.
 
 **Long tasks.** In a chat with the visual memory on, a long task in looping mode (**Keep going until done**) keeps one of its own. Each round whose Blender script runs to its end is pictured: Chimera runs the script once more for it, in the same sandbox as the check, with its random numbers seeded, compares it with the round before and settles parts by the same rule, the task being the first round's request and the critique each round worked from the next ones'. The next round's planner, workers and combine get the record after the critique. Between two rounds that got as far, the one that broke nothing settled is kept; with **Keep only rounds that don't go backwards** on, a round that broke what was settled isn't kept at all, and the reply's note says which. The task's card has a line a round ("Visual memory: Round 3 · 2 settled · 1 broken"). Each task's is kept in the chat's folder under `.vmc-tasks`, apart from the chat's own.
 
@@ -1127,6 +1129,15 @@ In order, most common first:
 <summary><b>Chimera says Ollama isn't running</b></summary>
 
 Chimera starts an Ollama of its own when none is running, so you should see this only when that's switched off (**Settings → Advanced → Ollama**), when it's told to use another address, or when Ollama won't start. **Network** then says why, and has a button to try again. Two usual causes: another program is using port 11434, or the models are on an external drive that macOS is asking you about (click **Allow**). Ollama's own log is `ollama/ollama.log` in Chimera's data folder.
+
+</details>
+
+<details>
+<summary><b>On my Mac a click on Chrome opens nothing</b></summary>
+
+Chimera tries pages and games out in a hidden browser. When that's your own Google Chrome, Chromium or Edge, macOS takes it for open as long as a hidden one runs, and hands your click to that one. It's over in seconds, but while [a page is tried out](#a-web-page-is-tried-out) or your computers make [a pixel game](#a-pixel-game-that-grows) it can happen again and again.
+
+**Models → Browse → Picture and 3D tools → Browser for checking pages** gets a browser just for this: Google's Chrome for Testing, about 200 MB to download. Only Chimera uses it, it never shows, and from then on your own opens whenever you click it. Should it ever not start, Chimera uses yours again, and its row says so and offers to get it anew.
 
 </details>
 

@@ -86,9 +86,9 @@ function atoolRow(t, compact) {
       line = `What it downloaded is kept, and Install goes on from there.${t.needs ? ` Still needs ${esc(t.needs)}.` : ""}`;
       act = btn("data-atool-install", "Install", false);
       break;
-    default:
-      state = t.needs ? "Not installed" : "Not ready";
-      line = t.needs ? `Needs ${esc(t.needs)}.` : esc(t.note || "");
+    default: // with a note beside what it needs, it's here and doesn't do: a browser that doesn't start, a Blender that's too old
+      state = t.needs && !t.note ? "Not installed" : "Not ready";
+      line = [esc(t.note || ""), t.needs ? `Needs ${esc(t.needs)}.` : ""].filter(Boolean).join(" ");
       act = btn("data-atool-install", t.needs ? "Install" : "Check again", !t.needs);
   }
   if (compact) {
@@ -126,18 +126,19 @@ function getEdit() {
 }
 
 // toolPlace is a place in someone else's words that need a tool: its Install, how far that is, and nothing once it's there
-// (or where there's no such row). toolPlaces keeps them as the state is.
+// (or where there's no such row). The words before it were true when they were written: a browser that's there by now, this
+// one or your own, is said. toolPlaces keeps them as the state is.
 const toolPlace = (id) => `<span class="atool-here" data-atool-here="${esc(id)}">${toolHere(id)}</span>`;
 function toolHere(id) {
   const t = atoolOf(id) || {}, j = t.job || {};
   const size = (String(t.needs || "").match(/\(([\d.]+ [MG]B)/) || [])[1]; // of its download, as its row says it
   const get = (words) => `<button type="button" class="btn small" data-atool-install="${esc(id)}">${words}${size ? ` (${esc(size)})` : ""}</button>`;
+  if (id === "chrome" && (t.there || t.state === "ready")) return "There's one now.";
   switch (t.state) {
     case "missing": case "stopped": return t.needs ? get("Get one") : "";
     case "failed": return `<span class="err">${esc(t.note || "It didn't finish.")}</span> ${get("Try again")}`;
     case "waiting": return "Getting one: it starts when the other install is done.";
     case "running": return `Getting one${j.total > 0 ? `: ${atoolGB(j.done)} of ${atoolGB(j.total)}` : "…"}`;
-    case "ready": return id === "chrome" ? "There's one now." : ""; // the words before it were true when they were written
   }
   return "";
 }

@@ -61,6 +61,8 @@ has(h, ["Not for this computer", "These need an NVIDIA graphics card"], "one row
 check(!h.includes("<button") && !h.includes("Takes about"), "nothing to press or room to count for one that can't be here");
 h = row({ state: "missing", needs: "", note: "the model download lacks vae/", need_gb: 2 });
 has(h, ["Not ready", "the model download lacks vae/", ">Check again<"], "nothing missing on disk, but its Head says no");
+h = row({ state: "missing", id: "chrome", needs: "Google's Chrome for Testing 159 (202 MB download)", note: "It didn't start the last time, so Chimera uses your own <Chrome> for now.", need_gb: 0.6, free_gb: 100 });
+has(h, ["Not ready · ", "It didn&#39;t start the last time, so Chimera uses your own &lt;Chrome&gt; for now. Needs Google&#39;s Chrome for Testing 159 (202 MB download).", ">Install<", "Takes about 600 MB"], "one that's here and doesn't start says so, and what another takes");
 
 h = row({ state: "running", job: { state: "running", phase: "Downloading Z-Image Turbo's model from Hugging Face", done: 12.3e9, total: 32.9e9, rate: 48e6, secs: 300 } });
 has(h, ["Installing", "Downloading Z-Image Turbo&#39;s model from Hugging Face: 12.3 GB of 32.9 GB at 48 MB/s, about", "to go", 'style="width:37%"', 'data-atool-stop="zimage">Stop<'], "downloading");
@@ -195,6 +197,7 @@ const press = async (id) => { const b = { dataset: { atoolInstall: id }, hasAttr
   has(at({ state: "failed", note: "it didn't work here", needs: "Google's Chrome for Testing 159, which is downloaded already" }), [">Try again<"], "failed after its download");
   check(at({ state: "ready", needs: "" }) === "There's one now.", `once it's there: ${place.html}`);
   check(at({ state: "ready", needs: "its newer version (202 MB download)" }) === "There's one now.", "and there's a newer one");
+  for (const state of ["missing", "stopped", "failed", "running"]) check(at({ state, there: true, note: "it didn't work here", job: { state } }) === "There's one now.", `with a browser of your own by now, whatever became of this one: ${place.html}`);
   check(at(null) === "", "nothing where there's no such row");
   place.dataset.atoolHere = "chimera3d";
   page.setS({ asset_tools: [{ ...c3d, state: "ready" }] });
@@ -208,8 +211,10 @@ const press = async (id) => { const b = { dataset: { atoolInstall: id }, hasAttr
   check(page.noBrowser() === page.noBrowser(why), "where the page itself says so");
   check(page.noBrowser("Chrome couldn't start here (Chrome stopped as it started)") === "", "other words about Chrome get nothing");
   check(page.noBrowser("") === "", "no words, nothing");
+  on("macOS", [{ ...br, state: "missing", there: true }]);
+  check(page.noBrowser(why).replace(/<[^>]+>/g, "") === " There's one now.", `a Mac that has one by now: ${page.noBrowser(why)}`);
   on("macOS", []);
-  check(page.noBrowser(why) === "", "a Mac that has one by now");
+  check(page.noBrowser(why) === "", "a Mac that Chimera has none for");
   on("Linux", []);
   check(page.noBrowser(why).replace(/<[^>]+>/g, "") === " Install Google Chrome (google.com/chrome), and Chimera uses it." && page.noBrowser(why).includes('href="https://www.google.com/chrome/" target="_blank" rel="noopener"'), `on Linux: ${page.noBrowser(why)}`);
   check(page.noBrowser(`${why} (Google Chrome, from google.com/chrome, does it)`) === "", "said once");

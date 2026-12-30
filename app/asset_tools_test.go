@@ -925,7 +925,11 @@ func TestAssetToolRoutes(t *testing.T) {
 			ids = append(ids, v.ID)
 		}
 	}
-	if strings.Join(ids, " ") != "zimage hunyuan3d trellis rig scenes blender chimera3d rembg" {
+	want := "zimage hunyuan3d trellis rig scenes blender chimera3d rembg"
+	if ownChromeUnsupported() == "" { // whatever browser is there (asset_tools_chrome_test.go)
+		want += " chrome"
+	}
+	if strings.Join(ids, " ") != want {
 		t.Fatalf("list: %v", ids)
 	}
 	if w := do("POST", "/api/asset-tools/houdini/install", true); w.Code != 400 || !strings.Contains(w.Body.String(), "no tool called") {
