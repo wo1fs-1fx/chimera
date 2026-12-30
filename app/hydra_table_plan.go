@@ -439,8 +439,22 @@ func measuredKind(kind string) bool {
 	return kind == tableNumber || kind == tableYear || kind == tableDate
 }
 
-// tableKind is a column's kind, also where a model has a word of its own for it; "" for none.
+var (
+	aYearRe = regexp.MustCompile(`(?i)^\W*(?:calendar )?(?:year|jahr|jahreszahl|année|an|año|ano|anno|jaar)\W*$`)
+	anAgeRe = regexp.MustCompile(`(?i)\b(?:ages?|aged|old|alter|âge|edad|età|idade|leeftijd|life ?(?:span|time|expectancy)|lebens\w*|duration|dauer|durée|duración|durata|how long|lasts?|lasted)\b`)
+)
+
+// tableKind is a column's kind, also where a model has a word of its own for it; "" for none. A number that's measured in "Jahr" is a year: the
+// first ascents of the highest mountains were all sent back, since nothing says what 1862 is measured in.
 func tableKind(c *tableColumn) string {
+	k := kindSaid(c)
+	if k == tableNumber && aYearRe.MatchString(c.Unit) && !anAgeRe.MatchString(c.Name+" "+c.Asked+" "+c.Counts) {
+		return tableYear
+	}
+	return k
+}
+
+func kindSaid(c *tableColumn) string {
 	k := strings.ToLower(strings.TrimSpace(c.Kind))
 	switch k {
 	case "text", "string", "name", "":

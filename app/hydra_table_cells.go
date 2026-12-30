@@ -199,7 +199,7 @@ func (c *tableColumn) ownPart(value string, t *tableThing) string {
 		}
 		value = firstOf(best, value)
 	}
-	if label, says, ok := strings.Cut(value, ": "); ok && len(strings.Fields(label)) < 8 && len(strings.Fields(says)) > 3 && t.named(label) {
+	if label, says, ok := strings.Cut(value, ": "); ok && (c.ownHeading(label) || len(strings.Fields(label)) < 8 && len(strings.Fields(says)) > 3 && t.named(label)) {
 		value = says
 	}
 	return strings.Trim(value, "\"“”`' ")

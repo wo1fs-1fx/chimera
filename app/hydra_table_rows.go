@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -441,7 +442,7 @@ var (
 	belongsRe     = regexp.MustCompile(`(?i)^\W*BELONGS\W+(yes|no)\b\W*(.*)$`)
 	answerRe      = regexp.MustCompile(`^\W*(\d{1,2})\W*[.:)|]\s*(.*)$`)
 	citedRe       = regexp.MustCompile(`(?i)[\[(]\s*lines?\s*(\d{1,3}(?:\s*[,;&–-]\s*\d{1,3})*)\s*[\])]|\[\s*(\d{1,3}(?:\s*[,;&–-]\s*\d{1,3})*)\s*\]`)
-	theLineRe     = regexp.MustCompile(`(?i)\b(?:in |on |by |see )?(?:the )?lines?\s*$`)
+	theLineRe     = regexp.MustCompile(`(?i)(?:^\W*|[.,;:("“”–—-]\s*|\b(?:in|on|by|see|from|as|and|since|while|where)\s+)(?:the )?lines?\s*$`) // but the Red Line is one of a railway
 	pointSaidRe   = regexp.MustCompile(`(?i)POINT\W*(\d{1,2})\W+(A|B|NEITHER)\b`)
 )
 
@@ -563,7 +564,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 			}
 			if !there || tableNothing.MatchString(x.value) {
 				told.cells[k] = tableCell{Why: "The pages that were read don't say it."}
-				if n, says := r.p.Columns[k].passedOver(lines, t, all, forms); n > 0 && only == nil {
+				if n, says := r.p.Columns[k].passedOver(lines, r.titles(t), t, all, forms); n > 0 && only == nil {
 					bad[i+1] = fmt.Sprintf("%d (NOT THERE): line %d has the heading of this column and says: %s. When that's about %s, answer with what it says.", i+1, n, cutAtWord(says, 200), t.name)
 				}
 				continue
@@ -595,13 +596,19 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 			}
 		}
 		if again, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Chat: said.Chat, Most: answerTime(on, long), Tokens: long, Words: fmt.Sprintf(tableRowBack, strings.Join(list, "\n"))}); err == nil {
+			first, had, stays := answers, map[int]tableCell{}, 0
 			_, _, answers = readAnswers(again.Text, len(cols))
-			had := map[int]tableCell{}
 			for i := range bad {
 				had[i] = told.cells[cols[i-1]]
 			}
 			still := hold(answers, bad)
-			r.count("cells put right", len(bad)-len(still))
+			for i := range bad { // whoever was sent to a line and says NOT THERE once more was right from the start
+				if x, there := first[i]; (!there || tableNothing.MatchString(x.value)) && told.cells[cols[i-1]].empty() && still[i] == "" {
+					stays++
+				}
+			}
+			r.count("cells sent back", -stays)
+			r.count("cells put right", len(bad)-len(still)-stays)
 			for i, c := range had {
 				if told.cells[cols[i-1]].empty() && !c.empty() { // it had held, and was only not the newest
 					told.cells[cols[i-1]] = c
@@ -623,15 +630,17 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 
 // passedOver is a line with the column's own heading and an answer under it, for whoever says that no line has one: two wrote NOT THERE
 // beside "Countries: Kazakhstan, Russia". 0 for none.
-func (c *tableColumn) passedOver(lines []tableLine, t *tableThing, all []*tableThing, forms map[string]tableForm) (int, string) {
+func (c *tableColumn) passedOver(lines []tableLine, titles map[string]string, t *tableThing, all []*tableThing, forms map[string]tableForm) (int, string) {
 	if c.Kind == tableQuote || c.Kind == tableYesNo || c.Kind == tableOne {
 		return 0, ""
 	}
 	for i, l := range lines {
 		from, row := 0, strings.Contains(l.text, " | ")
+		if row && !t.headsRow(l.text) || !row && !t.named(titles[l.url]) { // it's about something else
+			continue
+		}
 		for _, part := range strings.Split(l.text, " | ") {
-			if label, says, ok := strings.Cut(part, ": "); ok && len(strings.Fields(label)) < 7 && c.headsIt(label) && squashed(says) != "" && !tableNothing.MatchString(says) &&
-				(!row || t.named(l.text)) && t.strays(l.text, from, all) == "" {
+			if label, says, ok := strings.Cut(part, ": "); ok && c.ownHeading(label) && squashed(says) != "" && !tableNothing.MatchString(says) && t.strays(l.text, from, all) == "" {
 				if _, bad := c.check(says, part, forms[l.url]); bad == "" {
 					return i + 1, part
 				}
@@ -640,6 +649,28 @@ func (c *tableColumn) passedOver(lines []tableLine, t *tableThing, all []*tableT
 		}
 	}
 	return 0, ""
+}
+
+// ownHeading is whether a heading is the column's name or one of the words pages use for it, with nothing else but brackets: "Countries" and
+// "Length (km)", but neither "Year started" for the year it was finished nor "Elk River Bridge" for the longest river.
+func (c *tableColumn) ownHeading(label string) bool {
+	bare := func(s string) string { return squashed(namesAsideRe.ReplaceAllString(s, " ")) }
+	is := bare(label)
+	return is != "" && slices.ContainsFunc(append([]string{c.Name}, c.Look...), func(s string) bool { return bare(s) == is })
+}
+
+// headsRow is whether a row is the thing's own: the first name in it is the thing's. That of a town's football club only has it in it, and that
+// of a river that ends in this one names it as well.
+func (t *tableThing) headsRow(row string) bool {
+	for _, part := range strings.Split(row, " | ") {
+		if _, name, ok := strings.Cut(part, ": "); ok {
+			part = name
+		}
+		if name := strings.Join(nameTokens(namesAsideRe.ReplaceAllString(part, " ")), " "); strings.IndexFunc(name, unicode.IsLetter) >= 0 {
+			return slices.Contains(t.marks, name)
+		}
+	}
+	return false
 }
 
 // ---------- whether it's what the message asked for ----------
