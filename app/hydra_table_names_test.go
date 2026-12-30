@@ -247,6 +247,17 @@ func TestANameTakesItsLineAlong(t *testing.T) {
 	}
 }
 
+// The Neman had the Amazon's length, whose name goes on with Ene–Mantaro (Dec 30 2026). A name is looked for by its words.
+func TestANameIsFoundByItsWords(t *testing.T) {
+	pg := &tablePage{lines: []string{"River: Tide–Tambo–Ene–Mantaro | Length: 6,400 km", "London and Donau", "The Don | Length: 1,870 km", "Neman | Length: 937 km", "On the Volga's banks", "ElkCanyon National Park", "Fern", "Moor is a town", "中国最长的河流是长江。", "Café Éclair"}}
+	find := pg.finds()
+	for name, want := range map[string]int{"Neman": 3, "Don": 2, "Volga": 4, "Elk Canyon National Park": 5, "Fern Moor": -1, "长江": 8, "Cafe Eclair": 9, "Ene": 0, "Tam": -1, "": -1, "Dona": -1} {
+		if got, there := find(name); got != want || there != (want >= 0 || name == "Fern Moor") {
+			t.Errorf("%q is in line %d, on the page: %v", name, got, there)
+		}
+	}
+}
+
 // wikiKnows has Wikipedia know some articles, by their title and its few words on them, and where other titles lead.
 func wikiKnows(t *testing.T, about, led map[string]string) *tableWorld {
 	w := newTableWorld(t)

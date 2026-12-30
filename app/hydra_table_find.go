@@ -1222,19 +1222,45 @@ func (r *tableRun) namesOn(ctx context.Context, on hydraLane, pg *tablePage) (fo
 			}
 		}
 	}
-	there := make([]string, len(pg.lines))
-	for i, l := range pg.lines {
-		there[i] = squashed(l)
-	}
+	find := pg.finds()
 	for _, n := range nameLines(strings.Join(rest, "\n"), tableNamesEach+20) {
-		if i := slices.IndexFunc(there, func(l string) bool { return strings.Contains(l, squashed(n)) }); i >= 0 { // the line goes along, for whoever looks it over
+		if i, there := find(n); i >= 0 { // the line goes along, for whoever looks it over
 			found = append(found, tableFound{name: n, line: cutAtWord(pg.lines[i], tableLineMost), at: pg.url, by: pg.url})
-		} else if strings.Contains(strings.Join(there, ""), squashed(n)) { // else it's one the model knows, or made up
+		} else if there { // else it's one the model knows, or made up
 			found = append(found, tableFound{name: n, by: pg.url})
 		}
 	}
 	r.l.says(said.Chat, countOf(len(found), "name", "names"))
 	return found, nil
+}
+
+// finds tells in which line of a page a name stands first, -1 for none, and whether it's on the page at all. It goes by the name's words:
+// "Neman" is also in "Tambo–Ene–Mantaro", and had the Amazon's length for its own. Only a long one may be written in one there, or apart.
+func (pg *tablePage) finds() func(name string) (line int, there bool) {
+	words, all := make([]string, len(pg.lines)), make([]string, len(pg.lines))
+	for i, l := range pg.lines {
+		words[i], all[i] = strings.Join(nameTokens(l), " "), squashed(l)
+		if apart := strings.NewReplacer("–", " ", "—", " ").Replace(l); apart != l { // "Ob–Irtysh" is one name, and "Volga—the longest" isn't
+			words[i] += " | " + strings.Join(nameTokens(apart), " ")
+		}
+	}
+	allWords, together := " "+strings.Join(words, " ")+" ", strings.Join(all, "")
+	return func(name string) (int, bool) {
+		as, run := " "+strings.Join(nameTokens(name), " "), squashed(name)
+		if run == "" {
+			return -1, false
+		}
+		in := func(l string) bool { return strings.Contains(l, as+" ") || strings.Contains(l, as+"s ") } // the Volga's
+		if i := slices.IndexFunc(words, func(l string) bool { return in(" " + l + " ") }); i >= 0 {
+			return i, true
+		}
+		if utf8.RuneCountInString(run) < 8 && !strings.ContainsFunc(run, func(r rune) bool {
+			return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Thai)
+		}) {
+			return -1, in(allWords)
+		}
+		return slices.IndexFunc(all, func(l string) bool { return strings.Contains(l, run) }), strings.Contains(together, run)
+	}
 }
 
 // namingLines is what of a page may name things: its headings and short points first, then its beginning.
