@@ -441,6 +441,9 @@ feed:
 	return s
 }
 
+// madeUpRe is what breaks where a page got a made-up answer from its server at home, or may: something isn't in it.
+var madeUpRe = regexp.MustCompile(`\(in promise\)|undefined|is not a function|iterable|JSON`)
+
 // walkPage walks one page.
 func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk) {
 	ctx, cancel := context.WithTimeout(ctx, walkPageTime)
@@ -544,9 +547,14 @@ func (r *pageRig) walkPage(ctx context.Context, folder, rel string) (w pageWalk)
 		defer log.mu.Unlock()
 		// It didn't get what it had asked for, and what broke for that isn't its fault. What breaks without that as well is said then, so this
 		// time isn't kept.
-		if log.unheard > m.unheard {
-			log.exceptions, log.errors = log.exceptions[:min(m.exceptions, len(log.exceptions))], log.errors[:min(m.errors, len(log.errors))]
-			return nil
+		if log.unheard > m.unheard || log.madeUp > m.madeUp {
+			at, own := min(m.exceptions, len(log.exceptions)), []string(nil)
+			if log.unheard == m.unheard { // it was answered, if not by its server: what no answer can bring about is its own
+				own = slices.DeleteFunc(slices.Clone(log.exceptions[at:]), func(x string) bool {
+					return madeUpRe.MatchString(x) && !strings.Contains(x, "is not defined")
+				})
+			}
+			log.exceptions, log.errors = append(log.exceptions[:at:at], own...), log.errors[:min(m.errors, len(log.errors))]
 		}
 		for _, x := range append(append([]string(nil), log.exceptions[min(m.exceptions, len(log.exceptions)):]...), log.errors[min(m.errors, len(log.errors)):]...) {
 			if !knownErrs[x] {
@@ -1296,7 +1304,7 @@ func (w *pageWalk) sendForm(ctx context.Context, h *pageHands, i int, open func(
 			}
 			// It isn't sent, and nothing says why: not the browser, which says it for a field of its own kind that it can
 			// show, and not the page.
-			if !v.Gone && v.Fields > 0 && len(broke(m)) == 0 && v.Refused == 0 && !v.Taken && v.Said == "" && !v.Marked && len(v.Bad) == 0 && len(left()) == 0 {
+			if !v.Gone && v.Fields > 0 && len(broke(m)) == 0 && mark().unheard == m.unheard && mark().madeUp == m.madeUp && v.Refused == 0 && !v.Taken && v.Said == "" && !v.Marked && len(v.Bad) == 0 && len(left()) == 0 {
 				add("mute", 2, v.At, "the form %s says nothing when only its box to tick is left empty: it isn't sent, and nothing shows why, so its button seems broken. Say it beside the box", what(v))
 			}
 			break
@@ -1325,6 +1333,7 @@ func (w *pageWalk) sendForm(ctx context.Context, h *pageHands, i int, open func(
 		case again:
 			continue
 		}
+		unheard := now.unheard > m.unheard || now.madeUp > m.madeUp // what it says or doesn't may be for want of its server's answer
 		leaves := slices.ContainsFunc(left(), func(s string) bool {
 			return strings.HasPrefix(s, "sending") || strings.HasPrefix(s, "going") || s == "reloading"
 		})
@@ -1345,14 +1354,14 @@ func (w *pageWalk) sendForm(ctx context.Context, h *pageHands, i int, open func(
 		case len(v.Bad) > 0 && (v.Refused > 0 || !formThanksRe.MatchString(v.Said)):
 			add("refuses", 2, v.At, "the form %s refuses ordinary answers: %s", what, strings.Join(v.Bad, "; "))
 		case v.Changed || v.Said != "":
-			if !v.Taken && refusal(v.Said) {
+			if !v.Taken && !unheard && refusal(v.Said) {
 				add("refuses", 2, v.At, "the form %s, filled in with ordinary answers, says “%s”", what, capRunes(v.Said, 120))
 			} else if leaves {
 				add("formgoes", 2, v.At, "sending the form %s takes the visitor off the page: nothing on this site takes it, so stop it (preventDefault) and say it worked", what)
 			}
 		case leaves:
 			add("formgoes", 2, v.At, "sending the form %s only loads a page again: nothing tells the visitor it worked", what)
-		case v.Button != "": // with none, its fields may do their work as they're filled in
+		case v.Button != "" && !unheard: // with none, its fields may do their work as they're filled in
 			add("formdead", 1, v.At, "the form %s does nothing when it's sent filled in: no message, no change", what)
 		}
 	}

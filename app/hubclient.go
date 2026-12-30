@@ -242,6 +242,9 @@ func (c *HubClient) HandIn(ctx context.Context, req submitReq, most time.Duratio
 		id  string
 		err error
 	}
+	if err := ctx.Err(); err != nil { // called off before: the host needn't hear of it
+		return "", err
+	}
 	got := make(chan answer, 1)
 	go func() {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), most)

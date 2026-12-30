@@ -47,6 +47,7 @@ func serverAtHome(t *testing.T) (url string, came func() []string) {
 				}
 				if head[0]&0xf == 1 {
 					put("socket: " + string(body))
+					_, _ = c.Write(append([]byte{0x81, byte(len(body))}, body...)) // and everybody hears it
 				}
 			}
 		}
@@ -55,7 +56,7 @@ func serverAtHome(t *testing.T) (url string, came func() []string) {
 		w.Header().Set("Access-Control-Allow-Headers", "*, Authorization")
 		w.Header().Set("Content-Type", "application/json")
 		if q.Method != "OPTIONS" {
-			_, _ = io.WriteString(w, `{"state": "on", "message": {"content": "hello"}, "lamps": ["one", "two"]}`)
+			_, _ = io.WriteString(w, `{"state": "on", "message": {"content": "hello"}, "lamps": ["one", "two"], "results": [{"title": "One"}]}`)
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -91,7 +92,16 @@ try { const r = await fetch("HOME/api/contact", { method: "POST", credentials: "
 		"one button asks and breaks, the other only breaks": {out + `<button id="a">Refresh</button> <button id="b">Draw</button><script>function draw() { ` + draw + ` } document.getElementById("a").onclick = () => { fetch("HOME/on").catch(() => {}); draw(); }; document.getElementById("b").onclick = () => { draw(); };</script>`, "", "Draw"},
 		"it asks ten times a second, and a button breaks": {out + `<button id="b">Draw</button><script>setInterval(() => fetch("HOME/state?t=" + Date.now()).then((r) => r.json()).then((d) => { ` + show("d.state") + ` }).catch(() => {}), 100); document.getElementById("b").onclick = () => { ` + draw + ` };</script>`,
 			"GET /state", "Draw"},
-		"a lamp by a socket": {out + `<button id="b">Lamp off</button><script>const s = new WebSocket("HOME/ws".replace("http", "ws")); s.onopen = () => s.send("hello"); document.getElementById("b").onclick = () => s.send("lamp off");</script>`, "socket: hello", ""},
+		"a lamp by a socket":           {out + `<button id="b">Lamp off</button><script>const s = new WebSocket("HOME/ws".replace("http", "ws")); s.onopen = () => s.send("hello"); document.getElementById("b").onclick = () => s.send("lamp off");</script>`, "socket: hello", ""},
+		"a socket that isn't open yet": {out + `<button id="b">Lamp on</button><script>document.getElementById("b").onclick = () => { const s = new WebSocket("HOME/ws".replace("http", "ws")); s.send("lamp on"); ` + show(`"On."`) + ` };</script>`, "", "CONNECTING"},
+		"a chat over a socket": {`<ul id="all"></ul><form id="f"><label>Message <input id="m" autocomplete="off"></label><button>Send</button></form><script>const ws = new WebSocket("HOME/ws".replace("http", "ws")); ws.onmessage = (e) => { const li = document.createElement("li"); li.textContent = e.data; document.getElementById("all").append(li); };
+document.getElementById("f").addEventListener("submit", (e) => { e.preventDefault(); const m = document.getElementById("m"); if (m.value) { ws.send(m.value); m.value = ""; } });</script>`, "", ""},
+		"a search whose results are all it shows": {`<form id="f"><label>Search <input name="q" required></label><button>Search</button></form><ul id="list"></ul><script>document.getElementById("f").onsubmit = async (e) => { e.preventDefault(); const r = await fetch("HOME/api/search?q=" + encodeURIComponent(e.target.q.value)); const d = await r.json();
+document.getElementById("list").innerHTML = d.results.map((x) => "<li>" + x.title + "</li>").join(""); };</script>`, "", ""},
+		"a question whose answer is all it shows": {`<form id="f"><label>Question <input name="q" required></label><button>Ask</button></form><p id="answer"></p><script>document.getElementById("f").onsubmit = async (e) => { e.preventDefault(); const a = document.getElementById("answer");
+try { const r = await fetch("HOME/ask", { method: "POST", body: JSON.stringify({ q: e.target.q.value }) }); const d = await r.json(); a.textContent = d.message.content; } catch (x) { a.textContent = "Error: " + x.message; } };</script>`, "", ""},
+		"its own fault beside what it sends as it opens": {out + `<script>fetch("HOME/visit", { method: "POST" }).catch(() => {}); document.getElementById("nope").textContent = "x";</script>`, "", "as it opens, a script breaks"},
+		"its own fault once it has sent something":       {out + `<button id="b">Lamp</button><script>document.getElementById("b").onclick = async () => { await fetch("HOME/lamp", { method: "POST", body: "{}" }); showToast("The lamp is on."); };</script>`, "", "showToast is not defined"},
 		"a lamp by a picture, a beacon and a worker": {out + `<button id="a">Picture</button> <button id="b">Beacon</button> <button id="c">Worker</button><script>const w = new Worker(URL.createObjectURL(new Blob(["onmessage = () => fetch('HOME/worker', { method: 'POST', body: 'x' })"])));
 document.getElementById("a").onclick = () => { new Image().src = "HOME/off.png"; ` + show(`"Asked."`) + ` }; document.getElementById("b").onclick = () => { navigator.sendBeacon("HOME/beacon", "x"); ` + show(`"Sent."`) + ` }; document.getElementById("c").onclick = () => { w.postMessage(1); ` + show(`"Off."`) + ` };</script>`, "", ""},
 	} {

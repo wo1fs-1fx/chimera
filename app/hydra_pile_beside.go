@@ -489,6 +489,9 @@ func restOf(goal string, it textItem) string {
 func lastParagraphs(goal string, it textItem) (out []textItem) {
 	open := false
 	for _, l := range linesOfText(goal[it.From:it.To] + restOf(goal, it)) {
+		if open && it.From+l.from > it.To && out[len(out)-1].To <= it.To { // what stands right below its end is a paragraph of its own
+			open = false
+		}
 		switch {
 		case l.blank():
 			open = false
@@ -529,7 +532,7 @@ var (
 )
 
 // belowRe is what may stand in a mail below its closing: a P.S., the mail that it answers, a line of the phone's.
-var belowRe = regexp.MustCompile(`(?i)^\W*(?:p\. ?p?\.? ?s\b|pp?s\b|sent from\b|gesendet (?:von|mit)\b|get outlook\b|(?:on|am|le|el|il) [^\n]{5,120}(?:\n[^\n]{0,60})?(?:wrote|schrieb[^\n]{0,60}|a écrit|escribió|ha scritto) ?:)|^\s*(?:>|-{2,} ?\p{L})`)
+var belowRe = regexp.MustCompile(`(?i)^\W*(?:p\. ?p?\.? ?s\b|pp?s\b|sent from\b|gesendet (?:von|mit)\b|get outlook\b|(?:this|diese|ce|cet|este) (?:e-?mail|message|nachricht|courriel|mensaje|correo)\b|please consider the environment\b|(?:on|am|le|el|il) [^\n]{5,120}(?:\n[^\n]{0,60})?(?:wrote|schrieb[^\n]{0,60}|a écrit|escribió|ha scritto) ?:)|^\s*(?:>|-{2,} ?\p{L})`)
 
 // ownVoice is whether a paragraph is in the voice of whoever wrote the thing, or closes it, or stands below that.
 func ownVoice(text string) bool {
@@ -576,8 +579,8 @@ func closingLine(text string) (end int, word string) {
 			continue
 		}
 		end = l.to
-		for _, x := range lines[i+1:] {
-			if n := len(strings.Fields(x.s)); n == 0 || n > 3 && endsLike(x.s) == '.' || wishRe.MatchString(x.s) {
+		for k, x := range lines[i+1:] {
+			if n := len(strings.Fields(x.s)); n == 0 || n > 3 && endsLike(x.s) == '.' || wishRe.MatchString(x.s) && !(k == 0 && strings.HasPrefix(x.s, "Max ")) && !streetRe.MatchString(x.s) {
 				break
 			}
 			end = x.to
@@ -607,7 +610,7 @@ func signedOff(goal string, items []textItem) (from, end int, sure bool) {
 	it := items[len(items)-1]
 	text := goal[it.From:it.To] + restOf(goal, it)
 	at, word := closingLine(text)
-	if at == 0 || 3*closed < 2*(len(items)-1) {
+	if at == 0 || !closes(text[:at]) || 3*closed < 2*(len(items)-1) {
 		return 0, 0, false
 	}
 	doubt := false
@@ -616,15 +619,18 @@ func signedOff(goal string, items []textItem) (from, end int, sure bool) {
 		if before == 0 {
 			break
 		}
-		if 2*named > closed && !signsName(text[:before]) { // "Many thanks in advance!" in the middle of it
+		between := strings.TrimSpace(text[before:cut])
+		if between == "" || !closes(text[:before]) || 2*named > closed && !signsName(text[:before]) { // "Many thanks in advance!" in the middle of it
+			cut = before
 			continue
 		}
-		// "Best, Mia", then "All of it in French." and then "Thanks!": that's how the person closes, and no closing of the mail's. Where the
-		// others end with that word too a model says whose it is.
-		if slices.ContainsFunc(strings.Split(text[before:cut], "\n\n"), func(s string) bool { return !ownVoice(s) && (wishRe.MatchString(s) || orderRe.MatchString(s)) }) {
-			at, doubt = before, words[word]
+		if olderMailRe.MatchString(between) { // the mail that it answers, with a closing of its own
 			break
 		}
+		// "Best, Mia", then "All of it in French." and then "Thanks!": that's how the person closes, and no closing of the mail's. Where the
+		// others end with that word too, or what's between is no plain wish, "I'd like them in French.", a model says whose it is.
+		at, doubt = before, words[word] || !slices.ContainsFunc(strings.Split(between, "\n\n"), func(s string) bool { return !ownVoice(s) && (wishRe.MatchString(s) || orderRe.MatchString(s)) })
+		break
 	}
 	from = at
 	for {
@@ -636,7 +642,8 @@ func signedOff(goal string, items []textItem) (from, end int, sure bool) {
 		}
 		wish := false // on the line right below, "Keep all of them short.", which may be the mail's as well
 		for _, l := range linesOfText(ps)[1:] {
-			wish = (wishBeginsRe.MatchString(l.s) || isOrder(l.s)) && !ownVoiceRe.MatchString(l.s)
+			first, _ := utf8.DecodeRuneInString(strings.TrimSpace(l.s))
+			wish = (wishBeginsRe.MatchString(l.s) || aboutAnswersRe.MatchString(l.s) || isOrder(l.s)) && !ownVoiceRe.MatchString(l.s) && !unicode.IsLower(first) // not "…, who were away,\nwith nobody to open"
 			if wish || partingLine(l.s) {
 				ps = strings.TrimRight(ps[:l.from], " \t\r\n")
 				break
@@ -661,6 +668,32 @@ func signedOff(goal string, items []textItem) (from, end int, sure bool) {
 	return it.From + from, it.From + at, !doubt && (rest == "" || !ownVoice(rest) && (wishRe.MatchString(rest) || orderRe.MatchString(rest)))
 }
 
+// closes is whether the closing that a text ends with is one by the whole of its line: "Many thanks in advance!", "Best, Mia", or "Bien à vous,"
+// with the name right below. "Thanks for the quick delivery." and "Liebe Frau Keller," begin with such a word as well, and the mail goes on.
+func closes(text string) bool {
+	lines := linesOfText(text)
+	for i, l := range slices.Backward(lines) {
+		words := strings.Fields(alikeText(l.s))
+		if len(words) == 0 || !closings[strings.Trim(words[0], ",.!:;-–—")] {
+			continue
+		}
+		name := slices.IndexFunc(words, func(w string) bool {
+			w = strings.Trim(w, ",.!:;-–—")
+			return w != "" && !closings[w] && !slices.Contains(closingWith, w)
+		})
+		last := words[len(words)-1]
+		return name < 0 || len(words)-name < 4 && (!strings.ContainsAny(last[len(last)-1:], ".,:;!?") || utf8.RuneCountInString(last) == 2) ||
+			strings.HasSuffix(last, ",") && i+1 < len(lines) && !lines[i+1].blank()
+	}
+	return false
+}
+
+// streetRe is a street that begins like a wish: "In der Au 5, 80331 München" is no "In French, please".
+var streetRe = regexp.MustCompile(`^\W*(?:In|Im|Am|Auf|Auf der) (?:(?:der|den|dem|the) )?\p{Lu}[\p{L}-]+(?: \p{Lu}[\p{L}-]+)? \d+[a-z]?\b`)
+
+// olderMailRe is the mail that another one answers, below the closing of that, where no marks stand before its lines.
+var olderMailRe = regexp.MustCompile(`(?i)^(?:[-_]{3,}[^\n]*\s+)?(?:from|von|de|da|van|expéditeur|remitente) ?: ?[^\n]*\n\W{0,3}\p{L}[\p{L} ]{0,14}:|^-{3,} ?\p{L}[^\n]*-{3,}|^(?:on|am|le|el|il) [^\n]{5,120}(?:\n[^\n]{0,60})?(?:wrote|schrieb[^\n]{0,60}|a écrit|escribió|ha scritto) ?:\s+[^>\s]`)
+
 // signsName is whether a text ends with somebody's name, "Best, Mia", and not with the closing alone, "Many thanks in advance!".
 func signsName(text string) bool {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
@@ -674,7 +707,7 @@ func signsName(text string) bool {
 var closingWith = strings.Fields("in advance again so much very for your the help to you all a have nice day and wishes dank im voraus schon jetzt für ihre die hilfe grüßen grüssen einen schönen tag noch d'avance pour votre aide por su ayuda de antemano")
 
 // aboutAnswersRe is something said about the answers, which whoever wrote one of the mails has no reason to.
-var aboutAnswersRe = regexp.MustCompile(`(?i)\b(?:(?:all|each|every|the|your) (?:answers?|repl(?:y|ies)|letters?)|(?:alle|jede|die) (?:antwort(?:en)?|briefe?)|(?:toutes les|chaque|les) réponses?|(?:todas las|cada|las) respuestas?)\b`)
+var aboutAnswersRe = regexp.MustCompile(`(?i)\b(?:(?:all|each|every) (?:answers?|repl(?:y|ies)|letters?)|(?:the|your) (?:answers|replies|letters)|(?:alle|jede) (?:antwort(?:en)?|briefe?)|die (?:antworten|briefe)|(?:toutes les|chaque|les) réponses?|(?:todas las|cada|las) respuestas?)\b`)
 
 // postscriptRe is how a P.S. begins.
 var postscriptRe = regexp.MustCompile(`(?i)^\W{0,3}(?:p\. ?p?\.? ?s\b|pp?s\b)[.:, \t–—-]*`)

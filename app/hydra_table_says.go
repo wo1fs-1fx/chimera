@@ -131,8 +131,8 @@ func (r *tableRun) factRow(t *tableThing) string {
 var (
 	saysHereRe = regexp.MustCompile(`(?im)^\W*SENTENCES(?:\W*$|[*_ ]*:[*_ ]*)`)
 	saysEndRe  = regexp.MustCompile(`(?m)^\W*END\W*$`)
-	saysToRe   = regexp.MustCompile(`\]\s*(?:[–—,;&-]|and|und|et|y|e|en)\s*\[`)   // [1, 3]–[14], and "[3] and [8]"
-	saysFromRe = regexp.MustCompile(`\[[\d\s,;&]*\d\s*[–—-]\s*\d[\d\s,;&–—-]*\]`) // [1, 3–14]
+	saysToRe   = regexp.MustCompile(`\]\s*(?:[–—,;&、，-]|and|or|und|sowie|oder|et|ou|y|o|e|en|of|i|oraz|och|og|と|和|及)\s*\[`) // [1, 3]–[14], and "[3] and [8]"
+	saysFromRe = regexp.MustCompile(`\[[\d\s,;&]*\d\s*[–—-]\s*\d[\d\s,;&–—-]*\]`)                                           // [1, 3–14]
 	refsRe     = regexp.MustCompile(`\s*\[\s*(\d{1,3}(?:\s*[,;&]\s*\d{1,3})*)\s*\]`)
 	countedRe  = regexp.MustCompile(`(?i)\b(?:most|least|largest|biggest|smallest|highest|lowest|longest|shortest|heaviest|lightest|newest|oldest|latest|earliest|cheapest|fewest|majority|average|all|none|only|every|half)\b`)
 )
@@ -155,13 +155,13 @@ func saidSentences(text string) (all []string) {
 		l = strings.TrimSpace(strings.ReplaceAll(nameMarkRe.ReplaceAllString(l, ""), "**", ""))
 		from := 0
 		put := func(to int) {
-			if s := strings.TrimSpace(l[from:to]); len(strings.Fields(refsRe.ReplaceAllString(s, ""))) >= 4 { // else it's only a name
+			if s := strings.TrimSpace(l[from:to]); len(strings.Fields(refsRe.ReplaceAllString(s, ""))) >= 4 || len(easternRunRe.FindAllString(s, -1)) >= 6 { // else it's only a name
 				all = append(all, s)
 			}
 			from = to
 		}
 		for _, m := range refsRe.FindAllStringIndex(l, -1) {
-			end := m[1] + len(l[m[1]:]) - len(strings.TrimLeft(l[m[1]:], ".!?"))
+			end := m[1] + len(l[m[1]:]) - len(strings.TrimLeft(l[m[1]:], ".!?。！？"))
 			if next, _ := utf8.DecodeRuneInString(strings.TrimLeft(l[end:], " ")); end == len(l) || !unicode.IsLower(next) && !unicode.IsPunct(next) {
 				put(end)
 			}
@@ -175,7 +175,10 @@ func saidSentences(text string) (all []string) {
 }
 
 // hangsRe is a sentence that hangs in the air once its lines are taken out of it: "The largest has to come from [2]."
-var hangsRe = regexp.MustCompile(`(?i)(?:\b(?:lines?|from|on|in|against|see|and|with|of|by|to|at|as|or|the|zeilen?|aus|von|mit|und|lignes?|de|et|líneas?|con|y|righ[ae])|[,(])[\s.!?)]*$`)
+var hangsRe = regexp.MustCompile(`(?:\b(?:from|on|in|against|see|and|with|of|by|to|at|as|or|the|von|und|de|et|con|y)|\b(?:[Ss]ee|[Ii]n|[Oo]n|[Ff]rom|by|with|against|counted|[Cc]heck)(?: the)? lines?|\b(?:[Ii]n|[Aa]us|[Ss]iehe|[Ll]aut|den|der) Zeilen?|\b(?:à la|aux|[Vv]oir|[Vv]oir la|[Ss]elon la) lignes?|\b(?:en las?|[Vv]er) líneas?|\b(?:alla|alle|nella|nelle|[Vv]edi) righ[ae]|[,(])[\s.!?)]*$`)
+
+// aloudRe is somebody who thinks about what to write: "The user wants the size", "I need to say".
+var aloudRe = regexp.MustCompile(`\bI(?:['’](?:ll|m|ve|d)| (?:need|have|can|will|should|must|could|want|think|only|also|am|see|use|mention))\b|\b[Ll]et me\b|\b[Tt]he user\b|\b(?:first|second|third|next|last|my|these|this) sentences?\b|\bcounted lines?\b`)
 
 // spacesHeld is a sentence with the plain spaces in its figures made ones that don't break, as French has them: "1 366,2 km²" is no 1.
 func spacesHeld(s string) string {
@@ -188,19 +191,24 @@ func spacesHeld(s string) string {
 	}
 }
 
+// easternRunRe is a sign of a language that has no spaces between its words.
+var easternRunRe = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}]`)
+
 var spacedRe = regexp.MustCompile(`(\d) (\d{3})\b`)
 
 // speaksOf is whether a sentence has anything of the table in it: a figure, a row, a column, or a word for what its things are.
 func (r *tableRun) speaksOf(s string, in []*tableThing) bool {
 	words := nameTokens(s)
-	return hasDigit(s) || slices.ContainsFunc(words, func(w string) bool { return countNames[w] > 1 || r.p.kind[w] }) || slices.ContainsFunc(in, func(t *tableThing) bool { return t.named(s) }) ||
+	return hasDigit(s) || slices.ContainsFunc(words, func(w string) bool { return countNames[w] > 1 || r.p.kind[w] }) || slices.ContainsFunc(in, func(t *tableThing) bool {
+		return t.named(s) || slices.ContainsFunc(t.cells, func(c tableCell) bool { return len(c.Value) > 3 && wordsStand(s, c.Value) }) // "Most of them are in Norland"
+	}) ||
 		slices.ContainsFunc(r.p.Columns, func(c *tableColumn) bool { return c.about(s) })
 }
 
 // refsLast is whether a sentence names its lines where it was asked to, at its end: "[2]: Population stats" is none.
 func refsLast(s string) bool {
 	at := refsRe.FindAllStringIndex(s, -1)
-	return len(at) > 0 && at[0][0] > 0 && strings.Trim(s[at[len(at)-1][1]:], " .!?…\"”“»)") == ""
+	return len(at) > 0 && at[0][0] > 0 && strings.Trim(s[at[len(at)-1][1]:], " .!?…\"”“»)。！？」）") == ""
 }
 
 // holdsSentence is what's wrong with a sentence, "" when each of its figures and names stands in the lines it names, or in
@@ -222,7 +230,7 @@ func holdsSentence(s string, lines []string, facts int, message string, own ...s
 	if !refsLast(s) {
 		return "the lines it rests on don't stand at its end"
 	}
-	if hangsRe.MatchString(refsRe.ReplaceAllString(s, "")) {
+	if t := refsRe.ReplaceAllString(s, ""); hangsRe.MatchString(t) || aloudRe.MatchString(t) {
 		return "it speaks of the lines, not of the table"
 	}
 	s = refsRe.ReplaceAllString(s, "")
@@ -242,7 +250,7 @@ func holdsSentence(s string, lines []string, facts int, message string, own ...s
 			return fmt.Sprintf("%q isn't in %s", w, lineNames(on))
 		}
 	}
-	for _, w := range strangeNames(s, src+"\n"+message) {
+	for _, w := range strangeNames(easternRunRe.ReplaceAllString(s, " "), src+"\n"+message) {
 		return fmt.Sprintf("%q isn't in %s", w, lineNames(on))
 	}
 	if w := countedRe.FindString(s); w != "" && slices.Min(on) > facts {
@@ -399,7 +407,11 @@ func (r *tableRun) says(in []*tableThing) []string {
 		var out []string
 		for _, s := range all {
 			if s = strings.TrimSpace(refsRe.ReplaceAllString(s, "")); s != "" && !saidAgain(s, out) {
-				out = append(out, sentence(strings.ReplaceAll(s, " .", ".")))
+				if s = strings.ReplaceAll(s, " .", "."); strings.HasSuffix(s, "。") {
+					out = append(out, s)
+					continue
+				}
+				out = append(out, sentence(s))
 			}
 		}
 		return out[:min(len(out), 4)], nil

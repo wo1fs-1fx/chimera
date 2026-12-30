@@ -582,8 +582,10 @@ func (r *pageRig) keep(cc *cdpConn, m cdpMsg) bool {
 			asks := want == "GET" || want == "HEAD"
 			if !first {
 				l.mu.Lock()
-				if l.stayed++; asks || home(p.Request.URL) { // it hears nothing, or not what its server at home would say
+				if l.stayed++; asks {
 					l.unheard++
+				} else if home(p.Request.URL) { // it doesn't hear what its server would say
+					l.madeUp++
 				}
 				l.mu.Unlock()
 			}

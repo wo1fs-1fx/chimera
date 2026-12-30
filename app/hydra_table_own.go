@@ -45,8 +45,10 @@ var (
 	ownNameEndsRe   = regexp.MustCompile(`^["”»*_']* *(?:$|[\r\n\t,;:|(]|[–—-]\s|[$€£¥])`)
 	ownRemarkRe     = regexp.MustCompile(`^\p{Ll}`)
 	ownNoteWordRe   = regexp.MustCompile(`^(?:` + ownNoteWords + `)[.,;:!?]?$`)
-	ownNoteRe       = regexp.MustCompile(`(?:^|[^\p{L}])(?:` + ownNoteWords + `)(?:[^\p{L}]|$)|[$€£¥]\s?\d|\d\s?[$€£¥]|\S@\S`)
+	ownMaybeWordRe  = regexp.MustCompile(`^(?:` + ownMaybeWords + `)$`)
+	ownNoteRe       = regexp.MustCompile(`(?:^|[^\p{L}])(?:(?:` + ownNoteWords + `)(?:[^\p{L}]|$)|(?:` + ownMaybeWords + `)\s+\p{Ll}|(?:(?:to|for|from|with) (?:me|us)|of mine)(?:[^\p{L}]|$))|[$€£¥]\s?\d|\d\s?[$€£¥]|\S@\S`)
 	ownSmallRe      = regexp.MustCompile(`^(?:an?|the|and|or|of|to|in|on|at|by|for|from|with|without|into|over|under|upon|as|vs?\.?|n|de|la|le|les|du|des|del|della|di|da|do|dos|das|der|die|den|dem|und|von|vom|van|zu|zum|zur|am|im|el|los|las|y|e|et|og|och|en|i|och)$`) // what a name may have in it
+	ownKnownRe      = regexp.MustCompile(`(?i)\b(?:customers?|clients?|suppliers?|vendors?|contractors?|partners?|kund\p{L}*|lieferant\p{L}*|fournisseurs?|clientes?|proveedor(?:es)?|clienti|fornitor[ei]|klant(?:en)?|leveranciers?|klien\p{L}*|dostawc\p{L}*)\b`)        // whom somebody deals with
 	ownTitleRe      = regexp.MustCompile(`^(?:the|an?|and|or|of|de|la|le|el|der|die|das|und|et|y|e)\b`)                                                                                                                                                                     // "The Moor, the Tide and the Harbor"
 )
 
@@ -54,7 +56,11 @@ const ownAnds = `(?:and|or|und|oder|sowie|et|y|e|&|as well as|en|og|och|i|и|ve)
 
 // ownNoteWords are words of somebody who notes something for themselves: of people they know, of money, of what's to be done. Not with
 // a capital, as in "Toyota, US" and "Mi Band 8".
-const ownNoteWords = `[Ii]|[Ii]['’]m|[Ii]['’]ve|my|me|mine|we|us|our|he|she|him|her|his|they|them|their|you|your|owes?|paid|pays|unpaid|never|call|ask|ich|mein\p{L}*|mir|mich|wir|uns\p{L}*|nie|ruf\p{L}*|zahl\p{L}*|je|j['’]\p{L}+|mon|ma|mes|nous|notre|jamais|leurs?|votre|vos|yo|mis?|nosotros|nuestr[oa]s?|sus?|nunca|io|mi[ao]|loro|nostr[oa]|mai|mijn|onze|nooit|nigdy`
+const ownNoteWords = `[Ii]['’]m|[Ii]['’]ve|my|he|she|him|her|his|they|them|their|you|your|owes?|paid|pays|unpaid|never|call|ask|ich|mein(?:e[mnrs]?)?|mir|mich|wir|uns(?:er(?:e[mnrs]?)?)?|nie|ruf(?:en?|t)?|zahl\p{L}*|j['’]\p{L}+|nous|notre|jamais|leurs?|votre|vos|nosotros|nuestr[oa]s?|sus?|nunca|loro|nostr[oa]|mijn|onze|nooit|nigdy`
+
+// ownMaybeWords are such words only with an ordinary one behind them, "I love it": "Part I", "Springfield, ma", "12 yo", "5 mi" and
+// "chiang mai" have them too.
+const ownMaybeWords = `[Ii]|me|we|us|our|je|mon|ma|mes|yo|mis?|io|mi[ao]|mai`
 
 // ownMarks are what parts the cells of a line, and a name from what's said of it. Those of a pasted table come first.
 var ownMarks = []*regexp.Regexp{regexp.MustCompile(`\t`), regexp.MustCompile(`\s*\|\s*`), ownDashRe, regexp.MustCompile(`\s*;\s*`), regexp.MustCompile(`:(?:\s+|$)`), ownPauseRe}
@@ -174,8 +180,13 @@ func beginsBy(mark *regexp.Regexp, s string) bool {
 // figure, or before the "Inc." of a company.
 func partsNames(s string, at []int) bool {
 	a, b := s[:at[0]], s[at[1]:]
-	if a == "" || strings.Count(a, "(") > strings.Count(a, ")") || strings.Count(a, "“") > strings.Count(a, "”")+strings.Count(a, "„") || strings.Count(a, "„") > strings.Count(a, "“")+strings.Count(a, "”") || strings.Count(a, `"`)%2 == 1 {
+	if a == "" || strings.Count(a, "(") > strings.Count(a, ")") {
 		return false
+	}
+	if i := strings.LastIndexAny(a, "\"“”„"); i >= 0 { // the last one opens some, unless a word or a figure stands right before it: “Heat”, 55"
+		if before, _ := utf8.DecodeLastRuneInString(a[:i]); i == 0 || unicode.IsSpace(before) || strings.ContainsRune("([", before) {
+			return false
+		}
 	}
 	return !strings.Contains(s[at[0]:at[1]], ",") || !ownFirmRe.MatchString(b) && !(at[1]-at[0] == 1 && figureDigit(a[len(a)-1]) && ownThousandRe.MatchString(b))
 }
@@ -275,9 +286,10 @@ func partOfLines(lines []string, heads, tails [2]string) (parts []string) {
 // capitals that's where somebody is spoken of: "cedar freight" of "cedar freight they never call".
 func nameBefore(s string) string {
 	ws := strings.Fields(s)
-	low := len(ws) > 0 && ownRemarkRe.MatchString(ws[0])
+	low := len(ws) > 0 && ownRemarkRe.MatchString(ws[0]) && strings.ToLower(ws[0]) == ws[0] // and not "iPhone 13 belongs to Mia"
 	for i, w := range ws {
-		if i > 0 && ownRemarkRe.MatchString(w) && (low && ownNoteWordRe.MatchString(w) || !low && !ownSmallRe.MatchString(w)) {
+		note := ownNoteWordRe.MatchString(w) || ownMaybeWordRe.MatchString(w) && i+1 < len(ws) && ownRemarkRe.MatchString(ws[i+1])
+		if i > 0 && ownRemarkRe.MatchString(w) && (low && note || !low && !ownSmallRe.MatchString(w)) {
 			for i > 1 && ownSmallRe.MatchString(ws[i-1]) {
 				i--
 			}
@@ -393,6 +405,10 @@ func (r *tableRun) namesAlone(names []string) []string {
 		for k, kind := range got {
 			votes[k]++
 			switch kind {
+			case "WHO": // of a company that's as often somebody they know there
+				if r.p.firms || ownKnownRe.MatchString(r.p.One) {
+					notes[k]++
+				}
 			case "NOTE":
 				notes[k]++
 			case "TITLE":
@@ -411,7 +427,7 @@ func (r *tableRun) namesAlone(names []string) []string {
 	}
 	for i, s := range out {
 		if s != names[i] {
-			out[i] = strings.Trim(s, ownEdges)
+			out[i] = strings.TrimRight(s, ownEdges+"\"“”„«»")
 		}
 		times[squashed(out[i])]++
 	}

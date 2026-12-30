@@ -11,7 +11,8 @@ const walkKitJS = `(() => {
   const state = /^(is-|has-|js-|in$|on$|show|shown|visible|active|open|opened|reveal|revealed|current|loaded|ready)/;
   const K = { els: [], tidy, state, told: 0 };
   // What a press says through a socket goes nowhere, as whatever else it sends (pageRig.keep sees no sockets): "lamp off" would put it out.
-  if (window.WebSocket) WebSocket.prototype.send = function () { K.told++; };
+  // One that isn't open yet throws, as it always does: that's the page's own mistake.
+  if (window.WebSocket) { const send = WebSocket.prototype.send; WebSocket.prototype.send = function (...a) { if (this.readyState === 0) return send.apply(this, a); K.told++; }; }
   K.name = (el) => {
     let n = el.tagName.toLowerCase();
     if (el.id) return n + "#" + el.id;
@@ -812,13 +813,13 @@ const walkFormJS = `(async (a) => {
   const how = (f) => { const box = own(f); return [f, ...(f.labels || []), box, ...box.querySelectorAll("*")].slice(0, 30).map((e) => { const c = getComputedStyle(e); return [c.borderTopColor, c.borderTopWidth, c.borderBottomColor, c.borderLeftColor, c.outlineColor, c.outlineStyle, c.color, c.boxShadow, c.backgroundColor].join("|"); }).join("/") + (box.innerText || ""); };
   const plain = need.map(how);
   const before = new Set(lines()), n = K.stir.n, look = looks();
-  let refused = 0, sent = 0, kept = null;
+  let refused = 0, sent = 0, kept = null; K.told = 0;
   form.addEventListener("invalid", () => { refused++; }, true);
   addEventListener("submit", (e) => { sent++; setTimeout(() => { kept = e.defaultPrevented; }, 0); }, true);
   const b = sends;
   if (b) { out.button = K.called(b); if (b.disabled) out.off = true; else b.click(); } else if (form.requestSubmit) form.requestSubmit();
   await K.wait(700);
-  out.refused = refused; out.sent = sent; out.kept = kept !== false; out.changed = K.stir.n - n > 1;
+  out.refused = refused; out.sent = sent; out.kept = kept !== false; out.changed = K.stir.n - n > 1 || K.told > 0;
   out.said = [...new Set(lines())].filter((l) => !before.has(l)).join(" / ").slice(0, 220);
   const bad = form.isConnected ? [...form.elements].filter((f) => f.getAttribute("aria-invalid") === "true" || refused && f.willValidate && !f.validity.valid) : [];
   const typed = fields.filter((f) => /^(INPUT|TEXTAREA)$/.test(f.tagName) && !/^(checkbox|radio|range|color)$/.test(f.type) && !trap(f)); // it took them: they're gone or empty, or there's nothing left to send with

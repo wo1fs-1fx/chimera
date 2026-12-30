@@ -237,8 +237,9 @@ func (p *pile) saysNumber(i int, text string) bool {
 	})
 }
 
-// dayBehindRe is a number with a whole day behind it: the 3 of "3. July 4, 1776" is none of that day's.
-var dayBehindRe = regexp.MustCompile(`^\d{1,4}[.):\]]\s+\p{L}+\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:\D|$)`)
+// dayBehindRe is a number with a whole day behind it: the 3 of "3. July 4, 1776" is none of that day's. In "3. Oktober 14:30 Uhr" and "15. März
+// 44 v. Chr." it is.
+var dayBehindRe = regexp.MustCompile(`^\d{1,4}[.):\]]\s+\p{L}+\.?\s+\d{1,2}(?:(?:st|nd|rd|th)\b|\s*(?:,|\.?$)|\s+\d{3,4}\b)`)
 
 // titled says whether a text begins with a name as its title: "## Mail 17", "**The Clock Mender** at the gate", "Bergen: …".
 // One whose first sentence happens to begin with it, "Bergen swallows you in colours", isn't.

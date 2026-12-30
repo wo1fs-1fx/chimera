@@ -216,6 +216,10 @@ func TestAStepCalledOffAsItsHandedIn(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Error("whoever stopped it waits for the host")
 	}
+	// And one that's called off before the host needn't hear of.
+	if _, err := (&HubClient{}).HandIn(ctx, submitReq{}, time.Second); err != context.Canceled {
+		t.Errorf("called off before: %v", err)
+	}
 	close(answer)
 	waitUntil(t, "the host to hear that nobody wants it", func() bool {
 		hub.mu.Lock()
