@@ -59,6 +59,8 @@ type DeviceSelf struct {
 	Name  string  `json:"name"`
 	Owner string  `json:"owner"`
 	Info  SysInfo `json:"info"`
+	// Holding is the computer whose layers of a cable pair's model fill its memory now (cable.go).
+	Holding string `json:"holding,omitempty"`
 }
 
 type SettingsView struct {
@@ -181,7 +183,7 @@ func (a *App) buildState() UIState {
 	s := UIState{
 		Version: Version,
 		Built:   builtWords(),
-		Device:  DeviceSelf{ID: cfg.DeviceID, Name: cfg.DeviceName, Owner: cfg.Owner, Info: a.sysInfo()},
+		Device:  DeviceSelf{ID: cfg.DeviceID, Name: cfg.DeviceName, Owner: cfg.Owner, Info: a.sysInfo(), Holding: a.cable.Holding()},
 		Ollama:  ost,
 		Lending: lv,
 		Hosting: a.hostingView(),

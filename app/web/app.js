@@ -4278,12 +4278,12 @@ function syncRegen() {
   const all = $$(".msg.assistant", $("#messages"));
   all.forEach((el, i) => {
     const r = $('[data-msg-act="regen"]', el), m = el._m;
-    if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && !m.long_run && (chat.current || liveUnsaved(el)));
+    if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && (!m.long_run || lrNothing(m)) && (chat.current || liveUnsaved(el)));
   });
   // A message with a run after it stays as it's written: the run and its steps would go with it (GenManager.Start).
   let run = false;
   for (const el of $$("#messages > .msg").reverse()) {
-    run = run || !!(el._m && el._m.long_run);
+    run = run || !!(el._m && el._m.long_run && !lrNothing(el._m));
     const b = $('[data-msg-act="edit"]', el);
     if (b) setProp(b, "hidden", run);
   }
