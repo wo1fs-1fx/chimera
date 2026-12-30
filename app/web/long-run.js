@@ -112,7 +112,7 @@ const lrTokens = (list) => list.reduce((n, s) => n + (s.tokens || 0), 0);
 // lrFar is what stands beside the title: how far it is and how long it still takes, or what it came to.
 function lrFar(r, bs, folded, now = Date.now()) {
   const n = lrSums(r, now), on = n.devices > 1 ? ` on ${n.devices} computers` : "", all = lrTokens(r.steps || []), prompts = plural(n.steps, "prompt");
-  if (r.state === "stopped") return `Stopped after ${lrTime(n.past)}: ${prompts}${on}`;
+  if (r.state === "stopped") return `${r.naught ? "Came to nothing" : "Stopped"} after ${lrTime(n.past)}: ${prompts}${on}`;
   if (r.state === "done") return [`Done: ${bs.length > 1 ? plural(bs.length, "step") : prompts}${on}`, r.folded ? "" : lrTime(n.past), all ? `${fmtNum(all)} tokens in total` : ""].filter(Boolean).join(" · ");
   const at = bs.filter((b) => b.stands === "now"), next = bs.find((b) => b.stands === "next"), i = bs.indexOf(at[0]) + 1;
   // Whatever leads it may be gone, or may be at something of its own: how long nothing has happened says so.
@@ -125,7 +125,7 @@ function lrFar(r, bs, folded, now = Date.now()) {
 function lrStepHTML(r, b, i, open, now = Date.now()) {
   const seen = new Map(b.prompts.filter((s) => s.device).map((s) => [s.device, s])), names = [...seen.values()].map(lrName), live = r.state === "working" && b.stands === "now";
   const on = names.length ? `On ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]}` : "", left = live && b.phases.length === 1 ? lrLeft(r, b.phases[0], now) : 0;
-  const says = b.stands === "done" ? [on, b.prompts.length ? plural(b.prompts.length, "prompt") : r.hydra ? "By Chimera, without a model" : plural(0, "prompt"), b.tokens ? `${fmtNum(b.tokens)} tokens` : "", b.secs ? lrSpan(b.secs) : ""]
+  const says = b.stands === "done" ? [on, b.prompts.length ? plural(b.prompts.length, "prompt") : r.hydra ? (/mend/i.test(b.id) ? "Nothing to mend" : "By Chimera, without a model") : plural(0, "prompt"), b.tokens ? `${fmtNum(b.tokens)} tokens` : "", b.secs ? lrSpan(b.secs) : ""]
     : live ? [on, b.rounds > 1 ? `round ${b.round} of ${b.rounds}` : "", `${fmtNum(b.over)} of ${plural(b.of, "prompt")} done`, left ? lrLeftWords(left) : ""]
     : r.state !== "working" ? ["Not reached"] : [i ? `After step ${i}` : "First", b.rounds > 1 ? plural(b.rounds, "round") : "", b.usual ? `usually ${lrTime(b.usual)}` : ""];
   const led = b.stands === "done" ? "ice" : live ? "wait pulse" : "wait", is = b.stands === "done" ? "done" : live ? "at work" : "not begun";
@@ -353,6 +353,10 @@ async function lrStop(run) {
   try { await api("POST", `/api/runs/${encodeURIComponent(run)}/stop`); } catch (e) { toast(e.message, true); }
 }
 
+// lrNothing is whether nothing came of a run of Hydra's, or it was stopped before anything had: its message can be sent again
+// then, or changed, as with any reply (ranForNothing in hydra_lead.go).
+const lrNothing = (m) => !!m.long_run && !!m.long_run.hydra && m.long_run.state !== "working" && !m.content && !m.long_run.made;
+
 // ---------- what it came to, under the block ----------
 // fillLongRun fills a run's message: the block, and under it its words, its pages and its files. Each of the three is drawn
 // again only when it's another, so a page that plays there goes on while the block above it changes.
@@ -362,22 +366,25 @@ function fillLongRun(el, m) {
   const body = $(".body", el), tools = $(".msg-tools", el), r = m.long_run, held = afterWeb(el, m), live = r.state === "working";
   if (!body._parts) { body._parts = [1, 2, 3].map(lrDiv()); body.replaceChildren(body._parts[1], body._parts[0], body._parts[2]); body.classList.add("lr-made"); } // what it made comes first: that's what you were waiting for
   const [said, pages, files] = body._parts, key = JSON.stringify([pagesWritten(m), r.made || 0, live, held]);
-  lrWords(said, m.content || "", live);
+  lrWords(said, m.content || "", live, held);
   if (pages._key !== key) { pages._key = key; lrPages(pages, m, held); }
   lrFiles(files, m);
-  tools.hidden = !m.content || live;
-  $('[data-msg-act="regen"]', tools).hidden = true;
+  const nothing = lrNothing(m), copy = $('[data-msg-act="copy"]', tools);
+  tools.hidden = live || (!m.content && !nothing);
+  $('[data-msg-act="regen"]', tools).hidden = !(nothing && lastAssistant(el) && chat.current);
+  if (copy) copy.hidden = !m.content;
   $(".meta", el).textContent = "";
 }
 
 // lrWords has the run's words stand there as a written reply's do. They may come a piece at a time while the others are still
 // written (hydra_pieces.go): then what's there already stays as it is, with what's marked or opened in it, and only what's
 // new is put after it. live: more may come.
-function lrWords(box, words, live) {
-  if (box._words !== words) {
+function lrWords(box, words, live, held = "") { // held: the chat has read the web, so a page in them waits for a click
+  const key = `${held}\n${words}`;
+  if (box._words !== key) {
     const fresh = lrDiv()(), was = box._said || [];
-    fresh.innerHTML = words && md(words);
-    box._words = words;
+    fresh.innerHTML = words && md(words, { held });
+    box._words = key;
     box._said = [...fresh.children].map((x, i) => {
       const html = x.outerHTML, old = was[i];
       if (old && old.html === html) return old;

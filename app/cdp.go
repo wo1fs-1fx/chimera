@@ -262,8 +262,10 @@ func (cc *cdpConn) close() {
 
 // ---------- headless Chrome ----------
 
-// chromePath is a Chrome (or Chromium, or Edge) on this computer, "" when there's none: the
-// person's own, else Chimera's (asset_tools_chrome.go). CHIMERA_CHROME names one to use instead.
+// chromePath is the Chrome (or Chromium, or Edge) that hidden ones are started from on this computer, "" when there's
+// none. On a Mac that's Chimera's own, where it has one (asset_tools_chrome.go): while a hidden one runs from the
+// person's, macOS takes that for open, and a click on it opens nothing. Without it, or when it doesn't start, it's the
+// person's, as everywhere else. CHIMERA_CHROME names one to use instead of any.
 func chromePath() string {
 	if p := os.Getenv("CHIMERA_CHROME"); p != "" {
 		if _, err := os.Stat(p); err == nil {
@@ -271,6 +273,15 @@ func chromePath() string {
 		}
 		return ""
 	}
+	own := ownChromePath()
+	if own != "" && ownChromeUnsupported() == "" && !ownChromeRests(own) {
+		return own
+	}
+	return firstOf(personsChrome(), own)
+}
+
+// personsChrome is the person's own Chrome, Chromium or Edge, "" when they have none.
+func personsChrome() string {
 	var tries []string
 	switch runtime.GOOS {
 	case "darwin":
@@ -291,7 +302,7 @@ func chromePath() string {
 			return p
 		}
 	}
-	return ownChromePath()
+	return ""
 }
 
 // windowsChromes is where a Chrome is on Windows, and after it Edge, which every Windows has.
@@ -323,7 +334,30 @@ type headless struct {
 // startHeadless starts Chrome headless, with a profile of its own (none of the
 // person's) and DevTools on a free port it picks, and waits for it to say which.
 // extra are more switches (heldChrome's, to keep its pages off the internet).
+// Where Chimera's own doesn't start, the person's is started instead.
 func startHeadless(ctx context.Context, chrome string, width, height int, extra ...string) (*headless, error) {
+	if ownChromeApp(chrome) == "" {
+		return startThisChrome(ctx, chrome, width, height, extra...)
+	}
+	soon, over := ctx, context.CancelFunc(func() {})
+	if os.Getenv("CHIMERA_CHROME") == "" && personsChrome() != "" {
+		soon, over = context.WithTimeout(ctx, ownChromeWait) // so that there's time left for theirs
+	}
+	defer over()
+	h, err := startOwnChrome(soon, chrome, width, height, extra...) // asset_tools_chrome.go
+	if ctx.Err() == nil && ownChromeFell(chrome, err) {
+		if next := chromePath(); next != "" && next != chrome {
+			if errors.Is(err, errChromeLate) {
+				ownChromeSlow(chrome)
+			}
+			return startThisChrome(ctx, next, width, height, extra...)
+		}
+	}
+	return h, err
+}
+
+// startThisChrome starts that one and no other.
+func startThisChrome(ctx context.Context, chrome string, width, height int, extra ...string) (*headless, error) {
 	h, err := tryHeadless(ctx, chrome, width, height, extra...)
 	if errors.Is(err, errChromeAtStart) && ctx.Err() == nil {
 		// Seen once in thousands of starts, on a Mac: a Chrome that starts just as another one ends looks for its own
@@ -333,7 +367,10 @@ func startHeadless(ctx context.Context, chrome string, width, height int, extra 
 	return h, err
 }
 
-var errChromeAtStart = errors.New("Chrome stopped as it started")
+var (
+	errChromeAtStart = errors.New("Chrome stopped as it started")
+	errChromeLate    = errors.New("Chrome didn't start in time")
+)
 
 func tryHeadless(ctx context.Context, chrome string, width, height int, extra ...string) (*headless, error) {
 	profile, err := os.MkdirTemp("", "chimera-chrome-*")
@@ -380,7 +417,7 @@ func tryHeadless(ctx context.Context, chrome string, width, height int, extra ..
 			return nil, errChromeAtStart
 		case <-ctx.Done():
 			h.stop()
-			return nil, errors.New("Chrome didn't start in time")
+			return nil, errChromeLate
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

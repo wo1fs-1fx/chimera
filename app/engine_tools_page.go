@@ -94,6 +94,7 @@ type pageFacts struct {
 type pageLog struct {
 	mu         sync.Mutex
 	base       string // the page's folder address, for paths in it
+	own        string // and its own path there, when it's opened by that: errors in it are "the page"'s then (hydra_tried_round.go)
 	folder     string // the chat's folder, to tell a missing file from a refused one
 	page       string // its own text, to say on which of its lines a shader's mistake stands (page_shader.go)
 	badMap     bool   // its import map isn't JSON (importMapWords)
@@ -234,7 +235,7 @@ func (l *pageLog) notThere(u string) string {
 
 func (l *pageLog) short(u string) string {
 	if rest, ok := strings.CutPrefix(u, l.base); ok {
-		if rest == "" {
+		if rest == "" || rest == l.own {
 			return "the page"
 		}
 		if p, err := url.PathUnescape(rest); err == nil {
@@ -657,7 +658,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		return "Nothing was checked: " + err.Error(), "Couldn't check " + shown, true
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /preview/{token}/{path...}", ts.app.servePreview)
+	mux.HandleFunc("GET /preview/{token}/{path...}", ts.app.servePlayed)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
@@ -715,7 +716,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 		params any
 	}{
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Log.enable", nil}, {"Network.enable", nil},
-		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + "\n" + webgpuHookJS + map[bool]string{true: "\n" + threeHookJS + "\n" + loopsHookJS}[ts.set >= toolSetSite]}},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + "\n" + pageStorageJS + "\n" + webgpuHookJS + map[bool]string{true: "\n" + threeHookJS + "\n" + loopsHookJS}[ts.set >= toolSetSite]}},
 	} {
 		if _, err := cc.call(cctx, c.method, c.params); err != nil {
 			return "Nothing was checked: Chrome didn't do what was asked (" + err.Error() + ").", "Couldn't check " + shown, true

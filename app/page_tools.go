@@ -42,9 +42,12 @@ const c3dSizesFile = "c3d-sizes.js"
 // inChat: a chat's own frame asks for this page.
 func inChat(r *http.Request) bool { return r.URL.Query().Get("in") == "chat" }
 
-// shownPage is a page as this request gets it: with the script for thumbs on a phone (phone_preview.go), with the one for the
-// tabs in a chat, and else as it was written.
+// shownPage is a page as this request gets it: with somewhere to keep things when it's opened (page_storage.go), with the
+// script for thumbs on a phone (phone_preview.go), with the one for the tabs in a chat, and else as it was written.
 func shownPage(r *http.Request, page string) string {
+	if opensPage(r) {
+		page = withStorage(page)
+	}
 	if inChat(r) {
 		page = withPageTools(page)
 	}
@@ -95,10 +98,15 @@ func pageModels(page string) (at int, three, loader string) {
 }
 
 // firstInHead puts a script first in a page: right after <head>, else after <html>, else after the doctype, else at the very
-// start. The page is otherwise as written.
+// start, and always before its own first script: that may hold another page in its words, with a <head>. The page is otherwise
+// as written.
 func firstInHead(page, script string) string {
+	top := page
+	if loc := scriptOpenRe.FindStringIndex(page); loc != nil {
+		top = page[:loc[0]]
+	}
 	for _, re := range []*regexp.Regexp{headOpenRe, htmlOpenRe, doctypeRe} {
-		if loc := re.FindStringIndex(page); loc != nil {
+		if loc := re.FindStringIndex(top); loc != nil {
 			return page[:loc[1]] + script + page[loc[1]:]
 		}
 	}

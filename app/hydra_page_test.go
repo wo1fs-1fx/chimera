@@ -135,6 +135,13 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 		device("cable", "Cable", func(d *DeviceView) { d.Pairs = []PairView{{Role: "host", State: "ready"}} }, model("mid:14b", 14)))
 	add("small ones beside a big one", "", false, false, me(slots(4), false), device("old", "Old", nil, model("little:7b", 7)), device("other", "Other", nil, model("some:12b", 12)))
 	add("one lent by name only, picked on its computer", "dev:attic:asked:120b", false, false, me(slots(4), false), attic)
+	a.cable.mu.Lock()
+	a.cable.layers = &layerServer{hostName: "Attic", exited: make(chan struct{})}
+	a.cable.mu.Unlock()
+	add("a cable pair's layers fill this one, and the network hasn't heard of that yet", "", false, false, me(slots(4), false), attic)
+	a.cable.mu.Lock()
+	a.cable.layers = nil
+	a.cable.mu.Unlock()
 	b, err := json.Marshal(cases)
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +150,7 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 	if err := os.WriteFile(f, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range map[int]string{0: "Studio: plain:30b x1", 2: "Studio: plain:30b x3, Attic: mid:14b-quick x2, Laptop: own:35b x4, Tower: theirs:20b x1", 8: "Attic: mid:14b-quick x2, Laptop: own:35b x4", 15: "Studio: big x4, Attic: mid:14b-quick x2, Laptop: own:35b x4", 17: "Attic: mid:14b-quick x2", 9: "Attic: mid:14b-quick x2"} {
+	for i, want := range map[int]string{0: "Studio: plain:30b x1", 2: "Studio: plain:30b x3, Attic: mid:14b-quick x2, Laptop: own:35b x4, Tower: theirs:20b x1", 8: "Attic: mid:14b-quick x2, Laptop: own:35b x4", 15: "Studio: big x4, Attic: mid:14b-quick x2, Laptop: own:35b x4", 17: "Attic: mid:14b-quick x2", 9: "Attic: mid:14b-quick x2", 20: "Attic: mid:14b-quick x2"} {
 		if cases[i].Who != want {
 			t.Errorf("%s: %s, want %s", cases[i].What, cases[i].Who, want)
 		}
@@ -379,9 +386,23 @@ func TestAMessageWithHydraOn(t *testing.T) {
 
 	// A message after it is one computer's again, and that one can be changed.
 	o.answers = nil
-	o.next(toolsSay("Snow."))
+	o.next(toolsSay(fromOneHand), toolsSay("Snow.")) // after a run a short one is asked about as well
 	p.says("Thanks.")
 	p.untilTrue(`last()._m.content === "Snow." && last()._m.status === "" && edits() === "false,false,true" && !last().querySelector("[data-msg-act=regen]").hidden`, "answering the next")
+
+	// Stopped before anything had come of it, a run leaves its message as any reply does: it can be sent again, or changed.
+	cutting, _ := heldUp(t)
+	cut := toolsSay(threePieces)
+	cut.then = func(map[string]any) { cutting() }
+	o.next(toolsSay(inPieces), cut, toolsSay(fromOneHand), toolsSay("Ice."))
+	p.says("Write three texts about ice, frost and hail.")
+	p.untilTrue(`run().state === "working" && (run().steps || []).length === 1 && face() === "Stop"`, "having it cut")
+	p.press("#btn-send")
+	p.asked()
+	p.untilTrue(`run().state === "stopped" && face() === "Send" && edits() === "false,false,true,true" && !last().querySelector("[data-msg-act=regen]").hidden && last().querySelector("[data-msg-act=copy]").hidden`, "stopped, with nothing in it")
+	hydraDone(t, a, id)
+	p.press(`#messages > .msg:last-child [data-msg-act="regen"]`)
+	p.untilTrue(`last()._m.content === "Ice." && last()._m.status === "" && !run().hydra && $$("#messages > .msg").length === 8`, "answered after all")
 	for _, w := range []*aPage{p, q} {
 		if e := w.errors(); e != "" {
 			t.Errorf("errors on the page: %s", e)

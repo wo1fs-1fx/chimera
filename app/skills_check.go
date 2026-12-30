@@ -63,7 +63,7 @@ const skillTestKit = `const T = (() => {
   const frames = (n = 1) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); });
   const NAMED = { Space: " ", Enter: "Enter", Escape: "Escape", Tab: "Tab", Backspace: "Backspace", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ShiftLeft: "Shift", ShiftRight: "Shift" };
   const keyOf = (code) => NAMED[code] || (code.startsWith("Key") ? code.slice(3).toLowerCase() : code.startsWith("Digit") ? code.slice(5) : code);
-  const target = () => (document.activeElement && document.activeElement !== document.body ? document.activeElement : document);
+  const target = () => document.activeElement || document.body || document; // an element, as a person's key goes to: pages ask e.target.matches("input")
   const fire = (type, code) => target().dispatchEvent(new KeyboardEvent(type, { key: keyOf(code), code, bubbles: true, cancelable: true }));
   const down = (code) => fire("keydown", code);
   const up = (code) => fire("keyup", code);
@@ -231,7 +231,7 @@ func startPageRig(ctx context.Context, held bool, switches ...string) (*pageRig,
 		return nil, "Chimera couldn't serve pages (" + err.Error() + ")"
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /preview/{token}/{path...}", r.pa.servePreview)
+	mux.HandleFunc("GET /preview/{token}/{path...}", r.pa.servePlayed)
 	r.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = r.srv.Serve(ln) }()
 	r.port = ln.Addr().(*net.TCPAddr).Port
@@ -282,7 +282,7 @@ func (r *pageRig) open(ctx context.Context) (why string) {
 		params any
 	}{
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Log.enable", nil}, {"Network.enable", nil},
-		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument}},
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": pageInstrument + "\n" + pageStorageJS}},
 		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": pageW, "height": pageH, "deviceScaleFactor": 1, "mobile": false}},
 	} {
 		if _, err := r.cc.call(ctx, x.method, x.params); err != nil {
