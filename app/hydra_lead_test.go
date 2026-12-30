@@ -902,7 +902,7 @@ func TestWhatMayBeMoreThanOneThing(t *testing.T) {
 	}
 	for say, want := range map[string]bool{"one for each thing in ~/Papers/prices.csv, please": true, "Read “prices.csv” first": true, `look into C:\Texts\old`: true, "ten texts about Node.js and/or Vue.js": false,
 		"what stands on https://acme.example/shop.html": false, "Call /help. 24/7, that is, at Acme.com": false, "e.g. three of them...": false} {
-		if fileIn(say) != want {
+		if namesAFile(say) != want {
 			t.Errorf("%q names a file: %v", say, !want)
 		}
 	}

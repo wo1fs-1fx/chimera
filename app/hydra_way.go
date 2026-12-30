@@ -94,7 +94,7 @@ func (l *hydraLead) fromOneHand(gen *generation, s *Session) string {
 		return "/" + called[0] + " is made in one go"
 	case l.filed == "" && worksOnFiles(s) && hydraMoreGameWay(l.app, s) == nil:
 		return "this chat has files, which only its own model can read"
-	case l.filed == "" && l.hasTools(s) && (aboutFiles.MatchString(l.goal) || fileIn(l.goal)):
+	case l.filed == "" && l.hasTools(s) && (aboutFiles.MatchString(l.goal) || namesAFile(l.goal)):
 		return "it's about files, which this chat's own model can work with"
 	case len(l.lanes()) == 0:
 		return "no other computer is there for it"
@@ -108,7 +108,7 @@ var aboutFiles = regexp.MustCompile(`(?i)\b(files?|folders?|word document|docx?|
 
 // namesAFile is whether one of a message's words is a file or a folder with its path, or the name of a document: "for each thing in
 // ~/Documents/prices.csv". Not what only looks like a file's name, as Node.js does, nor the address of a page.
-func fileIn(text string) bool {
+func namesAFile(text string) bool {
 	return slices.ContainsFunc(strings.Fields(text), func(w string) bool {
 		w = strings.Trim(w, "\"'`“”‘’()[]<>,;:.!?*")
 		return !strings.Contains(w, "://") && (onDiskRe.MatchString(w) || documentRe.MatchString(w))
