@@ -803,6 +803,38 @@ func TestWhichModelAComputerDoesPiecesWith(t *testing.T) {
 	if m, _ := hydraModel(ms, "", false, func(ModelInfo) bool { return true }); m.Name != "own:90b" {
 		t.Errorf("with engines: %q", m.Name)
 	}
+	// Two versions of one model: the one that's loaded, however fast they are; with neither or both, the quicker one.
+	for _, x := range []struct {
+		q4, q8 bool
+		want   string
+	}{{true, false, "twice:q4"}, {false, true, "twice:q8"}, {false, false, "twice:q8"}, {true, true, "twice:q8"}} {
+		two := []ModelInfo{{Name: "twice:q8", ParamsB: 56.4, TokS: 68, Loaded: x.q8}, {Name: "twice:q4", ParamsB: 56.2, TokS: 58, Loaded: x.q4}, {Name: "other:40b", ParamsB: 40, TokS: 99, Loaded: true}}
+		for range 2 {
+			if m, _ := hydraModel(two, "", false, func(ModelInfo) bool { return true }); m.Name != x.want {
+				t.Errorf("loaded %v and %v: %s, want %s", x.q4, x.q8, m.Name, x.want)
+			}
+			slices.Reverse(two)
+		}
+		if m, _ := hydraModel(two, "twice:q8", false, func(ModelInfo) bool { return true }); m.Name != "twice:q8" {
+			t.Errorf("the other one was picked by its name, and it's %s", m.Name)
+		}
+	}
+}
+
+// On this computer one that somebody has just asked for counts as loaded, though Ollama hasn't been looked at since.
+func TestAModelThatsBeingLoadedIsTheOneToTake(t *testing.T) {
+	_, a := newLineOllama(t)
+	a.perf.Record("big:q8", ChatStats{EvalCount: 700, EvalDuration: 10e9})
+	a.perf.Record("big:q4", ChatStats{EvalCount: 600, EvalDuration: 10e9})
+	model := func() string { return a.hydraLanes(hydraAsker{})[0].model }
+	if m := model(); m != "big:q8" {
+		t.Fatalf("with nothing going on it's %s", m)
+	}
+	ask := a.ollama.queue.begin(context.Background(), nil, "big:q4", nil)
+	if m := model(); m != "big:q4" {
+		t.Errorf("while the other is being loaded for somebody it's %s", m)
+	}
+	a.ollama.queue.over(context.Background(), ask, 0)
 }
 
 // Who takes part: whoever lends, with an engine as well. Here an engine only when it's up, and nothing beside the one that

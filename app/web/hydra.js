@@ -10,6 +10,7 @@
 const HYDRA_KEY = "chimera.hydra", HYDRA_BETTER = "chimera.hydra.better"; // how the switch and its option were last left
 const HYDRA_BIG = "a game with many worlds, a big table, a pile of mails, a set of texts"; // what goes to all of them
 const HYDRA_SEATS = 4; // answers at once at one computer, at most (hydraSeatsMost)
+const HYDRA_ALIKE = 0.97; // of the biggest one's size: such a model is as good as that (hydraAlike)
 const hydraTooSmall = (b, top) => (b < 10 && b < top / 4) || (b < 6 && top >= 9); // billions of parameters, beside the biggest (tooSmallBeside)
 
 // hydraCant is why nothing can go to all your computers now, "" when it can.
@@ -36,7 +37,8 @@ function hydraWith(want, target) {
   const best = (list, takes, named) => {
     const asked = (m) => want && normModel(m.name) === want, size = (m) => m.params_b || 0;
     const can = (list || []).filter((m) => forChat(m) && (!m.by_name_only || (named && asked(m))) && takes(m) && !m.remote && !m.fault && m.fits !== "too_big");
-    return can.find(asked) || can.reduce((a, b) => (!a || size(b) > size(a) || (size(b) === size(a) && speed(b) > speed(a)) ? b : a), null);
+    const top = Math.max(0, ...can.map(size)), quicker = (b, a) => (!!b.loaded === !!a.loaded ? speed(b) > speed(a) : b.loaded); // of two alike the one that's loaded
+    return can.find(asked) || can.filter((m) => size(m) >= HYDRA_ALIKE * top).reduce((a, b) => (!a || quicker(b, a) ? b : a), null);
   };
   const row = (name, m, n, here) => ({ name, model: m.name, seats: Math.min(Math.max(n || 1, 1), HYDRA_SEATS), here, size: m.params_b || 0 });
   const seats = (d, m, here) => { const slots = Math.max(d.slots || 0, 1); return row(deviceLabel(d.name, d.owner), m, m.places > 0 ? Math.min(slots, m.places) : slots, here); };

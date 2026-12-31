@@ -363,6 +363,9 @@ func (a *App) hydraLanes(q hydraAsker) []hydraLane {
 		devices = snap.Devices
 	}
 	here := hydraHere{up: a.engines.AnyRunning(), holds: a.cable.Holding() != "", runs: a.engines.GoesOn, models: a.annotate(a.ollama.State().Models), places: a.hydraPlaces}
+	for i := range here.models { // one that's being loaded for somebody is there as good as already
+		here.models[i].Loaded = here.models[i].Loaded || a.ollama.queue.uses(here.models[i].Name)
+	}
 	return hydraLanesOf(devices, cfg, here, q)
 }
 
@@ -507,9 +510,13 @@ func hydraSeats(l hydraLane, m ModelInfo, n int) (seats []hydraLane) {
 	return seats
 }
 
-// hydraModel is the model a computer works with: the one wanted, else the biggest, and of two alike the quicker one. named:
-// the one wanted may be lent only to those who pick it by its name.
+// hydraModel is the model a computer works with: the one wanted, else the biggest. Of two alike, as two versions of one model are,
+// it's the one that's loaded, and only else the quicker one: for the other one the first would have to go, with whoever uses it (on
+// Dec 30 2026 a game's pieces waited 16 minutes on a Mac Studio for a second version of the model that two chats were using).
+// named: the one wanted may be lent only to those who pick it by its name.
 func hydraModel(models []ModelInfo, want string, named bool, takes func(ModelInfo) bool) (best ModelInfo, ok bool) {
+	var can []ModelInfo
+	top := 0.0
 	for _, m := range models {
 		asked := want != "" && normModel(m.Name) == normModel(want)
 		if !m.ForChat() || !autoPick(m) && !(asked && named) || !takes(m) || m.Remote != "" || m.Fault != "" || m.Fits == "too_big" {
@@ -518,12 +525,18 @@ func hydraModel(models []ModelInfo, want string, named bool, takes func(ModelInf
 		if asked {
 			return m, true
 		}
-		if !ok || m.ParamsB > best.ParamsB || m.ParamsB == best.ParamsB && m.Speed() > best.Speed() {
+		can, top = append(can, m), max(top, m.ParamsB)
+	}
+	for _, m := range can {
+		if m.ParamsB >= hydraAlike*top && (!ok || m.Loaded && !best.Loaded || m.Loaded == best.Loaded && m.Speed() > best.Speed()) {
 			best, ok = m, true
 		}
 	}
 	return best, ok
 }
+
+// hydraAlike is the share of the biggest one's size from which on a model counts as big (HYDRA_ALIKE in web/hydra.js).
+const hydraAlike = 0.97
 
 // planners is who plans, the best first: the chat's own model where it was picked, then elsewhere; then this owner's
 // computers before others', one whose model is loaded before one that has to load it, and the quicker one. Whoever is at

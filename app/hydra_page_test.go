@@ -150,6 +150,9 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 	nobody, nine := device("me", "Studio", nil, model("eyes:12b", 12)), func(id string) DeviceView { return device(id, id, nil, model("nine:9b", 9.7)) }
 	add("without the small one only one would be left", "dev:tower:small:4b", true, false, nobody, device("tower", "Tower", nil, model("small:4b", 4), model("big:56b", 56)), nine("Laptop"), nine("Attic"))
 	add("one name, a big one and a small one", "dev:tower:writer:latest", true, false, nobody, device("tower", "Tower", nil, model("writer", 35), model("coder:40b", 40)), device("attic", "Attic", nil, model("writer", 3), model("mid:14b", 14)))
+	there := func(m *ModelInfo) { m.Loaded = true }
+	alike := device("den", "Den", nil, model("twice:q8", 56.4, func(m *ModelInfo) { m.TokS = 68 }), model("twice:q4", 56.2, there, func(m *ModelInfo) { m.TokS = 58 }), model("other:40b", 40, there, quick))
+	add("two versions of one model, and the slower one is loaded", "", true, false, nobody, alike)
 	b, err := json.Marshal(cases)
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +166,7 @@ func TestThePageKnowsWhoTakesPart(t *testing.T) {
 			t.Errorf("%s: %s, want %s", cases[i].What, cases[i].Who, want)
 		}
 	}
-	for i, want := range []string{"Studio: plain:30b x3, Tower: some:40b x1, Den: mid:14b x2", "Studio: plain:30b x3, Tower: some:40b x1", "Tower: little:7b x1, Den: little:7b x2", "Studio: plain:30b x3, Attic: mid:14b-quick x2", "Laptop: nine:9b x1, Attic: nine:9b x1", "Tower: writer x1"} {
+	for i, want := range []string{"Studio: plain:30b x3, Tower: some:40b x1, Den: mid:14b x2", "Studio: plain:30b x3, Tower: some:40b x1", "Tower: little:7b x1, Den: little:7b x2", "Studio: plain:30b x3, Attic: mid:14b-quick x2", "Laptop: nine:9b x1, Attic: nine:9b x1", "Tower: writer x1", "Den: twice:q4 x1"} {
 		if c := cases[small+i]; c.Who != want {
 			t.Errorf("%s: %s, want %s", c.What, c.Who, want)
 		}
