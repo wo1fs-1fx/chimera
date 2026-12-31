@@ -247,7 +247,7 @@ func (a *App) runHeadStep(ctx context.Context, m assetMaker, head string, input 
 	if err := a.waitForHead(ctx, head, pluginScope{Target: m.Device}, func(s string) { progress(s, -1) }); err != nil {
 		return nil, "", err
 	}
-	id, err := c.HandIn(ctx, submitReq{Kind: "run_plugin", Plugin: head, Input: input, Target: m.Device, Purpose: "Making a game asset"}, 30*time.Second)
+	id, err := c.HandIn(ctx, submitReq{Kind: "run_plugin", Plugin: head, Input: input, Target: m.Device, Purpose: "Making a game asset", Person: true}, 30*time.Second) // (a reply waits for it, so it isn't given up behind a message that waits there)
 	if err != nil && ctx.Err() != nil {
 		return nil, "", context.Canceled
 	} else if err != nil {

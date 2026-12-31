@@ -1451,7 +1451,7 @@ func (h *Hub) dispatchLocked() {
 				continue
 			}
 			model, score, ok := h.fits(d, st)
-			if !ok || h.fullLocked(d, model) {
+			if !ok || h.fullLocked(d, model) || h.keptFreeLocked(d, st) {
 				continue
 			}
 			if score > bestScore {
@@ -1578,7 +1578,7 @@ func (h *Hub) handleWork(w http.ResponseWriter, r *http.Request, d *hubDevice) {
 		if st.Status != "queued" {
 			continue
 		}
-		if model, _, ok := h.fits(d, st); ok && !h.fullLocked(d, model) {
+		if model, _, ok := h.fits(d, st); ok && !h.fullLocked(d, model) && !h.keptFreeLocked(d, st) {
 			h.assignLocked(st, d, model)
 			a := h.assignmentFor(st, d)
 			h.mu.Unlock()
@@ -1767,7 +1767,7 @@ func (h *Hub) waitsForPlaceLocked(st *hubStep) bool {
 		if !ready && !((st.Person || st.Led) && h.heldUpLocked(d)) {
 			continue
 		}
-		if model, _, ok := h.fits(d, st); ok && (!ready || h.fullLocked(d, model)) {
+		if model, _, ok := h.fits(d, st); ok && (!ready || h.fullLocked(d, model) || h.keptFreeLocked(d, st)) {
 			return true
 		}
 	}
@@ -1782,6 +1782,21 @@ func (h *Hub) heldUpLocked(d *hubDevice) bool {
 	}
 	for _, st := range h.steps {
 		if st.Assigned == d.ID && st.Status == "running" && !st.stillAt.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
+// keptFreeLocked says whether d's last free place is kept from st: on a computer where a message stands still, a run's step
+// doesn't take it. Such steps only let the message go first (ollamaQueue.turn), for as long as it takes, and with every place
+// taken by them no other message came through any more, not even one for the model that's loaded there (Dec 31 2026).
+func (h *Hub) keptFreeLocked(d *hubDevice, st *hubStep) bool {
+	if !st.Led && !st.TaskWork || h.activeLocked(d.ID)+1 < d.slots {
+		return false
+	}
+	for _, x := range h.steps {
+		if x.Person && x.Assigned == d.ID && x.Status == "running" && !x.stillAt.IsZero() {
 			return true
 		}
 	}
@@ -2286,7 +2301,7 @@ func (h *Hub) movesOnLocked(st *hubStep, now time.Time) bool {
 		if id == st.Assigned || !h.readyLocked(d) || h.elsewhereLocked(d) > 0 {
 			continue
 		}
-		if model, _, ok := h.fits(d, st); ok && !h.fullLocked(d, model) {
+		if model, _, ok := h.fits(d, st); ok && !h.fullLocked(d, model) && !h.keptFreeLocked(d, st) {
 			return true
 		}
 	}

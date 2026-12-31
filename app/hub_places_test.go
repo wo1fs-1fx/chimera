@@ -221,8 +221,8 @@ func TestNothingIsGivenUpBehindAMessageThatWaits(t *testing.T) {
 	}
 }
 
-// Nor is a message that goes to a Head given up behind it ("draw me a fox"), nor a script's step, which the run would have lost. What a
-// reply asks a Head for has its 20 minutes, as before.
+// Nor is a message that goes to a Head given up behind it ("draw me a fox"), nor a script's step, which the run would have lost. One
+// that says neither that somebody waits for it nor that it's a run's has its 20 minutes.
 func TestAHeadsMessageAndAScriptsStepArentGivenUpEither(t *testing.T) {
 	h, _ := testHubWithPlugins(t, shadowPlugin) // its computer takes one step at a time
 	h.stop = make(chan struct{})
@@ -363,5 +363,91 @@ func TestHowManyAnswersAComputerGivesAtOnce(t *testing.T) {
 	a.node.snap = &NetSnapshot{Devices: []DeviceView{{Lending: true, OllamaOK: true, Slots: 4, Models: []ModelInfo{m("a:8b", 1)}}, {Lending: true, OllamaOK: true, Slots: 3, Models: []ModelInfo{m("b:8b", 4)}}}}
 	if got := a.places(false); got != 4 {
 		t.Errorf("a pile is cut for %d, want 4", got)
+	}
+}
+
+// Studio's own person has a long reply, and a message for another model waits there. A run's steps that only let it go first keep the
+// other places for as long as that takes, so a message for the model that's loaded doesn't get there. 1.6.2 answered it at once.
+func TestStepsThatStandBackKeepNoMessageOut(t *testing.T) {
+	most := queueMost
+	t.Cleanup(func() { queueMost = most })
+	o, studio := newLineOllama(t)
+	queueMost = 15 * queueLook
+	_, laptop := lineNet(t, studio, "") // Studio takes four at once
+	ends := o.hold("Tell me a story.")
+	o.chats(t, studio, "big:q4", "Tell me a story.")
+	o.written(t, "Tell me a story.")
+	send := func(words, model string, step *runStepReq) *generation {
+		gen, err := laptop.gens.Start(chatReq{Message: words, Model: model, Target: "studio", NoNotes: true, NoWeb: true, Step: step})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gen
+	}
+	first := send("What about mine?", "big:q8", nil)
+	waitWithin(t, "the first message says that it waits", 5*time.Second, func() bool {
+		first.mu.Lock()
+		defer first.mu.Unlock()
+		return first.statusMsg == "Waits: a reply on Studio comes first"
+	})
+	run, err := laptop.newRun(runReq{Title: "A night's run", Phases: []RunPhase{{ID: "pieces", Name: "Pieces"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, words := range []string{"Step 1.", "Step 2.", "Step 3."} {
+		send(words, "big:q4", &runStepReq{Run: run.ID, Phase: "pieces", Title: words})
+	}
+	time.Sleep(20 * queueLook) // they have the places they can have
+	second := send("And this one?", "big:q4", nil)
+	for at := time.Now(); time.Since(at) < 4*queueMost && o.got("And this one?") == ""; {
+		time.Sleep(queueLook)
+	}
+	if o.got("And this one?") == "" {
+		t.Error("a message for the model that's loaded, and that the story keeps loaded anyway, doesn't get there")
+	}
+	ends()
+	waitSaved(t, laptop, second)
+	waitSaved(t, laptop, first)
+	waitFor(t, "the run's steps", func() bool { return len(laptop.gens.ofRun(run.ID)) == 0 })
+}
+
+// A script's step that goes to a Head ("paint me a fox") is given up after 20 minutes while a message has its computer's only place and
+// waits there: unlike one for a model it doesn't say that it's a run's.
+func TestAScriptsPictureIsntGivenUpBehindAMessage(t *testing.T) {
+	h, _ := testHubWithPlugins(t, shadowPlugin) // its computer takes one step at a time
+	h.stop = make(chan struct{})
+	later, over := time.Now().Add(time.Hour), make(chan struct{})
+	h.st.Devices["w"].lastSeen, h.tokens["tok-a"] = later, "a"
+	h.steps["first"] = &hubStep{ID: "first", Status: "running", Assigned: "w", RunModel: "big:q8", Person: true, LastProgress: later, stillAt: time.Now(), subs: map[chan hubEvent]struct{}{}}
+	srv := httptest.NewServer(h.routes())
+	go func() { defer close(over); h.monitor() }()
+	t.Cleanup(func() { close(h.stop); <-over; srv.CloseClientConnections(); srv.Close() })
+	laptop := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	t.Cleanup(func() { laptop.quitOnce.Do(func() { close(laptop.quit) }) })
+	laptop.updateConfig(func(c *Config) {
+		c.HubAddress, c.Token, c.DeviceID, c.DeviceName, c.Owner = srv.URL, "tok-a", "a", "Laptop", "Sam"
+	})
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	came := make(chan genEvent, 1)
+	go func() {
+		gen := &generation{id: "g", status: "running", run: "r", led: true, subs: map[chan genEvent]struct{}{}} // a run's step
+		came <- laptop.runPluginChat(ctx, gen, chatReq{}, "Give it a soft studio shadow", nil, nil, &pluginChoice{PluginCandidate: PluginCandidate{ID: shadowPlugin.ID, Name: shadowPlugin.Name}})
+	}()
+	waitWithin(t, "the hub has it", 10*time.Second, func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, st := range h.steps {
+			if st.Kind == "run_plugin" {
+				st.Created = time.Now().Add(-queueTimeout - time.Minute)
+				return true
+			}
+		}
+		return false
+	})
+	select {
+	case ev := <-came:
+		t.Errorf("21 minutes after it was sent the run has lost it: %s, %q", ev.Type, ev.Error)
+	case <-time.After(3 * monitorEvery):
 	}
 }
