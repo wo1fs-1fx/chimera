@@ -81,6 +81,13 @@ var headMessages = []struct{ text, to string }{
 	{"make a 3d graph of x squared plus y squared", ""},
 	{"draw a flowchart of the login process", ""},
 	{"name 5 animals with a mesh of fur", ""},
+	{"draw up a contract", ""}, // drawn up, it's written
+	{"can you draw up a rental agreement between two friends", ""},
+	{"draw up a list of things to pack", ""},
+	{"please draw up a will for my family", ""},
+	{"sketch out a plan", ""},
+	{"sketch out a story about a fox", ""},
+	{"make a web page with coloring pages for kids", ""},
 	// one object, also one that's to be used in a program afterwards
 	{"a 3D model of a chair", "model"},
 	{"a low-poly tractor as a GLB for Blender", "model"},
@@ -117,6 +124,16 @@ var headMessages = []struct{ text, to string }{
 	{"What does a heat pump look like? Draw me one.", "image"},
 	{"how about a picture of a cat in a hat", "image"},
 	{"Erstelle ein Bild von einem Fuchs im Schnee", "image"},
+	{"draw up a cute dragon", "image"},
+	{"sketch out a castle for me", "image"},
+	{"a coloring page of a unicorn", "image"},
+	{"make a colouring sheet with a cat for my son", "image"},
+	{"mach mir ein Ausmalbild mit einem Einhorn", "image"},
+	{"une page de coloriage avec un dragon", "image"},
+	{"a picture of my daughter with Maya at the beach", "image"}, // somebody, and not the program
+	{"paint Leo with Maya in the garden", "image"},
+	{"a picture of two hands in unity", "image"}, // together, and not in the program
+	{"draw people standing in unity", "image"},
 	// the other tools
 	{"make a song about rain", "audio"},
 	{"write a song about my dog", "audio"},
@@ -170,6 +187,20 @@ func TestAToolTakesOnlyWhatsItsOwn(t *testing.T) {
 	}
 	if len(headMessages) < 80 || brought < 30 {
 		t.Errorf("%d messages, of which %d that aren't for a tool would bring one up", len(headMessages), brought)
+	}
+}
+
+// Maya is a name, too, and "in unity" is together: what's asked for then isn't to be made in a program, and Work in … isn't
+// offered for it. Where something is built, they're the programs.
+func TestAProgramsNameMayMeanSomethingElse(t *testing.T) {
+	for text, want := range map[string]string{
+		"two hands in unity": "", "a poster with hands joined in unity": "", "a mural of people of all ages standing together in unity": "", "a picture of my daughter with Maya at the beach": "", "my dog with Maya on the beach, as a photo": "", "render a picture of my daughter with Maya": "",
+		"make a car in unity": "Unity", "build a house in Unity 6": "Unity", "a 3d car in unity": "Unity", "a game in unity where two hands catch apples": "Unity", "make a character controller in unity": "Unity", "two robots in unity": "Unity", "make an animation in unity": "Unity",
+		"build a castle with Maya": "Maya", "make a 3d model of a chair with maya": "Maya", "make a chair in maya": "Maya", "animate a ball with Maya": "Maya", "use maya to build a chair": "Maya", "baue eine Burg mit Maya": "Maya",
+	} {
+		if got := readHeadAsk(text).program; got != want {
+			t.Errorf("%q: %q, not %q", text, got, want)
+		}
 	}
 }
 

@@ -155,6 +155,30 @@ var (
 		`sobre|para|del|con|en|el|los|las|mis?|como|donde|cada|jugar`, `sul?|per|di|della?|il|lo|gli|mi[oa]|che|come|dove|ogni|giocare`)
 )
 
+var (
+	// gameSeveralRe is several things that are asked for, right behind the word that asks for them, and what they are: "20 different ads",
+	// "a list of presents". A game that's named besides is one of them, and gameListRe has it named in the same breath: "20 ads: a board
+	// game, a kite …".
+	gameSeveralRe = regexp.MustCompile(`(?i)^(?:[^\pL\pN]+(?:me|us|up|a|an|the|my|about|at least|exactly|just|mir|uns|eine?|etwa|genau|moi|nous|une?|environ|una|unos|unas|circa))*[^\pL\pN]+` + gameSeveral + `[^\pL\pN]+(\pL+)`)
+	gameListRe    = regexp.MustCompile(`(?i)^[^,:;(–—]*(?:[,:;(–—]|$)`)
+	// gameToldRe goes on to say something of a game: "a board game has to be among them". gameMadeRe says that it's to be made all the same.
+	gameToldRe = regexp.MustCompile(`(?i)^\s+(?:too |also |auch |aussi |también |anche )?(?:has|have|needs?|must|should|is|are|was|belongs?|comes?|goes|counts?|(?:would|could|can|may|might) be|muss|soll(?:te)?|ist|gehört|darf|kommt|doit|devrait|est|tiene|debe|debería|es|está|deve|dovrebbe|è|va)(?:$|[^\pL])`)
+	gameMadeRe = regexp.MustCompile(`(?i)^[^.!?;\n]*\b(?:made|built|created|programmed|coded|developed|designed|gemacht|gebaut|programmiert)\b`)
+)
+
+const gameSeveral = `(?:\d{1,3}|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|(?:a )?(?:hundred|dozen)|several|many|some|different|various|lists?|sets?|series|collection|pile` +
+	`|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|zwölf|zwanzig|dreißig|mehrere|viele|einige|verschiedene|liste` +
+	`|deux|trois|quatre|cinq|dix|vingt|trente|plusieurs|quelques|dos|tres|cuatro|cinco|diez|veinte|treinta|varios|varias|lista|due|tre|quattro|cinque|dieci|venti|trenta|vari|varie|alcuni|alcune)`
+
+// gameOwnCounts are what a game itself has so many of: "a 16 bit, side-scrolling shooter".
+var gameOwnCounts = gameWordSet("bit bits player players person persons people minute minutes level levels world worlds stage stages lane lanes wave waves car cars map maps spieler minuten welten joueurs niveaux mondes jugadores niveles mundos giocatori livelli mondi")
+
+// gameSeveralAsked is whether what's said behind a word that asks for something has several things asked for, no counts of a game's own.
+func gameSeveralAsked(behind string) bool {
+	m := gameSeveralRe.FindStringSubmatch(behind)
+	return m != nil && !gameOwnCounts[strings.ToLower(m[1])]
+}
+
 // gameAskWords is how a question begins.
 const gameAskWords = `(?i)^\W*(?:how|what|why|which|when|where|who|whose|is|are|was|were|do|does|did|should|has|have|explain|tell|compare|summari[sz]e|translate|review|list|name|wie|was|warum|welche[rs]?|wann|wo|wer|ist|sind|erkläre?|comment|pourquoi|quel(?:le)?s?|est-ce|cómo|por qué|cuál|qué|come|perché|quale)\b`
 
@@ -284,10 +308,10 @@ func wantsGame(message string) bool {
 		if at == nil {
 			return false
 		}
-		before, behind := s[:from+at[2]], s[from+at[3]:]
+		before, behind, earlier := s[:from+at[2]], s[from+at[3]:], ""
 		from += at[3]
 		if ends := gameEndRe.FindAllStringIndex(before, -1); len(ends) > 0 {
-			before = before[ends[len(ends)-1][1]:]
+			earlier, before = before[:ends[len(ends)-1][1]], before[ends[len(ends)-1][1]:]
 		}
 		if next := gameNextRe.FindStringSubmatch(behind); next != nil && (gameHalves[next[1]] || gameHalvesToo[next[1]]) {
 			continue // a game night
@@ -295,7 +319,13 @@ func wantsGame(message string) bool {
 		between := ""
 		if made := gameMakeRe.FindAllStringSubmatchIndex(before, -1); len(made) > 0 {
 			between = before[made[len(made)-1][3]:]
+			if head := gameListRe.FindString(between); len(head) < len(between) && gameSeveralAsked(head) {
+				continue // "write 20 ads: a board game, a kite …"
+			}
 		} else if begins := gameBeginsRe.FindStringIndex(before); begins != nil {
+			if gameToldRe.MatchString(behind) && !gameMadeRe.MatchString(behind) || gameOneOfThem(earlier) {
+				continue // "Write 20 different ads. A board game has to be among them."
+			}
 			between = before[begins[1]-1:]
 		} else {
 			continue
@@ -304,6 +334,16 @@ func wantsGame(message string) bool {
 			return true
 		}
 	}
+}
+
+// gameOneOfThem is whether what's said before asks for several things, one of which a game may be then.
+func gameOneOfThem(earlier string) bool {
+	for _, at := range gameMakeRe.FindAllStringSubmatchIndex(earlier, -1) {
+		if gameSeveralAsked(earlier[at[3]:]) {
+			return true
+		}
+	}
+	return false
 }
 
 // gameAskers are the words that may stand before the game's name when it's the game that's wanted: who wants it, and what it's
