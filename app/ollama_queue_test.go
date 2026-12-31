@@ -701,3 +701,37 @@ func TestAReplyAtItsToolsKeepsItsModel(t *testing.T) {
 		t.Errorf("beside another: %+v, %v", part, failed)
 	}
 }
+
+// A run's step on this computer tells whoever shares the jobs out that it waits, and then that it has its first word.
+func TestAStepOfARunSaysThatItWaits(t *testing.T) {
+	o, a := newLineOllama(t)
+	ends := o.hold("Tell me a story.")
+	o.chats(t, a, "big:q4", "Tell me a story.")
+	o.written(t, "Tell me a story.")
+	run, err := a.newRun(runReq{Title: "A run", Phases: []RunPhase{{ID: "pieces", Name: "Pieces"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := a.newHydraLead(run.ID, chatReq{}, "")
+	var mu sync.Mutex
+	var told []hydraTold
+	ctx := context.WithValue(context.Background(), hydraEar{}, func(what hydraTold) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(told) == 0 || told[len(told)-1] != what {
+			told = append(told, what)
+		}
+		if what == hydraWaits {
+			go ends()
+		}
+	})
+	said, err := l.ask(ctx, hydraLane{model: "big:q8", here: true}, hydraPrompt{Phase: "pieces", Title: "One", Doing: "writing", Words: "One piece."})
+	if err != nil || said.Text != "So be it." {
+		t.Fatalf("%q, %v", said.Text, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []hydraTold{hydraAsked, hydraMoves, hydraWaits, hydraMoves, hydraSpoke}; !slices.Equal(told[:min(len(told), 5)], want) || told[len(told)-1] != hydraBack {
+		t.Errorf("told %v, want %v and at the end %d", told, want, hydraBack)
+	}
+}

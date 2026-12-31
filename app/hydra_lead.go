@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -603,15 +604,27 @@ func (l *hydraLead) ask(ctx context.Context, on hydraLane, q hydraPrompt) (said 
 	}
 	said.Chat = gen.sessionID
 	written := make(chan struct{})
+	tells, shared := ctx.Value(hydraEar{}).(func(hydraTold)) // whoever shares it out hears how it goes (hydra_share.go)
+	var word hydraWord
+	var wordMu sync.Mutex
+	if !shared {
+		tells = func(what hydraTold) { wordMu.Lock(); word.told(what); wordMu.Unlock() }
+	}
+	tells(hydraAsked)
+	defer tells(hydraBack)
 	go func() {
 		defer close(written)
 		for g.writes(gen) {
-			_, ch := gen.Subscribe()
+			past, ch := gen.Subscribe()
+			for _, ev := range past {
+				ev.tellHydra(tells)
+			}
 			if ch == nil { // written, and not in its chat yet
 				time.Sleep(20 * time.Millisecond)
 				continue
 			}
-			for range ch { // closed at its end
+			for ev := range ch { // closed at its end
+				ev.tellHydra(tells)
 			}
 		}
 	}()
@@ -648,6 +661,12 @@ func (l *hydraLead) ask(ctx context.Context, on hydraLane, q hydraPrompt) (said 
 				away = time.Now()
 			} else if time.Since(away) > hydraGone {
 				call(errHydraAway)
+			}
+			wordMu.Lock()
+			silent := !shared && (word.waits || !word.out.IsZero() && time.Since(word.out) > hydraLoads) // (a long prompt is read for a while)
+			wordMu.Unlock()
+			if silent && slices.ContainsFunc(l.lanes(), func(o hydraLane) bool { return o.computer() != on.computer() && !o.busy }) {
+				call(errHydraSilent) // nobody else does it meanwhile, so the next one is asked
 			}
 		}
 	}

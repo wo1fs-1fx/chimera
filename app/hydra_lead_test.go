@@ -570,6 +570,129 @@ func TestHydraDoesOverWhatASlowOneIsAt(t *testing.T) {
 	}
 }
 
+// tell is what a job's prompt says of itself, as ask does.
+func tell(ctx context.Context, what hydraTold) { ctx.Value(hydraEar{}).(func(hydraTold))(what) }
+
+func silentSoon(t *testing.T, silent, loads time.Duration) {
+	was, wasLoads := hydraSilent, hydraLoads
+	hydraSilent, hydraLoads = silent, loads
+	t.Cleanup(func() { hydraSilent, hydraLoads = was, wasLoads })
+}
+
+// A computer that says nothing holds nobody up: its job goes to another one as soon as that's free, though it's no quicker, and it
+// gets nothing else until it has said something.
+func TestHydraDoesNotWaitForASilentComputer(t *testing.T) {
+	silentSoon(t, 60*time.Millisecond, time.Minute)
+	l := shareLead(t, hydraLane{device: "mute", speed: 90, loaded: true}, hydraLane{device: "mute", seat: 1, speed: 90, loaded: true}, hydraLane{device: "talks", speed: 20, loaded: true})
+	hydraSecond = time.Minute // nothing is done over for being slow
+	var out sharedOut
+	var jobs []hydraJob[string]
+	at := time.Now()
+	for i := range 40 {
+		jobs = append(jobs, out.job(fmt.Sprint(i), func(ctx context.Context, on hydraLane, _ int) (string, error) {
+			tell(ctx, hydraAsked)
+			if on.device == "mute" {
+				return "", takes(ctx, 20*time.Second)
+			}
+			tell(ctx, hydraSpoke)
+			return on.device, takes(ctx, 15*time.Millisecond)
+		}))
+	}
+	got := hydraShare(l, hydraPool{}, jobs)
+	if len(got) != 40 || time.Since(at) > 10*time.Second {
+		t.Fatalf("%d of 40 after %v", len(got), time.Since(at))
+	}
+	given := 0
+	for _, by := range out.by {
+		given += len(slices.DeleteFunc(slices.Clone(by), func(d string) bool { return d == "talks" }))
+	}
+	if given > 7 { // two at first, and one more try after each rest, which gets longer (16 when it gets one each time its last is done elsewhere)
+		t.Errorf("it said nothing and was given %d jobs: %v", given, out.by)
+	}
+}
+
+// One that says it has to wait isn't waited for at all, and one whose model still has to be loaded gets the time for that.
+func TestHydraGivesTimeToLoadAndNoneToWait(t *testing.T) {
+	first := func(l *hydraLead, begins func(ctx context.Context)) time.Duration {
+		at := time.Now()
+		var took time.Duration
+		var out sharedOut
+		hydraShare(l, hydraPool{}, []hydraJob[string]{out.job("x", func(ctx context.Context, on hydraLane, n int) (string, error) {
+			tell(ctx, hydraAsked)
+			if n == 1 {
+				begins(ctx)
+				return "first", takes(ctx, 400*time.Millisecond)
+			}
+			took = time.Since(at)
+			return "second", nil
+		})})
+		return took
+	}
+	lanes := func(loaded bool) *hydraLead {
+		l := shareLead(t, hydraLane{device: "a", loaded: loaded}, hydraLane{device: "b", loaded: loaded})
+		hydraSecond = time.Minute
+		return l
+	}
+	silentSoon(t, 20*time.Second, 20*time.Second)
+	if d := first(lanes(true), func(ctx context.Context) { tell(ctx, hydraWaits) }); d == 0 || d > 200*time.Millisecond {
+		t.Errorf("it says that it waits, and the other one began after %v", d)
+	}
+	silentSoon(t, 40*time.Millisecond, 10*time.Second)
+	if d := first(lanes(false), func(context.Context) {}); d != 0 {
+		t.Errorf("it's loading its model, and the other one began after %v", d)
+	}
+	if d := first(lanes(true), func(ctx context.Context) { tell(ctx, hydraSpoke) }); d != 0 {
+		t.Errorf("it's writing, and the other one began after %v", d)
+	}
+	if d := first(lanes(true), func(context.Context) {}); d < 40*time.Millisecond {
+		t.Errorf("the other one began after %v", d)
+	}
+	// Loaded meanwhile, it has a minute from then on.
+	var mu sync.Mutex
+	there := []hydraLane{{device: "a", model: "m"}, {device: "b", model: "m"}}
+	l := shareLead(t)
+	hydraSecond = time.Minute
+	l.lanes = func() []hydraLane { mu.Lock(); defer mu.Unlock(); return slices.Clone(there) }
+	time.AfterFunc(100*time.Millisecond, func() { mu.Lock(); defer mu.Unlock(); there[0].loaded, there[1].loaded = true, true })
+	if d := first(l, func(context.Context) {}); d < 130*time.Millisecond {
+		t.Errorf("loaded after a tenth of a second, and the other one began after %v", d)
+	}
+}
+
+// A computer that was silent and then says something gets jobs again.
+func TestHydraGoesOnWithAComputerThatSpeaksAgain(t *testing.T) {
+	silentSoon(t, 30*time.Millisecond, time.Minute)
+	l := shareLead(t, hydraLane{device: "late", speed: 90, loaded: true}, hydraLane{device: "steady", speed: 20, loaded: true})
+	hydraSecond = time.Minute
+	var out sharedOut
+	var jobs []hydraJob[string]
+	for i := range 30 {
+		jobs = append(jobs, out.job(fmt.Sprint(i), func(ctx context.Context, on hydraLane, _ int) (string, error) {
+			tell(ctx, hydraAsked)
+			if on.device == "late" && i == 0 {
+				if err := takes(ctx, 100*time.Millisecond); err != nil {
+					return "", err
+				}
+			}
+			tell(ctx, hydraSpoke)
+			d := 5 * time.Millisecond
+			if on.device == "steady" {
+				d = 60 * time.Millisecond
+			}
+			return on.device, takes(ctx, d)
+		}))
+	}
+	got, late := hydraShare(l, hydraPool{}, jobs), 0
+	for _, by := range got {
+		if by == "late" {
+			late++
+		}
+	}
+	if len(got) != 30 || late < 15 {
+		t.Errorf("%d done, %d of them by the one that spoke again", len(got), late)
+	}
+}
+
 // A computer that goes away gives its job back, at no cost; one that comes later joins in.
 func TestHydraComputersComeAndGo(t *testing.T) {
 	var mu sync.Mutex

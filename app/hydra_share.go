@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -11,7 +12,8 @@ import (
 // How Hydra shares a pile of jobs out (hydra_lead.go): whoever is free takes the next one. A job that came to nothing goes
 // to another computer. Once nothing waits any more, the quick ones do over what a slow one is still at, and the first
 // answer counts. A computer that goes away in the middle gives its job back, one that comes later joins in. All of it as
-// the scripts did it in the nights to Dec 27 and 29 2026.
+// the scripts did it in the nights to Dec 27 and 29 2026. And one that says nothing at all for a minute, or that it has to wait,
+// holds nobody up: another one does its job as well, and it gets nothing else until it has said something (hydraWord).
 
 // hydraJob is one thing to be made by one computer, in one turn or several.
 type hydraJob[T any] struct {
@@ -40,6 +42,8 @@ var (
 	hydraNobody = 3 * time.Minute  // and when nobody is there who could do what's left, it ends without it after this
 	hydraRefuse = 3 * time.Second  // an answer that breaks off sooner was refused: that computer gets nothing for a while,
 	hydraRests  = 10 * time.Second // this long, and twice as long each further time
+	hydraSilent = time.Minute      // a computer that has said nothing of a prompt for this long is silent,
+	hydraLoads  = 3 * time.Minute  // or for this long, as long as its model isn't known to be loaded
 )
 
 const (
@@ -51,16 +55,96 @@ const (
 // errHydraAway is what an answer ends with whose computer went away, or was needed by its person: it's nobody's fault.
 var errHydraAway = errors.New("its computer went away")
 
+// errHydraSilent is why a prompt that nobody else does meanwhile is called off, with another computer free for it.
+var errHydraSilent = errors.New("it said nothing")
+
 type hydraRest struct {
 	until time.Time
 	times int
 }
 
 type hydraGo struct {
-	on   hydraLane
-	at   time.Time
-	stop context.CancelFunc
+	on    hydraLane
+	at    time.Time
+	stop  context.CancelFunc
+	word  hydraWord
+	quiet bool // its computer is silent about it, as last looked
 }
+
+// ---------- a word from whoever has a prompt ----------
+
+// hydraTold is what's heard of a prompt that's out.
+type hydraTold int
+
+const (
+	hydraAsked hydraTold = iota // it goes out
+	hydraMoves                  // something happens: a computer has it now, or goes on with it
+	hydraWaits                  // its computer says that it has to wait (stepWaits)
+	hydraSpoke                  // a word of the answer, or of the thinking before it
+	hydraBack                   // it isn't out any more
+)
+
+// hydraWord is what has been heard of a prompt.
+type hydraWord struct {
+	out   time.Time // since when nothing has come of it; zero once something has
+	ready time.Time // since when its model is known to be loaded
+	waits bool
+}
+
+func (w *hydraWord) told(what hydraTold) {
+	switch now := time.Now(); {
+	case what == hydraWaits:
+		w.waits = true
+	case what == hydraAsked, what == hydraMoves && !w.out.IsZero():
+		w.out, w.waits = now, false
+	case what == hydraMoves:
+		w.waits = false
+	default:
+		w.out, w.waits = time.Time{}, false
+	}
+}
+
+// silent is whether whoever has it says nothing: for a minute (after), or for as long as loading its model may take while that
+// isn't known to be loaded.
+func (w *hydraWord) silent(now time.Time, after, loads time.Duration) bool {
+	since, most := w.out, after
+	if w.ready.IsZero() {
+		most = loads
+	} else if w.ready.After(since) {
+		since = w.ready
+	}
+	return w.waits || !w.out.IsZero() && now.Sub(since) >= most
+}
+
+// loads notes that a computer has its model loaded, once it's so in the list of who is there.
+func (w *hydraWord) loads(on hydraLane, lanes []hydraLane) {
+	if w.ready.IsZero() && (on.loaded || slices.ContainsFunc(lanes, func(o hydraLane) bool { return o.loaded && o.computer() == on.computer() && o.model == on.model })) {
+		w.ready = time.Now()
+	}
+}
+
+// hydraEar is under what a job's context has whoever is told of its prompts: a func(hydraTold).
+type hydraEar struct{}
+
+// tellHydra passes on what an event of a step says of how its computer gets on with it.
+func (ev genEvent) tellHydra(tells func(hydraTold)) {
+	switch ev.Type {
+	case "assigned":
+		tells(hydraMoves)
+	case "status":
+		if strings.HasPrefix(ev.Reason, stepWaits) {
+			tells(hydraWaits)
+		} else {
+			tells(hydraMoves)
+		}
+	case "delta", "replay":
+		if ev.Content+ev.Thinking != "" {
+			tells(hydraSpoke)
+		}
+	}
+}
+
+// ---------- the sharing ----------
 
 type hydraWork[T any] struct {
 	hydraJob[T]
@@ -79,7 +163,8 @@ func hydraShare[T any](l *hydraLead, how hydraPool, jobs []hydraJob[T]) map[stri
 		ctx, stop = context.WithDeadline(l.ctx, how.Until)
 	}
 	defer stop()
-	p := &hydraSharing[T]{l: l, how: how, ctx: ctx, got: map[string]T{}, at: map[string]bool{}, rests: map[string]hydraRest{}}
+	p := &hydraSharing[T]{l: l, how: how, ctx: ctx, got: map[string]T{}, at: map[string]bool{}, rests: map[string]hydraRest{}, mute: map[string]bool{},
+		silent: hydraSilent, loads: hydraLoads} // (read here: a test puts them back while somebody who was called off is still ending)
 	p.change = sync.NewCond(&p.mu)
 	if p.how.Tries == 0 {
 		p.how.Tries = hydraTries
@@ -104,7 +189,10 @@ type hydraSharing[T any] struct {
 	jobs    []*hydraWork[T]
 	lanes   []hydraLane          // who is there, as last looked
 	at      map[string]bool      // the lanes somebody works in
-	rests   map[string]hydraRest // the computers that refused
+	rests   map[string]hydraRest // the computers that refused, or were silent
+	mute    map[string]bool      // the ones that owe a word: they get nothing else until then
+	silent  time.Duration        // hydraSilent
+	loads   time.Duration        // hydraLoads
 	took    []time.Duration      // what the jobs that are done took
 	got     map[string]T
 	telling sync.Mutex
@@ -134,6 +222,7 @@ func (p *hydraSharing[T]) run() {
 				go p.work(on)
 			}
 		}
+		p.hearLocked()
 		p.lateLocked()
 		if slices.ContainsFunc(p.jobs, func(j *hydraWork[T]) bool { return len(j.goes) > 0 }) {
 			busy = time.Now()
@@ -194,7 +283,7 @@ func (p *hydraSharing[T]) next(on hydraLane) (*hydraWork[T], *hydraGo, context.C
 		}
 		on = p.lanes[i] // its model may be another one by now
 		var j *hydraWork[T]
-		if !time.Now().Before(p.rests[on.computer()].until) {
+		if key := on.computer(); !time.Now().Before(p.rests[key].until) && !(p.mute[key] && p.worksLocked(key)) {
 			if j = p.waitsLocked(on); j == nil && !p.how.Alone {
 				j = p.slowLocked(on)
 			}
@@ -206,8 +295,9 @@ func (p *hydraSharing[T]) next(on hydraLane) (*hydraWork[T], *hydraGo, context.C
 			}
 			ctx, stop := context.WithCancel(p.ctx)
 			g := &hydraGo{on: on, at: time.Now(), stop: stop}
+			g.word.loads(on, nil)
 			j.goes = append(j.goes, g)
-			return j, g, ctx
+			return j, g, context.WithValue(ctx, hydraEar{}, func(what hydraTold) { p.told(g, what) })
 		}
 		p.change.Wait()
 	}
@@ -215,13 +305,55 @@ func (p *hydraSharing[T]) next(on hydraLane) (*hydraWork[T], *hydraGo, context.C
 	return nil, nil, nil
 }
 
+// told hears how a go's computer gets on with its prompt.
+func (p *hydraSharing[T]) told(g *hydraGo, what hydraTold) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := g.on.computer()
+	if what == hydraSpoke && g.word.out.IsZero() && !g.word.waits && !p.mute[key] {
+		return // it's writing
+	}
+	if g.word.told(what); what == hydraSpoke {
+		delete(p.mute, key)
+		delete(p.rests, key)
+	}
+	p.quietLocked(g)
+	p.change.Broadcast()
+}
+
+// quietLocked looks whether a go's computer is silent. One that has just become so owes a word from then on.
+func (p *hydraSharing[T]) quietLocked(g *hydraGo) {
+	was := g.quiet
+	if g.quiet = g.word.silent(time.Now(), p.silent, p.loads); g.quiet && !was {
+		p.mute[g.on.computer()] = true
+	}
+}
+
+// hearLocked looks who is silent. Their jobs wait for somebody else then (waitsLocked).
+func (p *hydraSharing[T]) hearLocked() {
+	for _, j := range p.jobs {
+		for _, g := range j.goes {
+			g.word.loads(g.on, p.lanes)
+			p.quietLocked(g)
+		}
+	}
+}
+
+// worksLocked is whether a computer is at one of the jobs.
+func (p *hydraSharing[T]) worksLocked(computer string) bool {
+	return slices.ContainsFunc(p.jobs, func(j *hydraWork[T]) bool {
+		return slices.ContainsFunc(j.goes, func(g *hydraGo) bool { return g.on.computer() == computer })
+	})
+}
+
 func (j *hydraWork[T]) fits(on hydraLane) bool { return j.Fit == nil || j.Fit(on) }
 
-// waitsLocked is the first job nobody is at that this computer may do. Where one came to nothing it isn't tried again as
-// long as there's another computer for it.
+// waitsLocked is the first job nobody is at that this computer may do, or only computers that say nothing. Where one came to
+// nothing it isn't tried again as long as there's another computer for it.
 func (p *hydraSharing[T]) waitsLocked(on hydraLane) *hydraWork[T] {
 	for _, j := range p.jobs {
-		if j.over || len(j.goes) > 0 || !j.fits(on) {
+		if j.over || !j.fits(on) || len(j.goes) > 0 && p.how.Alone ||
+			slices.ContainsFunc(j.goes, func(g *hydraGo) bool { return !g.quiet || g.on.computer() == on.computer() }) {
 			continue
 		}
 		if slices.Contains(j.not, on.device) && p.elsewhereLocked(j) {
@@ -290,6 +422,10 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 	j.goes = slices.DeleteFunc(j.goes, func(o *hydraGo) bool { return o == g })
 	won := false
 	key := g.on.computer()
+	if p.mute[key] && !p.worksLocked(key) { // nobody waits for its word any more: it may try one after a rest
+		r := p.rests[key]
+		p.rests[key] = hydraRest{until: time.Now().Add(p.silent << min(r.times, 3)), times: r.times + 1}
+	}
 	switch {
 	case j.over: // somebody else was quicker, or it was given up
 	case errors.Is(err, errHydraTold):
