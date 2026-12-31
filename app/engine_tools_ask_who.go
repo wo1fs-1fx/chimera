@@ -221,12 +221,12 @@ func askSpeed(d DeviceView, m ModelInfo, pace *JobPaceStore) float64 {
 	return speed
 }
 
-// askTop is the size of the biggest model that writes fast enough to be waited for: beside that one others are small.
-func askTop(ds []DeviceView, pace *JobPaceStore) (top float64) {
+// askTop is the size of the biggest of these models (of) that writes fast enough to be waited for: beside that one others are small.
+func askTop(ds []DeviceView, pace *JobPaceStore, of func(DeviceView, ModelInfo) bool) (top float64) {
 	for _, slow := range []bool{false, true} {
 		for _, d := range ds {
 			for _, m := range d.Models {
-				if askable(d, m) && autoPick(m) && (slow || askSpeed(d, m, pace) >= askSlow) {
+				if askable(d, m) && of(d, m) && (slow || askSpeed(d, m, pace) >= askSlow) {
 					top = max(top, m.ParamsB)
 				}
 			}
@@ -316,9 +316,14 @@ func (p *askPlaces) take(s askSeat) {
 	p.models = append(p.models, s.m.Name)
 }
 
+// wishes is whether a question names a computer's model: by its own name, by its computer's, or by both.
+func (q *askOne) wishes(d DeviceView, m ModelInfo) bool {
+	return (q.names != nil || q.computer != "") && (q.names == nil || q.names(m.Name)) && (q.computer == "" || q.computer == d.ID)
+}
+
 // pick is who should have a question, now or as soon as it can begin there, and whom it named when that's somebody else.
 func (q *askOne) pick(ds []DeviceView, places map[string]*askPlaces, pace *JobPaceStore, mute map[string]bool) (best askSeat, passed *askSeat, ok bool) {
-	top := askTop(ds, pace)
+	top, named := askTop(ds, pace, func(_ DeviceView, m ModelInfo) bool { return autoPick(m) }), askTop(ds, pace, q.wishes)
 	var wish askSeat
 	wished := false
 	for _, d := range ds {
@@ -337,10 +342,14 @@ func (q *askOne) pick(ds []DeviceView, places map[string]*askPlaces, pace *JobPa
 			if s.starts > 0 {
 				s.held += askQueue
 			}
-			if !byName && m.ParamsB > 0 && m.ParamsB < top {
-				s.held += askSize * (1 - m.ParamsB/top)
+			biggest := top
+			if byName { // a small one is asked by its name, but "gemma4" is the 26B rather than the 4B
+				biggest = named
 			}
-			for _, last := range []bool{smallModel(m, top) && !byName, mute[d.ID] || mute[muteKey(d, m)] || q.left[d.ID], d.GivesWay} {
+			if m.ParamsB > 0 && m.ParamsB < biggest {
+				s.held += askSize * (1 - m.ParamsB/biggest)
+			}
+			for _, last := range []bool{smallModel(m, biggest), mute[d.ID] || mute[muteKey(d, m)] || q.left[d.ID], d.GivesWay} {
 				if last {
 					s.held += askLast
 				}
@@ -348,7 +357,7 @@ func (q *askOne) pick(ds []DeviceView, places map[string]*askPlaces, pace *JobPa
 			if !ok || s.score() < best.score() {
 				best, ok = s, true
 			}
-			if (q.names != nil || q.computer != "") && (q.names == nil || byName) && (q.computer == "" || q.computer == d.ID) && (!wished || s.score() < wish.score()) {
+			if q.wishes(d, m) && (!wished || s.score() < wish.score()) {
 				wish, wished = s, true
 			}
 		}

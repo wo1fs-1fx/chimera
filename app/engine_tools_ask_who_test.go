@@ -989,6 +989,12 @@ func TestWhoIsAsked(t *testing.T) {
 		"written short":                      {[]DeviceView{attic, loft, cellar}, "reed", "", "", want{"l", "reed:9b"}, ""},
 		"as the person wrote it":             {[]DeviceView{attic, loft, cellar}, "cedar4", "", "Ask cedar4 for the rules.", want{"c", "cedar4:26b"}, ""},
 		"shorter still, both of them":        {[]DeviceView{attic, loft, cellar}, "cedar", "", "Ask Cedar for the rules.", want{"c", "cedar4:26b"}, ""},
+		"short, and a small one fits too":    {[]DeviceView{attic, pc("s", "Shed", readyModel("cedar4:4b", 4, 90), readyModel("cedar4:26b", 26, 40))}, "cedar4", "", "Ask cedar4 for the rules.", want{"s", "cedar4:26b"}, ""},
+		"or another one that's called alike": {[]DeviceView{attic, pc("s", "Shed", readyModel("cedar4-wild:26b", 26, 60), readyModel("cedar4.5:27b", 27, 60)), cellar}, "cedar4", "", "Ask cedar4 for the rules.", want{"c", "cedar4:26b"}, ""},
+		"with nobody that's called just so":  {[]DeviceView{attic, pc("s", "Shed", readyModel("cedar4-wild:26b", 26, 60))}, "cedar4", "", "Ask cedar4 for the rules.", want{"s", "cedar4-wild:26b"}, ""},
+		"the person wrote out that other":    {[]DeviceView{attic, pc("s", "Shed", readyModel("cedar4-wild:26b", 26, 60)), cellar}, "cedar4", "", "Ask cedar4-wild:26b for the rules.", want{"s", "cedar4-wild:26b"}, ""},
+		"short, and a big one is far slower": {[]DeviceView{pc("s", "Shed", readyModel("cedar4:120b", 120, 5), readyModel("cedar4:26b", 26, 40))}, "cedar4", "", "Ask cedar4 for the rules.", want{"s", "cedar4:26b"}, ""},
+		"short, on one with a small one":     {[]DeviceView{pc("s", "Shed", readyModel("cedar4:4b", 4, 90)), pc("t", "Tower", readyModel("cedar4:26b", 26, 40))}, "cedar4", "Shed", "", want{"s", "cedar4:4b"}, ""},
 		"shorter than the person wrote it":   {[]DeviceView{attic, pc("s", "Shed", readyModel("cedar4:12b", 12, 90), readyModel("cedar4:26b", 26, 25))}, "cedar4", "", "Ask cedar4:26b for the rules.", want{"s", "cedar4:26b"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

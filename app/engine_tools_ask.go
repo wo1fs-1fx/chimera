@@ -128,17 +128,22 @@ func (ts *toolSet) askNames(a toolArgs, task string, others []DeviceView) (q *as
 		})
 	}
 	if base := modelBase(model); !has("") && len(base) > 3 { // written shorter: "gemma4" for gemma4:26b
-		q.names = func(name string) bool { return strings.HasPrefix(modelBase(name), base) }
-		whole := map[string]bool{} // those of them that the person wrote out: then it's these
+		begins, whole := func(name string) bool { return strings.HasPrefix(modelBase(name), base) }, map[string]bool{}
 		for _, d := range others {
 			for _, m := range d.Models {
-				if q.names(m.Name) && saysName(words, m.Name) {
+				if begins(m.Name) && saysName(words, m.Name) {
 					whole[normModel(m.Name)] = true
 				}
 			}
 		}
-		if len(whole) > 0 {
-			q.names = func(name string) bool { return whole[normModel(name)] }
+		for _, names := range []func(string) bool{ // the first of these that somebody has
+			func(name string) bool { return whole[normModel(name)] },  // those that the person wrote out
+			func(name string) bool { return modelBase(name) == base }, // those that are called just that, and not gemma4-coder
+			begins,
+		} {
+			if q.names = names; has("") {
+				break
+			}
 		}
 	}
 	switch {
