@@ -908,6 +908,7 @@ func TestAPartThatCameTooSoonIsAskedForAgain(t *testing.T) {
 		asked := map[string]int{}
 		var mu sync.Mutex
 		first := make(chan struct{})
+		back := sync.OnceFunc(func() { close(first) })
 		for _, o := range by {
 			o.waits = func(q pileAsked) chan struct{} { // the part with the first mail is back before any other
 				if q.kind == "part" && !slices.Contains(q.things, 1) {
@@ -931,7 +932,7 @@ func TestAPartThatCameTooSoonIsAskedForAgain(t *testing.T) {
 				switch {
 				case mine && asked["part"] == 1:
 					said = potGerman
-					time.AfterFunc(300*time.Millisecond, sync.OnceFunc(func() { close(first) }))
+					time.AfterFunc(300*time.Millisecond, back) // (what went back may be asked while there was one try so far)
 				case mine && comes == "wrong":
 					said = potGerman
 				case mine && comes == "worse":
