@@ -577,6 +577,36 @@ func TestASmallModelDoesntTakeOverForAPause(t *testing.T) {
 	}
 }
 
+// A computer that says that its own person comes first is alive, however long that takes: a question that nobody else can have stays there
+// for its ten minutes. When it goes on it has as long for its first word as one that has just got a question.
+func TestOneThatWaitsForItsPersonIsntGivenUp(t *testing.T) {
+	a := newBenchAsker(t)
+	attic, loft := pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40))
+	for name, c := range map[string]struct {
+		ds         []DeviceView
+		said, task string
+	}{
+		"it was asked for by name": {[]DeviceView{attic, loft}, "Ask Attic for the rules.", askTask("the rules", `"computer":"Attic"`)},
+		"there's no other":         {[]DeviceView{attic}, "", askTask("the rules")},
+	} {
+		b := newAskBench(t, a.App, c.ds...)
+		b.does["a"] = func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+			say(genEvent{Type: "status", Reason: stepWaits + "a reply on Attic comes first"})
+			if rest(ctx, 2700*time.Millisecond) != nil { // four and a half minutes
+				return genEvent{Type: "cancelled"}
+			}
+			say(genEvent{Type: "status", Reason: "Goes on"})
+			if rest(ctx, 600*time.Millisecond) != nil { // a minute, in which it reads it
+				return genEvent{Type: "cancelled"}
+			}
+			return answersAfter(0)(ctx, r, say)
+		}
+		if got := a.asks(c.said, c.task)[0]; !strings.HasPrefix(got.Result, "The answer from m:30b on Attic") || len(b.got) != 1 {
+			t.Errorf("%s: asked %v, and after %.1f s the model gets: %s", name, b.asked(), got.Secs, got.Result)
+		}
+	}
+}
+
 // thinksFor is a computer whose model only thinks for so long, and then answers.
 func thinksFor(d time.Duration) func(context.Context, submitReq, func(genEvent)) genEvent {
 	return func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {

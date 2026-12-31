@@ -22,8 +22,9 @@ package main
 //     whole answer, and it ends when its window is full.
 //   - A computer that says nothing for minutes, breaks off or answers with nothing loses the question to another one, and so does one
 //     that stands still for its own person for longer than it had been writing, or till the other one would hardly get it done any
-//     more. When only a small model is free, that one has it after two minutes. When nobody gives a whole answer, the longest there is
-//     of one is the answer. Nobody else waits for it meanwhile.
+//     more. When only a small model is free, that one has it after two minutes. When nobody else can have it, it stays where it is:
+//     only a computer that says nothing at all, not even that its own person comes first, is given up before the question's time is.
+//     When nobody gives a whole answer, the longest there is of one is the answer. Nobody else waits for it meanwhile.
 
 import (
 	"cmp"
@@ -769,7 +770,7 @@ type askHeard struct {
 	device, owner, model string
 	answer               strings.Builder
 	thought              int       // characters of its thinking
-	had                  time.Time // when its computer got it (zero: it's in line at the network's host)
+	had                  time.Time // when its computer got it, or went on with it after it stood still (zero: it's in line at the network's host)
 	word                 time.Time // when its first word came
 	stands               time.Time // since when it stands still for that computer's own person, till it says that it goes on,
 	standsFor            string    // and what it says of that
@@ -791,11 +792,13 @@ func (h *askHeard) event(ev genEvent) bool {
 		}
 		h.now.set(nowReading)
 	case "status":
-		why, stands := strings.CutPrefix(ev.Reason, stepWaits)
-		if !stands {
-			h.stands, h.standsFor = time.Time{}, ""
-		} else if h.standsFor = why; h.stands.IsZero() {
-			h.stands = time.Now()
+		switch why, stands := strings.CutPrefix(ev.Reason, stepWaits); {
+		case stands:
+			if h.standsFor = why; h.stands.IsZero() {
+				h.stands = time.Now()
+			}
+		case !h.stands.IsZero(): // it goes on: only now it begins to read, perhaps
+			h.had, h.stands, h.standsFor = time.Now(), time.Time{}, ""
 		}
 	case "requeued": // its computer lost it: it's answered from its start again, and whoever takes it next reads it first
 		h.answer.Reset()
@@ -887,7 +890,10 @@ wait:
 			first = q.first
 			r.mu.Unlock()
 			h.mu.Lock()
-			had, quiet, stands, still, paused := h.had, h.word.IsZero(), "", askStands, time.Since(h.stands)
+			had, stands, still, paused := h.had, "", askStands, time.Since(h.stands)
+			// It has said nothing at all: neither a word of the answer nor that its own person comes first there. One that says so is
+			// alive, and keeps a question that nobody else can have for all of its time.
+			quiet := h.word.IsZero() && h.stands.IsZero()
 			// What it has written is worth waiting for, and for as long as it took: another one has to begin anew. But not past the
 			// moment at which that one could still have it (mayMove), or the pause uses up all of the question's time.
 			if h.answer.Len() > 0 && time.Since(first) < askTime*9/20 {
@@ -896,7 +902,7 @@ wait:
 			if !h.stands.IsZero() && paused > still {
 				stands = h.standsFor
 			}
-			mulls := !quiet && h.answer.Len() == 0 && time.Since(h.word) > askMulls
+			mulls := !h.word.IsZero() && h.answer.Len() == 0 && time.Since(h.word) > askMulls
 			h.mu.Unlock()
 			switch been := time.Since(had); {
 			case actx.Err() != nil: // it has been called off
