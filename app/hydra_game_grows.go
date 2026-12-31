@@ -26,7 +26,8 @@ const (
 // Tests shorten these.
 var (
 	gameNewer = time.Minute      // from the beginning of one version to that of the next
-	gameWaits = 90 * time.Second // a second version waits so long at most for a first one of something nobody is at or says anything of, and the end of the pieces for what's small
+	gameFirst = 4 * time.Minute  // a second version waits so long at most for a first one of something whose computer says nothing: longer than it takes until another one has it
+	gameWaits = 90 * time.Second // and so long for one that nobody has taken, and the end of the pieces for what's small
 	gameHears = 30 * time.Second // what's small isn't waited for where nothing has been heard for so long
 	gameStuck = time.Minute      // and what's large may be made by a slow computer, too, once a quick one has said nothing for so long
 	gameStops = 20 * time.Second // how long it takes at most, after Stop, until what's finished is in the game
@@ -146,7 +147,11 @@ func (g *gameWork) firstsWait() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for j, d := range g.doing {
-		if j.try == 1 && !d.over() && !d.heard && time.Since(d.since) < gameWaits {
+		most := gameWaits
+		if d.at > 0 {
+			most = gameFirst
+		}
+		if j.try == 1 && !d.over() && !d.heard && time.Since(d.since) < most {
 			return true
 		}
 	}

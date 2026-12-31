@@ -80,9 +80,6 @@ func hydraShare[T any](l *hydraLead, how hydraPool, jobs []hydraJob[T]) map[stri
 		ctx, stop = context.WithDeadline(l.ctx, how.Until)
 	}
 	defer stop()
-	if how.Over != nil {
-		defer context.AfterFunc(how.Over, stop)()
-	}
 	p := &hydraSharing[T]{l: l, how: how, ctx: ctx, got: map[string]T{}, at: map[string]bool{}, rests: map[string]hydraRest{}}
 	p.change = sync.NewCond(&p.mu)
 	if p.how.Tries == 0 {
@@ -93,6 +90,9 @@ func hydraShare[T any](l *hydraLead, how hydraPool, jobs []hydraJob[T]) map[stri
 	}
 	for _, j := range jobs {
 		p.jobs = append(p.jobs, &hydraWork[T]{hydraJob: j})
+	}
+	if how.Over != nil {
+		defer context.AfterFunc(how.Over, stop)()
 	}
 	p.run()
 	return p.got
