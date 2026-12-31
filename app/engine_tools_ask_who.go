@@ -230,6 +230,9 @@ type askPlaces struct {
 	models []string
 }
 
+// outLong is whether this step's questions have been out for two minutes.
+func (r *askRound) outLong() bool { return time.Since(r.began) > askTime/5 }
+
 func (r *askRound) placesLocked(d DeviceView) *askPlaces {
 	p := &askPlaces{in: make([]float64, max(d.Slots, 1))}
 	taken := 0
@@ -244,8 +247,14 @@ func (r *askRound) placesLocked(d DeviceView) *askPlaces {
 		}
 		taken++
 	}
+	// How long somebody else's step has gone on isn't known. Once this step's questions have been out for two minutes, a computer
+	// that's still at such work may be at a run, whose next step is there at once: any other goes first then, a slow or small one too.
+	theirs := askOthers
+	if r.outLong() {
+		theirs = 2 * askLast
+	}
 	for ; taken < min(d.Busy, len(p.in)); taken++ {
-		p.in[taken] = askOthers
+		p.in[taken] = theirs
 	}
 	slices.Sort(p.in)
 	return p

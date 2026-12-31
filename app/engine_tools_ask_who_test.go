@@ -427,6 +427,29 @@ func TestAQuestionGoesOnToAnotherComputer(t *testing.T) {
 	}
 }
 
+// A question waits for a quick computer that's at somebody else's work, but not till nobody is asked while a slow or a small one is
+// free all the time. For one that's at this step's own questions it still waits.
+func TestAFreeComputerIsAskedInTheEnd(t *testing.T) {
+	a := newBenchAsker(t)
+	slow := pc("c", "Cellar", readyModel("stone3:30b", 30, 9))
+	for name, free := range map[string]DeviceView{"a small one": pc("l", "Loft", readyModel("reed:9b", 9, 80)), "a slow one": slow} {
+		attic := pc("a", "Attic", readyModel("river4:35b", 35, 55))
+		attic.Busy = 1 // a run's steps, one after the other
+		b := newAskBench(t, a.App, attic, free)
+		askTime = 1500 * time.Millisecond // as ten minutes
+		if c := a.asks("", askTask("the rules"))[0]; c.Error || len(b.got) != 1 || b.got[0].Target != free.ID {
+			t.Errorf("%s free all the time: asked %v, and the model gets: %s", name, b.asked(), c.Result)
+		}
+	}
+	b := newAskBench(t, a.App, slow, pc("a", "Attic", readyModel("river4:35b", 35, 55)), pc("l", "Loft", readyModel("river4:35b", 35, 50)))
+	askTime = 1500 * time.Millisecond
+	b.does["a"], b.does["l"] = answersAfter(600*time.Millisecond), answersAfter(700*time.Millisecond)
+	got := a.asks("", askTask("the rules"), askTask("the story"), askTask("the names"))
+	if got[0].Error || got[1].Error || got[2].Error || b.most["a"]+b.most["l"] != 2 || b.most["c"] != 0 {
+		t.Errorf("the quick ones at two of three questions: asked %v: %s", b.asked(), mustJSON(got))
+	}
+}
+
 // A question isn't taken from a big model that pauses for half a minute and given to a small one. That one gets it when the big one
 // never says a word.
 func TestASmallModelDoesntTakeOverForAPause(t *testing.T) {
