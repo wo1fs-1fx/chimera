@@ -427,3 +427,45 @@ func TestTheSourceOfARiver(t *testing.T) {
 		t.Error(s)
 	}
 }
+
+// Of figures that are results of different tests none is the largest, and they have no average. A column of its own for a test has both.
+func TestFiguresOfDifferentTests(t *testing.T) {
+	words := func(s string) tableCell { return tableCell{Value: s, URL: "https://a.example/"} }
+	cols := func() []*tableColumn {
+		return []*tableColumn{{Name: "Benchmark", Kind: tableWords, Asked: "benchmarks", Counts: "its name"}, {Name: "Sailing Score", Kind: tableNumber, Unit: "points", Asked: "benchmarks", Counts: "the score it has"},
+			{Name: "HTX Sprint", Kind: tableNumber, Unit: "points", Asked: "benchmarks", Counts: "its result"}, {Name: "Weight", Kind: tableNumber, Unit: "kg", Asked: "weight", Counts: "its weight"}}
+	}
+	rows := func(tests ...string) (in []*tableThing) {
+		for i, x := range [][3]float64{{.72, 61, 300}, {2950, 72, 410}, {38.5, 83, 520}} {
+			in = append(in, aRow([]string{"Elk 5", "Fern 2", "Moor 9"}[i], words(tests[i]), aFigure(x[0]), aFigure(x[1]), aFigure(x[2])))
+		}
+		return in
+	}
+	for _, x := range []struct {
+		tests []string
+		mixed bool
+	}{{[]string{"HTX", "Regatta", "Reed Cup"}, true}, {[]string{"HTX", "", "HTX"}, true}, {[]string{"HTX", "HTX", "HTX"}, false}} {
+		p := &tablePlan{message: "compare boats by benchmarks and weight", One: "boat", Columns: cols()}
+		p.tidy()
+		r := &tableRun{l: &hydraLead{}, p: p}
+		in := rows(x.tests...)
+		facts := strings.Join(r.tableFacts(in), "\n")
+		if strings.Contains(facts, "Sailing Score: the smallest") == x.mixed || strings.Contains(facts, "Sailing Score: 3 of 3 rows have one. They're results of different tests") != x.mixed ||
+			!strings.Contains(facts, "HTX Sprint: the smallest is 61 points (Elk 5), the largest is 83 points (Moor 9)") || !strings.Contains(facts, "Weight: the smallest is 300 kg (Elk 5), the largest is 520 kg (Moor 9)") {
+			t.Errorf("with %q it's counted: %s", x.tests, facts)
+		}
+	}
+	// And no sentence says it all the same.
+	for said, want := range map[string]string{
+		"The highest sailing score is that of Fern 2 with 2,950 [2].":                 "",
+		"The sailing scores of Elk 5 and Fern 2 run from 0.72 to 2,950 [2].":          "",
+		"The heaviest boat is Moor 9 at 520 kg [4].":                                  "The heaviest boat is Moor 9 at 520 kg.",
+		"In the HTX Sprint the best result is that of Moor 9 with 83 points [3].":     "In the HTX Sprint the best result is that of Moor 9 with 83 points.",
+		"Fern 2 has a sailing score of 2,950 in the Regatta [6].":                     "Fern 2 has a sailing score of 2,950 in the Regatta.",
+		"All 3 boats have a sailing score, each of them in another benchmark [1, 2].": "All 3 boats have a sailing score, each of them in another benchmark.",
+	} {
+		if got := saidOver(t, "compare boats by benchmarks and weight", "boat", cols(), rows("HTX", "Regatta", "Reed Cup"), "SENTENCES:\n"+said+"\nEND"); got != want {
+			t.Errorf("%q is shown as %q", said, got)
+		}
+	}
+}

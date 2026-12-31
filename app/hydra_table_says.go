@@ -84,6 +84,10 @@ func (r *tableRun) tableFacts(in []*tableThing) (facts []string) {
 				}
 				return have[i].cells[k].Value + unit + " (" + andList(who) + ")"
 			}
+			if r.ofDifferent(k, in) {
+				facts = append(facts, fmt.Sprintf("%s: %d of %d rows have one. They're results of different tests, so none of them is the largest or the smallest, and they have no average.", c.Name, len(have), len(in)))
+				continue
+			}
 			s := fmt.Sprintf("%s: the %s is %s, the %s is %s", c.Name, least, alike(0), most, alike(len(have)-1))
 			if c.Kind == tableNumber && len(have) > 4 {
 				s += fmt.Sprintf("; half of them have %s%s or less", have[(len(have)-1)/2].cells[k].Value, unit)
@@ -268,6 +272,55 @@ func saidAgain(s string, before []string) bool {
 	})
 }
 
+// ofDifferent is whether a column's figures may each be of another test: the column beside it says of which, or nothing does.
+func (r *tableRun) ofDifferent(k int, in []*tableThing) bool {
+	c := r.p.Columns[k]
+	if c.Kind != tableNumber || len(c.tests) > 0 || !barelyScoreRe.MatchString(c.Name) && !(scoreUnitRe.MatchString(c.Unit) && r.p.tested(c)) {
+		return false
+	}
+	for i, o := range r.p.Columns {
+		if o.Kind == tableNumber || !whichTestRe.MatchString(o.Name) {
+			continue
+		}
+		of, first := map[string]bool{}, true
+		for _, t := range in {
+			if !t.cells[k].empty() {
+				of[squashed(t.cells[i].Value)] = true // one that isn't named may be any
+				first = false
+			}
+		}
+		return !first && (len(of) > 1 || of[""])
+	}
+	return barelyScoreRe.MatchString(c.Name) && !namesOne(c.Counts)
+}
+
+// setsApart is a word for one that comes first, last or between among figures.
+var setsApart = regexp.MustCompile(`(?i)\b(?:between|from|range[sd]?|zwischen|von|reich\w*|entre|de|höchste\w*|niedrigste\w*|größte\w*|kleinste\w*|beste\w*|im Schnitt|durchschnittlich\w*|plus (?:haut|bas|grand|petit)|moyenne|más (?:alto|bajo)|promedio|mean|median|best|worst|top|leads?|ahead|beats?|outperforms?|higher|lower|better|worse)\b`)
+
+// mixesUp is the column whose figures a sentence sets in order though each of them is of another test, "" for none.
+func (r *tableRun) mixesUp(s string, in []*tableThing) string {
+	if s = refsRe.ReplaceAllString(s, ""); !countedRe.MatchString(s) && !setsApart.MatchString(s) {
+		return ""
+	}
+	var there []tableAmount
+	for _, a := range amountsOf(s, tableUnit{}) {
+		if a.full() != float64(len(in)) {
+			there = append(there, a)
+		}
+	}
+	for k, c := range r.p.Columns {
+		if !r.ofDifferent(k, in) {
+			continue
+		}
+		if slices.ContainsFunc(in, func(t *tableThing) bool {
+			return !t.cells[k].empty() && slices.ContainsFunc(there, func(a tableAmount) bool { return a.among([]tableAmount{{n: t.cells[k].Num, times: 1, digits: 9}}) })
+		}) {
+			return c.Name
+		}
+	}
+	return ""
+}
+
 // among is whether a sentence's figure is one of those, in whatever form it's written: 4.410 in a German one is 4,410.
 func (a tableAmount) among(have []tableAmount) bool {
 	return slices.ContainsFunc(a.reads(), func(a tableAmount) bool {
@@ -369,6 +422,9 @@ func (r *tableRun) says(in []*tableThing) []string {
 			}
 			if t := r.ownFigures(s, in); t != "" {
 				return "it names " + t + ", and none of the figures in it is its own"
+			}
+			if c := r.mixesUp(s, in); c != "" {
+				return "the figures under " + c + " are results of different tests, so none of them comes first or last, and they have no average"
 			}
 			if !r.speaksOf(refsRe.ReplaceAllString(s, ""), in) {
 				return "it says nothing of the table"
