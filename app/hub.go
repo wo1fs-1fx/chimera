@@ -254,6 +254,7 @@ type hubStep struct {
 	Finished     time.Time
 	unrunnable   time.Time
 	stillAt      time.Time // since when it stands still for its computer's own person (movesOnLocked), zero while it works
+	placeAt      time.Time // when it last waited for a place, and not for a computer (waitsForPlaceLocked)
 	gaveUp       string    // why the computer that had it last hasn't any more (requeueLocked)
 	Text         strings.Builder
 	Thinking     strings.Builder
@@ -1758,13 +1759,29 @@ func (h *Hub) handleComplete(w http.ResponseWriter, r *http.Request, d *hubDevic
 }
 
 // waitsForPlaceLocked says whether a computer would take st now if its model there had a place free. It has always waited in
-// that computer's Ollama then, for as long as that took.
+// that computer's Ollama then, for as long as that took. So does a message that somebody waits for while a computer's places are
+// taken, and one of those that have them only waits there itself.
 func (h *Hub) waitsForPlaceLocked(st *hubStep) bool {
 	for _, d := range h.st.Devices {
-		if !h.readyLocked(d) {
+		ready := h.readyLocked(d)
+		if !ready && !(st.Person && h.heldUpLocked(d)) {
 			continue
 		}
-		if model, _, ok := h.fits(d, st); ok && h.fullLocked(d, model) {
+		if model, _, ok := h.fits(d, st); ok && (!ready || h.fullLocked(d, model)) {
+			return true
+		}
+	}
+	return false
+}
+
+// heldUpLocked says whether a step stands still on d, which lends: it keeps one of the places there and waits for a reply of that
+// computer's own person, for as long as that takes (ollamaQueue.turn).
+func (h *Hub) heldUpLocked(d *hubDevice) bool {
+	if !h.onlineLocked(d) || !d.lending || d.draining || !d.serving() {
+		return false
+	}
+	for _, st := range h.steps {
+		if st.Assigned == d.ID && st.Status == "running" && !st.stillAt.IsZero() {
 			return true
 		}
 	}
@@ -2479,7 +2496,10 @@ func (h *Hub) monitor() {
 					}
 					h.finishLocked(st, nil, "failed", why)
 				}
-				if st.Status == "queued" && now.Sub(st.Created) > queueTimeout && !h.waitsForPlaceLocked(st) {
+				if h.waitsForPlaceLocked(st) { // that time doesn't count, also not later on, when whoever held it up is at work there
+					st.placeAt = now
+				}
+				if st.Status == "queued" && min(now.Sub(st.Created), now.Sub(st.placeAt)) > queueTimeout {
 					h.finishLocked(st, nil, "failed", "Waited too long for a free device.")
 				}
 			default:

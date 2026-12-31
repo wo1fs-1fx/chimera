@@ -351,7 +351,8 @@ func (o *lineOllama) written(t *testing.T, words string) string {
 func lineNet(t *testing.T, studio *App, drops string) (h *Hub, laptop *App) {
 	t.Helper()
 	h = helperTestHub(t)
-	routes := h.routes()
+	h.stop = make(chan struct{})
+	routes, over := h.routes(), make(chan struct{})
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/steps" && drops != "" {
 			var req map[string]any
@@ -361,7 +362,8 @@ func lineNet(t *testing.T, studio *App, drops string) (h *Hub, laptop *App) {
 		}
 		routes.ServeHTTP(w, r)
 	}))
-	t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() })
+	go func() { defer close(over); h.monitor() }()
+	t.Cleanup(func() { close(h.stop); <-over; hub.CloseClientConnections(); hub.Close() })
 	laptop = NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
 	for name, a := range map[string]*App{"Studio": studio, "Laptop": laptop} {
 		id := strings.ToLower(name)

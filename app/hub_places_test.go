@@ -156,6 +156,72 @@ func TestAStepWaitsForAPlaceAsLongAsItTakes(t *testing.T) {
 	}
 }
 
+// A computer has one place till somebody sets more. A message that waits outside of its Ollama, while a long reply of its own person's
+// goes on, has that place, and whatever was sent there next was given up after 20 minutes. A message isn't, neither then nor as soon as
+// the first one has its turn and is written: only from there on does its own time count.
+func TestNothingIsGivenUpBehindAMessageThatWaits(t *testing.T) {
+	o, studio := newLineOllama(t)
+	h, laptop := lineNet(t, studio, "")
+	studio.updateConfig(func(c *Config) { c.MaxSlots = 1 })
+	is := func(what func() bool) func() bool {
+		return func() bool { h.mu.Lock(); defer h.mu.Unlock(); return what() }
+	}
+	hereUntil(t, "it takes one step at a time", func() bool {
+		signal1(studio.node.beatNow)
+		return is(func() bool { return h.st.Devices["studio"].slots == 1 })()
+	})
+	sends := func(model, words string) (*generation, *hubStep) {
+		gen, err := laptop.gens.Start(chatReq{Message: words, Model: model, Target: "studio", NoNotes: true, NoWeb: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var st *hubStep
+		waitWithin(t, "the hub has it", 5*time.Second, is(func() bool {
+			for _, x := range h.steps {
+				if strings.HasPrefix(x.Messages[len(x.Messages)-1].Content, words) {
+					st = x
+				}
+			}
+			return st != nil
+		}))
+		return gen, st
+	}
+	story, mine := o.hold("Tell me a story."), o.hold("What about mine?")
+	o.chats(t, studio, "big:q4", "Tell me a story.") // its own person's, a long one
+	o.written(t, "Tell me a story.")
+	_, first := sends("big:q8", "What about mine?")
+	waitWithin(t, "it waits outside", 5*time.Second, is(func() bool { return !first.stillAt.IsZero() }))
+	gen, second := sends("big:q4", "And this one?")
+	h.mu.Lock()
+	second.Created = time.Now().Add(-queueTimeout - time.Minute)
+	h.mu.Unlock()
+	// goesOn looks a little later whether that's still there, and that another one, as old as it, isn't.
+	goesOn := func(when string, person bool, what string) {
+		t.Helper()
+		h.mu.Lock()
+		x := &hubStep{ID: what, Status: "queued", Model: "big:q4", Target: "studio", Person: person, RequesterID: "laptop", RequesterOwner: "Alex", Created: second.Created, Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+		h.steps[what], h.queue = x, append(h.queue, x)
+		h.mu.Unlock()
+		time.Sleep(monitorEvery + 500*time.Millisecond)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if second.Status != "queued" {
+			t.Errorf("%s it's %s: %s", when, second.Status, second.Err)
+		}
+		if x.Err != "Waited too long for a free device." {
+			t.Errorf("%s %s is %s: %s", when, what, x.Status, x.Err)
+		}
+	}
+	goesOn("21 minutes after it was sent", false, "a question that nobody sits in front of")
+	story()
+	o.written(t, "What about mine?")
+	goesOn("while the first one is written", true, "a message that waited for this computer at work")
+	mine()
+	if _, m := whenKept(t, laptop, gen); m.Content != "So be it." {
+		t.Errorf("then: %q, %q", m.Content, m.Error)
+	}
+}
+
 // A picture is still made on a computer whose Ollama has no place left, and what else is at work there takes no model's place.
 func TestAHeadStillRunsBesideAFullOllama(t *testing.T) {
 	h, asker := testHubWithPlugins(t, shadowPlugin)
