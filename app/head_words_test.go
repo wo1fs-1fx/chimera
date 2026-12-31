@@ -89,6 +89,7 @@ var headMessages = []struct{ text, to string }{
 	{"please draw up a will for my family", ""},
 	{"sketch out a plan", ""},
 	{"sketch out a story about a fox", ""},
+	{"sketch out a survey for the neighbors", ""},
 	{"draw up my last will and testament", ""},
 	{"draw up an NDA for my contractor", ""},
 	{"draw up a power of attorney", ""},
@@ -145,6 +146,10 @@ var headMessages = []struct{ text, to string }{
 	{"draw up a cute dragon", "image"},
 	{"sketch out a castle for me", "image"},
 	{"draw up a power plant", "image"},
+	{"sketch out an ad with a surfer on a wave", "image"}, // to be looked at
+	{"sketch out a settlement by a river", "image"},
+	{"sketch out an order of knights around a table", "image"},
+	{"sketch out some papers flying in the wind", "image"},
 	{"a coloring page of a unicorn", "image"},
 	{"make a colouring sheet with a cat for my son", "image"},
 	{"mach mir ein Ausmalbild mit einem Einhorn", "image"},
