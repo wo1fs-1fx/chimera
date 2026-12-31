@@ -437,6 +437,82 @@ func TestAMessageWithHydraOn(t *testing.T) {
 	}
 }
 
+// Right after Stop on a pixel game one can write on, and what's sent then waits for what was finished to go into the game: its reply
+// says so, and then it's answered, below the game's last words. (Until Dec 31 2026 it came back with the advice to stop the run.)
+func TestAMessageRightAfterStop(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a, o := switchApp(t)
+	srv := httptest.NewServer(a.routes())
+	t.Cleanup(srv.Close)
+	s, now := a.sessions.New(), time.Now()
+	s.Messages = []SessionMessage{{Role: "user", Content: "A game", At: now}, {Role: "assistant", At: now, LongRun: &LongRun{Hydra: true, Kind: "hydra-game", State: "stopped", Says: gameEnds, Began: now, Ended: &now}}}
+	if err := a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	l := a.newHydraLead(s.ID, chatReq{}, "A game")
+	l.began = now
+	l.stop()
+	a.hydraGoing.Store(s.ID, l)
+	p := hydraWindow(t, srv.URL)
+	p.eval(`(() => { const s = $("#sel-model"); s.value = "here:eyes:12b"; s.dispatchEvent(new Event("change", { bubbles: true })); })(); 1`)
+	p.opens(s.ID)
+	p.untilTrue(`run().state === "stopped" && face() === "Send" && !chat.busy && !live.opening`, "at the stopped game")
+	o.next(toolsSay("It's red."))
+	p.says("Make the hero red.")
+	p.until("#messages .msg:last-child .meta", regexp.MustCompile(`^What was finished goes into the game first, then this is next…$`))
+	time.Sleep(700 * time.Millisecond)
+	if got := p.eval(`last()._m.status + "|" + $$("#messages > .msg").length`); got != "pending|4" {
+		t.Errorf("while it waits: %s", got)
+	}
+	l.over(hydraEnd{Text: "The game, as far as it came.", Says: "2 worlds"})
+	a.hydraGoing.Delete(s.ID)
+	p.untilTrue(`last()._m.content === "It's red." && last()._m.status === "" && face() === "Send"`, "answered")
+	p.untilTrue(`/as far as it came/.test($$("#messages > .msg.assistant")[0].innerText) && $$("#messages > .msg").length === 4`, "showing what became of the game above it")
+	if e := p.errors(); e != "" {
+		t.Errorf("errors on the page: %s", e)
+	}
+}
+
+// "Not in this chat" on a chip, said in a new chat, goes along with it once its first message is there, and the next new chat is
+// offered the same again (chipsGoTo in web/app.js).
+func TestNotInThisChat(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a, o := switchApp(t)
+	srv := httptest.NewServer(a.routes())
+	t.Cleanup(srv.Close)
+	p := hydraWindow(t, srv.URL)
+	p.eval(`(() => { const s = $("#sel-model"); s.value = "here:eyes:12b"; s.dispatchEvent(new Event("change", { bubbles: true })); })(); 1`)
+	const offered = `!!$("#cmd-chips [data-tools-hint]")`
+	types := func(words string) {
+		p.eval(`$("#prompt").value = ""; 1`)
+		p.press("#prompt")
+		p.write(words)
+	}
+	types("What's in my downloads folder?")
+	p.untilTrue(offered, "offered the tools")
+	p.press("#cmd-chips [data-tools-nohint]")
+	p.untilTrue(`!(`+offered+`)`, "without it once it's waved away")
+	o.next(toolsSay("Hello."))
+	p.eval(`$("#prompt").value = ""; 1`)
+	p.says("Hello there")
+	p.untilTrue(`!!chat.current && last()._m.content === "Hello." && last()._m.status === ""`, "answered")
+	types("What's in my documents folder?")
+	time.Sleep(1200 * time.Millisecond)
+	if p.eval(offered) != "false" {
+		t.Error("offered again in the chat that wants none of it, once that has its first message")
+	}
+	p.eval(`newChat(); 1`)
+	types("What's in my pictures folder?")
+	p.untilTrue(offered, "offered it in another new chat")
+	if e := p.errors(); e != "" {
+		t.Errorf("errors on the page: %s", e)
+	}
+}
+
 // What a run brings while somebody plays the version before: theirs goes on, with the newer one a click away. Where nobody
 // is in it, the newest takes its place by itself. (Until Dec 29 2026 it did so everywhere, in the middle of a jump.)
 func TestANewerVersionWhileSomebodyPlays(t *testing.T) {
