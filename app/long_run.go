@@ -852,7 +852,7 @@ func (a *App) longRunRoutes(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/runs/{id}/stop-waiting", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]bool{"stopped": a.unsend(r.PathValue("id"))})
+		writeJSON(w, 200, map[string]bool{"stopped": a.hydraUnsends(r.PathValue("id"))})
 	})
 	mux.HandleFunc("POST /api/runs/fold", func(w http.ResponseWriter, r *http.Request) {
 		var req foldReq

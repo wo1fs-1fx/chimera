@@ -340,7 +340,7 @@ func (a *App) hydraGone(chat string, wait time.Duration) {
 // afterRun has a message wait whose chat's last run was stopped and isn't over yet: what was finished of a pixel game still goes
 // into it, for up to 20 seconds (putsIn), and until Dec 31 2026 the message came back meanwhile, with the advice to stop what had
 // been stopped. It's asked before the chat is read, which then has that run's end in it. A run that's at work refuses the message.
-// Stop, pressed while it waits, has it not sent at all (unsend). That its window was left is no such sign: then it goes on.
+// Stop, pressed while it waits, has it not sent at all (hydraUnsends). That its window was left is no such sign: then it goes on.
 func (a *App) afterRun(chat string) error {
 	if !a.hydraLeads(chat) {
 		return nil
@@ -367,9 +367,9 @@ func (a *App) afterRun(chat string) error {
 	return nil
 }
 
-// unsend has the message that waits for a chat's stopped run not be sent (POST /api/runs/{id}/stop-waiting). false: none waits, and
-// one that did is being answered by now.
-func (a *App) unsend(chat string) bool {
+// hydraUnsends has the message that waits for a chat's stopped run not be sent (POST /api/runs/{id}/stop-waiting). false: none waits,
+// and one that did is being answered by now.
+func (a *App) hydraUnsends(chat string) bool {
 	l := a.hydraLeadOf(chat)
 	return l != nil && (l.next.CompareAndSwap(nextWaits, nextUnsent) || l.next.Load() == nextUnsent)
 }

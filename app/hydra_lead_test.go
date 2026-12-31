@@ -242,17 +242,17 @@ func TestAMessageWaitsForWhatWasStopped(t *testing.T) {
 		}
 	}
 	// Stop, while it waits: it isn't sent. When none waits there's nothing to stop.
-	if a.unsend(s.ID) || a.unsend("another chat") {
+	if a.hydraUnsends(s.ID) || a.hydraUnsends("another chat") {
 		t.Error("a message was stopped, and none waits")
 	}
 	waits()
-	if !a.unsend(s.ID) {
+	if !a.hydraUnsends(s.ID) {
 		t.Error("it can't be stopped while it waits")
 	}
 	if err := <-came; !errors.Is(err, errHydraUnsent) {
 		t.Errorf("stopped while it waited: %v", err)
 	}
-	if s, _ = a.sessions.Get(s.ID); len(s.Messages) != 2 || a.unsend(s.ID) {
+	if s, _ = a.sessions.Get(s.ID); len(s.Messages) != 2 || a.hydraUnsends(s.ID) {
 		t.Errorf("stopped while it waited, the chat has %d messages", len(s.Messages))
 	}
 	o.next(toolsSay("It's red."))
