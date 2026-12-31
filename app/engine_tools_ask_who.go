@@ -120,6 +120,7 @@ type askTry struct {
 	reached              bool // a computer had it
 	silent               bool // and never said a word
 	lost                 bool // its network lost it, so that computer may be asked again
+	moves                bool // it was called off for another computer, which has the question next
 }
 
 // askRound is the questions of one step, and who has them.
@@ -487,6 +488,10 @@ func (r *askRound) giveLocked(q *askOne, s askSeat) {
 	}
 }
 
+// mayMove is whether a question that so many computers have had may go to one more: in less than half of its time hardly anybody
+// would get it done.
+func (q *askOne) mayMove(tries int) bool { return tries < askTries && time.Since(q.first) < askTime/2 }
+
 // elsewhere is whether another computer could begin a question right now, and not one of the last to be asked (askLast): a small
 // model doesn't take over because a big one pauses for half a minute, nor does a computer that has given nothing in this reply.
 func (r *askRound) elsewhere(q *askOne) bool {
@@ -578,7 +583,7 @@ func (r *askRound) againLocked(q *askOne, s askSeat, t askTry) bool {
 	}
 	said := t.final.Error
 	its := s.d.ID != "" && (t.reached || strings.Contains(said, s.d.Name) || strings.HasPrefix(said, "That device")) // else it's the way there that's broken
-	return (its || t.lost) && len(q.tries) < askTries && time.Since(q.first) < askTime/2
+	return t.moves || (its || t.lost) && q.mayMove(len(q.tries))
 }
 
 // turn waits until a computer has been found for a question. false: the reply was stopped, or there's none.
@@ -709,6 +714,9 @@ func (r *askRound) ask(ctx context.Context, q *askOne, s askSeat) (t askTry) {
 	defer tick.Stop()
 	off, final := actx.Done(), genEvent{Type: "cancelled"}
 	var gone <-chan time.Time
+	// goes is whether another computer can have it instead. One that thinks or stands still is called off only for that: with the
+	// question on its last computer, or half of its time gone, what it's at would be thrown away for nobody.
+	moves, goes := false, func() bool { return q.mayMove(len(q.tries)+1) && r.elsewhere(q) }
 wait:
 	for {
 		select {
@@ -727,9 +735,13 @@ wait:
 			case off == nil:
 			case time.Since(q.first) >= askTime:
 				call(errAskLate)
-			case been > 2*silent && quiet, (stands || been > silent && quiet) && r.elsewhere(q):
+			case been > 2*silent && quiet, been > silent && quiet && r.elsewhere(q): // it's most likely dead: that's soon enough known
 				call(errAskSilent)
-			case mulls && r.elsewhere(q):
+			case stands && goes():
+				moves = true
+				call(errAskSilent)
+			case mulls && goes():
+				moves = true
 				call(errAskMulled)
 			}
 		}
@@ -738,7 +750,7 @@ wait:
 	defer h.mu.Unlock()
 	h.off = true
 	t = askTry{device: firstOf(h.device, s.d.Name), owner: firstOf(h.owner, s.d.Owner), model: firstOf(h.model, req.Model), took: time.Since(began), final: final,
-		reached: h.device != "" || h.model != "", lost: final.Error == stepLost}
+		reached: h.device != "" || h.model != "", lost: final.Error == stepLost, moves: moves}
 	text, why := strings.TrimSpace(h.answer.String()), context.Cause(actx)
 	switch {
 	case ctx.Err() != nil:

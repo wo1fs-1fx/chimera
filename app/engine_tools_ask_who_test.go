@@ -474,6 +474,58 @@ func TestASmallModelDoesntTakeOverForAPause(t *testing.T) {
 	}
 }
 
+// thinksFor is a computer whose model only thinks for so long, and then answers.
+func thinksFor(d time.Duration) func(context.Context, submitReq, func(genEvent)) genEvent {
+	return func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+		say(genEvent{Type: "delta", Thinking: "Let me see."})
+		select {
+		case <-ctx.Done():
+			return genEvent{Type: "cancelled"}
+		case <-time.After(d):
+		}
+		return answersAfter(0)(ctx, r, say)
+	}
+}
+
+// One that only thinks is called off for another computer, and only while that one may still have the question: not once half of its
+// time is gone, nor on its last computer. Whoever it was called off for gets it, however long the first one takes to hear of it.
+func TestNobodyIsCalledOffForNobody(t *testing.T) {
+	a := newBenchAsker(t)
+	attic, loft := pc("a", "Attic", readyModel("m:30b", 30, 60)), pc("l", "Loft", readyModel("m:30b", 30, 50))
+	b := newAskBench(t, a.App, attic, loft)
+	askTime, askMulls = 2*time.Second, 800*time.Millisecond // as ten minutes and four
+	b.does["a"] = func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+		time.Sleep(300 * time.Millisecond) // its model is loaded: a minute and a half
+		return thinksFor(1100*time.Millisecond)(ctx, r, say)
+	}
+	if c := a.asks("", askTask("the rules"))[0]; !strings.HasPrefix(c.Result, "The answer from m:30b on Attic") || len(b.got) != 1 {
+		t.Errorf("late: asked %v, and the model gets: %s", b.asked(), c.Result)
+	}
+
+	b = newAskBench(t, a.App, attic, loft, pc("t", "Tower", readyModel("m:30b", 30, 40)), pc("s", "Shed", readyModel("m:30b", 30, 30)))
+	askMulls = 300 * time.Millisecond
+	broke := func(context.Context, submitReq, func(genEvent)) genEvent {
+		return genEvent{Type: "error", Error: "out of memory"}
+	}
+	b.does["a"], b.does["l"], b.does["t"] = broke, broke, thinksFor(700*time.Millisecond)
+	if c := a.asks("", askTask("the rules"))[0]; !strings.Contains(c.Result, "The answer from m:30b on Tower") || len(b.got) != 3 {
+		t.Errorf("the last one: asked %v, and the model gets: %s", b.asked(), c.Result)
+	}
+
+	b = newAskBench(t, a.App, attic, loft)
+	askTime, askMulls, askLetsGo = 4*time.Second, 1500*time.Millisecond, 900*time.Millisecond
+	deaf := make(chan struct{})
+	defer close(deaf)
+	b.does["a"] = func(_ context.Context, _ submitReq, say func(genEvent)) genEvent {
+		say(genEvent{Type: "delta", Thinking: "Let me see."})
+		<-deaf
+		return genEvent{Type: "cancelled"}
+	}
+	if c := a.asks("", askTask("the rules"))[0]; !strings.Contains(c.Result, "The answer from m:30b on Loft") {
+		t.Errorf("one that hears of it late: asked %v, and the model gets: %s", b.asked(), c.Result)
+	}
+}
+
 // Stop stops them all, and at once, also one that doesn't hear of it. What had come back by then stays with the reply.
 func TestStopStopsAllQuestions(t *testing.T) {
 	o := newToolsOllama(t)
