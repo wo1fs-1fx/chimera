@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -400,6 +401,71 @@ func TestThinkingEndsOnAnotherComputer(t *testing.T) {
 	}
 	if _, reply := whenKept(t, me, gen); reply.Content != "A fox after all." || reply.Error != "" {
 		t.Errorf("%q, %q", reply.Content, reply.Error)
+	}
+}
+
+// A message that named no computer goes on, once its thinking was ended, on the one that had begun it. When that one's own person has
+// asked for another model meanwhile, it isn't bound to it: whoever else can writes the answer. With nobody else there it waits till
+// that one is free, as any message does.
+func TestTheSecondHalfOfAMessageIsntBoundToABusyComputer(t *testing.T) {
+	look, most, on := queueLook, queueMost, yoursMovesOn
+	t.Cleanup(func() { queueLook, queueMost, yoursMovesOn = look, most, on })
+	queueLook, queueMost, yoursMovesOn = 20*time.Millisecond, 300*time.Millisecond, 100*time.Millisecond
+	for _, other := range []bool{true, false} {
+		t.Run(fmt.Sprint("another computer: ", other), func(t *testing.T) {
+			hub, over := helperTestHub(t), make(chan struct{})
+			hub.stop = make(chan struct{})
+			srv := httptest.NewServer(hub.routes())
+			go func() { defer close(over); hub.monitor() }()
+			t.Cleanup(func() { close(hub.stop); <-over; srv.CloseClientConnections(); srv.Close() })
+			joins := func(name string, a *App) *App {
+				id := strings.ToLower(name)
+				a.updateConfig(func(c *Config) {
+					c.HubAddress, c.Token, c.DeviceID, c.DeviceName, c.Owner, c.AutoHelp = srv.URL, "tok-"+id, id, name, "Sam", false
+					c.Unshared = []string{"plain:30b", "tiny:4b", "small:8k"} // what's left thinks
+				})
+				hub.mu.Lock()
+				hub.st.Devices[id], hub.tokens["tok-"+id] = &hubDevice{ID: id, Name: name, Owner: "Sam", Token: "tok-" + id, lastSeen: time.Now()}, id
+				hub.mu.Unlock()
+				go a.node.membershipLoop()
+				t.Cleanup(func() { a.node.Disconnect("now"); a.quitOnce.Do(func() { close(a.quit) }) })
+				return a
+			}
+			lo, ao := newToolsOllama(t), newToolsOllama(t)
+			l, _ := toolsApp(t, lo)
+			x, _ := toolsApp(t, ao)
+			me, laptop := joins("Studio", NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")), joins("Laptop", l)
+			if err := laptop.node.Connect(); err != nil {
+				t.Fatal(err)
+			}
+			hereUntil(t, "Studio knows Laptop", func() bool { signal1(me.node.beatNow); return me.canStopThinking("eyes:12b", "laptop", false) })
+			theirs := make(chan *queuedAsk, 1)
+			thinks := mulls(toolsSay("Much later."))
+			thinks.then = func(map[string]any) { // as it thinks, Laptop's person asks for another model
+				theirs <- laptop.ollama.queue.begin(context.Background(), nil, "plain:30b", map[string]any{"num_ctx": 32768})
+				if other {
+					if err := joins("Attic", x).node.Connect(); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			lo.next(thinks, toolsSay("A fox in the snow."))
+			ao.next(toolsSay("A fox after all."))
+			gen, err := me.gens.Start(chatReq{Message: "Write about a fox"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "A fox after all."
+			if !other {
+				want = "A fox in the snow."
+				ask := <-theirs
+				time.Sleep(10 * queueMost)
+				laptop.ollama.queue.over(context.Background(), ask, 0)
+			}
+			if _, reply := whenKept(t, me, gen); reply.Content != want {
+				t.Errorf("%q, %q", reply.Content, reply.Error)
+			}
+		})
 	}
 }
 

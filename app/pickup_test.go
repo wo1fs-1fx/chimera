@@ -386,6 +386,13 @@ func TestAReplyIsPickedUpWhereItWasWritten(t *testing.T) {
 	if m.Content != "Here is the game." || m.Cut || m.Device != "FX4" || len(m.Rounds) != 1 || m.Note != pickUpNote(1) {
 		t.Fatalf("the reply: %q on %q, cut %v, %d steps, note %q", m.Content, m.Device, m.Cut, len(m.Rounds), m.Note)
 	}
+	hub.mu.Lock()
+	for _, st := range hub.steps { // the message, its summary and what goes on from there: a busy computer keeps each till its turn comes
+		if !st.Person {
+			t.Errorf("somebody waits for this one too: %.80q", st.Messages[len(st.Messages)-1].Content)
+		}
+	}
+	hub.mu.Unlock()
 
 	// A model picked by name gets all the room it has for its thinking, so what it goes on from can't ask for more: the
 	// other computer turned that down, and 25 minutes of work ended in an error (FX0, Dec 26).

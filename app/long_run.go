@@ -27,7 +27,7 @@ import (
 //	POST  /api/runs            {title, goal, kind, group, phases: [{id, name, of}]} → {id}
 //	PATCH /api/runs/{id}       {phase, name, of, over, says, text, state, step: {chat, says}, made: {folder, show}}
 //	GET   /api/runs/{id}/now   what its steps are at this moment
-//	POST  /api/runs/{id}/stop  ends it, and what its steps are at
+//	POST  /api/runs/{id}/stop  ends it, and what its steps are at; …/stop-waiting: a message sent after that isn't sent after all
 //	POST  /api/runs/fold       {title, kind, group, phases, steps: [{chat, phase, title}]}: chats that are there already
 //	POST  /api/chat            with step: {run, phase, title, doing}
 
@@ -850,6 +850,9 @@ func (a *App) longRunRoutes(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /api/runs/{id}/stop-waiting", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]bool{"stopped": a.hydraUnsends(r.PathValue("id"))})
 	})
 	mux.HandleFunc("POST /api/runs/fold", func(w http.ResponseWriter, r *http.Request) {
 		var req foldReq

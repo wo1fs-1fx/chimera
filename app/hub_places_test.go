@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -154,6 +155,167 @@ func TestAStepWaitsForAPlaceAsLongAsItTakes(t *testing.T) {
 	if !h.helperFreeLocked(st, h.st.Devices["mini"]) || !h.movesOnLocked(st, time.Now()) {
 		t.Error("nor with its place free")
 	}
+}
+
+// A computer has one place till somebody sets more. A message that waits outside of its Ollama, while a long reply of its own person's
+// goes on, has that place, and whatever was sent there next was given up after 20 minutes. A message isn't, neither then nor as soon as
+// the first one has its turn and is written: only from there on does its own time count.
+func TestNothingIsGivenUpBehindAMessageThatWaits(t *testing.T) {
+	o, studio := newLineOllama(t)
+	h, laptop := lineNet(t, studio, "")
+	studio.updateConfig(func(c *Config) { c.MaxSlots = 1 })
+	is := func(what func() bool) func() bool {
+		return func() bool { h.mu.Lock(); defer h.mu.Unlock(); return what() }
+	}
+	hereUntil(t, "it takes one step at a time", func() bool {
+		signal1(studio.node.beatNow)
+		return is(func() bool { return h.st.Devices["studio"].slots == 1 })()
+	})
+	sends := func(model, words string) (*generation, *hubStep) {
+		gen, err := laptop.gens.Start(chatReq{Message: words, Model: model, Target: "studio", NoNotes: true, NoWeb: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var st *hubStep
+		waitWithin(t, "the hub has it", 5*time.Second, is(func() bool {
+			for _, x := range h.steps {
+				if strings.HasPrefix(x.Messages[len(x.Messages)-1].Content, words) {
+					st = x
+				}
+			}
+			return st != nil
+		}))
+		return gen, st
+	}
+	story, mine := o.hold("Tell me a story."), o.hold("What about mine?")
+	o.chats(t, studio, "big:q4", "Tell me a story.") // its own person's, a long one
+	o.written(t, "Tell me a story.")
+	_, first := sends("big:q8", "What about mine?")
+	waitWithin(t, "it waits outside", 5*time.Second, is(func() bool { return !first.stillAt.IsZero() }))
+	gen, second := sends("big:q4", "And this one?")
+	h.mu.Lock()
+	second.Created = time.Now().Add(-queueTimeout - time.Minute)
+	h.mu.Unlock()
+	// looks waits for the hub's next look at them: that one is still there then, and another one of its age isn't.
+	looks := func(when string, person bool, what string) {
+		t.Helper()
+		h.mu.Lock()
+		x := &hubStep{ID: what, Status: "queued", Model: "big:q4", Target: "studio", Person: person, RequesterID: "laptop", RequesterOwner: "Alex", Created: second.Created, Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+		h.steps[what], h.queue = x, append(h.queue, x)
+		h.mu.Unlock()
+		waitWithin(t, when+" "+what+" is given up", 10*time.Second, is(func() bool { return x.Err == "Waited too long for a free device." }))
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if second.Status != "queued" {
+			t.Errorf("%s it's %s: %s", when, second.Status, second.Err)
+		}
+	}
+	looks("21 minutes after it was sent", false, "a question that nobody sits in front of")
+	story()
+	o.written(t, "What about mine?")
+	waitWithin(t, "the hub hears that it goes on", 5*time.Second, is(func() bool { return first.stillAt.IsZero() }))
+	looks("while the first one is written", true, "a message that waited for this computer at work")
+	mine()
+	if _, m := whenKept(t, laptop, gen); m.Content != "So be it." {
+		t.Errorf("then: %q, %q", m.Content, m.Error)
+	}
+}
+
+// Nor is a message that goes to a Head given up behind it ("draw me a fox"), nor a script's step, which the run would have lost. What a
+// reply asks a Head for has its 20 minutes, as before.
+func TestAHeadsMessageAndAScriptsStepArentGivenUpEither(t *testing.T) {
+	h, _ := testHubWithPlugins(t, shadowPlugin) // its computer takes one step at a time
+	h.stop = make(chan struct{})
+	later, over := time.Now().Add(time.Hour), make(chan struct{})
+	h.st.Devices["w"].lastSeen, h.st.Devices["w"].models, h.tokens["tok-a"] = later, []ModelInfo{midM}, "a"
+	h.steps["first"] = &hubStep{ID: "first", Status: "running", Assigned: "w", RunModel: "big:q8", Person: true, LastProgress: later, stillAt: time.Now(), subs: map[chan hubEvent]struct{}{}}
+	srv := httptest.NewServer(h.routes())
+	go func() { defer close(over); h.monitor() }()
+	t.Cleanup(func() { close(h.stop); <-over; srv.CloseClientConnections(); srv.Close() })
+	laptop := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	t.Cleanup(func() { laptop.quitOnce.Do(func() { close(laptop.quit) }) })
+	laptop.updateConfig(func(c *Config) {
+		c.HubAddress, c.Token, c.DeviceID, c.DeviceName, c.Owner = srv.URL, "tok-a", "a", "Laptop", "Sam"
+	})
+	ctx, stop := context.WithCancel(context.Background())
+	came := make(chan genEvent, 1)
+	go func() {
+		gen := &generation{id: "g", status: "running", subs: map[chan genEvent]struct{}{}}
+		came <- laptop.runPluginChat(ctx, gen, chatReq{}, "Give it a soft studio shadow", nil, nil, &pluginChoice{PluginCandidate: PluginCandidate{ID: shadowPlugin.ID, Name: shadowPlugin.Name}})
+	}()
+	var message, script, asked *hubStep
+	waitWithin(t, "the hub has it", 10*time.Second, func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, st := range h.steps {
+			if st.Kind == "run_plugin" {
+				message = st
+			}
+		}
+		if message == nil {
+			return false
+		}
+		message.Created = time.Now().Add(-queueTimeout - time.Minute)
+		script = &hubStep{ID: "script", Model: midM.Name, Target: "w", Led: true}
+		asked = &hubStep{ID: "asked", Kind: "run_plugin", Plugin: message.Plugin, Input: message.Input}
+		for _, st := range []*hubStep{script, asked} {
+			st.Status, st.RequesterID, st.RequesterOwner, st.Created = "queued", "a", "Sam", message.Created
+			st.Exclude, st.subs = map[string]bool{}, map[chan hubEvent]struct{}{}
+			h.steps[st.ID], h.queue = st, append(h.queue, st)
+		}
+		return true
+	})
+	waitWithin(t, "what a reply asked for is given up", 10*time.Second, func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if asked.Err != "Waited too long for a free device." {
+			return false
+		}
+		for what, st := range map[string]*hubStep{"the message": message, "the script's step": script} { // (they were looked at in the same round)
+			if st.Status != "queued" {
+				t.Errorf("21 minutes after it was sent %s is %s: %s", what, st.Status, st.Err)
+			}
+		}
+		return true
+	})
+	stop()
+	<-came
+}
+
+// A message waits at a computer for as long as it takes. When it comes back from there after 25 minutes, since that computer has gone,
+// say, it has its time in the hub's line anew. It was given up two seconds later, unless somebody else was free in that very moment.
+func TestAMessageThatComesBackIsntGivenUpAtOnce(t *testing.T) {
+	h := helperTestHub(t)
+	h.stop = make(chan struct{})
+	later, long, over := time.Now().Add(time.Hour), time.Now().Add(-queueTimeout-5*time.Minute), make(chan struct{})
+	for _, name := range []string{"Studio", "Attic"} {
+		d := lender(strings.ToLower(name), name, "Alex", midM)
+		d.lastSeen, h.st.Devices[d.ID] = later, d
+	}
+	step := func(id, status, at string) *hubStep {
+		st := &hubStep{ID: id, Status: status, Assigned: at, RunModel: midM.Name, Person: true, RequesterID: "a", RequesterOwner: "Alex", Attempts: 1, Created: long, LastProgress: later, Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+		h.steps[id] = st
+		return st
+	}
+	step("theirs", "running", "attic") // Attic is at work, and does one thing at a time
+	message, never := step("message", "running", "studio"), step("never", "queued", "")
+	h.queue = append(h.queue, never)
+	r := httptest.NewRequest("POST", "/v1/steps/message/fail", strings.NewReader(`{"error":"Studio disconnected","retryable":true}`))
+	r.SetPathValue("id", "message")
+	h.handleFail(httptest.NewRecorder(), r, h.st.Devices["studio"])
+	go func() { defer close(over); h.monitor() }()
+	t.Cleanup(func() { close(h.stop); <-over })
+	waitWithin(t, "one that nobody ever took is given up", 10*time.Second, func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if never.Err != "Waited too long for a free device." {
+			return false
+		}
+		if message.Status != "queued" { // (it was looked at in the same round)
+			t.Errorf("as soon as it's back it's %s: %s", message.Status, message.Err)
+		}
+		return true
+	})
 }
 
 // A picture is still made on a computer whose Ollama has no place left, and what else is at work there takes no model's place.

@@ -1127,9 +1127,11 @@ func (ea *engineAssets) settle(ctx context.Context, final genEvent) genEvent {
 	if !jobsOver(jobs) && ea.gen != nil {
 		ea.gen.emit(genEvent{Type: "status", Reason: "Making the assets it asked for…"})
 	}
+	ea.gen.standBy(true) // its answer is written: whoever waits for the model needn't wait for these as well, which may take half an hour
 	for _, j := range jobs {
 		<-j.over // Stop ends the making too: its context is the reply's
 	}
+	ea.gen.standBy(false) // (what came of it may still be mended)
 	var names, reused, where []string
 	var made []assetMade
 	var failed []string

@@ -416,6 +416,27 @@ func TestRemusSitsOnTheOtherComputer(t *testing.T) {
 	}
 }
 
+// While a reply is written on the other computer with another model, Remus waits there for his turn. The reply he's to read is
+// finished, and must not wait with him for as long as that takes. When both computers have one that the other reads, and each holds
+// its own model till then, they would wait for each other for good.
+func TestRemusElsewhereIsntWaitedForWithoutEnd(t *testing.T) {
+	most := queueMost
+	t.Cleanup(func() { queueMost = most })
+	o, studio := newLineOllama(t)
+	queueMost = 15 * queueLook
+	_, laptop := lineNet(t, studio, "")
+	defer o.hold("Tell me a story.")()
+	o.chats(t, studio, "big:q4", "Tell me a story.")
+	o.written(t, "Tell me a story.")
+	ctx, stop := context.WithTimeout(context.Background(), 30*queueMost)
+	defer stop()
+	tw := &twins{began: time.Now(), show: func(TwinWork) {}, say: func(string) {}}
+	_, over, why := tw.remusReads(ctx, twinPiece{text: "An answer that's finished."}, laptop.askOn(DeviceView{ID: "studio", Name: "Studio"}, ModelInfo{Name: "big:q8"}, "A reply on Laptop, read through by Remus"))
+	if over != "unread" || why != "Studio has been busy with replies of its own for too long" {
+		t.Errorf("the finished reply waited for him till it was %q: %q", over, why)
+	}
+}
+
 // The other computer wrote the reply: Romulus's changes are made there too, and Remus is a model of this one.
 func TestRemusSitsHereWhenAnotherComputerWroteIt(t *testing.T) {
 	o, mine := newToolsOllama(t), newToolsOllama(t)

@@ -23,7 +23,8 @@ import (
 //   - has a step take the window its model is loaded with, when that's big enough: another one would load it anew,
 //   - has a step wait outside of Ollama while what it needs would push out a model that's being used here, or somebody stands in
 //     the line already (turn). The line stays open for whatever fits beside. What somebody sent here from another computer waits
-//     there too, but for as long as it takes, and no step goes in ahead of it that it would then have to wait for,
+//     there too, but for as long as it takes, and no step of a run goes in ahead of it that it would then have to wait for, neither
+//     Hydra's nor a script's,
 //   - and lets go of a loaded model by itself once nothing here uses it any more and somebody stands in the line for its room, or
 //     stood there and was called off (move).
 //
@@ -34,7 +35,7 @@ import (
 var (
 	queueLook   = 2 * time.Second  // how often it's looked whether the way is free
 	queueStands = 5 * time.Second  // whoever has had no answer for this long, with the model not loaded as asked, stands in the line
-	queueMost   = 15 * time.Minute // a step that has waited outside for this long is given back, but no message of somebody's
+	queueMost   = 15 * time.Minute // a step that was shut out for this long is given back (turn), but no message of somebody's
 )
 
 // queuedAsk is one question that this Chimera has for the Ollama here.
@@ -42,6 +43,7 @@ type queuedAsk struct {
 	model  string
 	window int       // the one it asks for; 0: Ollama's usual one
 	reply  bool      // it's for a reply that's written here for this computer's person
+	person bool      // it's a message that somebody sent from another computer (queueTurn)
 	far    bool      // its model runs elsewhere, so nothing is loaded for it
 	sent   time.Time // zero while it's still on its way there
 	got    bool      // Ollama has answered: its model is there
@@ -291,22 +293,24 @@ type queueTurn struct {
 	enough int              // and the smallest that will do when it's there already; 0: that one
 	step   bool             // it can wait outside: nobody here sits in front of it,
 	person bool             // but somebody does at another computer, and waits for it (ollamaQueue.outside)
+	led    bool             // it's of a run, whose next one is ready at once: it lets such a message go first (passesLocked)
 	reply  bool             // it's for a reply that's written here (queuedAsk)
 	says   func(waits bool) // told that it does, and that it goes on
 }
 
 // turn waits until a question can go to Ollama, and keeps its place there, which says the window to ask for. nil for a step that
-// couldn't for queueMost: somebody else may be able to do it. Not so for what somebody sent here from another computer: they may
-// have picked a model of this one, and would get an error for their patience.
+// was shut out for queueMost: somebody else may be able to do it. Not so for what somebody sent here from another computer: they may
+// have picked a model of this one, and would get an error for their patience. And while a run's step lets one of those go first, and
+// that is answered, its time doesn't count: a script sends each to one computer, and would have lost it.
 func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
-	place := &queuedAsk{model: t.model, window: t.window, reply: t.reply}
+	place := &queuedAsk{model: t.model, window: t.window, reply: t.reply, person: t.step && t.person}
 	if !q.here() {
 		return place
 	}
 	if t.enough <= 0 {
 		t.enough = t.window
 	}
-	began, told := time.Now(), false
+	began, since, told := time.Now(), time.Now(), false
 	for {
 		change := q.waits()
 		loaded, err := q.loaded(ctx)
@@ -314,7 +318,9 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 		at := q.replies(loaded)
 		q.mu.Lock()
 		place.window = window
-		if !t.step || err != nil || ctx.Err() != nil || !q.shutLocked(loaded, at, place) && (t.person || !q.passesLocked(loaded, place)) {
+		shut := t.step && q.shutLocked(loaded, at, place)
+		stays := shut || t.led && q.passesLocked(loaded, place)
+		if !stays || err != nil || ctx.Err() != nil {
 			q.addLocked(place)
 			q.mu.Unlock()
 			if told {
@@ -323,11 +329,14 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 			}
 			return place
 		}
-		if t.person && !slices.Contains(q.outside, place) {
+		if place.person && !slices.Contains(q.outside, place) {
 			q.outside = append(q.outside, place)
 		}
+		lets := !shut || t.led && slices.ContainsFunc(q.asks, func(a *queuedAsk) bool { return a.person })
 		q.mu.Unlock()
-		if !t.person && time.Since(began) > queueMost {
+		if lets {
+			since = time.Now() // a message goes first, or is being answered by now
+		} else if !t.person && time.Since(since) > queueMost {
 			return nil
 		}
 		if !told {
@@ -383,10 +392,14 @@ func (q *ollamaQueue) shutLocked(loaded []ollamaPS, at map[string]int, place *qu
 	return stands || q.pushes(used, place.model, place.window)
 }
 
-// passesLocked is whether a step that went to Ollama now would have a message from another computer wait for longer that waits
-// outside already. There would always be one more: a run has its next step at once.
+// passesLocked is whether a step that went to Ollama now would have a message from another computer wait for longer: one that waits
+// outside already, or has just gone there and still has no model. Only a run's steps are asked, Hydra's and a script's: there would
+// always be one more. Whatever else comes is over soon (the answer after a thought that was ended, Hydra's look at a message, a
+// question of Remus's), and standing back as well, it stood for up to 15 minutes beside a reply that kept its model loaded anyway.
+// A run rests beside such a reply too, though the message has to wait for that in any case: whatever went in meanwhile would still be
+// at it when the reply is over, and where somebody here writes on and off, the model would never be free for the message.
 func (q *ollamaQueue) passesLocked(loaded []ollamaPS, place *queuedAsk) bool {
-	return slices.ContainsFunc(q.outside, func(o *queuedAsk) bool { return q.apart(loaded, place, o) })
+	return slices.ContainsFunc(slices.Concat(q.outside, q.asks), func(o *queuedAsk) bool { return o.person && !o.got && q.apart(loaded, place, o) })
 }
 
 // ---------- the line itself ----------

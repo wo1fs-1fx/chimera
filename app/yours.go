@@ -51,9 +51,10 @@ const (
 	yoursDeaf     = 10 * time.Minute // and where nobody can say it even then (a card that Chimera can't read)
 	yoursBreath   = 30 * time.Second // waiting, the model goes on for a moment every so often: some programs never end
 	yoursBreathes = 3 * time.Second
-
-	yoursMovesOn = 2 * time.Minute // a step that has waited this long goes to another computer, if one is free for it (hub.go)
 )
+
+// yoursMovesOn: a step that has waited this long goes to another computer, if one is free for it (hub.go; a variable, for tests).
+var yoursMovesOn = 2 * time.Minute
 
 // What the network's work here does meanwhile.
 const (

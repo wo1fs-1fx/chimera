@@ -7147,13 +7147,17 @@ function waitLine(live, el, words) {
   live.on = (ev) => { if (ev.type === "started" && el._m && el._m._runner === words) el._m._runner = ""; on(ev); };
 }
 // Stop while a message is still being readied in a chat with the visual memory on (it waits for the last
-// reply's picture, or its brief is being made): Chimera doesn't send it (POST …/vmc/stop-waiting), its POST
-// answers why, and the page puts the message back in the box (vmcStopped says it was this). false: nothing to stop.
+// reply's picture, or its brief is being made): Chimera doesn't send it. false: nothing to stop.
 function vmcStopWaiting(sid) {
   if (!sid || !vmcIsOn(sid)) return false;
-  chat.vmcStopped = sid;
-  api("POST", `/api/sessions/${encodeURIComponent(sid)}/vmc/stop-waiting`).then((r) => { if (!(r && r.stopped) && chat.vmcStopped === sid) chat.vmcStopped = ""; }).catch(() => {});
+  unsend(sid, `/api/sessions/${encodeURIComponent(sid)}/vmc/stop-waiting`);
   return true;
+}
+// unsend asks Chimera not to send a message that it still has waiting for something. The message's own POST answers why
+// then, and the page puts it back in the box (vmcStopped says it was this).
+function unsend(sid, door) {
+  chat.vmcStopped = sid;
+  api("POST", door).then((r) => { if (!(r && r.stopped) && chat.vmcStopped === sid) chat.vmcStopped = ""; }).catch(() => {});
 }
 // Ask it to put it back: the words go in the message box (after what's there), to send as they are or change.
 function vmcPutBack(btn) {
@@ -7505,7 +7509,7 @@ async function stopGen() {
   if (chat.uploadCtl) { chat.uploadCtl.abort(); return; }
   const b = chat.busy;
   if (b && b.kind === "run") { lrStop(b.id); return; } // all your computers are at it (hydra.js)
-  if (b && b.id === "starting" && b.kind === "gen") { vmcStopWaiting(chat.current); return; } // still being readied (vmc_chat_brief.go)
+  if (b && b.id === "starting" && b.kind === "gen") { if (!hydraStopWaiting(chat.current)) vmcStopWaiting(chat.current); return; } // still being readied: it waits for a stopped game (hydra.js), or the visual memory (vmc_chat_brief.go)
   if (!b || b.id === "starting") return;
   const path = b.kind === "task" ? `/api/task/${b.id}/cancel` : `/api/chat/${b.id}/cancel`;
   if (chat.stream && await liveCrowd() > 2) liveLetGo(chat.stream, "Stopping…"); // the browser may have no other connection left for this

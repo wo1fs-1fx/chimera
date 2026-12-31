@@ -238,6 +238,8 @@ type hubStep struct {
 	Internal       bool    // made by the hub itself (library jobs); free
 	HostOnly       bool    // only the hosting computer may run it (library review)
 	TaskWork       bool    // part of a Hydra long task (for owner auto-help)
+	Person         bool    // somebody sent it and waits for it (submitReq.Person)
+	Led            bool    // or it's a step of a run (submitReq.Led)
 	TaskID         string  // which long task, to spread its steps
 	likely         float64 // how many tokens a step takes, as far as the hub knew when it was first weighed (stepTokensLocked)
 	onDone         func(h *Hub, st *hubStep)
@@ -252,6 +254,7 @@ type hubStep struct {
 	Finished     time.Time
 	unrunnable   time.Time
 	stillAt      time.Time // since when it stands still for its computer's own person (movesOnLocked), zero while it works
+	placeAt      time.Time // when it last waited for a place, and not for a computer (waitsForPlaceLocked), or came back from one
 	gaveUp       string    // why the computer that had it last hasn't any more (requeueLocked)
 	Text         strings.Builder
 	Thinking     strings.Builder
@@ -1486,6 +1489,8 @@ type Assignment struct {
 	// its least Thinking when the step names none (engineRunFor), since the step's room is
 	// sized for its answer; a chat on Thinking "on" names none either.
 	TaskWork        bool   `json:"task_work,omitempty"`
+	Person          bool   `json:"person,omitempty"` // somebody waits for it there (submitReq.Person)
+	Led             bool   `json:"led,omitempty"`    // or it's a step of a run (submitReq.Led)
 	Requester       string `json:"requester"`
 	RequesterDevice string `json:"requester_device"`
 }
@@ -1511,7 +1516,7 @@ func ctxBucket(need, max int) int {
 func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 	a := Assignment{StepID: st.ID, Kind: st.Kind, Model: st.RunModel, Messages: st.Messages, Options: st.Options,
 		Format: st.Format, KeepAlive: st.KeepAlive, Script: st.Script, Plugin: st.Plugin, Input: st.Input, Purpose: st.Purpose,
-		TaskWork: st.TaskWork, Requester: st.RequesterOwner, RequesterDevice: st.RequesterName}
+		TaskWork: st.TaskWork, Person: st.Person, Led: st.Led, Requester: st.RequesterOwner, RequesterDevice: st.RequesterName}
 	if st.Internal {
 		a.Requester, a.RequesterDevice = "the network", "library"
 	}
@@ -1754,13 +1759,29 @@ func (h *Hub) handleComplete(w http.ResponseWriter, r *http.Request, d *hubDevic
 }
 
 // waitsForPlaceLocked says whether a computer would take st now if its model there had a place free. It has always waited in
-// that computer's Ollama then, for as long as that took.
+// that computer's Ollama then, for as long as that took. So does a message that somebody waits for, or a run's step, while a
+// computer's places are taken and one of those that have them only waits there itself: a script sends its step to nobody else.
 func (h *Hub) waitsForPlaceLocked(st *hubStep) bool {
 	for _, d := range h.st.Devices {
-		if !h.readyLocked(d) {
+		ready := h.readyLocked(d)
+		if !ready && !((st.Person || st.Led) && h.heldUpLocked(d)) {
 			continue
 		}
-		if model, _, ok := h.fits(d, st); ok && h.fullLocked(d, model) {
+		if model, _, ok := h.fits(d, st); ok && (!ready || h.fullLocked(d, model)) {
+			return true
+		}
+	}
+	return false
+}
+
+// heldUpLocked says whether a step stands still on d, which lends: it keeps one of the places there and waits for a reply of that
+// computer's own person, for as long as that takes (ollamaQueue.turn).
+func (h *Hub) heldUpLocked(d *hubDevice) bool {
+	if !h.onlineLocked(d) || !d.lending || d.draining || !d.serving() {
+		return false
+	}
+	for _, st := range h.steps {
+		if st.Assigned == d.ID && st.Status == "running" && !st.stillAt.IsZero() {
 			return true
 		}
 	}
@@ -1830,6 +1851,15 @@ type submitReq struct {
 	Input    json.RawMessage `json:"input,omitempty"`     // run_plugin: its input
 	NotHere  bool            `json:"not_here,omitempty"`  // never on the asking device (work for someone else's Head)
 	Except   []string        `json:"except,omitempty"`    // nor on these: they're at it already, or it came to nothing there (hydra_pile_parts.go)
+
+	// Person: somebody has sent this and waits for it, so a computer that's busy with replies of its own keeps it until its turn
+	// comes, however long that takes, and lets no step of a run go in ahead of it (ollamaQueue.turn). What Chimera asks by itself
+	// (Remus's questions, a model's to another one, the library's checks) and a script's steps go without it, and come back after a
+	// while. So does everything from an older Chimera, which doesn't know the word, or through a host with one, which drops it.
+	Person bool `json:"person,omitempty"`
+	// Led: it's a step of a run (generation.led), whose next one is ready as soon as there's a place. On its own computer it goes
+	// ahead of others as a chat here does, but not of a message that somebody waits for.
+	Led bool `json:"led,omitempty"`
 
 	// PreferModel: run on a computer that has this model when there is one (the
 	// helper, for its three jobs); otherwise route as Prefer says. Older hubs
@@ -1938,7 +1968,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 		ID: randomID(8), RequesterID: d.ID, RequesterOwner: d.Owner, RequesterName: d.Name,
 		Model: model, Target: req.Target, Private: req.Private,
 		Messages: req.Messages, Options: req.Options, Prefer: req.Prefer, PreferModel: strings.TrimSpace(req.PreferModel), NeedCaps: req.NeedCaps,
-		NeedCtx: req.NeedCtx, Answer: req.Answer, Format: req.Format, Purpose: req.Purpose, TaskWork: req.TaskWork, TaskID: req.TaskID,
+		NeedCtx: req.NeedCtx, Answer: req.Answer, Format: req.Format, Purpose: req.Purpose, TaskWork: req.TaskWork, TaskID: req.TaskID, Person: req.Person, Led: req.Led,
 		Kind: req.Kind, Plugin: req.Plugin, Input: req.Input, Think: req.Think, NoShift: req.NoShift, KeepAlive: keepAliveOK(req.KeepAlive),
 		Status: "queued", Created: time.Now(), Exclude: map[string]bool{},
 		subs: map[chan hubEvent]struct{}{},
@@ -2240,6 +2270,7 @@ func (h *Hub) requeueLocked(st *hubStep, reason string, exclude bool) {
 	st.Thinking.Reset()
 	st.StatusMsg, st.Fraction, st.Files, st.Note = "", 0, nil, ""
 	st.unrunnable, st.stillAt = time.Time{}, time.Time{}
+	st.placeAt = time.Now() // only from here on it waits for a computer: a message may have been at that one for longer than queueTimeout
 	h.queue = append(h.queue, st)
 	st.emit(hubEvent{Type: "requeued", Reason: reason})
 	h.dispatchLocked()
@@ -2466,7 +2497,10 @@ func (h *Hub) monitor() {
 					}
 					h.finishLocked(st, nil, "failed", why)
 				}
-				if st.Status == "queued" && now.Sub(st.Created) > queueTimeout && !h.waitsForPlaceLocked(st) {
+				if h.waitsForPlaceLocked(st) { // that time doesn't count, also not later on, when whoever held it up is at work there
+					st.placeAt = now
+				}
+				if st.Status == "queued" && min(now.Sub(st.Created), now.Sub(st.placeAt)) > queueTimeout {
 					h.finishLocked(st, nil, "failed", "Waited too long for a free device.")
 				}
 			default:

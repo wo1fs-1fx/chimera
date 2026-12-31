@@ -155,6 +155,14 @@ function hydraEnding() {
   const el = chat.current && $$("#messages > .msg.assistant").pop(), m = el && el._m, r = m && m.long_run;
   return !!r && !!r.hydra && r.state !== "working" && r.says === HYDRA_ENDS && (m._session || chat.current) === chat.current;
 }
+// hydraStopWaiting is Stop while a message still waits for that: it isn't sent, and its words go back in the box (unsend in app.js).
+// false: none does.
+function hydraStopWaiting(sid) {
+  const el = $$("#messages > .msg.assistant").pop();
+  if (!sid || !el || !el._m || el._m._runner !== HYDRA_ENDING) return false;
+  unsend(sid, `/api/runs/${encodeURIComponent(sid)}/stop-waiting`);
+  return true;
+}
 const hydraWaits = () => { if ($("#prompt").value.trim()) toast("Your computers are still at work in this chat. Stop them first, or write in a new chat."); };
 
 function hydraStart() {

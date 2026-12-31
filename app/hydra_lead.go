@@ -68,8 +68,9 @@ type hydraLead struct {
 	noWeb  bool     // the chat's own: nothing of it goes to the web,
 	noNote bool     // nor do your notes go with it
 	began  time.Time
-	quits  atomic.Bool // Chimera is quitting,
-	gone   atomic.Bool // or its chat is being deleted: either way nobody waits for its end (hurries)
+	quits  atomic.Bool  // Chimera is quitting,
+	gone   atomic.Bool  // or its chat is being deleted: either way nobody waits for its end (hurries)
+	next   atomic.Int32 // what's with the message that was sent after Stop and waits for its end (afterRun)
 	ctx    context.Context
 	stop   context.CancelFunc
 
@@ -118,9 +119,17 @@ var (
 	errHydraTold = errors.New("somebody stopped it") // in the step's own chat: it isn't begun again
 
 	// errHydraAtWork is why nothing else begins in a chat whose run is still going, and errHydraEnds one whose run was stopped
-	// and still isn't over (afterRun).
+	// and still isn't over (afterRun). errHydraUnsent is a message that waited for that, and that its person stopped as well.
 	errHydraAtWork = errors.New("your computers are still at work on this chat's last message: stop that first, or send this one in a new chat")
 	errHydraEnds   = errors.New("what your computers had finished as you stopped them is still being put together: send this again in a moment")
+	errHydraUnsent = errors.New("stopped before it was sent: it waited for what was finished to go into the game")
+)
+
+// What's with a message that waits for a stopped run to be over (hydraLead.next).
+const (
+	nextNone int32 = iota
+	nextWaits
+	nextUnsent // whoever sent it has pressed Stop
 )
 
 // hydraEnds is how long a message waits at most for a run that was stopped to be over (a variable, for tests): longer than what
@@ -331,6 +340,7 @@ func (a *App) hydraGone(chat string, wait time.Duration) {
 // afterRun has a message wait whose chat's last run was stopped and isn't over yet: what was finished of a pixel game still goes
 // into it, for up to 20 seconds (putsIn), and until Dec 31 2026 the message came back meanwhile, with the advice to stop what had
 // been stopped. It's asked before the chat is read, which then has that run's end in it. A run that's at work refuses the message.
+// Stop, pressed while it waits, has it not sent at all (hydraUnsends). That its window was left is no such sign: then it goes on.
 func (a *App) afterRun(chat string) error {
 	if !a.hydraLeads(chat) {
 		return nil
@@ -341,10 +351,27 @@ func (a *App) afterRun(chat string) error {
 			return errHydraAtWork
 		}
 	}
-	if a.hydraGone(chat, hydraEnds); a.hydraLeads(chat) || l != nil && l.hurries() { // (Chimera is quitting, or the chat was deleted: nothing begins any more)
+	if l == nil {
+		a.hydraGone(chat, hydraEnds)
+	} else {
+		l.next.Store(nextWaits)
+		for end := time.Now().Add(hydraEnds); a.hydraLeads(chat) && l.next.Load() == nextWaits && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		}
+		if l.next.Swap(nextNone) == nextUnsent {
+			return errHydraUnsent
+		}
+	}
+	if a.hydraLeads(chat) || l != nil && l.hurries() { // (Chimera is quitting, or the chat was deleted: nothing begins any more)
 		return errHydraEnds
 	}
 	return nil
+}
+
+// hydraUnsends has the message that waits for a chat's stopped run not be sent (POST /api/runs/{id}/stop-waiting). false: none waits,
+// and one that did is being answered by now.
+func (a *App) hydraUnsends(chat string) bool {
+	l := a.hydraLeadOf(chat)
+	return l != nil && (l.next.CompareAndSwap(nextWaits, nextUnsent) || l.next.Load() == nextUnsent)
 }
 
 // hydraQuits ends all runs as Chimera quits: what's done is in their replies then.
