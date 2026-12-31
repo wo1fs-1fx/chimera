@@ -305,6 +305,7 @@ const (
 	toolSetHands   = 15 // and look_up, find_pictures, with jobs that see, look things up and try things out, and a look_at of several pages at once (Dec 24, later: engine_tools_hands.go)
 	toolSetSurface = 16 // and change_surface, with a make_assets that takes a thing's material (Dec 27: engine_tools_surface.go)
 	toolSetReach   = 17 // the same, and the short wording has make_assets and ask_computer too (Dec 28: engine_tools_reach.go)
+	toolSetFacts   = 18 // the same tools, told of otherwise: a page is written as a file and nowhere else, and facts are looked up first (Dec 30: engine_tools_facts.go)
 )
 
 // deskToolNames are the tools of set 13 and of those after it.
@@ -328,11 +329,14 @@ var toolSetNames = map[int][]string{
 	toolSetHands:   handsToolNames,
 	toolSetSurface: surfaceToolNames,
 	toolSetReach:   surfaceToolNames,
+	toolSetFacts:   surfaceToolNames,
 }
 
 // toolDefsFor is a set's definitions, as every request of a chat with it sends them.
 func toolDefsFor(set int) json.RawMessage {
 	switch set {
+	case toolSetFacts:
+		return engineToolDefsFacts
 	case toolSetSurface, toolSetReach:
 		return engineToolDefsSurface
 	case toolSetHands:
@@ -381,6 +385,8 @@ var toolDefTokens = toolDefTokensFor(toolSetVersion)
 func toolDefsOf(set int, sees bool) json.RawMessage {
 	if sees && seeingSet(set) {
 		switch set {
+		case toolSetFacts:
+			return engineToolDefsSeesFacts
 		case toolSetSurface, toolSetReach:
 			return engineToolDefsSeesSurface
 		case toolSetHands:
@@ -1112,7 +1118,7 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 			return "", "", fmt.Errorf("`%s` isn't in this chat's folder, and this works only on what is: %s.", tellPath(out), how)
 		}
 	} else if rel, err = cleanToolPath(ts.folder, p); err != nil {
-		return "", "", fmt.Errorf("`%s` is outside this chat's folder (%s): the tools read only inside it.", strings.TrimSpace(p), ts.folder)
+		return "", "", fmt.Errorf("`%s` is outside this chat's folder (`%s`): the tools read only inside it.", strings.TrimSpace(p), ts.folder)
 	}
 	full, err = insideFolder(ts.folder, rel)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -1137,7 +1143,7 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 	case errors.Is(err, errNotOrdinary):
 		return "", rel, fmt.Errorf("`%s` isn't an ordinary file.", rel)
 	case rel == "" && errors.Is(err, fs.ErrNotExist):
-		return "", rel, fmt.Errorf("This chat's folder (%s) isn't there any more.", ts.folder)
+		return "", rel, fmt.Errorf("This chat's folder (`%s`) isn't there any more.", ts.folder)
 	case errors.Is(err, fs.ErrNotExist):
 		if ts.deadLink(rel) {
 			return "", rel, fmt.Errorf("`%s` is a link to something that isn't there.", rel)
@@ -1423,9 +1429,9 @@ func (ts *toolSet) list(ctx context.Context, a toolArgs) (string, string, bool) 
 	}
 	where := shownPath(rel, true)
 	if rel == "" {
-		where = "This chat's folder (" + ts.folder + ")"
+		where = "This chat's folder (`" + ts.folder + "`)"
 		if ts.set >= toolSetDesk {
-			where = "This chat's folder (" + tellPath(ts.folder) + ")"
+			where = "This chat's folder (`" + tellPath(ts.folder) + "`)"
 		}
 	}
 	if len(files) == 0 && len(folders) == 0 {

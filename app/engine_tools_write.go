@@ -236,8 +236,9 @@ func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool)
 	if kept != "" {
 		out += ts.keptWords(kept)
 	}
-	if made != "" {
-		out = "This chat had no folder, so Chimera made one for it, " + made + ", where its pages run from. " + out
+	out += ts.pageShown(to)
+	if made != "" { // the path ends its sentence: ", where its pages run from" was taken for a part of the folder's name
+		out += " This chat had no folder, so Chimera made one, and everything you write by its name alone goes there: `" + tellPath(made) + "`."
 		shown += ", in the chat's new folder"
 	}
 	return out, shown, false
@@ -336,13 +337,13 @@ func (ts *toolSet) writeTarget(ctx context.Context, p, outside, does string) (to
 		if ts.set >= toolSetDesk {
 			return to, fmt.Sprintf("`%s` can't be written: %s.", p, err), "Couldn't write " + shownP, true
 		}
-		return to, fmt.Sprintf("`%s` can't be written: %s. write_file writes only inside this chat's folder (%s), by a path like `src/main.js`.", p, err, ts.folder),
+		return to, fmt.Sprintf("`%s` can't be written: %s. write_file writes only inside this chat's folder (`%s`), by a path like `src/main.js`.", p, err, ts.folder),
 			"Couldn't write " + shownP, true
 	}
 	shownP = "`" + rel + "`"
 	root, err := filepath.EvalSymlinks(ts.folder)
 	if err != nil {
-		return to, fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was written.", ts.folder), "Couldn't write " + shownP + ": the chat's folder isn't there any more", true
+		return to, fmt.Sprintf("This chat's folder (`%s`) isn't there any more, so nothing was written.", ts.folder), "Couldn't write " + shownP + ": the chat's folder isn't there any more", true
 	}
 	dst, err := saveTarget(root, rel, false)
 	if err == nil && ts.set >= toolSetDesk {
@@ -387,9 +388,9 @@ func (ts *toolSet) sawWhole(pl place) {
 // keptWords says where a file's old version is.
 func (ts *toolSet) keptWords(kept string) string {
 	if ts.set >= toolSetDesk {
-		return " Its old version is kept at " + tellPath(kept) + ", for the person."
+		return " Its old version is kept for the person, at `" + tellPath(kept) + "`."
 	}
-	return " Its old version is kept at " + kept + ", outside the chat's folder, for the person."
+	return " Its old version is kept for the person outside the chat's folder, at `" + kept + "`."
 }
 
 // orEdit points to edit_file, for a chat whose tools have it.

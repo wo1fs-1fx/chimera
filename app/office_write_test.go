@@ -470,7 +470,7 @@ func TestWriteFileMakesDocuments(t *testing.T) {
 		t.Fatalf("%s | %s", res, shown)
 	}
 	wordsAre(t, "letter.docx", []byte(b.read(at+"letter.docx")), "a Word file's words", "# Offer", "Dear Sam,", "- a lift", "- a drill")
-	if res, _, bad, _ = b.call("write_file", `{"path": "letter.docx", "content": "Dear Sam,\n"}`); bad || !strings.HasPrefix(res, "Wrote `letter.docx` again: a Word document (") || !strings.Contains(res, "Its old version is kept at ") || strings.Contains(res, "What changed") {
+	if res, _, bad, _ = b.call("write_file", `{"path": "letter.docx", "content": "Dear Sam,\n"}`); bad || !strings.HasPrefix(res, "Wrote `letter.docx` again: a Word document (") || !strings.Contains(res, "Its old version is kept for the person, at `") || strings.Contains(res, "What changed") {
 		t.Fatalf("its own, again: %s", res)
 	}
 	if res, _, bad, _ = b.call("write_file", `{"path": "letter.docx", "content": "Dear Sam,\n"}`); bad || !strings.Contains(res, "already holds exactly that (") {
@@ -486,7 +486,7 @@ func TestWriteFileMakesDocuments(t *testing.T) {
 	if res, _, bad, _ = b.call("write_file", `{"path": "offer.docx", "content": "Mine"}`); !bad || b.read(at+"offer.docx") != theirs || !strings.Contains(res, "it isn't yours: written over, its look, its pictures and its comments would be gone. Write yours under another name, such as `offer 2.docx`, or with mode replace") {
 		t.Fatalf("theirs: %s", res)
 	}
-	if res, _, bad, _ = b.call("write_file", `{"path": "offer.docx", "content": "Mine", "mode": "replace"}`); bad || !strings.Contains(res, "aren't in it: tell the person.") || !strings.Contains(res, "Its old version is kept at ") {
+	if res, _, bad, _ = b.call("write_file", `{"path": "offer.docx", "content": "Mine", "mode": "replace"}`); bad || !strings.Contains(res, "aren't in it: tell the person.") || !strings.Contains(res, "Its old version is kept for the person, at `") {
 		t.Fatalf("theirs, replaced: %s", res)
 	}
 	if res, _, bad, _ = b.call("edit_file", `{"path": "offer.docx", "old_string": "Mine", "new_string": "Yours"}`); !bad || !strings.Contains(res, "`offer.docx` is a Word document, which edit_file can't change. Read it with read_file, and write it again whole with write_file.") {

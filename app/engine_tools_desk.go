@@ -208,6 +208,9 @@ func (k toolKit) ownDefs() json.RawMessage {
 		if k.set >= toolSetReach {
 			defs = deskShortDefsReach
 		}
+		if k.set >= toolSetFacts {
+			defs = deskShortDefsFacts
+		}
 	}
 	if k.names == nil && len(k.cards) == 0 {
 		return defs

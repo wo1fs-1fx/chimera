@@ -518,8 +518,8 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 		t.Error("the page wasn't written while the 3D shapes were made")
 	}
 	plan, wait := reply.Rounds[0].Calls[0], reply.Rounds[2].Calls[0]
-	for _, want := range []string{"Chimera is making 4 assets on this computer.", "assets/crate.glb (object \"crate\": a wooden crate): 1.10 m on its longest side",
-		"assets/ground.jpg (ground \"ground\": mud)", "Left out cart: more than a message may have made here", "They aren't in the folder yet", "function surface(file, across, up, every)"} {
+	for _, want := range []string{"Chimera is making 4 assets on this computer.", "`assets/crate.glb` (object \"crate\": a wooden crate): 1.10 m on its longest side",
+		"`assets/ground.jpg` (ground \"ground\": mud)", "Left out cart: more than a message may have made here", "They aren't in the folder yet", "function surface(file, across, up, every)"} {
 		if !strings.Contains(plan.Result, want) {
 			t.Errorf("make_assets' answer lacks %q:\n%s", want, plan.Result)
 		}
@@ -527,7 +527,7 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 	if plan.Name != "make_assets" || plan.Error || wait.Name != "asset_status" || wait.Error {
 		t.Fatalf("the calls: %+v / %+v", plan, wait)
 	}
-	for _, want := range []string{"4 of 4 assets ready:", "assets/crate.glb (object \"crate\": a wooden crate): 1.00 × 0.80 × 1.10 (x, y, z)", " Ready, made on this computer.", "They're all in this chat's folder now: check the page"} {
+	for _, want := range []string{"4 of 4 assets ready:", "`assets/crate.glb` (object \"crate\": a wooden crate): 1.00 × 0.80 × 1.10 (x, y, z)", " Ready, made on this computer.", "They're all in this chat's folder now: check the page"} {
 		if !strings.Contains(wait.Result, want) {
 			t.Errorf("asset_status lacks %q:\n%s", want, wait.Result)
 		}
@@ -560,7 +560,7 @@ func TestAnEngineAsksForAssetsAndGoesOnWriting(t *testing.T) {
 	}
 	// The engine was asked with the newest set, which has make_assets, and told what it does.
 	b, _ := os.ReadFile(logPath)
-	if !strings.Contains(string(b), `"name":"make_assets"`) || !strings.Contains(string(b), toolsSentenceReach) || !strings.Contains(string(b), "make_assets has Chimera make pictures for a page") {
+	if !strings.Contains(string(b), `"name":"make_assets"`) || !strings.Contains(string(b), toolsSentenceFacts) || !strings.Contains(string(b), "make_assets has Chimera make pictures for a page") {
 		t.Error("the engine wasn't given make_assets")
 	}
 }
