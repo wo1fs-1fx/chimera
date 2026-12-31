@@ -1111,6 +1111,9 @@ func (ts *toolSet) where(p string) (full, rel string, err error) {
 	if ts.set >= toolSetDesk { // the tools that work only in the folder still: run_script, check_page and the like
 		out := ""
 		if rel, out = ts.leads(p); out != "" {
+			if r := ts.meantHere(context.Background(), out, wants{}); r != "" {
+				return "", "", errors.New(notThereButHere(out, r) + " Call this again with that.")
+			}
 			how := "write it there first"
 			if ts.has("organize_files") {
 				how = "copy it there first, with organize_files"

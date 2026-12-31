@@ -217,6 +217,9 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 func (ts *toolSet) editTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
 	shownP := "`" + p + "`"
 	if outside != "" {
+		if rel := ts.meantHere(ctx, outside, wants{}); rel != "" {
+			return to, notThereButHere(outside, rel) + " Call this again with that.", "Couldn't change `" + tellPath(outside) + "`: it's in the chat's folder, under another path", true
+		}
 		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "change " + thisFile})
 		if err != nil {
 			return to, err.Error(), "Couldn't change `" + pl.name + "`" + whyShown(err), true
