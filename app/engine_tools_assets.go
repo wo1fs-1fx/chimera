@@ -795,7 +795,7 @@ func (ea *engineAssets) plan(job *engineAssetJob, toMake []assetAsk, makers []as
 			b.WriteString("\n- " + ea.lineOf(m) + " Ready now, from the shelf.")
 			continue
 		}
-		b.WriteString("\n- " + plannedLine(a, job.paths[a.Name], rig))
+		b.WriteString("\n- " + ticked(plannedLine(a, job.paths[a.Name], rig), job.paths[a.Name]))
 		if _, ok := job.again[a.Name]; ok {
 			b.WriteString(" It takes the place of the one there.")
 		}
@@ -836,7 +836,15 @@ func (ea *engineAssets) lineOf(m assetMade) string {
 	if ea.scene {
 		return sceneLine(m)
 	}
-	return assetLine(m)
+	return ticked(assetLine(m), m.Path)
+}
+
+// ticked is a line that begins with a file's path, with that in backticks: where it ends is plain then.
+func ticked(line, rel string) string {
+	if rest, ok := strings.CutPrefix(line, rel); ok && rel != "" {
+		return "`" + rel + "`" + rest
+	}
+	return line
 }
 
 // makersWords says who makes them: what each other computer does (pictures, 3D shapes),
@@ -1060,7 +1068,7 @@ func (ea *engineAssets) report(jobs []*engineAssetJob, waited bool) (text string
 			if st.Step != "" {
 				now = stepWordsNow[st.Step] + " on " + st.On
 			}
-			lines = append(lines, fmt.Sprintf("%s (%s %q): being made, %d%% done: %s.", j.paths[a.Name], a.Kind, a.Name, int(math.Round(st.Part*100)), now))
+			lines = append(lines, fmt.Sprintf("`%s` (%s %q): being made, %d%% done: %s.", j.paths[a.Name], a.Kind, a.Name, int(math.Round(st.Part*100)), now))
 		}
 		j.mu.Unlock()
 	}

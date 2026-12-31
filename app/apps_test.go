@@ -1569,7 +1569,7 @@ func TestWhatAnAppMakesComesIntoTheChat(t *testing.T) {
 		return res, shown, bad
 	}
 	res, shown, bad := tint("")
-	if bad || shown != "Paint Box, tint `beach.png`, made `beach-tinted.png`" || !strings.HasPrefix(res, "Washed it.\nNow in this chat's folder: beach-tinted.png (") || b.read("Documents/Chimera/My chat/beach-tinted.png") != "PNG" {
+	if bad || shown != "Paint Box, tint `beach.png`, made `beach-tinted.png`" || !strings.HasPrefix(res, "Washed it.\nNow in this chat's folder: `beach-tinted.png` (") || b.read("Documents/Chimera/My chat/beach-tinted.png") != "PNG" {
 		t.Errorf("%q\n%s", res, shown)
 	}
 	if len(b.made) != 1 || b.made[0].Path != "beach-tinted.png" || b.made[0].By != "Paint Box" || b.made[0].Name != "beach-tinted.png" {
@@ -1630,7 +1630,7 @@ func TestWhatAnAppMakesComesIntoTheChat(t *testing.T) {
 		t.Errorf("a file by another name: %q, %v, %v", got, err, was.Mode())
 	}
 	// Links and hidden files aren't taken, and what it wrote elsewhere stays there.
-	if res, _, _ := tint(`, "colour": "links"`); !strings.Contains(res, "Now in this chat's folder: more/a.png") || strings.Contains(res, "hosts") || strings.Contains(res, "hidden") || fileExists(filepath.Join(b.folder, "beside.png")) {
+	if res, _, _ := tint(`, "colour": "links"`); !strings.Contains(res, "Now in this chat's folder: `more/a.png`") || strings.Contains(res, "hosts") || strings.Contains(res, "hidden") || fileExists(filepath.Join(b.folder, "beside.png")) {
 		t.Errorf("links: %q", res)
 	}
 	if res, _, bad := tint(`, "colour": "many"`); !bad || !strings.Contains(res, "it made more than 40 files") {
@@ -1641,12 +1641,12 @@ func TestWhatAnAppMakesComesIntoTheChat(t *testing.T) {
 	}
 	// A folder of parts is told of, and not shown one by one.
 	b.made = nil
-	if res, shown, _ := tint(`, "colour": "set"`); len(b.made) != 0 || !strings.Contains(res, "part 0.png (3 bytes), part 1.png") || !strings.HasSuffix(shown, "made `part 0.png` and 5 more") {
+	if res, shown, _ := tint(`, "colour": "set"`); len(b.made) != 0 || !strings.Contains(res, "`part 0.png` (3 bytes), `part 1.png`") || !strings.HasSuffix(shown, "made `part 0.png` and 5 more") {
 		t.Errorf("a set: %q %s, %d shown", res, shown, len(b.made))
 	}
 	// A picture to look at goes in a folder of its own, not on the reply.
 	res, shown, _, _ = b.call("paint_box", `{"action": "sketch"}`)
-	if shown != "Paint Box, sketch" || !strings.Contains(res, "The picture is looks/sketch.png") || len(b.made) != 0 || !fileExists(filepath.Join(b.folder, "looks", "sketch.png")) {
+	if shown != "Paint Box, sketch" || !strings.Contains(res, "The picture is `looks/sketch.png`") || len(b.made) != 0 || !fileExists(filepath.Join(b.folder, "looks", "sketch.png")) {
 		t.Errorf("to look at: %q %s", res, shown)
 	}
 	// A chat with no folder gets one, once there's something to put in it.
@@ -1682,7 +1682,7 @@ func TestWhatAnAppSaysIsReadWithCare(t *testing.T) {
 	for _, room := range []int{0, 4000} {
 		b.ts.room = room
 		res, _, bad, _ := b.call("paint_box", `{"action": "tint", "picture": "beach.png", "colour": "long"}`)
-		if most := b.ts.resultMax(); bad || len(res) > most || strings.Count(res, "[Chimera: cut here") != 1 || !strings.Contains(res, "Now in this chat's folder: beach-tinted") || !strings.Contains(res, "\nNote: a note") || !strings.Contains(res, "\ngo on") {
+		if most := b.ts.resultMax(); bad || len(res) > most || strings.Count(res, "[Chimera: cut here") != 1 || !strings.Contains(res, "Now in this chat's folder: `beach-tinted") || !strings.Contains(res, "\nNote: a note") || !strings.Contains(res, "\ngo on") {
 			t.Errorf("with room for %d tokens: %d characters, the most is %d: %q", room, len(res), most, res[max(0, len(res)-300):])
 		}
 	}
@@ -2023,10 +2023,10 @@ func TestChimera3DsCardInTheRealApp(t *testing.T) {
 		t.Fatalf("found %+v", b.a.apps.View())
 	}
 	res, shown, bad, asked := b.call("chimera3d", "{\"action\": \"edit\", \"commands\": \"```\\n1. add cube box 1,1,1\\nc3d color box red\\nexport away.glb\\n```\", \"save_as\": \"box\"}")
-	if bad || len(asked) != 0 || shown != "Chimera3D, edit, made `box.glb`" || !strings.Contains(res, "added cube 'box'") || !strings.Contains(res, "box.glb (3D model") || !strings.Contains(res, "Note: export was left out") || !strings.Contains(res, "looks/box.png") {
+	if bad || len(asked) != 0 || shown != "Chimera3D, edit, made `box.glb`" || !strings.Contains(res, "added cube 'box'") || !strings.Contains(res, "`box.glb` (3D model") || !strings.Contains(res, "Note: export was left out") || !strings.Contains(res, "`looks/box.png`") {
 		t.Fatalf("%q\n%s", res, shown)
 	}
-	if res, _, bad, _ := b.call("chimera3d", `{"action": "look", "file": "box.glb"}`); bad || !strings.Contains(res, "size 1.00x1.00x1.00m") || !strings.Contains(res, "looks/box-look.png") {
+	if res, _, bad, _ := b.call("chimera3d", `{"action": "look", "file": "box.glb"}`); bad || !strings.Contains(res, "size 1.00x1.00x1.00m") || !strings.Contains(res, "`looks/box-look.png`") {
 		t.Errorf("%q", res)
 	}
 	if res, _, bad, _ := b.call("chimera3d", `{"action": "edit", "file": "box.glb", "commands": ["size box 2,1,1", "frobnicate"]}`); !bad || !strings.Contains(res, `line 2, "frobnicate": unknown command`) || !strings.Contains(res, "Put that line right and send all of them again.") || fileExists(filepath.Join(b.folder, "box-edited.glb")) {

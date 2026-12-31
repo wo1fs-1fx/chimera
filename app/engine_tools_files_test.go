@@ -83,7 +83,7 @@ func TestSortingFilesInTheChatsFolder(t *testing.T) {
 	// A taken name gets a number; a pattern takes several; a name with other capitals is only a rename.
 	b.put(chat+"/a.jpg", "another")
 	res, _, bad, _ = b.organize(`[{"do": "move", "path": "a.jpg", "to": "Photos"}, {"do": "move", "path": "*.png", "to": "Photos"}, {"do": "rename", "path": "Photos/b.JPG", "to": "b.jpg"}]`)
-	if bad || !strings.HasPrefix(res, "Moved 2 and renamed 1. `Photos/a.jpg` was taken, so it's `a 2.jpg`. They were: moved a.jpg to Photos/a.jpg;") && !strings.Contains(res, "`Photos/a.jpg` was taken, so it's `a 2.jpg`.") {
+	if bad || !strings.HasPrefix(res, "Moved 2 and renamed 1. `Photos/a.jpg` was taken, so it's `a 2.jpg`. They were: moved `a.jpg` to `Photos/a 2.jpg`;") && !strings.Contains(res, "`Photos/a.jpg` was taken, so it's `a 2.jpg`.") {
 		t.Fatalf("%s", res)
 	}
 	b.have(chat, "Photos/a.jpg", "Photos/a 2.jpg", "Photos/b.jpg", "Photos/c.png", "Lease 2026.pdf", "notes.md", "notes copy.md", "Empty/In it/", "old/x.txt")

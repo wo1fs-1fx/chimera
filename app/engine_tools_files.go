@@ -405,7 +405,7 @@ func (p *filePlan) place(ctx context.Context, rel, away string, change bool) (fu
 	if away == "" {
 		root := ts.own()
 		if root == "" {
-			return "", rel, false, &notDone{why: fmt.Sprintf("This chat's folder (%s) isn't there any more.", tellPath(ts.folder))}
+			return "", rel, false, &notDone{why: fmt.Sprintf("This chat's folder (`%s`) isn't there any more.", tellPath(ts.folder))}
 		}
 		if strings.Contains("/"+rel, "/.") {
 			return "", rel, false, &notDone{why: fmt.Sprintf("`%s` is hidden: hidden files in the chat's folder are left alone.", rel)}
@@ -1615,7 +1615,7 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 			if i > 0 {
 				out.WriteString("; ")
 			}
-			out.WriteString(lowerFirst(s.line(true)))
+			out.WriteString(lowerFirst(s.told()))
 		}
 		if more := len(did) - 20; more > 0 {
 			fmt.Fprintf(&out, "; and %d more", more)
@@ -1635,6 +1635,22 @@ func (p *filePlan) run(ctx context.Context, how string) (string, string, bool) {
 		out.WriteString(` The person can undo it with the button under this. If they ask you to, call this with the change {"do": "undo"}.`)
 	}
 	return out.String(), shown, trouble != nil
+}
+
+// told is one change done as a model is told of it: its names in backticks, so that it's plain where each of them ends.
+func (s fileStep) told() string {
+	if s.do == "zip" && len(s.things) > 1 {
+		var names []string
+		for _, t := range s.things[:min(len(s.things), 5)] {
+			names = append(names, "`"+t.name+"`")
+		}
+		if more := len(s.things) - len(names); more > 0 {
+			names = append(names, fmt.Sprintf("%d more", more))
+		}
+		return "Zipped " + andList(names) + " into `" + s.toName + "`"
+	}
+	s.way = false
+	return single([]fileStep{s})
 }
 
 // single is one change done, in words with its paths.
@@ -2024,9 +2040,9 @@ func (ts *toolSet) undoLast(ctx context.Context) (string, string, bool) {
 		ts.did("Undid: "+lowerFirst(u.Words), how, back.Back == 0)
 	}
 	if back.Back == 0 {
-		return back.words(), "Couldn't undo " + which + " change: " + lowerFirst(back.words()), true
+		return back.told(), "Couldn't undo " + which + " change: " + lowerFirst(back.words()), true
 	}
-	res := "Undone: " + lowerFirst(u.Words) + ". " + back.words()
+	res := "Undone: " + lowerFirst(u.Words) + ". " + back.told()
 	if left != "" {
 		res += " What's left of a later change (" + left + ") stays as it is: none of it can go back now."
 	}

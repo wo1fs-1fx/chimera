@@ -1104,9 +1104,9 @@ func (c *appCall) tell(ctx context.Context, said appSaid, made []appMade) (words
 	var results, looks []string
 	first := ""
 	for _, m := range made {
-		line := fmt.Sprintf("%s (%s)", m.rel, humanBytes(m.size))
+		line := fmt.Sprintf("`%s` (%s)", m.rel, humanBytes(m.size))
 		if len(made) <= 4 {
-			line = fmt.Sprintf("%s (%s)", m.rel, factsWords(quickFacts(m.full, m.rel, m.size), m.size, 1))
+			line = fmt.Sprintf("`%s` (%s)", m.rel, factsWords(quickFacts(m.full, m.rel, m.size), m.size, 1))
 		}
 		if m.look {
 			looks = append(looks, m.rel)
@@ -1148,7 +1148,7 @@ func (c *appCall) lookAt(ctx context.Context, rel string) string {
 			return "\n" + words
 		}
 	case ts.has("look_at") && ts.cantLook() == "":
-		return fmt.Sprintf("\nThe picture is %s: look_at tells you what's in it.", rel)
+		return fmt.Sprintf("\nThe picture is `%s`: look_at tells you what's in it.", rel)
 	}
-	return fmt.Sprintf("\nThe picture is %s in this chat's folder.", rel)
+	return fmt.Sprintf("\nThe picture is `%s` in this chat's folder.", rel)
 }

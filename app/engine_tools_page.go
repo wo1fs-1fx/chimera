@@ -1066,7 +1066,7 @@ func (ts *toolSet) checkPage(ctx context.Context, a toolArgs) (string, string, b
 				b.WriteString("Nothing looked at the screenshot: " + why + ".\n")
 			}
 		}
-		fmt.Fprintf(&b, "The screenshot is kept outside the chat's folder, at %s.", shotPath)
+		fmt.Fprintf(&b, "The screenshot is kept outside the chat's folder, at `%s`.", shotPath)
 	} else if ts.showsPictures() {
 		// The seeing definition and note promise a screenshot with the result: why none is shown.
 		switch {

@@ -434,7 +434,7 @@ func TestAnUndoGoesOnToTheChangeBefore(t *testing.T) {
 	}
 	b := bench()
 	os.Remove(filepath.Join(b.folder, "sorted", "a.txt"))
-	if res, _, bad, asked := b.organize(undo); bad || len(asked) != 0 || res != "Undone: moved 2. Put back 1 thing. Not put back: ~/Documents/Chimera/My chat/a.txt (it isn't there any more)." {
+	if res, _, bad, asked := b.organize(undo); bad || len(asked) != 0 || res != "Undone: moved 2. Put back 1 thing. Not put back: `~/Documents/Chimera/My chat/a.txt` (it isn't there any more)." {
 		t.Fatalf("the last: %s %+v", res, asked)
 	}
 	b.answer = "no"
@@ -450,7 +450,7 @@ func TestAnUndoGoesOnToTheChangeBefore(t *testing.T) {
 	}
 	b.have(chatHome, "x.csv", "b.txt", "notes.md")
 	// With none before it the last one is tried again, and says why.
-	if res, _, bad, asked = b.organize(undo); !bad || len(asked) != 0 || res != "Nothing was put back. Not put back: ~/Documents/Chimera/My chat/a.txt (it isn't there any more)." {
+	if res, _, bad, asked = b.organize(undo); !bad || len(asked) != 0 || res != "Nothing was put back. Not put back: `~/Documents/Chimera/My chat/a.txt` (it isn't there any more)." {
 		t.Fatalf("again: %s %+v", res, asked)
 	}
 

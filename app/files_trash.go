@@ -63,7 +63,7 @@ function run(argv) { return String($.NSFileManager.defaultManager.trashItemAtURL
 	to := macTrashed(string(out), full)
 	switch {
 	case to != "": // something went, and not this: its folder was a link at that moment
-		return "", fmt.Errorf("%w, and what had its name there went into the Trash instead (%s): the person can put it back from there", errElsewhere, tellPath(to))
+		return "", fmt.Errorf("%w, and what had its name there went into the Trash instead (`%s`): the person can put it back from there", errElsewhere, tellPath(to))
 	case ctx.Err() != nil:
 		return "", ctx.Err()
 	case err != nil:
