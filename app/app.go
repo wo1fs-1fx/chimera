@@ -56,6 +56,7 @@ type App struct {
 	tools         *ToolScanner
 	engines       *EngineManager // models of this computer's own, outside Ollama (engines.go)
 	gpuHeads      gpuHeadRuns    // the Heads running here that need the GPU (gpu_heads.go)
+	comfyWork     comfyAtWork    // and those that work in the person's own ComfyUI (gpu_letgo.go)
 	drives        *DriveManager  // drives and stripes for engines' models (drives.go)
 	previews      previewStore   // pages from chats, shown sandboxed (api_chat.go)
 	diagrams      diagramDrawer  // diagrams in chats (diagram.go)

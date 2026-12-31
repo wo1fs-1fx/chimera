@@ -738,11 +738,16 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(p.Manifest.TimeoutS)*time.Second)
 	defer cancel()
 	if comfy == nil && p.Manifest.Network != "" { // it may put jobs into a ComfyUI of the person's own (gpu_letgo.go)
-		was := comfyQueued(cctx)
+		was, itsOwn := comfyQueued(cctx), slices.Contains(p.Manifest.Env, "COMFYUI_URL")
+		h := &comfyHead{was}
+		if itsOwn {
+			h = a.comfyWork.begin(was)
+		}
 		defer func() {
 			if cctx.Err() != nil && was != nil {
-				comfyCallOff(was, slices.Contains(p.Manifest.Env, "COMFYUI_URL"))
+				a.comfyCallOff(h, itsOwn)
 			}
+			a.comfyWork.end(h)
 		}()
 	}
 	cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)

@@ -23,6 +23,7 @@ type fakeComfy struct {
 	others  int64 // what others have of the card
 	tells   bool  // it says how much of the card is free
 	running int
+	job     string // the id of what's at work, when it says so
 	asked   []string
 	when    time.Time // when it was asked to let go
 }
@@ -43,7 +44,11 @@ func newFakeComfy(t *testing.T, holds int64) *fakeComfy {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"devices": []any{card}})
 		case "/queue":
-			json.NewEncoder(w).Encode(map[string]any{"queue_running": make([]int, c.running), "queue_pending": []int{}})
+			var at any = make([]int, c.running)
+			if c.job != "" {
+				at = [][]any{{1, c.job}}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"queue_running": at, "queue_pending": []int{}})
 		case "/free":
 			c.when = time.Now()
 			time.AfterFunc(300*time.Millisecond, func() { c.mu.Lock(); c.holds, c.hides = min(c.holds, 40<<20), 0; c.mu.Unlock() })
@@ -126,6 +131,22 @@ func TestComfyUILetsGoOfTheCard(t *testing.T) {
 		comfy.mu.Unlock()
 		if comfy.freed() != c.want || left != 0 || took > comfyShows+2*time.Second {
 			t.Errorf("%s: asked to let go %d times, %d still there, after %v", c.name, comfy.freed(), left, took)
+		}
+	}
+	// A job that was called off is waited for: it ends at its next step, and what needs the card begins right after it. One of
+	// somebody else's isn't.
+	for _, off := range []bool{true, false} {
+		comfy := newFakeComfy(t, gb(12))
+		comfy.job = "one"
+		time.AfterFunc(500*time.Millisecond, func() { comfy.mu.Lock(); comfy.job = ""; comfy.mu.Unlock() })
+		a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+		a.sys = roomySys
+		if off {
+			a.comfyWork.off = []string{"one"}
+		}
+		a.comfyLetGo(context.Background(), nil)
+		if want := map[bool]int{true: 1}[off]; comfy.freed() != want {
+			t.Errorf("a job called off %v: asked to let go %d times", off, comfy.freed())
 		}
 	}
 	// Nothing there, or an address that isn't this computer's: nothing is asked, and nothing waits.
@@ -456,9 +477,13 @@ print(json.dumps({"ok": True, "summary": "made"}))
 	}
 	// With nobody else there ComfyUI lets go of the models it had for the Head, once its job has ended: the Head does that
 	// itself as its last act, and this one never came to it. Else they keep the card from whatever starts there next.
+	a.sysMu.Lock()
+	a.sys = roomySys
+	a.sysMu.Unlock()
 	asked, queue = nil, nil
 	mu.Unlock()
 	res := run("lone")
+	waitWithin(t, "its models are let go of", 5*time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return len(asked) >= 3 })
 	mu.Lock()
 	if want := []string{`/interrupt {"prompt_id":"lone-first"}`, `/queue {"delete":["lone-second"]}`, `/free {"unload_models": true, "free_memory": true}`}; !res.Cancelled || len(asked) != 3 || asked[2] != want[2] || !slices.Contains(asked, want[0]) || !slices.Contains(asked, want[1]) {
 		t.Errorf("with nobody else there: %+v, ComfyUI was told %q", res, asked)
@@ -474,5 +499,130 @@ print(json.dumps({"ok": True, "summary": "made"}))
 	mu.Lock()
 	if !res.Cancelled || strings.Join(asked, "\n") != `/queue {"delete":["late-first","late-second"]}` && strings.Join(asked, "\n") != `/queue {"delete":["late-second","late-first"]}` {
 		t.Errorf("beside another's job: %+v, ComfyUI was told %q", res, asked)
+	}
+}
+
+// Two Heads are at the person's own ComfyUI, for two chats. Stop in one of them leaves the other one's picture alone.
+func TestStopOnOnePictureLeavesAnothers(t *testing.T) {
+	var mu sync.Mutex
+	var queue, told []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		b, _ := io.ReadAll(r.Body)
+		if r.Method == "POST" && r.URL.Path != "/prompt" {
+			told = append(told, r.URL.Path+" "+string(b))
+		}
+		switch r.URL.Path {
+		case "/prompt":
+			queue = append(queue, string(b))
+		case "/interrupt":
+			queue = queue[1:]
+		case "/queue":
+			all := [2][]any{{}, {}}
+			for i, id := range queue {
+				all[min(i, 1)] = append(all[min(i, 1)], []any{i, id, map[string]any{}, map[string]any{"client_id": id}, []any{}})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"queue_running": all[0], "queue_pending": all[1]})
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	t.Setenv("COMFYUI_URL", srv.URL)
+	dir := t.TempDir()
+	writeStandInHead(t, dir, "models", `
+import json, os, sys, time, urllib.request
+if "--probe" in sys.argv:
+    print(json.dumps({"have": True, "caps": [], "missing": []}))
+    sys.exit(0)
+job = json.load(sys.stdin)["request"]
+urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(os.environ["COMFYUI_URL"] + "/prompt", job.encode()), timeout=10).read()
+sys.stderr.write(json.dumps({"event": "progress", "fraction": 0.5, "message": "at work"}) + "\n")
+sys.stderr.flush()
+time.sleep(60)
+`)
+	a := NewApp(dir, 0, 0, "http://127.0.0.1:1")
+	a.tools.scan()
+	p := a.tools.Plugin("models")
+	if p == nil || !p.Probe.Have {
+		t.Fatalf("the Head isn't there: %+v", p)
+	}
+	p.Manifest.Network, p.Manifest.Env, p.Manifest.GPU = "localhost", []string{"COMFYUI_URL"}, true
+	draws := func(job string) (stop func()) {
+		ctx, cancel := context.WithCancel(context.Background())
+		at, over := make(chan bool, 9), make(chan bool)
+		go func() {
+			defer close(over)
+			a.runPlugin(ctx, job, "models", []byte(`{"request": "`+job+`", "options": {}}`), func(s string, _ float64) {
+				if s == "at work" {
+					at <- true
+				}
+			})
+		}()
+		select {
+		case <-at:
+		case <-time.After(20 * time.Second):
+			t.Fatal("it never began")
+		}
+		return func() { cancel(); <-over }
+	}
+	stopFox, stopOwl := draws("the-fox"), draws("the-owl")
+	defer stopOwl()
+	stopFox()
+	mu.Lock()
+	defer mu.Unlock()
+	if s := strings.Join(told, "\n"); strings.Contains(s, "the-owl") {
+		t.Errorf("only the fox was stopped, and ComfyUI was told:\n%s", s)
+	}
+}
+
+// Whoever presses Stop on a picture isn't kept waiting for ComfyUI, whose step (a texture, a film's) may go on for a while.
+func TestStopDoesntWaitForComfyUIsStep(t *testing.T) {
+	job := "[]"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/prompt":
+			job = `[[1, "one", {}, {"client_id": "head"}, []]]`
+		case "/queue":
+			w.Write([]byte(`{"queue_running": ` + job + `, "queue_pending": []}`))
+			return
+		}
+		w.Write([]byte(`{}`)) // told to stop, it does so at the end of its step
+	}))
+	defer srv.Close()
+	t.Setenv("COMFYUI_URL", srv.URL)
+	dir := t.TempDir()
+	writeStandInHead(t, dir, "models", `
+import json, os, sys, time, urllib.request
+if "--probe" in sys.argv:
+    print(json.dumps({"have": True, "caps": [], "missing": []}))
+    sys.exit(0)
+urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(os.environ["COMFYUI_URL"] + "/prompt", b"{}"), timeout=10).read()
+sys.stderr.write(json.dumps({"event": "progress", "fraction": 0.5, "message": "at work"}) + "\n")
+sys.stderr.flush()
+time.sleep(60)
+`)
+	a := NewApp(dir, 0, 0, "http://127.0.0.1:1")
+	a.tools.scan()
+	p := a.tools.Plugin("models")
+	if p == nil || !p.Probe.Have {
+		t.Fatalf("the Head isn't there: %+v", p)
+	}
+	p.Manifest.Network, p.Manifest.Env = "localhost", []string{"COMFYUI_URL"}
+	a.sysMu.Lock()
+	a.sys = roomySys // a graphics card with memory of its own
+	a.sysMu.Unlock()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	var at time.Time
+	a.runPlugin(ctx, "s1", "models", []byte(`{"request": "x", "options": {}}`), func(s string, _ float64) {
+		if s == "at work" {
+			at = time.Now()
+			stop()
+		}
+	})
+	if took := time.Since(at); at.IsZero() || took > 5*time.Second {
+		t.Errorf("its reply is over %.1f s after Stop", took.Seconds())
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -33,6 +34,9 @@ const (
 	comfyShows = 2 * time.Second // and if they're its own, some of it comes free within this
 	comfyStill = 450 * time.Millisecond
 )
+
+// comfyFree is what ComfyUI is sent to let go of its models.
+const comfyFree = `{"unload_models": true, "free_memory": true}`
 
 // comfyAt is where ComfyUI answers on this computer: where its Heads look for it (COMFYUI_URL), if that's here.
 func comfyAt() string {
@@ -90,56 +94,119 @@ func comfyQueued(ctx context.Context) map[string]bool {
 	return all
 }
 
-// comfyCallOff has the person's own ComfyUI drop what a Head that was stopped has left there. was is what stood in its
-// queue as the Head began. Without it ComfyUI goes on with a job nobody waits for, and the next ones wait behind it: on
-// Dec 26 2026 a pile of books kept FX4's card busy long after its twelve minutes were up, and so did all that came after.
-// Then ComfyUI lets go of the models it had for that Head. itsOwn: the Head works through ComfyUI, so they're there even when
-// it was stopped between two jobs.
-func comfyCallOff(was map[string]bool, itsOwn bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*comfyWait)
+// comfyAtWork is what's known here of the Heads that work in the person's own ComfyUI now: for each, what stood in its queue as
+// the Head began. And which jobs there were called off and may still be at their last step.
+type comfyAtWork struct {
+	mu   sync.Mutex
+	here []*comfyHead
+	off  []string
+}
+
+type comfyHead struct{ was map[string]bool }
+
+func (c *comfyAtWork) begin(was map[string]bool) *comfyHead {
+	h := &comfyHead{was}
+	c.mu.Lock()
+	c.here = append(c.here, h)
+	c.mu.Unlock()
+	return h
+}
+
+func (c *comfyAtWork) end(h *comfyHead) {
+	c.mu.Lock()
+	c.here = slices.DeleteFunc(c.here, func(x *comfyHead) bool { return x == h })
+	c.mu.Unlock()
+}
+
+// others says whether a job may be another Head's that's there now: all of them, unless it stood there before that one began.
+func (c *comfyAtWork) others(h *comfyHead, id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(c.here, func(x *comfyHead) bool {
+		_, before := x.was[id]
+		return x != h && !before
+	})
+}
+
+// comfyCallOff has the person's own ComfyUI drop what a Head that was stopped has left there. Without it ComfyUI goes on with
+// a job nobody waits for, and the next ones wait behind it: on Dec 26 2026 a pile of books kept FX4's card busy long after its
+// twelve minutes were up, and so did all that came after. What may be another Head's stays: with two at work, for two chats,
+// a stopped job may go on to its end, which is better than the other chat's picture gone. itsOwn: the Head works through
+// ComfyUI, so its models may be there even when it was stopped between two jobs.
+func (a *App) comfyCallOff(h *comfyHead, itsOwn bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), comfyWait)
 	defer cancel()
+	at := comfyAt()
 	var stopped, waiting []string
 	for id, atWork := range comfyQueued(ctx) {
-		if _, had := was[id]; had {
+		if _, had := h.was[id]; had || a.comfyWork.others(h, id) {
 			continue
 		}
 		body, _ := json.Marshal(map[string]string{"prompt_id": id})
 		if !atWork {
 			waiting = append(waiting, id)
-		} else if comfyAsk(ctx, comfyAt(), "POST", "/interrupt", string(body), nil) {
+		} else if comfyAsk(ctx, at, "POST", "/interrupt", string(body), nil) {
 			stopped = append(stopped, id)
 			log.Printf("gpu: a Head was stopped, so ComfyUI was told to stop its job")
 		}
 	}
 	if waiting != nil {
 		body, _ := json.Marshal(map[string][]string{"delete": waiting})
-		comfyAsk(ctx, comfyAt(), "POST", "/queue", string(body), nil)
+		comfyAsk(ctx, at, "POST", "/queue", string(body), nil)
 	}
-	if stopped == nil && !itsOwn {
-		return
+	if a.separateGPU() && (stopped != nil || itsOwn) {
+		a.comfyWork.mu.Lock()
+		a.comfyWork.off = append(a.comfyWork.off, stopped...)
+		a.comfyWork.mu.Unlock()
+		go a.comfyAfterStop(at, stopped) // whoever pressed Stop doesn't wait for it: a step may take a while
 	}
-	// A Head has them let go of as its last act, and this one never came to that. Whoever has a job there meanwhile keeps them.
-	for ctx.Err() == nil {
+}
+
+// comfyAfterStop has ComfyUI let go of the models that a stopped Head had it load, once its job has ended there. A Head does
+// that itself as its last act, and this one never came to it. Whoever has a job there meanwhile keeps them.
+func (a *App) comfyAfterStop(at string, stopped []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*comfyWait)
+	defer cancel()
+	defer func() {
+		a.comfyWork.mu.Lock()
+		a.comfyWork.off = slices.DeleteFunc(a.comfyWork.off, func(id string) bool { return slices.Contains(stopped, id) })
+		a.comfyWork.mu.Unlock()
+	}()
+	if a.comfyEnds(ctx, at) {
+		comfyAsk(ctx, at, "POST", "/free", comfyFree, nil)
+	}
+}
+
+// comfyEnds waits until nothing is at work in the ComfyUI at an address, when all that's there was called off. It says no when
+// somebody else has a job there, or it can't be asked.
+func (a *App) comfyEnds(ctx context.Context, at string) bool {
+	for {
 		var q struct {
 			Running []json.RawMessage `json:"queue_running"`
 			Pending []json.RawMessage `json:"queue_pending"`
 		}
-		if !comfyAsk(ctx, comfyAt(), "GET", "/queue", "", &q) || len(q.Pending) > 0 {
-			return
+		if !comfyAsk(ctx, at, "GET", "/queue", "", &q) || len(q.Pending) > 0 {
+			return false
+		}
+		if len(q.Running) == 0 {
+			return true
 		}
 		for _, raw := range q.Running {
 			var item []json.RawMessage
 			var id string
-			if json.Unmarshal(raw, &item) != nil || len(item) < 2 || json.Unmarshal(item[1], &id) != nil || !slices.Contains(stopped, id) {
-				return
+			if json.Unmarshal(raw, &item) != nil || len(item) < 2 || json.Unmarshal(item[1], &id) != nil {
+				return false
 			}
-		}
-		if len(q.Running) == 0 {
-			comfyAsk(ctx, comfyAt(), "POST", "/free", `{"unload_models": true, "free_memory": true}`, nil)
-			return
+			a.comfyWork.mu.Lock()
+			off := slices.Contains(a.comfyWork.off, id)
+			a.comfyWork.mu.Unlock()
+			if !off {
+				return false
+			}
 		}
 		select {
 		case <-ctx.Done():
+			return false
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
@@ -201,17 +268,15 @@ func (a *App) comfyLetGo(ctx context.Context, say func(string)) {
 	if was < comfyHolds && taken < comfyHides {
 		return
 	}
-	var q struct {
-		Running []json.RawMessage `json:"queue_running"`
-		Pending []json.RawMessage `json:"queue_pending"`
-	}
-	if !ask("GET", "/queue", "", &q) || len(q.Running)+len(q.Pending) > 0 {
+	ends, cancel := context.WithTimeout(ctx, comfyWait)
+	defer cancel()
+	if !a.comfyEnds(ends, at) { // it's at work
 		return
 	}
 	if say != nil {
 		say("Having ComfyUI let go of the graphics card…")
 	}
-	if !ask("POST", "/free", `{"unload_models": true, "free_memory": true}`, nil) {
+	if !ask("POST", "/free", comfyFree, nil) {
 		return
 	}
 	// It's done once its own count is down and the card has stopped coming free. What was somebody else's all along stays.
