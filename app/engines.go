@@ -4617,14 +4617,19 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		if enough = part.enough && rctx.Err() == nil; enough { // it has thought for long enough: it goes on without (think_enough.go)
 			most := min(carryOnRead, (window-sentEst-512)/2)
+			// Its thinking may have taken nearly all that the longest reply set in Settings allows, before the person asked for the
+			// answer: that comes all the same, in words and with nothing more done (promptThinking gives as much without tools).
+			if budget = nextBudget(budget, written, budget0, run.MaxTokens); budget-written < answerLeast {
+				budget, lastWord = written+answerLeast, true
+			}
 			rec := ToolRound{Thinking: part.thinking, ThinkSecs: part.thinkSecs, PickUp: enoughLine(part.thinking, tools && !over(), part.wanted, most)}
 			emit(genEvent{Type: "round", Round: &rec})
 			extra = append(extra, roundMessagesWith(rec, pics)...)
 			rounds = append(rounds, rec)
 			sentEst += roundTokensWith(rec, pics)
-			budget = nextBudget(budget, written, budget0, run.MaxTokens)
 			takes, maxTok = sentEst, min(budget-written, window-sentEst-512)
-			if maxTok < 1024 { // the longest reply set in Settings, say
+			if maxTok < answerLeast {
+				addNote(fmt.Sprintf("%s's window was full after its thinking, so it never answered. %s, or ask it to go on.", spec.Name, spec.moreRoom()))
 				return finish(enginePart{finish: "length"})
 			}
 			status(enoughSays)

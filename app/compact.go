@@ -317,8 +317,13 @@ func (a *App) compactSentMost(sess *Session, from, upto int) int {
 			continue
 		}
 		n += estimateTokens(m.Thinking)
-		for _, r := range m.Rounds {
-			n += estimateTokens(r.Thinking + r.Text + r.PickUp)
+		for _, r := range sentRounds(m) {
+			if r.PickUp != "" { // the line it went on from (roundMessagesWith), as short as it goes again
+				r.PickUp = enoughAlone(r.PickUp)
+				n += roundTokens(r)
+				continue
+			}
+			n += estimateTokens(r.Thinking + r.Text)
 			for _, c := range r.Calls {
 				n += estimateTokens(c.Name+string(c.Args)+c.Result) + 16
 			}

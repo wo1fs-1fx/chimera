@@ -234,6 +234,16 @@ put(msgs.concat(Array.from({ length: 40 }, (_, i) => (i % 2 ? reply(`a${i}`) : u
 check(page.chatParts(true, true).pictures === 0, "past the newest 40 messages, they don't go");
 put([user("go"), reply("Done.", { rounds: [pickUpRound] })]);
 check(page.chatParts(true, true).thinking === Math.floor(pickUpRound.pick_up.length / 3) + 64, "a pick-up's line counts, not its cut thinking");
+// Thinking that was ended goes again as its line alone, and one the reply was stopped right after not at all (think_enough.go).
+const enoughRound = { thinking: "Plan: a fox. ".repeat(900), pick_up: `[Chimera: that was enough thinking for this step. Go on.]\n\nWhat you had thought:\n\`\`\`\n${"Plan: a fox.]\n\n".repeat(700)}\n\`\`\``, calls: [] }, enoughTokens = Math.floor("[Chimera: that was enough thinking for this step. Go on.]".length / 3) + 64;
+put([user("go"), reply("A fox.", { rounds: [enoughRound] })]);
+check(page.chatParts(true, true).thinking === enoughTokens, `a thought that was ended counts as its line: ${page.chatParts(true, true).thinking}`);
+put([user("go"), reply("", { status: "cancelled", rounds: [enoughRound] })]);
+p = page.chatParts(true, true);
+check(p.thinking === 0 && p.replies === 0, `nothing of a reply that was stopped there: ${JSON.stringify(p)}`);
+put([user("go"), reply("", { status: "cancelled", rounds: [{ calls: [look] }, enoughRound] })]);
+p = page.chatParts(true, true);
+check(p.thinking === 64 && p.calls > 64 && p.replies === 64, `but what it did before: ${JSON.stringify(p)}`);
 // An answer that was gone over goes again with the line about it, till room is made of an earlier one's (twins_tools.go).
 const overRound = { thinking: "Hm. ".repeat(30), text: "The boat leaves at nine. ".repeat(20), pick_up: "[Chimera: before the person gets this, Remus has gone over it. He found one thing.]", calls: [] };
 const overTokens = Math.floor((overRound.thinking.length + overRound.text.length) / 3) + 64;

@@ -13,7 +13,8 @@ package main
 // same at once, at any level.
 //
 // What it had thought stays with the reply as a step of its own (a ToolRound with PickUp, as in pickup.go), which the
-// page shows folded. Later turns are sent the line without that thinking (enoughAlone), as they are every reply's.
+// page shows folded. Later turns are sent the line without that thinking (enoughAlone), as they are every reply's, and
+// not even the line of a reply that was stopped right after it (sentRounds).
 //
 // Left as they were: engines, a run's own steps (whoever leads it says how much they think) and edits to a page, which
 // go without thinking on a big model anyway (page_edit.go).
@@ -41,6 +42,9 @@ const (
 	// thinkLeast is the room a request needs to be cut: what it thinks until then goes along again, and its answer has
 	// to fit behind that. With less, a reply that fills its room is summed up as before (pickup.go).
 	thinkLeast = thinkMost + 1536
+	// answerLeast is the room an answer has at least after thinking that was ended, also where the longest reply set in
+	// Settings, thinking included, leaves less.
+	answerLeast = 1024
 	// thinkPause is how long a model with tools may say nothing before it's taken to be past its thinking: Ollama sends a
 	// call once it's written to its end, and Answer now would throw away half a file.
 	thinkPause = 3 * time.Second
@@ -77,6 +81,17 @@ func enoughAlone(line string) string {
 		}
 	}
 	return line
+}
+
+// sentRounds are a reply's steps as later messages send them. When nothing came any more after a thought that was ended,
+// the person had stopped the reply: the line that has it write its answer went on asking for that then, over their next
+// message. The page counts the same way (sentRounds in web/app.js).
+func sentRounds(m SessionMessage) []ToolRound {
+	n := len(m.Rounds)
+	for strings.TrimSpace(m.Content) == "" && n > 0 && strings.HasPrefix(m.Rounds[n-1].PickUp, enoughMark) {
+		n--
+	}
+	return m.Rounds[:n]
 }
 
 // thinkWatch watches a reply's requests think, one after another, and ends that: by itself at the limit, or when the
@@ -288,7 +303,7 @@ func (g *GenManager) promptThinking(ctx context.Context, gen *generation, r subm
 	next.Think, next.Messages = "off", withLastUser(r.Messages, line)
 	if capped {
 		next.Options = maps.Clone(r.Options)
-		next.Options["num_predict"] = max(most-pieces, 1024)
+		next.Options["num_predict"] = max(most-pieces, answerLeast)
 	}
 	emit(genEvent{Type: "round", Round: &ToolRound{Thinking: thought, ThinkSecs: secs, PickUp: line}})
 	gen.emit(genEvent{Type: "status", Reason: enoughSays})

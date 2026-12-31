@@ -1487,6 +1487,7 @@ func engineHistoryOf(msgs []SessionMessage, names []string, since time.Time) []C
 	var out []ChatMessage
 	for _, m := range msgs {
 		m.Content = runSaid(m)
+		m.Rounds = sentRounds(m)
 		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "" && len(m.Rounds) == 0) {
 			continue
 		}

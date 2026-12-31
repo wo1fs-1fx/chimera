@@ -7667,13 +7667,18 @@ const PICS_LINE_TOKENS = 23, PIC_LINE_TOKENS = 19; // those lines for a message'
 const argsLen = ((seen) => (a) => { if (!a || typeof a !== "object") return JSON.stringify(a || {}).length; if (!seen.has(a)) seen.set(a, JSON.stringify(a).length); return seen.get(a); })(new WeakMap());
 // An answer that was gone over before you got it goes again with the line on what was found in it (goneOver in twins_tools.go).
 const goneOver = (r) => !!r.text && String(r.pick_up || "").startsWith("[Chimera: before the person gets this, ");
+// Of thinking that was ended only the line goes again, without what it had thought, and not even that when the reply was stopped
+// right after it (enoughAlone and sentRounds in think_enough.go).
+const wasEnough = (r) => String(r.pick_up || "").startsWith("[Chimera: that was enough thinking for this step");
+const pickUpSent = (r) => (wasEnough(r) ? r.pick_up.replace(/\]\n\n[^]*$/, "]") : r.pick_up);
+const sentRounds = (m) => { const all = m.rounds || []; let n = all.length; while (!(m.content || "").trim() && n && wasEnough(all[n - 1])) n--; return all.slice(0, n); };
 function chatParts(tools, sees, engine) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
   const p = { mine: 0, files: 0, pictures: 0, skills: 0, vmc: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
   const cs = chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
   const comp = cs && cs.compact && cs.compact.upto >= 2 ? cs.compact : null;
   let list = $$("#messages .msg").filter((el) => el._m).map((el) => ({ m: el._m, i: Number(el.dataset.index) }))
-    .filter(({ m }) => !(m.role === "assistant" && (m.status === "pending" || m.status === "error" || (!(m.content || "").trim() && !(tools && (m.rounds || []).length)))));
+    .filter(({ m }) => !(m.role === "assistant" && (m.status === "pending" || m.status === "error" || (!(m.content || "").trim() && !(tools && sentRounds(m).length)))));
   if (comp) { // its first message, the summary, then what comes after the part it sums up
     const head = list.filter((x) => x.i === 0), tail = list.filter((x) => x.i >= comp.upto);
     list = head.concat([{ m: { role: "assistant", _summary: true }, i: 1 }], tail);
@@ -7713,8 +7718,8 @@ function chatParts(tools, sees, engine) {
     p.replies += est(replySent(m, asked, engine));
     if (!tools) continue;
     if (m.thinking && !thinkOff) p.thinking += est(m.thinking) - 64;
-    for (const r of m.rounds || []) {
-      if (r.pick_up) { p.thinking += (goneOver(r) ? est((r.thinking || "") + r.text) : 0) + est(r.pick_up); continue; } // the line it went on from goes again (pickup.go)
+    for (const r of sentRounds(m)) {
+      if (r.pick_up) { p.thinking += (goneOver(r) ? est((r.thinking || "") + r.text) : 0) + est(pickUpSent(r)); continue; } // the line it went on from goes again (pickup.go)
       p.thinking += est((r.thinking || "") + (r.text || ""));
       for (const c of r.calls || []) {
         p.calls += Math.floor((String(c.name).length + argsLen(c.args)) / 3) + 64 + est(c.result);
@@ -7956,8 +7961,9 @@ function spanTokens(els, from, upto, work) {
     for (const r of m.rounds || []) for (const c of r.calls || []) if (cs.tools && c.picture) tokens += sees ? c.picture.tokens || 0 : PIC_LINE_TOKENS;
     if (!work || m.role !== "assistant") continue;
     tokens += third(m.thinking) + 64;
-    for (const r of m.rounds || []) {
-      tokens += third((r.thinking || "") + (r.text || "") + (r.pick_up || "")) + 64;
+    for (const r of sentRounds(m)) {
+      if (r.pick_up) { tokens += (goneOver(r) ? third((r.thinking || "") + r.text) + 64 : 0) + third(pickUpSent(r)) + 64; continue; }
+      tokens += third((r.thinking || "") + (r.text || "")) + 64;
       for (const c of r.calls || []) tokens += Math.floor(((c.name || "").length + (c.args ? argsLen(c.args) : 0) + (c.result || "").length) / 3) + 80;
     }
   }
