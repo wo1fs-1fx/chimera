@@ -11,7 +11,7 @@ chats that never end, keep asking, play music, are games or save files (pages.py
 and what's pasted (drags.py); a program that hangs or can't start (hangs.py). It runs on a data folder,
 home folder and ports of its own, under a bundle id of its own, and its windows stay behind what's on the
 screen: none of it is seen or heard, or takes the keyboard. Four parts at a time, about two minutes. Given
-an older chimera program (1.2.0), it also takes that one's place. PARTS=<a part's name>,... runs only those."""
+an older chimera program (1.2.0, or the last release), it also takes that one's place. PARTS=<a part's name>,... runs only those."""
 import collections, json, os, plistlib, shutil, signal, socket, subprocess, sys, tempfile, threading, time, traceback, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -468,6 +468,7 @@ def an_older_one(start, base, url, work, bundle, old):
     start.end.clear()
     o = subprocess.Popen([old, '--no-open', '--data-dir', work + '/four', '--ui-port', str(base), '--hub-port', str(base + 9), '--ollama', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          env=made_up(work + '/four-home', CHIMERA_NO_DAEMON='1'))
+    threading.Thread(target=o.wait, daemon=True).start()  # as whoever starts a program does: one that has ended and isn't looked after still counts as there, and since 1.3.0 a newer one goes by that
     try:
         wait('the old one', lambda: _try(lambda: get(base, '/api/state')['ollama']['models']), 20)
         reading = chat(base, 'the old one writes')
