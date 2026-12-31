@@ -975,6 +975,33 @@ func TestAReplyAtItsToolsKeepsItsModel(t *testing.T) {
 	}
 }
 
+// A reply whose answer is written, and that only waits till its pictures and 3D models are made, doesn't keep its model: a message for
+// another one gets its turn meanwhile. (With the short wording the call itself waits for the first 15 minutes, and stands by as well.)
+func TestAReplyThatWaitsForItsPicturesHoldsNoModel(t *testing.T) {
+	o, a := newLineOllama(t)
+	waitSaved(t, a, o.chats(t, a, "big:q4", "Tell me a story.")) // its model is loaded
+	gen := &generation{id: "g", status: "running", meta: genEvent{Local: true, Model: "big:q4"}, subs: map[chan genEvent]struct{}{}}
+	a.gens.mu.Lock()
+	a.gens.gens["g"] = gen
+	a.gens.mu.Unlock()
+	defer func() { a.gens.mu.Lock(); delete(a.gens.gens, "g"); a.gens.mu.Unlock() }()
+	h := newHandedBack(t)
+	a.node.runStep(h.c, fromElsewhere("message", "big:q8", 32768, "What about mine?"))
+	waitWithin(t, "it says that it waits", 5*time.Second, func() bool { return slices.Contains(h.said(), "Waits: a reply on Studio comes first") })
+	job, over := &engineAssetJob{over: make(chan struct{})}, make(chan genEvent, 1)
+	ea := &engineAssets{gen: gen, g: a.gens, jobs: []*engineAssetJob{job}}
+	go func() { over <- ea.settle(context.Background(), genEvent{Type: "done"}) }()
+	o.written(t, "What about mine?")
+	if len(over) > 0 {
+		t.Error("the reply was over before its pictures were made")
+	}
+	close(job.over)
+	if <-over; a.gens.repliesWith("big:q4") != 1 {
+		t.Error("they're made, and what came of it may still be mended, but nobody seems to use its model")
+	}
+	stepsOver(t, a)
+}
+
 // A run's step on this computer tells whoever shares the jobs out that it waits, and then that it has its first word.
 func TestAStepOfARunSaysThatItWaits(t *testing.T) {
 	o, a := newLineOllama(t)
