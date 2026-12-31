@@ -298,6 +298,9 @@ func (g *GenManager) promptThinking(ctx context.Context, gen *generation, r subm
 		local = true
 	} else {
 		next.Target, pieces = meta.Device, len(thought)/3 // what comes over the network comes many tokens at a time
+		// Unless the person had picked that computer, only Chimera binds the message to it. One that's busy by now with something else
+		// gives it back after a while then, and whoever else can goes on (below).
+		next.Person = r.Person && r.Target != ""
 	}
 	line := enoughLine(thought, false, asked, carryOnRead)
 	next.Think, next.Messages = "off", withLastUser(r.Messages, line)
@@ -313,8 +316,10 @@ func (g *GenManager) promptThinking(ctx context.Context, gen *generation, r subm
 		emit(ev)
 	}
 	final = g.promptOn(ctx, gen, next, local, tell)
-	if final.Type == "error" && !said && ctx.Err() == nil && next.Target != "" && r.Target == "" { // it has left the network since, say: whoever else can goes on from there
-		next.Model, next.Target = r.Model, ""
+	if final.Type == "error" && !said && ctx.Err() == nil && next.Target != "" && r.Target == "" {
+		// That computer has left the network since, say, or has no time: whoever else can goes on from there. Bound to nobody, the
+		// message may wait for its turn again: the host hands it on as soon as somebody else is free (movesOnLocked).
+		next.Model, next.Target, next.Person = r.Model, "", r.Person
 		final = g.promptOn(ctx, gen, next, was, tell)
 	}
 	final.Tokens += pieces // what it thought before counts
