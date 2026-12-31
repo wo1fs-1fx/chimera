@@ -1,7 +1,7 @@
 // Run by chat_think_test.go with Node. The Thinking picker for an Ollama model offers the levels
-// its Ollama gives (think_levels, Ollama 0.40.21 and newer: Qwen4's off to max) and starts on the
-// model's own setting (think_default); one level alone is no choice (a model that only thinks);
-// with none given it's off and on, or gpt-oss's low to high, as before.
+// its Ollama gives (think_levels, Ollama 0.40.21 and newer: Qwen4's off to max) and starts on auto,
+// the model's own setting (web_think_enough_test.js); one level alone is no choice (a model that only
+// thinks); with none given it's off and on, or gpt-oss's low to high, as before.
 "use strict";
 const fs = require("fs"), path = require("path");
 const app = fs.readFileSync(path.join(__dirname, "..", "web", "app.js"), "utf8");
@@ -14,8 +14,8 @@ const ollamaThinkLevels = new Function(fn("ollamaThinkLevels") + "\nreturn ollam
 const pickers = fn("refreshPickers");
 for (const [needle, what] of [
   ["const levels = eng ? eng.thinking || [] : ollamaThinkLevels(om && om.m);", "the picker's levels come from ollamaThinkLevels"],
-  ["own && levels.includes(om.m.think_default) ? om.m.think_default", "the picker starts on the model's own setting"],
-  ["Its own setting is ${om.m.think_default}", "the tooltip names the model's own setting"],
+  ['`<option value="">Thinking: auto</option>`', "the picker of an Ollama model starts on auto"],
+  ["On auto it thinks its own way${om.m.think_default ?", "the tooltip names the model's own setting"],
 ]) if (!pickers.includes(needle)) throw new Error("app.js has moved: " + what);
 
 let fails = 0, checks = 0;

@@ -217,6 +217,7 @@ func (a *App) buildRoutes() *http.ServeMux {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 
+	a.thinkRoutes(mux) // Answer now (think_enough.go)
 	a.moreRoutes(mux)
 	a.chatRoutes(mux)
 	a.longRunRoutes(mux)

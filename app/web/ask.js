@@ -14,8 +14,25 @@ function asksChanged() {
   if (LIVE_ASK.list.held()) liveMark("list"); else renderSessions(); // not under a title being typed, say
 }
 
+// thinksNow says whether a reply's model thinks at this moment, with nothing else said yet.
+const thinksNow = (m) => m.status === "pending" && !m._ask && !!m.thinking && !(m.content || "").trim() && /^Thinking/.test(m._runner || "");
 // runnerLine is the status line of a reply being written. What its tool is about to do hasn't begun while it asks you.
-const runnerLine = (m) => (m._ask ? "Waiting for your answer…" : m._runner || "Sending…");
+// While its model thinks it says for how long, and Answer now stands beside it where that would end it (think_enough.go).
+const runnerLine = (m) => (m._ask ? "Waiting for your answer…" : thinksNow(m) && m._thinkStart ? `Thinking… ${fmtDur((Date.now() - m._thinkStart) / 1000)}` : m._runner || "Sending…");
+
+// answerNow has the reply being written end its thinking and go on with what it has.
+async function answerNow(el) {
+  const m = el._m, b = $(".answer-now", el);
+  if (!m.gen_id) return;
+  b.disabled = true; // till it's gone: once is enough
+  try { await api("POST", `/api/chat/${m.gen_id}/answer-now`); } catch (e) { toast(e.message, true); b.disabled = false; }
+}
+function syncAnswerNow(el, m) {
+  const b = $(".answer-now", el), on = thinksNow(m) && !!m._canAnswer;
+  if (!b || b.hidden === !on) return;
+  b.hidden = !on;
+  b.disabled = false;
+}
 
 // A box of words that's cut says so (fillAsk): what you're asked about may go on below its edge.
 const askMore = `<div class="ask-why" hidden>It goes on: scroll it to see the rest.</div>`;

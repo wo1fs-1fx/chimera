@@ -49,6 +49,7 @@ type toolsReply struct {
 	lines  []map[string]any
 	wait   time.Duration
 	then   func(req map[string]any) // run as it's asked
+	mulls  int                      // it thinks so many pieces first, unless it's told not to (think_enough_test.go)
 }
 
 func toolsSay(words string) toolsReply {
@@ -173,6 +174,10 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 				w.WriteHeader(max(next.status, 400))
 				json.NewEncoder(w).Encode(map[string]string{"error": next.err})
 				return
+			}
+			for i := 0; i < next.mulls && req["think"] != false && r.Context().Err() == nil; i++ {
+				json.NewEncoder(w).Encode(map[string]any{"message": map[string]any{"role": "assistant", "content": "", "thinking": mullsOver(i)}, "done": false})
+				w.(http.Flusher).Flush()
 			}
 			for i, l := range next.lines {
 				if i > 0 && next.wait > 0 {

@@ -3414,7 +3414,7 @@ function messageEl(m, idx) {
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="helpers" hidden></div>
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="writer" hidden><canvas class="mk" data-mk="writer" aria-hidden="true"></canvas></span><span class="room-anim" hidden></span><div class="meta"></div></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="writer" hidden><canvas class="mk" data-mk="writer" aria-hidden="true"></canvas></span><span class="room-anim" hidden></span><div class="meta"></div><button type="button" class="btn small answer-now" data-msg-act="answer-now" hidden title="End its thinking here: it goes on from what it has worked out">Answer now</button></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="plan" hidden title="Drag the plan's steps about: the model is told what you changed">Change it as a drawing</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
@@ -3937,6 +3937,8 @@ function roundHTML(r, sid) {
     // Or it stopped after its thinking with nothing done, and was asked to carry on (pickup.go's carryOnMark).
     const said = String(r.pick_up).startsWith("[Chimera: your reply to this stopped after your thinking")
       ? "It stopped after its thinking, with no call and no answer, so Chimera asked it to carry on from there"
+      : String(r.pick_up).startsWith("[Chimera: that was enough thinking for this step, and the person") ? "You asked for the answer, so it went on from what it had worked out" // think_enough.go
+      : String(r.pick_up).startsWith("[Chimera: that was enough thinking for this step") ? "It had thought for long enough, so Chimera had it go on from what it had worked out"
       : String(r.pick_up).startsWith("[Chimera: your reply was empty") ? "Its reply came back empty, so Chimera asked it once more" // a model in Ollama with its tools (ollama_slips.go)
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply: it has written") ? "It had written as much as one reply can, so Chimera had it finish and answer" // engines.go's lastWordLine
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply") ? "It was going in circles with its tools, so Chimera had it stop and answer"
@@ -4014,6 +4016,7 @@ function fillAssistant(el, m) {
   const phase = live ? m._phase || "" : "";
   syncWriter(el, m, live && !phase && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
   syncRoomAnim(el, phase);
+  syncAnswerNow(el, m); // ask.js
   $(".meta", el).classList.toggle("room-phase", !!phase);
   const regen = $('[data-msg-act="regen"]', tools);
   if (m.status === "error") {
@@ -4719,6 +4722,7 @@ function liveMessage(el) {
           if (ev.ask) break; // for a page that can't show the question (permit.go)
           m._fraction = ev.fraction || 0;
           m._phase = ev.phase || ""; // making room (engine_ladder.go): compacting or growing
+          m._canAnswer = !!ev.can_answer; // it thinks, and Answer now would end that (think_enough.go)
           const where = m.device && m.plugin ? (m.local ? "Here" : `On ${deviceLabel(m.device, m.owner)}`) : "";
           m._runner = `${where ? where + ": " : ""}${ev.reason || "Working"}${ev.fraction ? ` (${Math.round(ev.fraction * 100)}%)` : ""}`;
           break;
@@ -4752,7 +4756,7 @@ function liveMessage(el) {
           else if (ev.thinking && !m._thinkStart) m._thinkStart = Date.now();
           if (ev.think_s) m.think_s = ev.think_s; // and how long it took, when its answer had begun by then
           m.content += ev.content || ""; m.thinking += ev.thinking || "";
-          if (ev.content && m._runner && /Thinking|Reading/.test(m._runner)) m._runner = m.local ? `Writing here with ${m.model}…` : m._runner;
+          if (ev.content && m._runner && /Thinking|Reading/.test(m._runner)) m._runner = m.local ? `Writing here with ${m.model}…` : /^Thinking/.test(m._runner) && m.model ? `Writing on ${deviceLabel(m.device, m.owner)} with ${m.model}…` : m._runner;
           break;
         case "replay":
           m.content = ev.content || ""; m.thinking = ev.thinking || ""; m.edits = ev.edits || ""; m.edits_failed = ev.edits_failed || "";
@@ -5979,7 +5983,7 @@ function chatBody(extra) {
   if (p.here) b.here = true; // a model of this computer's own Ollama: run here, not through the network
   if (offline()) { b.offline = true; b.target = ""; b.private = false; }
   if (engineFor(model)) { b.thinking = $("#think-wrap").hidden ? "" : $("#sel-think").value; b.target = ""; if (!hydraOn()) b.private = false; } // (one without levels: not the last one's; with Hydra on, other computers may do pieces of it)
-  else if (!$("#think-wrap").hidden && $("#sel-think").value !== "on") b.thinking = $("#sel-think").value; // an Ollama model that thinks
+  else if (!$("#think-wrap").hidden && $("#sel-think").value) b.thinking = $("#sel-think").value; // the level you picked for an Ollama model that thinks; on auto nothing is sent, and it may only think for so long (think_enough.go)
   if (twinsOn()) b.twins = true; // Romulus & Remus (twins.js)
   if (hydraOn()) { b.hydra = true; b.better = hydraBetter(); } // Chimera looks who does it best (hydra.js)
 
@@ -7422,6 +7426,7 @@ async function msgAction(t) {
     case "save-files": openSaveFiles(el); break;
     case "change": changePage(el); break;
     case "plan": openPlan(el); break; // plans.js
+    case "answer-now": answerNow(el); break; // ask.js
     case "fixpage": { // what the play found goes into the message box, to send as it is or change
       const pc = el._m.page_check || {}, p = $("#prompt"), typed = p.value.trim();
       if (pc.tried && pc.tried.file) { // a page in the chat's folder is mended there, with its tools
@@ -8571,7 +8576,7 @@ function refreshPickers() {
   if (typeof syncTwins === "function") syncTwins();
   // Thinking: an engine's levels, or an Ollama model's: the levels its Ollama gives, else off
   // and on (gpt-oss, which can't stop, low to high; chat_think.go). Kept per engine or model
-  // name; a model whose levels its Ollama gives starts on its own setting.
+  // name; an Ollama model starts on auto, its own setting, with a limit to it (think_enough.go).
   const om = eng ? null : pickedOllama(selM.value);
   const levels = eng ? eng.thinking || [] : ollamaThinkLevels(om && om.m);
   const wrapT = $("#think-wrap");
@@ -8579,19 +8584,19 @@ function refreshPickers() {
   if (levels.length) {
     const own = !eng && (om.m.think_levels || []).length > 1;
     const key = eng ? (ladderOf(eng) && eng.family ? `ladder:${eng.family}` : eng.id) : `m:${om.m.name}`; // a model's versions share it
-    const def = eng ? eng.default_thinking : own && levels.includes(om.m.think_default) ? om.m.think_default : levels.includes("on") ? "on" : "medium";
-    const htmlT = levels.map((l) => `<option value="${esc(l)}">Thinking: ${esc(l)}</option>`).join("");
+    const def = eng ? eng.default_thinking : "";
+    const htmlT = (eng ? "" : `<option value="">Thinking: auto</option>`) + levels.map((l) => `<option value="${esc(l)}">Thinking: ${esc(l)}</option>`).join("");
     if (selT._html !== htmlT || selT._for !== key) {
-      let want = selT.value;
+      let want = eng ? selT.value : ""; // another model's level isn't one you picked for this
       try { want = localStorage.getItem(`chimera.think.${key}`) || (eng && localStorage.getItem(`chimera.think.${eng.id}`)) || def || want; } catch { want = def || want; }
       selT.innerHTML = htmlT; selT._html = htmlT; selT._for = key;
       selT.value = levels.includes(want) ? want : eng ? levels[levels.length - 1] : def;
     }
     setProp(wrapT, "title", eng ? "How much the model thinks before it answers: more takes longer"
       : om.old ? `${om.device} runs an older Chimera that can't pass this on: update Chimera there to set its thinking`
-      : levels.includes("on") ? "Whether the model thinks before it answers: off answers sooner, on can do better at hard things"
-      : own ? `How much it thinks before it answers: more takes longer${om.m.think_default ? `. Its own setting is ${om.m.think_default}` : ""}`
-      : "How much it thinks before it answers (gpt-oss can't stop thinking): more takes longer");
+      : levels.includes("on") ? "Whether the model thinks before it answers: off answers sooner, on can do better at hard things. On auto it thinks for about 45 seconds at most, then it has to answer"
+      : own ? `How much it thinks before it answers: more takes longer. On auto it thinks its own way${om.m.think_default ? ` (${om.m.think_default})` : ""}, for about 45 seconds at most, then it has to answer`
+      : "How much it thinks before it answers (gpt-oss can't stop thinking): more takes longer. On auto it goes by its own setting");
   }
   fitSelect(selM);
   if (levels.length) fitSelect(selT);

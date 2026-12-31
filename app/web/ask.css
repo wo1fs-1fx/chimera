@@ -13,6 +13,10 @@
 .ask-covers { margin-top: 10px; color: var(--pewter); font-size: 13px; overflow-wrap: anywhere; }
 .ask-do { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
+/* Answer now, beside the status line while a model thinks: it leaves that line as high as it is (ask.js). */
+.btn.answer-now { flex: none; min-height: 24px; margin: -4px 0 -4px 10px; padding: 2px 9px; font-size: 12px; }
+html.touch .btn.answer-now { min-height: 36px; margin: -8px 0 -8px 12px; padding: 4px 13px; font-size: 13px; }
+
 /* What a model did to your files, with Undo (files.js). */
 .undos { margin: 10px 0 2px; }
 .undos .file-card { min-height: 36px; }

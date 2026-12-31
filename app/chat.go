@@ -72,6 +72,8 @@ type genEvent struct {
 	// reads it again; the page shows those apart from thinking and reading. A "compacted" event
 	// carries the summary as soon as it's kept (Compaction), so the page marks it at once.
 	Phase string `json:"phase,omitempty"`
+	// CanAnswer, with the status of a model that thinks: Answer now would end that (think_enough.go).
+	CanAnswer bool `json:"can_answer,omitempty"`
 	// Beside, with a "delta": how many replies its engine writes at once now, this one among them, when it's more than one
 	// (engine_places.go): how fast it's written then says nothing of how fast its computer is.
 	Beside     int         `json:"beside,omitempty"`
@@ -121,10 +123,12 @@ type generation struct {
 	pluginName string
 	statusMsg  string // what the plugin is doing now
 	statusPh   string // and whether that's making room (genEvent.Phase)
+	statusCan  bool   // or thinking that Answer now would end (genEvent.CanAnswer)
 	fraction   float64
 	files      []SessionFile  // what it made
 	thinkAt    time.Time      // its first thinking
 	thought    float64        // and for how many seconds, once its answer has begun
+	thinks     *thinkWatch    // what ends its thinking (think_enough.go); nil: nothing does
 	rounds     []ToolRound    // an engine's tool rounds before what it's writing now
 	roomLine   string         // the line on the room left its message went with (engines with tools)
 	webNone    bool           // a small model said its message needs nothing from the web (web_chat.go)
@@ -1568,6 +1572,7 @@ func (gen *generation) emit(ev genEvent) {
 		}
 		if ev.Content != "" && gen.content.Len() == 0 && !gen.thinkAt.IsZero() {
 			gen.thought = time.Since(gen.thinkAt).Seconds()
+			gen.statusCan = false
 		}
 		gen.content.WriteString(ev.Content)
 		gen.thinking.WriteString(ev.Thinking)
@@ -1607,7 +1612,7 @@ func (gen *generation) emit(ev genEvent) {
 		gen.plugin, gen.pluginName = ev.Plugin, ev.Model
 	case "status":
 		if ev.Ask == nil { // askStatus isn't what the reply does
-			gen.statusMsg, gen.fraction, gen.statusPh = ev.Reason, ev.Fraction, ev.Phase
+			gen.statusMsg, gen.fraction, gen.statusPh, gen.statusCan = ev.Reason, ev.Fraction, ev.Phase, ev.CanAnswer
 		}
 	case "assets":
 		gen.assetsMsg, gen.assetsFrac = ev.Reason, ev.Fraction
@@ -1659,7 +1664,7 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 		replay = append(replay, gen.meta)
 	}
 	if gen.statusMsg != "" && gen.final == nil {
-		replay = append(replay, genEvent{Type: "status", GenID: gen.id, Reason: gen.statusMsg, Fraction: gen.fraction, Phase: gen.statusPh})
+		replay = append(replay, genEvent{Type: "status", GenID: gen.id, Reason: gen.statusMsg, Fraction: gen.fraction, Phase: gen.statusPh, CanAnswer: gen.statusCan})
 	}
 	if gen.assetsMsg != "" && gen.final == nil {
 		replay = append(replay, genEvent{Type: "assets", GenID: gen.id, Reason: gen.assetsMsg, Fraction: gen.assetsFrac})
@@ -1874,8 +1879,9 @@ func (g *GenManager) run(gen *generation, req chatReq, history []ChatMessage) {
 	emit := finder.watch(gen.emit)
 	// A request goes here or through the network; a pick-up's go to the model that answered,
 	// where it answered (pickup.go).
+	gen.thinksHere(req) // and its thinking ends in writing (think_enough.go)
 	ask := func(r submitReq, local bool, emit func(genEvent)) genEvent {
-		return g.promptOn(ctx, gen, r, local, emit)
+		return g.promptThinking(ctx, gen, r, local, emit)
 	}
 	var final genEvent
 	if gen.tools != nil { // in rounds, with its tools

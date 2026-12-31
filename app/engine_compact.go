@@ -66,7 +66,7 @@ func didSomething(name string) bool {
 // compactRound is a round as it goes to the model once room is short (see the top of the file);
 // earlier: it's an earlier reply's, not the one being written.
 func compactRound(r ToolRound, earlier bool) ToolRound {
-	out := ToolRound{Text: r.Text, ThinkSecs: r.ThinkSecs, PickUp: r.PickUp} // a pick-up's line goes whole: it's where the model is
+	out := ToolRound{Text: r.Text, ThinkSecs: r.ThinkSecs, PickUp: enoughAlone(r.PickUp)} // a pick-up's line goes whole: it's where the model is
 	if earlier && r.goneOver() {
 		out.Text = "" // the answer that came after it stands
 	}
