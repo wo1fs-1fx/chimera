@@ -12,6 +12,7 @@ package main
 // says what came of it.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -116,7 +117,7 @@ func (ts *toolSet) askNames(a toolArgs, task string, others []DeviceView) (q *as
 			}
 			return nil, fmt.Sprintf("%s isn't lending in this network right now. %s", computer, lendingWords(others)), "Couldn't ask " + computer
 		}
-		q.sureComputer = saysName(words, where)
+		q.sureComputer = saysName(words, where) || askWantsComputers.MatchString(words)
 	}
 	if model == "" || len(others) == 0 {
 		return q, "", ""
@@ -127,8 +128,27 @@ func (ts *toolSet) askNames(a toolArgs, task string, others []DeviceView) (q *as
 			return (id == "" || d.ID == id) && slices.ContainsFunc(d.Models, func(m ModelInfo) bool { return q.names(m.Name) })
 		})
 	}
-	if base := modelBase(model); !has("") && len(base) > 3 { // written shorter: "gemma4" for gemma4:26b
-		q.names = func(name string) bool { return strings.HasPrefix(modelBase(name), base) }
+	// It may be written shorter, "gemma4" for gemma4:26b. But when nobody has one that the person wrote out in full, no other model
+	// takes its place.
+	written := strings.Contains(model, ":") && saysName(words, model)
+	if base := modelBase(model); !has("") && len(base) > 3 && !written {
+		begins, whole := func(name string) bool { return strings.HasPrefix(modelBase(name), base) }, map[string]bool{}
+		for _, d := range others {
+			for _, m := range d.Models {
+				if begins(m.Name) && saysName(words, m.Name) {
+					whole[normModel(m.Name)] = true
+				}
+			}
+		}
+		for _, names := range []func(string) bool{ // the first of these that somebody has
+			func(name string) bool { return whole[normModel(name)] },  // those that the person wrote out
+			func(name string) bool { return modelBase(name) == base }, // those that are called just that, and not gemma4-coder
+			begins,
+		} {
+			if q.names = names; has("") {
+				break
+			}
+		}
 	}
 	switch {
 	case !has(""):
@@ -140,7 +160,9 @@ func (ts *toolSet) askNames(a toolArgs, task string, others []DeviceView) (q *as
 	default:
 		q.said, q.computer = fmt.Sprintf("[Chimera: %s doesn't have %s, so a computer that has it was asked.]\n", where, model), ""
 	}
-	if q.sureModel = saidModel(words, model); q.sureModel == nil && askWantsModels.MatchString(words) && !notThose.MatchString(words) {
+	if said := saidModel(words, model); said != nil { // (where both say "gemma4", there's no model whose whole name that is)
+		q.sureModel = func(name string) bool { return said(name) || q.names(name) }
+	} else if askWantsModels.MatchString(words) && !notThose.MatchString(words) {
 		q.sureModel = q.names
 	}
 	return q, "", ""
@@ -182,7 +204,7 @@ func (ts *toolSet) askSays(ctx context.Context, q *askOne, r *askRound) (string,
 	if t.text == "" {
 		return ts.askNothing(q, r), askNothingShown(q, t, r.me), true
 	}
-	note := q.said
+	note := cmp.Or(q.over, q.said)
 	if askPicture.MatchString(q.task) {
 		note += "It can't see pictures (only words go through the network), so it got your words, not any picture they name.\n"
 	}
@@ -246,6 +268,8 @@ func triesSay(tries []askTry, me string) string {
 func (ts *toolSet) askNothing(q *askOne, r *askRound) string {
 	if len(q.tries) == 0 { // nobody was asked
 		switch others := r.lenders(); {
+		case q.nobody && q.named() && !slices.ContainsFunc(others, q.meant):
+			return "Nobody was asked: whom the person asked for by name has stopped lending. Tell them so. Ask again and leave the name out, or do this part yourself. " + lendingWords(others)
 		case q.nobody && len(others) > 0:
 			return fmt.Sprintf("Nobody was asked: no model on the other computers can take this now. With its answer it takes %s of its window at least. %s Ask for less at a time, or do this part yourself.",
 				countOf(q.est+jobRoomLeast, "token", "tokens"), lendingWords(others))
@@ -264,11 +288,11 @@ func (ts *toolSet) askNothing(q *askOne, r *askRound) string {
 	}
 	said := "No answer. " + triesSay(q.tries, r.me)
 	switch {
-	case q.named() && r.elsewhere(q.anybody()):
+	case q.named() && r.elsewhere(q.anybody(), 0):
 		return said + " The person asked for it by name, so tell them it didn't answer. Another computer can still do this part: ask again and leave the name out."
 	case q.named():
 		return said + " The person asked for it by name, so tell them it didn't answer, and do this part yourself."
-	case r.elsewhere(q):
+	case r.elsewhere(q, 0):
 		return said + " Ask again, for less at a time: another computer is free. Or do this part yourself."
 	}
 	return said + " No other computer is free to try it. Do this part yourself, and tell the person that you did."
