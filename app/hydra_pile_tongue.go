@@ -25,7 +25,7 @@ var itsTongueRe = regexp.MustCompile(`\bin (?:the |their |its |his |her |each |e
 var tongueWords = func() map[string][]string {
 	out := map[string][]string{}
 	for tongue, words := range map[string]string{
-		"English":    `the and you your is are was were have has had this that these with for not but can could will would what when how my we our it they them there from please thanks thank of to be been do does did i me if just still an or so which who why about because should don a any also some there as at by on in out up s no d ll m re ve t come`,
+		"English":    `the and you your is are was were have has had this that these with for not but can could will would what when how my we our it they them there from please thanks thank of to be been do does did i me if just still an or so which who why about because should don a any also some there as at by on in out up s no come`,
 		"German":     `der die das und ist nicht ich sie wir ein eine einen einem einer mit für auf den dem des von zu zum zur es haben habe hat sind wird werden wurde kann können noch aber auch bei im am uns unser ihre ihr ihnen ihren bitte danke vielen dank schon nach seit wenn oder wie mein meine meinen gerne gern hallo guten mich mir dass sich als nur kein keine was diese dieser da du in um an er so also war will man wo`,
 		"French":     `de en à son sa ses leur le la les des une un est et je vous nous ne pas que qui dans pour avec sur mon ma mes votre vos notre nos ce cette ces il elle ils sont mais du au aux été merci bonjour plus très j c d l qu n s ai avez avons peut puis être fait bien si ou où comme par a y se mis ci non me te cet leurs tout tous toute toutes chaque autre autres déjà sans sous entre après avant aussi dont lors afin ici peu soit sera serait doit tu toi ton on`,
 		"Spanish":    `el la los las un una es y que de en no mi mis por para con se lo le su sus pero está están estoy hola gracias muy más al del puedo puede pueden ha he hay como cuando nos me qué si sí usted ustedes son fue tiene tengo este esta nuestro nuestra buenos días a o te e bien u has estos estas ese esa eso donde porque también solo sólo entre desde hasta sin sobre todo todos toda todas cada otro otra ya sea ser quiere quieres tu tus aquí ahora así nada algo tan hace hacer tener dos ni`,
@@ -139,15 +139,15 @@ func (p *pile) ofPeople() bool {
 	}
 	own := 0
 	for _, th := range p.things {
-		if speaksOfItselfRe.MatchString(th.text) {
+		if speaksRe.MatchString(th.text) {
 			own++
 		}
 	}
-	return 4*own < len(p.things)
+	return 2*own < len(p.things)
 }
 
-// speaksOfItselfRe is whoever writes of themselves: "my order", "ich warte". Such customers' complaints are no notes on them.
-var speaksOfItselfRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:i|my|we|our|ich|meine?[mnrs]?|wir|unsere?[mnrs]?|je|j['’]\p{L}+|mon|mes|nous|notre|quiero|quisiera|tengo|mis?|vorrei|ho|mio|meu|minha|quero|ik|mijn|onze)(?:$|[^\p{L}])`)
+// speaksRe is whoever writes themselves: they say "I", or ask. A customer's complaint does, and "Luis, my cousin from Madrid" doesn't.
+var speaksRe = regexp.MustCompile(`(?i)\?|(?:^|[^\p{L}])(?:i|we|ich|wir|je|j['’]\p{L}+|nous|quiero|quisiera|tengo|vorrei|quero|ik)(?:$|[^\p{L}])`)
 
 var ofPeopleRe = regexp.MustCompile(`\bin (?:their|his|her|your) (?:own )?language\b|\bin (?:the |each |every )?\p{L}+['’]s (?:own )?language\b|\bin (?:ihrer|seiner|deren) (?:eigenen )?sprache\b|\bdans (?:leur|sa) langue\b|\ben su (?:propio )?idioma\b|\bnella (?:loro|sua) lingua\b|\bin (?:hun|zijn|haar) eigen taal\b`)
 
@@ -533,7 +533,7 @@ func (r pileRule) otherTongue(p *pile, a pileAnswer) string {
 // speaksRight is whether an answer that was asked for once more is in a language that will do, in the place of one that isn't. "See above."
 // and the mail's own question aren't it.
 func (p *pile) speaksRight(now, was pileAnswer) bool {
-	return p.strange(was) && !p.strange(now) && !now.echoes() && 2*len(now.text) >= len(was.text) && slices.ContainsFunc(p.rules, func(r pileRule) bool {
+	return p.strange(was) && !p.strange(now) && 2*len(now.text) >= len(was.text) && slices.ContainsFunc(p.rules, func(r pileRule) bool {
 		_, is, _ := r.tongueOf(p, now)
 		return is != ""
 	})
@@ -578,25 +578,32 @@ func (r pileRule) tongueOf(p *pile, a pileAnswer) (what, is string, wrong bool) 
 }
 
 // partTongue is the language near by that whole sentences of a text are in, ten words of it or more and a quarter of all, beside another
-// one: 3 of 770 answers to English mails began in German and ended in English (Dec 30 2026).
+// one: 6 of 2,700 answers to English mails were half in German or French (Dec 30 2026). How the request wants them signed isn't it.
 func (p *pile) partTongue(text, but string) string {
-	in, all := map[string]int{}, 0
-	for _, s := range tongueSentenceRe.Split(text, -1) {
-		n := len(tongueSplit(s))
-		all += n
-		if t := tongueIn(s, true); t != but && p.near[t] {
-			in[t] += n
+	text = numberNextRe.ReplaceAllString(text, "$1$2")
+	for _, ends := range []*regexp.Regexp{tongueSentenceRe, tongueDashRe} {
+		in, all := map[string]int{}, 0
+		for _, s := range ends.Split(text, -1) {
+			n := len(tongueSplit(s))
+			all += n
+			if t := tongueIn(s, true); t != but && p.near[t] && !strings.Contains(alikeText(p.asked), alikeText(s)) {
+				in[t] += n
+			}
 		}
-	}
-	for _, t := range slices.Sorted(maps.Keys(in)) {
-		if in[t] >= 10 && 4*in[t] >= all {
-			return t
+		for _, t := range slices.Sorted(maps.Keys(in)) {
+			if in[t] >= 10 && 4*in[t] >= all {
+				return t
+			}
 		}
 	}
 	return ""
 }
 
-var tongueSentenceRe = regexp.MustCompile(`[.!?;:]+\s+|\n+|\s+[—–-]+\s+`)
+var (
+	numberNextRe     = regexp.MustCompile(`([.:])\s+(\d)`) // "Nr. 7"
+	tongueSentenceRe = regexp.MustCompile(`[.!?;:]+\s+|\n+`)
+	tongueDashRe     = regexp.MustCompile(`[.!?;:]+\s+|\n+|\s+[—–-]+\s+`)
+)
 
 // inPart stands before what a text is called when only a part of it is in a language: "a part of it is in German".
 const inPart = "a part of "
@@ -641,7 +648,7 @@ func (r *pileRun) unaskedLocked() string {
 			continue
 		}
 		for _, u := range r.p.rules {
-			if what, is, wrong := u.tongueOf(r.p, a); u.Stray && wrong && r.p.near[is] && !r.watch.slip(r.p, i, u, a) && !r.watch.wanted(what, is) {
+			if what, is, wrong := u.tongueOf(r.p, a); u.Stray && wrong && r.p.near[is] && !strings.HasPrefix(what, inPart) && !r.watch.slip(r.p, i, u, a) && !r.watch.wanted(what, is) {
 				at = append(at, i)
 				in[is] = true
 			}

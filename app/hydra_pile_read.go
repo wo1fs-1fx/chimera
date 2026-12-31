@@ -205,7 +205,7 @@ func (p *pile) corrects(i int, now, was pileAnswer) bool {
 	case was.echoes():
 		return len(now.text) >= 2*len(was.text) // a sentence to correct may stay as it is, with a remark below
 	}
-	fault := !better(was, now, true, p) && len(namedTongues(now.text)) == 0 // "I wrote that one in German since …" is a remark
+	fault := !better(was, now, true, p) && !asksTongue(now.text) // "I wrote that one in German since …" is a remark
 	return 2*len(now.text) >= len(was.text) && (fault || onSecondThoughtRe.MatchString(was.text))
 }
 
@@ -720,7 +720,7 @@ func (w *ruleWatch) count(p *pile, a pileAnswer, by int) {
 }
 
 // slip is whether an answer that has strayed into another language did so by itself: others to things in that language are in one that
-// will do, half as many at least. Else there may be a reason that isn't seen here ("for our shop in Germany"). Into a language that
+// will do, a third as many at least. Else there may be a reason that isn't seen here ("for our shop in Germany"). Into a language that
 // stands nowhere near it strays seldom, so there it has to be the odd one. One that went back as a stray stays that.
 func (w *ruleWatch) slip(p *pile, i int, r pileRule, a pileAnswer) bool {
 	if w.tried == nil || !r.Stray {
@@ -728,7 +728,7 @@ func (w *ruleWatch) slip(p *pile, i int, r pileRule, a pileAnswer) bool {
 	}
 	what, is, _ := r.tongueOf(p, a)
 	in, right := w.tongues[tongueKeyOf(what, a.tongue)], w.right(p, what, a.tongue)
-	return right != "" && !w.wanted(what, is) && (w.strays[i] || p.near[is] && 2*in[right] >= in[is] || in[right] >= oddOne*in[is])
+	return !w.wanted(what, is) && (w.strays[i] || p.near[is] && 3*in[right] >= in[is] || in[right] >= oddOne*in[is])
 }
 
 // astray is whether an answer is in a wrong language, and that's no wish which isn't seen here.
