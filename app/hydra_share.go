@@ -26,6 +26,7 @@ type hydraPool struct {
 	Tries  int              // how often a job that comes to nothing is begun; hydraTries when 0
 	Alone  bool             // no job is ever at two computers
 	Until  time.Time        // what isn't done then is called off
+	Over   context.Context  // and what isn't when this is, for whoever sees by itself that it's enough (nil: nobody does)
 	Enough float64          // once this share of them is done and nothing waits, whoever is late is called off: 0.9
 	Late   float64          // and late is this many times what the middle one took: 2.5 when 0
 	Done   func(key string) // told of each that's done, one at a time
@@ -89,6 +90,9 @@ func hydraShare[T any](l *hydraLead, how hydraPool, jobs []hydraJob[T]) map[stri
 	}
 	for _, j := range jobs {
 		p.jobs = append(p.jobs, &hydraWork[T]{hydraJob: j})
+	}
+	if how.Over != nil {
+		defer context.AfterFunc(how.Over, stop)()
 	}
 	p.run()
 	return p.got

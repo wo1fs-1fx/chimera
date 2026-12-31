@@ -361,6 +361,53 @@ func TestTheWaysThatAreSaidToWork(t *testing.T) {
 	}
 }
 
+// What a weapon throws in an arc comes down at one place, and everybody walks through there: it hits when that's in the picture,
+// wherever that is. One that flies over all of them goes back with how far it flew and what's right, and that is right.
+func TestAWeaponThatThrows(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	p := pantry()
+	p.Weapons[0].Shoots = "arc"
+	thrown := func(t *testing.T, numbers string) (faults []string) {
+		js := fmt.Sprintf("weapon(\"saltshaker\", {\n  every: 0.7, ammo: 20, sound: [[400, .04], [300, .05]],\n  art: { sprites: { held: { size: [22, 12], draw(p) { p.box(0, 3, 14, 6, 'brass'); p.tube(13, 2, 8, 8, 'iron'); p.dots([[4, 5]], 'white', .9); p.box(2, 8, 4, 4, 'wood'); } }, bullet: { size: [12, 12], draw(p) { p.ball(0, 0, 12, 12, 'yellow'); p.ball(3, 3, 6, 6, 'white'); p.dots([[9, 9]], 'orange', .5); } } } },\n  fire(G, x, y) { G.shot({ x, y, %s, damage: 4, art: 'bullet' }); },\n});", numbers)
+		r := tryPiece(ctx, p, "weapon-saltshaker", js, gamePieces{}, 0)
+		if r.err != nil {
+			t.Fatal(r.err)
+		}
+		for _, f := range r.faults {
+			if !strings.HasPrefix(f.key, "plain") {
+				faults = append(faults, f.key+": "+f.text)
+			}
+		}
+		return faults
+	}
+	for _, x := range []struct{ numbers, says string }{
+		{"vx: 280, vy: -200, gravity: 500", ""}, // in the picture, near its right edge
+		{"vx: 220, vy: -210, gravity: 500", ""},
+		{"vx: 180, vy: -200, gravity: 500", ""},
+		{"vx: 160, vy: -220, gravity: 480", ""}, // what the next one is told
+		{"vx: 380, vy: -220, gravity: 480", "points ahead, beyond the right edge of the picture: it flies over all of them. Let it come down 100 to 200 points ahead: with this vy and this gravity that's a vx of about 160."},
+		{"vx: 40, vy: -200, gravity: 500", "It never hits a monster: it comes down about 35 points ahead, before anybody is there. Let it come down 100 to 200 points ahead"},
+	} {
+		t.Run(x.numbers, func(t *testing.T) {
+			t.Parallel()
+			switch got := thrown(t, x.numbers); {
+			case x.says == "" && len(got) > 0:
+				t.Errorf("it hits, and still: %q", got)
+			case x.says != "" && (len(got) != 1 || !strings.HasPrefix(got[0], "harmless: ") || !strings.Contains(got[0], x.says)):
+				t.Errorf("%q", got)
+			}
+		})
+	}
+	// what the words tell a weapon's maker is what hits
+	if s := p.brief("weapon-saltshaker", 1); !strings.Contains(s, "comes down 100 to 200 points ahead: vx about 180, vy about -200, gravity about 500") || !strings.Contains(s, "130 to 220 for what is thrown in an arc") {
+		t.Errorf("the words: %s", s)
+	}
+}
+
 // A piece that fills the memory in a loop without an end is stopped long before that hurts, is a fault with its line, and is
 // never one that "works": on Dec 29 2026 four hidden Chromes had 24 GB of such a one, and the game got it all the same.
 func TestAPieceThatFillsTheMemory(t *testing.T) {

@@ -280,7 +280,7 @@ func (r *gameRobot) weapons(*gamePlayed) error {
 		if err := t.ask("TRY.weapon("+jsArg(w.ID)+")", gamePlayTime, &m); err != nil {
 			return err
 		}
-		dps := max(m.DPS, m.High)
+		dps := max(m.DPS, m.High, m.Down)
 		for _, v := range m.Both {
 			dps = max(dps, v)
 		}
@@ -637,6 +637,11 @@ func (r *gameRobot) rest(out *gamePlayed) error {
 	}); err != nil {
 		return err
 	}
+	return r.broken(out)
+}
+
+// broken notes what broke in the tabs.
+func (r *gameRobot) broken(out *gamePlayed) error {
 	for _, t := range r.crew.all {
 		var left struct{ Breaks []gameBroke }
 		if err := t.ask("TRY.left()", 10*time.Second, &left); err != nil {
