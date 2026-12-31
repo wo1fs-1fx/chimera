@@ -117,6 +117,7 @@ type bossTried struct {
 type weaponTried struct {
 	gameThrew
 	Shots, Volley, DPS, High, Spread, Speed, Gravity, Far, Wave, Bounces, Splits, Chains float64
+	Rise, Lands, Down                                                                    float64 // of one that's thrown: its vy, how far ahead it comes down (0: not in the picture), and what it does to somebody who stands there
 	Every                                                                                *float64
 	Both                                                                                 []float64
 	Pierce, Homing, Back, Rises, Fell                                                    bool
@@ -778,9 +779,37 @@ func (t *gameTrial) weapon(m weaponTried) {
 			x.Shoots, gameMeans(gameShoots, x.Shoots), m.Volley, every, m.Speed, m.Spread, m.Gravity, m.Wave, m.Far, yesNo(m.Pierce), yesNo(m.Homing), yesNo(m.Back), m.Bounces, yesNo(m.Splits > 0), yesNo(m.Chains > 0), sinks)
 		t.shows(x.Shoots)
 	}
-	if m.DPS == 0 && both[0] == 0 && x.Shoots != "homing" {
-		t.bad("harmless", shot, "It never hits a monster that stands on the ground 90 to 140 points ahead.")
+	if m.DPS == 0 && both[0] == 0 && m.Down == 0 && x.Shoots != "homing" {
+		if off := m.offTheMark(); off != "" {
+			t.bad("harmless", shot, "It never hits a monster: %s", off)
+		} else {
+			t.bad("harmless", shot, "It never hits a monster that stands on the ground 90 to 140 points ahead.")
+		}
 	}
+}
+
+const (
+	gameHandHigh = 17  // points above the ground, about: from there a shot flies
+	gameThrown   = 150 // and so far ahead what's thrown should come down, about
+)
+
+// offTheMark is where a shot that's thrown comes down instead of on somebody, and what's right, "" for one that isn't thrown.
+// Told only that it never hits a monster 90 to 140 points ahead, four computers threw theirs farther and farther (Dec 30 2026).
+func (m weaponTried) offTheMark() string {
+	if m.Gravity < 200 || m.Rise >= -20 || m.Speed <= 0 {
+		return ""
+	}
+	secs := (-m.Rise + math.Sqrt(m.Rise*m.Rise+2*m.Gravity*gameHandHigh)) / m.Gravity // until it's down again
+	lands, where := m.Speed*secs, "beyond the right edge of the picture: it flies over all of them"
+	if m.Lands > 0 {
+		lands = m.Lands
+	}
+	if lands < gameThrown {
+		where = "before anybody is there"
+	} else if m.Lands > 0 {
+		where = "too far away"
+	}
+	return fmt.Sprintf("it comes down about %.0f points ahead, %s. Let it come down 100 to 200 points ahead: with this vy and this gravity that's a vx of about %.0f.", lands, where, math.Round(gameThrown/secs/10)*10)
 }
 
 func yesNo(b bool) string {

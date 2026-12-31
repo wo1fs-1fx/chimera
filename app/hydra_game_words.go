@@ -134,7 +134,7 @@ var gameShoots = []gameWord{
 	{"straight", `one shot straight ahead, every 0.2 to 0.4 s`},
 	{"rapid", `very many small quick shots: every 0.06 to 0.12 s`},
 	{"spread", `three to six shots at once that fan out (different vy)`},
-	{"arc", `a heavy thing thrown in an arc: vy about -200, gravity about 500, much damage, every 0.5 to 0.9 s`},
+	{"arc", `a heavy thing thrown in an arc that comes down 100 to 200 points ahead: vx about 180, vy about -200, gravity about 500, much damage, every 0.5 to 0.9 s`},
 	{"pierce", `one strong shot that goes through everything (pierce: true), every 0.5 to 0.9 s`},
 	{"homing", `shots that find their way to a monster by themselves (homing: true), every 0.35 to 0.7 s`},
 	{"boomerang", `flies out and comes back: a step(b, dt) that lowers b.vx until it is below zero; pierce: true, every 0.5 to 0.9 s`},
@@ -236,7 +236,7 @@ How it shoots: "%s": %s.
 
 - art.sprites.held: the weapon in the hero's hand, pointing to the RIGHT, 16 to 28 points wide and 8 to 16 high. art.sprites.bullet (or art.moving.bullet): what it shoots, 6 to 20 points, bright, so that one sees it in front of anything.
 - every: seconds from one shot to the next while the key is held. ammo: how many times it can be fired after it was picked up. sound: two to four [pitch, seconds].
-- fire(G, x, y): x, y is the end of the weapon. G.shot({ x, y, vx, vy, damage, art: 'bullet', gravity, life, pierce, homing, bounce, burst, chain, step }): vx to the right (200 to 450), gravity in points a second a second, life in seconds (2 if left out), step(b, dt) is called 60 times a second with b.x, b.y, b.vx, b.vy, b.t. A plain monster has 2 or 3 lives, and damage is 1 for a plain shot: less for many small ones, more for slow heavy ones. The hand is only about 17 points above the ground: a shot that sinks lower is gone (except one that bounces). G.foes is the list of all monsters there are now, each with x, y (its feet), w and h.
+- fire(G, x, y): x, y is the end of the weapon. G.shot({ x, y, vx, vy, damage, art: 'bullet', gravity, life, pierce, homing, bounce, burst, chain, step }): vx to the right (200 to 450, and 130 to 220 for what is thrown in an arc, or it flies over everybody), gravity in points a second a second, life in seconds (2 if left out), step(b, dt) is called 60 times a second with b.x, b.y, b.vx, b.vy, b.t. A plain monster has 2 or 3 lives, and damage is 1 for a plain shot: less for many small ones, more for slow heavy ones. The hand is only about 17 points above the ground: a shot that sinks lower is gone (except one that bounces). G.foes is the list of all monsters there are now, each with x, y (its feet), w and h.
 `
 
 const gamePickupWords = `THE THING TO PICK UP: "%s": %s

@@ -280,7 +280,7 @@ func (r *gameRobot) weapons(*gamePlayed) error {
 		if err := t.ask("TRY.weapon("+jsArg(w.ID)+")", gamePlayTime, &m); err != nil {
 			return err
 		}
-		dps := max(m.DPS, m.High)
+		dps := max(m.DPS, m.High, m.Down)
 		for _, v := range m.Both {
 			dps = max(dps, v)
 		}
