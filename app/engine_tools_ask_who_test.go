@@ -707,6 +707,7 @@ func TestHalfAnAnswerIsWaitedForAndKept(t *testing.T) {
 		"a long one":                       {500 * time.Millisecond, forGood, nil, 0, "[Chimera: m:30b on Attic stood still: other programs on Attic need its graphics chip (N s). So it went to the one below.]\nThe answer from m:30b on Loft", "About the rules: done.", 2, 3},
 		"a long one, and nobody else can":  {500 * time.Millisecond, forGood, nothing, 0, "[Chimera: m:30b on Loft ended without writing anything (N s). So it went to the one below.]\nThe answer from m:30b on Attic, cut off there: other programs on Attic need its graphics chip:\nRule 1:", "Rule 10:", 2, 3},
 		"one that had hardly begun":        {time.Millisecond, forGood, nil, 0, "[Chimera: m:30b on Attic stood still: other programs on Attic need its graphics chip (N s). So it went to the one below.]\nThe answer from m:30b on Loft", "", 2, 1.5},
+		"one that begins after 3 minutes":  {1800 * time.Millisecond, forGood, nil, 0, "[Chimera: m:30b on Attic stood still: other programs on Attic need its graphics chip (N s). So it went to the one below.]\nThe answer from m:30b on Loft", "About the rules: done.", 2, 4},
 		"one with more than half its time": {1300 * time.Millisecond, forGood, nil, 2 * time.Second, "The answer from m:30b on Attic, cut off, since its 2 seconds were up:\nRule 1:", "Rule 20:", 1, 4},
 	} {
 		b := newAskBench(t, a.App, pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)))
@@ -719,8 +720,19 @@ func TestHalfAnAnswerIsWaitedForAndKept(t *testing.T) {
 			t.Errorf("%s: asked %v in %.1f s, and the model gets: %s", name, b.asked(), got.Secs, shortLine(got.Result, 400))
 		}
 	}
-	// It has only thought, and begins to answer in the moment in which it's called off for that.
+	// What it has only thought isn't waited for like that: nothing of it would be left.
 	b := newAskBench(t, a.App, pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)))
+	b.does["a"] = func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+		say(genEvent{Type: "delta", Thinking: "Let me see."})
+		time.Sleep(1200 * time.Millisecond)
+		say(genEvent{Type: "status", Reason: stepWaits + "other programs on Attic need its graphics chip"})
+		return saysNothing(ctx, r, say)
+	}
+	if got := a.asks("", askTask("the rules"))[0]; !strings.Contains(got.Result, "The answer from m:30b on Loft") || got.Secs > 2 {
+		t.Errorf("it had only thought: asked %v, and after %.1f s the model gets: %s", b.asked(), got.Secs, shortLine(got.Result, 400))
+	}
+	// It has only thought, and begins to answer in the moment in which it's called off for that.
+	b = newAskBench(t, a.App, pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)))
 	askMulls = 300 * time.Millisecond
 	b.does["a"], b.does["l"] = func(ctx context.Context, _ submitReq, say func(genEvent)) genEvent {
 		say(genEvent{Type: "delta", Thinking: "Let me see."})

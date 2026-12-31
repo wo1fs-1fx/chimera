@@ -21,8 +21,9 @@ package main
 //   - A question goes out as a job of start_jobs does: with as little thinking as its model can (job_think.go), with room for a
 //     whole answer, and it ends when its window is full.
 //   - A computer that says nothing for minutes, breaks off or answers with nothing loses the question to another one, and so does one
-//     that stands still for its own person for longer than it had been writing. When only a small model is free, that one has it after
-//     two minutes. When nobody gives a whole answer, the longest there is of one is the answer. Nobody else waits for it meanwhile.
+//     that stands still for its own person for longer than it had been writing, or till the other one would hardly get it done any
+//     more. When only a small model is free, that one has it after two minutes. When nobody gives a whole answer, the longest there is
+//     of one is the answer. Nobody else waits for it meanwhile.
 
 import (
 	"cmp"
@@ -869,7 +870,9 @@ wait:
 			r.mu.Unlock()
 			h.mu.Lock()
 			had, quiet, stands, still, paused := h.had, h.word.IsZero(), "", askStands, time.Since(h.stands)
-			if !quiet { // what it has written is worth waiting for, and for as long as it took: another one has to begin anew
+			// What it has written is worth waiting for, and for as long as it took: another one has to begin anew. But not past the
+			// moment at which that one could still have it (mayMove), or the pause uses up all of the question's time.
+			if h.answer.Len() > 0 && time.Since(first) < askTime*9/20 {
 				still = max(still, h.stands.Sub(h.word))
 			}
 			if !h.stands.IsZero() && paused > still {
