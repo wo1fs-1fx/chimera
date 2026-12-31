@@ -194,7 +194,9 @@ func (ts *toolSet) lookUp(ctx context.Context, a toolArgs) (string, string, bool
 		names = names[:lookUpMost]
 	}
 	ts.say(fmt.Sprintf("Looking up %s in Wikipedia…", countOf(len(names), "thing", "things")))
-	arts, several, err := wikiNamed(ctx, names)
+	var arts map[string]*wikiArticle
+	var several map[string]bool
+	ts.aside(func() { arts, several, err = wikiNamed(ctx, names) }) // the step's other calls go on meanwhile (engine_tools_together.go)
 	if ctx.Err() != nil {
 		return "Stopped.", "Stopped looking things up", true
 	}
@@ -207,7 +209,8 @@ func (ts *toolSet) lookUp(ctx context.Context, a toolArgs) (string, string, bool
 			titles = append(titles, p.Title)
 		}
 	}
-	intros, err := wikiIntros(ctx, titles)
+	var intros map[string]string
+	ts.aside(func() { intros, err = wikiIntros(ctx, titles) })
 	if ctx.Err() != nil {
 		return "Stopped.", "Stopped looking things up", true
 	}

@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -49,18 +53,24 @@ func runStep(ts *toolSet, calls []engineCall) []ToolCall {
 
 // Which calls of a step go at the same time: those that only ask and wait, and nothing that another one may need first.
 func TestWhichCallsGoTogether(t *testing.T) {
-	ts := &toolSet{}
-	const ask, other = `{"task":"the rules"}`, `{"task":"the story"}`
+	ts := &toolSet{webLinks: map[string]bool{webKeyOf("https://example.org/a"): true}}
+	const ask, other, look = `{"task":"the rules"}`, `{"task":"the story"}`, `{"names":["Mars"]}`
+	known, unknown, article := `{"url":"https://example.org/a"}`, `{"url":"https://example.org/new"}`, `{"url":"https://en.wikipedia.org/wiki/Mars"}`
 	for name, c := range map[string]struct {
 		calls []engineCall
 		want  []int
 	}{
-		"one alone":                  {stepCalls("ask_computer", ask), []int{0}},
-		"questions":                  {stepCalls("ask_computer", ask, "ask_computer", other), []int{0, 1}},
-		"questions round a file":     {stepCalls("ask_computer", ask, "write_file", `{}`, "ask_computer", other), []int{0, 2}},
-		"the same question twice":    {stepCalls("ask_computer", ask, "ask_computer", ` {"task": "the rules"}`, "ask_computer", other), []int{0, 2}},
-		"files, one after the other": {stepCalls("read_file", `{"path":"a"}`, "read_file", `{"path":"b"}`), []int{0}},
-		"a command first":            {stepCalls("run_command", `{}`, "ask_computer", ask, "ask_computer", other), []int{0}},
+		"one alone":                             {stepCalls("ask_computer", ask), []int{0}},
+		"questions":                             {stepCalls("ask_computer", ask, "ask_computer", other), []int{0, 1}},
+		"questions round a file":                {stepCalls("ask_computer", ask, "write_file", `{}`, "ask_computer", other), []int{0, 2}},
+		"the same question twice":               {stepCalls("ask_computer", ask, "ask_computer", ` {"task": "the rules"}`, "ask_computer", other), []int{0, 2}},
+		"questions and the web":                 {stepCalls("ask_computer", ask, "web_search", `{"query":"mars"}`, "read_url", known, "look_up", look), []int{0, 1, 2, 3}},
+		"the web behind a file":                 {stepCalls("web_search", `{"query":"mars"}`, "write_file", `{}`, "web_search", `{"query":"venus"}`, "ask_computer", ask), []int{0, 3}},
+		"a page the search may bring":           {stepCalls("web_search", `{"query":"mars"}`, "read_url", unknown, "read_url", article), []int{0, 2}},
+		"such a page first":                     {stepCalls("read_url", unknown, "read_url", known), []int{0}},
+		"no link at all, which says so at once": {stepCalls("read_url", `{"url":"http://localhost/x"}`, "read_url", known), []int{0, 1}},
+		"files, one after the other":            {stepCalls("read_file", `{"path":"a"}`, "read_file", `{"path":"b"}`), []int{0}},
+		"a command first":                       {stepCalls("run_command", `{}`, "ask_computer", ask, "ask_computer", other), []int{0}},
 	} {
 		left := make([]int, len(c.calls))
 		for i := range left {
@@ -68,6 +78,79 @@ func TestWhichCallsGoTogether(t *testing.T) {
 		}
 		if got := ts.goWith(c.calls, left); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// Pages of one step are read at the same time, four at once at most, and searches still begin one after another. A page that a
+// search of the same step finds is read after it.
+func TestPagesOfOneStepAreReadAtTheSameTime(t *testing.T) {
+	w := newWebStandIns(t)
+	var mu sync.Mutex
+	now, most := 0, 0
+	slow := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		now++
+		most = max(most, now)
+		mu.Unlock()
+		time.Sleep(400 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+		rw.Header().Set("Content-Type", "text/html")
+		io.WriteString(rw, "<title>Page "+r.URL.Path+"</title><p>All of "+r.URL.Path+".</p>")
+	}))
+	defer slow.Close()
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	var said []string
+	ts := &toolSet{app: a, set: toolSetVersion, short: true, webLinks: map[string]bool{}, status: func(s string) { said = append(said, s) }}
+	var calls []string
+	for i := range 6 {
+		u := fmt.Sprintf("%s/%d", slow.URL, i)
+		ts.webLinks[webKeyOf(u)] = true
+		calls = append(calls, "read_url", mustJSON(map[string]string{"url": u}))
+	}
+	t0 := time.Now()
+	got := runStep(ts, stepCalls(calls...))
+	if took := time.Since(t0); took > 2100*time.Millisecond || most != 4 {
+		t.Errorf("six pages in %s, %d at once", took, most)
+	}
+	for i, c := range got {
+		if c.Error || !strings.Contains(c.Result, fmt.Sprintf("All of /%d.", i)) || c.ID != fmt.Sprint("call_", i+1) {
+			t.Errorf("page %d: %s", i, c.Result)
+		}
+	}
+	if !ts.webSeen || ts.webReads != 6 || len(said) == 0 || said[0] != "Reading 6 pages: 127.0.0.1…" || said[len(said)-1] == said[0] {
+		t.Errorf("web seen %v, %d read, said %q", ts.webSeen, ts.webReads, said)
+	}
+
+	// Two searches and a page that only the first of them finds.
+	webSearchGap = 300 * time.Millisecond // (put back by the stand-ins)
+	t0 = time.Now()
+	got = runStep(ts, stepCalls("web_search", `{"query":"mars"}`, "read_url", mustJSON(map[string]string{"url": w.site.URL + "/article/mars"}), "web_search", `{"query":"venus"}`))
+	if took := time.Since(t0); took < 300*time.Millisecond {
+		t.Errorf("both searches in %s", took)
+	}
+	searches, reads := w.asked()
+	if got[0].Error || got[1].Error || got[2].Error || !strings.Contains(got[1].Result, "Mars has two small moons") || !strings.Contains(got[0].Result, "Facts about mars") || !strings.Contains(got[2].Result, "Facts about venus") ||
+		!slices.Equal(searches, []string{"mars", "venus"}) || !slices.Contains(reads, "/article/mars") {
+		t.Errorf("searched %q, read %q: %s", searches, reads, mustJSON(got))
+	}
+}
+
+// Things looked up in several calls of one step each come back with their own, and all their links may be read.
+func TestLookUpsOfOneStepKeepApart(t *testing.T) {
+	ts, _ := handsTools(t)
+	got := runStep(ts, stepCalls("look_up", `{"names": "red fox"}`, "look_up", `{"names": ["The Long Orbit (2026 film)"]}`, "look_up", `{}`))
+	if got[0].Error || got[1].Error || !strings.Contains(got[0].Result, "## red fox") || strings.Contains(got[0].Result, "Orbit") || !strings.Contains(got[1].Result, "## The Long Orbit (2026 film)") || strings.Contains(got[1].Result, "fox") {
+		t.Errorf("%s", mustJSON(got))
+	}
+	if !got[2].Error || !strings.Contains(got[2].Result, "say what to look up") || got[1].Shown != `Looked up "The Long Orbit (2026 film)" in Wikipedia` {
+		t.Errorf("%s", mustJSON(got[1:]))
+	}
+	for _, title := range []string{"Red fox", "The Long Orbit (2026 film)"} {
+		if !ts.webLinks[webKeyOf(wikiPageURL(title))] {
+			t.Errorf("%s may not be read: %v", title, ts.webLinks)
 		}
 	}
 }

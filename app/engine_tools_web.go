@@ -91,19 +91,23 @@ func (ts *toolSet) webSearchTool(ctx context.Context, a toolArgs) (string, strin
 	if n <= 0 {
 		n = webToolResults
 	}
-	res, err := ts.app.webSearch(ctx, q, n)
+	var res []webResult
+	var err error
 	from, loose := "DuckDuckGo", false
-	if bare := cleanQuery(webQuotes.Replace(q)); err == nil && len(res) == 0 && bare != q && bare != "" {
-		// Nobody wrote it exactly so: every search that came back empty in a night of helpers' work (8 of 130) had words in quotes.
-		if more, merr := ts.app.webSearch(ctx, bare, n); merr == nil && len(more) > 0 {
-			res, loose = more, true
+	ts.aside(func() { // the step's other calls go on meanwhile (engine_tools_together.go)
+		res, err = ts.app.webSearch(ctx, q, n)
+		if bare := cleanQuery(webQuotes.Replace(q)); err == nil && len(res) == 0 && bare != q && bare != "" {
+			// Nobody wrote it exactly so: every search that came back empty in a night of helpers' work (8 of 130) had words in quotes.
+			if more, merr := ts.app.webSearch(ctx, bare, n); merr == nil && len(more) > 0 {
+				res, loose = more, true
+			}
 		}
-	}
-	if errors.Is(err, errSearchesBlocked) { // paused for some minutes: Wikipedia can be searched meanwhile
-		if hits, werr := wikiSearch(ctx, q, n); werr == nil && len(hits) > 0 {
-			res, from, err = hits, "Wikipedia's own search ("+strings.TrimSuffix(err.Error(), ".")+", so these are all there are until then)", nil
+		if errors.Is(err, errSearchesBlocked) { // paused for some minutes: Wikipedia can be searched meanwhile
+			if hits, werr := wikiSearch(ctx, q, n); werr == nil && len(hits) > 0 {
+				res, from, err = hits, "Wikipedia's own search ("+strings.TrimSuffix(err.Error(), ".")+", so these are all there are until then)", nil
+			}
 		}
-	}
+	})
 	if err != nil {
 		return "Not searched: " + strings.TrimSuffix(err.Error(), ".") + ".", "The web search didn't work: " + err.Error(), true
 	}
@@ -198,7 +202,8 @@ func (ts *toolSet) readURL(ctx context.Context, a toolArgs) (string, string, boo
 			"Not read: the most pages one reply can read", true
 	}
 	ts.webReads++
-	p, err := ts.app.webRead(ctx, u, true)
+	var p webPage
+	ts.asidePage(func() { p, err = ts.app.webRead(ctx, u, true) })
 	if err != nil {
 		return "Not read: " + strings.TrimSuffix(err.Error(), ".") + ".", "Couldn't read " + webHost(u) + ": " + err.Error(), true
 	}
