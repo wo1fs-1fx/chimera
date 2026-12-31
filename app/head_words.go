@@ -136,19 +136,41 @@ func namesHead(text string, p PluginCandidate) bool {
 
 // ---------- words ----------
 
+// coloringPages is what a page to color in is called.
+const coloringPages = `(?:colou?ring[ -](?:book[ -])?(?:page|sheet)s?|page (?:de coloriage|à colorier)|coloriages?|página (?:para|de) colorear|pagina da colorare|ausmal(?:bild(?:er)?|seiten?)|malvorlagen?)`
+
 var (
 	headWordRe = regexp.MustCompile(`[\pL\pN]+(?:['.+#&-]+[\pL\pN]+)*|[^\s\pL\pN]`)
 	elisionRe  = regexp.MustCompile(`(^|[^\pL])(d|l|un|qu|nell|dell|all|dall|sull)'(\pL)`)
 	lowPolyRe  = regexp.MustCompile(`(?i)\b(low) (poly)\b`)
-	// coloringRe is a page to color in: a picture, and nothing that somebody writes.
-	coloringRe = regexp.MustCompile(`(?i)\b(?:colou?ring[ -](?:book[ -])?(?:page|sheet)s?|page (?:de coloriage|à colorier)|coloriages?|página (?:para|de) colorear|pagina da colorare|ausmal(?:bild(?:er)?|seiten?)|malvorlagen?)\b`)
-	solidOfRe  = regexp.MustCompile(`\b(3-?d)-(\pL)`) // "3D-Modell"
+	// coloringRe is a page to color in: a picture, and nothing that somebody writes. coloredThere is one that's to be colored on a screen, by what's
+	// done there, what it has and what it's for, or one that's here already: a model writes those. "A teddy bear with buttons for eyes" and "a cat on
+	// a computer" only say what's on the picture, and "so she can pick the colors herself, I'll print it on my computer" is for paper.
+	coloringRe   = regexp.MustCompile(`(?i)\b` + coloringPages + `\b`)
+	coloredThere = gameWords(`(?:an)?(?:cli(?:ck|qu|c)|klick)\pL*|(?:can|could|by|where(?: \pL+){0,4}) (?:tap|touch)\pL*|where(?: \pL+){1,4} (?:pick|choose|select)s? (?:\pL+ )?colou?rs?|colou?r(?:ed)?(?: it)? online`,
+		`(?:colou?r|fill)s?(?: \pL+){0,2} with (?:an?|the|my|his|her|their|your) (?:mouse|finger|stylus)|intera[ck]ti\pL*|interattiv\pL*|online colou?ring|undo|colou?r (?:palette|picker)|`+coloringPages+` with [^,.:;]*\b(?:eraser|paint bucket)s?`,
+		`buttons? (?:for (?:\pL+ )?colou?rs?|(?:to|that) (?:pick|choose|select|change|fill|clear|undo|save|print|reset))|(?:page|sheet|clear|reset|save|print|colou?r)s?(?: with(?: \pL+)?)? buttons?`,
+		`browser|html5?|javascript|web ?(?:page|site|app)s?|apps?`,
+		`(?:for|(?:colou?r\pL*|fill|do|use|play|works?|runs?)(?: \pL+){0,2} (?:on|in)|für|auf|pour|sur|para|en|per|sul?) (?:(?:an?|the|my|our|his|her|their|dem|das|ein|une?|la|el|il) )?(?:ipads?|tablet\pL*|phones?|computers?|laptops?|screens?|bildschirm)`,
+		`(?:code|program) (?:me |us )?(?:an?|some) (?:[\pL-]+ )?`+coloringPages, `(?:the|this|that|my|die|das|dieses?|meine?|la|cette|ma|esta|mi|questa) `+coloringPages+`(?:$|[.,!?;)]| \pL+)`) // (not "make this coloring page: a fox")
+	solidOfRe = regexp.MustCompile(`\b(3-?d)-(\pL)`) // "3D-Modell"
 )
+
+// coloringAs has a page to color in called what it is: as, where that's one for paper, and a web page else.
+func coloringAs(text, as string) string {
+	if !coloringRe.MatchString(text) {
+		return text
+	}
+	if coloredThere.MatchString(text) {
+		as = "webpage"
+	}
+	return coloringRe.ReplaceAllString(text, as)
+}
 
 // headWords are a message's words and marks in small letters, without its code and what it quotes.
 func headWords(text string) []string {
 	text = lowPolyRe.ReplaceAllString(text, "$1-$2") // "low poly", as many write it
-	text = coloringRe.ReplaceAllString(text, "coloring-page")
+	text = coloringAs(text, "coloring-page")
 	return headWordRe.FindAllString(solidOfRe.ReplaceAllString(elisionRe.ReplaceAllString(notQuoted(askText(text)), "$1$2 $3"), "$1 $2"), -1)
 }
 
@@ -286,9 +308,10 @@ func programIn(w []string) string {
 }
 
 var (
-	// oneTogether is who or what is in unity, and what they do.
+	// oneTogether is who or what is in unity, and what they do there that nothing in the program does. shownOn is what they'd be on.
 	oneTogether = headSet(`hands hand fists arms fingers hearts people men women children kids faces friends families family nations countries flags communities community neighbors workers nurses citizens cultures religions faiths generations
-		stand standing stands stood united joined joining join holding hold held together come coming living live work working sing singing dance dancing march marching raised bound linked rowing move moving acting act`)
+		stand standing stands stood united joined joining join holding hold held together sing singing dance dancing march marching`)
+	shownOn = headSet(`poster posters mural murals banner banners logo logos flyer flyers card cards cover sticker stickers mosaic plakat wandbild affiche fresque cartel locandina`)
 	// workThere is what somebody wants done who names such a program, and thingsThere what's made in it.
 	workThere   = headSet(`build rebuild recreate reconstruct model animate rig sculpt design render code program develop write baue bau modelliere gestalte construis modélise construye modela costruisci modella`)
 	thingsThere = headSet(`game games level levels scene scenes project script scripts prefab prefabs shader shaders asset assets character characters controller physics terrain animation simulation vr ar app plugin tool rig`)
@@ -302,12 +325,12 @@ func meansOther(name string, w []string, in int) bool {
 		return false
 	}
 	switch first := firstAsked(w); {
-	case name == "Unity" && slices.ContainsFunc(w[max(0, in-3):in], func(x string) bool { return oneTogether[x] }):
-		return true
 	case slices.ContainsFunc(w, func(x string) bool { return thingsThere[x] || solidRe.MatchString(x) }):
 		return false
 	case pictures[first.noun] || videos[first.noun] || songs[first.noun] || first.drawn: // the person's on it, or it shows them so
 		return true
+	case name == "Unity" && (shownOn[first.noun] || first.verb == "" && (first.made || howManyWords[w[0]] || oneTogether[w[0]])): // nothing is built there: "two hands in unity"
+		return slices.ContainsFunc(w[max(0, in-3):in], func(x string) bool { return oneTogether[x] })
 	default: // ("two cars in unity" are most likely in the program)
 		return name == "Maya" && !workThere[first.verb]
 	}
@@ -454,9 +477,13 @@ var (
 	aroundSolid = headSet(`printer printers printing scanner movie movies glasses tv artist artists software engine viewer editor modeling modelling design effect effects shooter drucker logo logos banner poster icon icons background cover thumbnail flyer card tattoo`)
 	// inSolid of these there may be one with a shape as well: "a 3D table", "a 3D text that says Hello".
 	inSolid = headSet(`table text plan form menu guide deck post course letter title titles widget extension bot slides page`)
-	// papers are drawn up, or sketched out, by whoever writes: "draw up a contract".
+	// papers are drawn up, or sketched out, by whoever writes: "draw up a contract". papersSeen are only drawn up: who has one sketched out wants to
+	// look at it, "an ad with a surfer on a wave". ("My last will" and "a power of attorney" end in last and power here, since "will" and "of" end a
+	// name.)
 	papers = headSet(`contract contracts agreement agreements testament lease proposal proposals policy policies rules terms conditions invoice bill quote offer petition statement charter constitution strategy strategies roadmap specification specifications spec specs
-		requirements roster rota memo minutes brief draft itinerary shortlist scheme syllabus storyline plot script scenario process procedure workflow concept pitch route`)
+		requirements roster rota memo minutes brief draft itinerary shortlist scheme syllabus storyline plot script scenario process procedure workflow concept pitch route
+		nda prenup waiver warranty deed affidavit treaty bylaws guidelines paperwork estimate complaint apology agenda questionnaire survey diet`)
+	papersSeen = headSet(`last power settlement deal papers receipt order notice note release ad ads advert`)
 	// drawnUp of what's drawn a model writes too: a tool that paints makes up what stands in it.
 	drawnUp  = headSet(`chart charts graph graphs diagram diagrams flowchart mindmap infographic plan plans schedule timetable timeline schematic blueprint circuit diagramm diagramme diagrama diagramma`)
 	howWords = headSet(`how why wie warum wieso comment pourquoi cómo come perché`)
@@ -536,7 +563,7 @@ func thingAt(w []string, i int) (noun string, solid bool, end int) {
 func (f firstAsk) written(solid bool) bool {
 	switch {
 	case f.drawn:
-		return drawnUp[f.noun] || f.upOut && (f.noun == "" || writes[f.noun] || papers[f.noun]) // ("draw up a will": that word ends a name)
+		return drawnUp[f.noun] || f.upOut && (f.noun == "" || writes[f.noun] || papers[f.noun] || f.verb == "draw" && papersSeen[f.noun]) // ("draw up a will": that word ends a name)
 	case solid && inSolid[f.noun]:
 		return false
 	case f.noun == "table": // one to sit at has no columns
