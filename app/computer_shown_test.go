@@ -114,6 +114,7 @@ func TestWhatAsksForSomethingToBeOpened(t *testing.T) {
 		"Now make the title red, then open the page again so I can check it", "make a recipe page and show me in my browser", "Thanks! Open it now.", "Sure, open it", "Great work! Launch the game!", "Convert notes.md into a nice page and open it",
 		"Make a timeline of the Roman Empire. Open the timeline in my browser when you finish.", "Make three versions of the page and open them all in my browser", "can you make a small synth in the browser and open it when done?",
 		"I'd like a page about the moon. Open it when you've finished.", "Make a page with a map of my garden:\n- six beds\n- a pond\nOpen it in my browser when you're done", "when it's all done open it up in my browser for me",
+		"Make a page about tides and open it immediately in Safari", "Now have it open in Safari", "make a snake game and launch it in the browser",
 	} {
 		if !asksToOpen(s, "art/tips.html") {
 			t.Errorf("not seen: %s", s)
@@ -139,6 +140,13 @@ func TestWhatAsksForSomethingToBeOpened(t *testing.T) {
 		"Make a dungeon game where you find keys, unlock doors and open them", "make a notes app where I can write a note, save it and open it later", "Add keyboard shortcuts: press N for a new note, press O and open the note", "Make a wallet app. Enter the PIN, open it, see my cards.",
 		"Make a gallery: click a photo and open it, and it must work in Safari too", "Make it a single file I can save and open in Chrome", "I want to be able to just open it in my browser", "It should also open in Safari", "The page must open in Chrome and Firefox without errors", "Every time I open the page in Safari the music starts",
 		"Open with a big photo of the sea, then the menu, then our prices",
+		// what they don't want, have already or do themselves
+		"Make the title blue. Don't automatically open it in my browser.", "Nothing should open in my browser when you're done, just tell me.", "I have it open in Chrome and nothing happens when I click Start.",
+		"I have the page open in Safari and it's blank.", "Make a timer page. I like to have it open in my browser all day.", "Make me a timer page, I'll just open it in my browser", "I usually just open it in my browser",
+		// and what isn't the page that was made, or what that does
+		"Links in the app should automatically open in the browser.", "Put the links in a list and have them open in my browser", "The links on that page should open in my browser when it's done", "The PDF should open in the browser when it's ready",
+		"Make a page where I can upload a photo, crop it and preview it in the browser.", "read the CSV and show it in the browser", "Make a web player. Load my song and play it in the browser", "add a popup and open it automatically",
+		"Make a cannon game: load, aim and fire when ready.", "Make a rocket game: fuel it and launch the rocket when it's ready", "Make a maze with a gate and open it when the game is over",
 	} {
 		if asksToOpen(s, "art/tips.html") {
 			t.Errorf("wrongly: %s", s)
