@@ -577,6 +577,36 @@ func TestASmallModelDoesntTakeOverForAPause(t *testing.T) {
 	}
 }
 
+// A computer that says that its own person comes first is alive, however long that takes: a question that nobody else can have stays there
+// for its ten minutes. When it goes on it has as long for its first word as one that has just got a question.
+func TestOneThatWaitsForItsPersonIsntGivenUp(t *testing.T) {
+	a := newBenchAsker(t)
+	attic, loft := pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40))
+	for name, c := range map[string]struct {
+		ds         []DeviceView
+		said, task string
+	}{
+		"it was asked for by name": {[]DeviceView{attic, loft}, "Ask Attic for the rules.", askTask("the rules", `"computer":"Attic"`)},
+		"there's no other":         {[]DeviceView{attic}, "", askTask("the rules")},
+	} {
+		b := newAskBench(t, a.App, c.ds...)
+		b.does["a"] = func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+			say(genEvent{Type: "status", Reason: stepWaits + "a reply on Attic comes first"})
+			if rest(ctx, 2700*time.Millisecond) != nil { // four and a half minutes
+				return genEvent{Type: "cancelled"}
+			}
+			say(genEvent{Type: "status", Reason: "Goes on"})
+			if rest(ctx, 600*time.Millisecond) != nil { // a minute, in which it reads it
+				return genEvent{Type: "cancelled"}
+			}
+			return answersAfter(0)(ctx, r, say)
+		}
+		if got := a.asks(c.said, c.task)[0]; !strings.HasPrefix(got.Result, "The answer from m:30b on Attic") || len(b.got) != 1 {
+			t.Errorf("%s: asked %v, and after %.1f s the model gets: %s", name, b.asked(), got.Secs, got.Result)
+		}
+	}
+}
+
 // thinksFor is a computer whose model only thinks for so long, and then answers.
 func thinksFor(d time.Duration) func(context.Context, submitReq, func(genEvent)) genEvent {
 	return func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
@@ -626,6 +656,34 @@ func TestNobodyIsCalledOffForNobody(t *testing.T) {
 	}
 	if c := a.asks("", askTask("the rules"))[0]; !strings.Contains(c.Result, "The answer from m:30b on Loft") {
 		t.Errorf("one that hears of it late: asked %v, and the model gets: %s", b.asked(), c.Result)
+	}
+}
+
+// One that hasn't said a word yet, silent or since its own person comes first, isn't called off either for a computer that can't have
+// the question any more.
+func TestASilentOneIsntCalledOffForNobody(t *testing.T) {
+	a := newBenchAsker(t)
+	for name, why := range map[string]string{"its person comes first": stepWaits + "a reply on Loft comes first", "it reads for long": ""} {
+		b := newAskBench(t, a.App, pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)), pc("s", "Shed", readyModel("pebble:4b", 4, 90)))
+		b.does["a"] = func(_ context.Context, _ submitReq, say func(genEvent)) genEvent {
+			say(genEvent{Type: "delta", Content: "About "})
+			time.Sleep(2 * time.Second) // it breaks off after more than three minutes
+			return genEvent{Type: "error", Error: "out of memory"}
+		}
+		b.does["l"] = func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+			if why != "" {
+				say(genEvent{Type: "status", Reason: why})
+			}
+			select {
+			case <-ctx.Done():
+				return genEvent{Type: "cancelled"}
+			case <-time.After(1500 * time.Millisecond): // two and a half minutes: by then more than half of its time is gone
+			}
+			return answersAfter(0)(ctx, r, say)
+		}
+		if c := a.asks("", askTask("the rules"))[0]; !strings.Contains(c.Result, "The answer from m:30b on Loft") || len(b.got) != 2 {
+			t.Errorf("%s: asked %v, and after %.1f s the model gets: %s", name, b.asked(), c.Secs, c.Result)
+		}
 	}
 }
 
@@ -815,6 +873,48 @@ func TestAComputerThatsTakenNextIsntFree(t *testing.T) {
 	}
 	if r.asks = []*askOne{at, first}; r.elsewhere(at, 0) {
 		t.Error("one that's at work is called off for a computer that one in line gets")
+	}
+	// Whoever a question is called off for is its own from then on, also before it's there: not another one's that is held up beside it,
+	// nor one's that begins to wait.
+	beside := &askOne{n: 5, task: "the end", est: 100, runs: true, whom: "Attic", since: time.Now(), at: at.at}
+	if r.asks = []*askOne{at, beside}; !r.elsewhere(beside, 0) || !r.leaves(at, 0) || r.leaves(beside, 0) {
+		t.Errorf("one was called off for %q, and one beside it for %q", at.next.d.Name, beside.next.d.Name)
+	}
+	r.open = true
+	r.add(&askOne{n: 6, task: "the beginning", est: 100})
+	r.mu.Lock()
+	r.handOutLocked()
+	r.mu.Unlock()
+	if q := r.asks[2]; q.runs {
+		t.Errorf("one that waits is given %s, which another one is on its way to", q.at.d.Name)
+	}
+	if r.freed(context.Background(), at, true); !at.runs || at.at.d.ID != "l" { // Attic has let go of it
+		t.Errorf("it has %q in the end", at.at.d.Name)
+	}
+}
+
+// Two that stand still at one computer, for the same program of its person's, with one other computer free: only one of them is called
+// off for that one. The other has its whole answer when the program is done.
+func TestTwoThatPauseTogetherArentBothCalledOff(t *testing.T) {
+	a := newBenchAsker(t)
+	attic := pc("a", "Attic", readyModel("river4:35b", 35, 60))
+	attic.Slots = 2
+	b := newAskBench(t, a.App, attic, pc("l", "Loft", readyModel("pebble:4b", 4, 90)))
+	pauses := pausesFor(100*time.Millisecond, 1500*time.Millisecond) // for two and a half minutes
+	b.does["a"], b.does["l"] = func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+		ev := pauses(ctx, r, say)
+		if ctx.Err() != nil {
+			time.Sleep(200 * time.Millisecond) // that it's called off reaches it through the network
+		}
+		return ev
+	}, answersAfter(2*time.Second)
+	for i, c := range a.asks("", askTask("the rules"), askTask("the story")) {
+		if !strings.Contains(c.Result, "Those are the rules.") && !strings.Contains(c.Result, ": done.") {
+			t.Errorf("question %d, asked %v: after %.1f s the model gets: %s", i+1, b.asked(), c.Secs, shortLine(c.Result, 200))
+		}
+	}
+	if len(b.got) != 3 {
+		t.Errorf("asked %v", b.asked())
 	}
 }
 
