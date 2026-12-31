@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -198,6 +199,72 @@ func TestHydraStoppedKeepsWhatIsDone(t *testing.T) {
 	s, r := hydraDone(t, a, gen.sessionID)
 	if r.State != "stopped" || s.Messages[1].Content != "Buds." || r.phase("join").Began != nil || len(r.Steps) != 4 {
 		t.Errorf("stopped: %q, %+v", s.Messages[1].Content, r)
+	}
+}
+
+// A run that was stopped isn't over at once: what was finished of a pixel game goes into it first. A message sent meanwhile came
+// back, with the advice to stop what had been stopped. It waits for that, and goes into the chat as the run's end left it.
+func TestAMessageWaitsForWhatWasStopped(t *testing.T) {
+	a, o := switchApp(t)
+	s, now := a.sessions.New(), time.Now()
+	s.Messages = []SessionMessage{{Role: "user", Content: "A game", At: now}, {Role: "assistant", At: now, LongRun: &LongRun{Hydra: true, Kind: "hydra-game", State: "working", Began: now}}}
+	if err := a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	l := a.newHydraLead(s.ID, chatReq{}, "A game")
+	l.began = now
+	a.hydraGoing.Store(s.ID, l)
+	send := func() error {
+		_, err := a.gens.Start(chatReq{SessionID: s.ID, Message: "Make the hero red.", Model: "eyes:12b", Here: true})
+		return err
+	}
+	if err := send(); !errors.Is(err, errHydraAtWork) {
+		t.Errorf("while they're at work: %v", err)
+	}
+	if err := a.stopRun(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	most := hydraEnds
+	t.Cleanup(func() { hydraEnds = most })
+	hydraEnds = 30 * time.Millisecond
+	if err := send(); !errors.Is(err, errHydraEnds) {
+		t.Errorf("when that takes too long: %v", err)
+	}
+	hydraEnds = most
+	o.next(toolsSay("It's red."))
+	came := make(chan error, 1)
+	go func() { came <- send() }()
+	select {
+	case err := <-came:
+		t.Fatalf("it didn't wait: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	l.over(hydraEnd{Text: "The game, as far as it came.", Says: "2 worlds"})
+	a.hydraGoing.Delete(s.ID)
+	if err := <-came; err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "its reply", func() bool {
+		s, _ = a.sessions.Get(s.ID)
+		return len(s.Messages) == 4 && s.Messages[3].Status == ""
+	})
+	if m := s.Messages; m[1].Content != "The game, as far as it came." || m[1].LongRun.Says != "2 worlds" || m[2].Content != "Make the hero red." || m[3].Content != "It's red." {
+		t.Errorf("the chat then: %s", mustJSON(m))
+	}
+
+	// Chimera is closed while a message waits: nothing begins any more.
+	l = a.newHydraLead(s.ID, chatReq{}, "A game")
+	a.hydraGoing.Store(s.ID, l)
+	l.stop()
+	go func() { came <- send() }()
+	time.Sleep(50 * time.Millisecond)
+	l.quits.Store(true)
+	a.hydraGoing.Delete(s.ID)
+	if err := <-came; !errors.Is(err, errHydraEnds) {
+		t.Errorf("as Chimera quits: %v", err)
+	}
+	if s, _ = a.sessions.Get(s.ID); len(s.Messages) != 4 {
+		t.Errorf("as Chimera quits the chat has %d messages", len(s.Messages))
 	}
 }
 
@@ -1084,5 +1151,8 @@ func TestTheHydraSwitch(t *testing.T) {
 	}
 	if out, err := exec.Command(node, "testdata/web_hydra_switch_test.js").CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	if js, _ := os.ReadFile("web/hydra.js"); !strings.Contains(string(js), `HYDRA_ENDS = "`+gameEnds+`"`) {
+		t.Error("the page looks for other words than a stopped game has while it's put together")
 	}
 }

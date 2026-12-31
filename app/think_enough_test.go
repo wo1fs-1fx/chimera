@@ -274,6 +274,74 @@ func TestStopAsThinkingEnds(t *testing.T) {
 	}
 }
 
+// A reply that was stopped right after its thinking was ended leaves no line behind that has the model answer it: it went with the
+// next message, and with every one after. What it did before that is sent as ever.
+func TestAStoppedThoughtAsksForNothing(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	folder := chatFolderWith(t, map[string]string{"fox.txt": "Foxes are red.\n"})
+	waits := toolsSay("A fox.")
+	waits.lines = append([]map[string]any{{"message": map[string]any{"role": "assistant", "content": ""}, "done": false}}, waits.lines...)
+	waits.wait = 20 * time.Second
+	for _, reads := range []bool{false, true} {
+		ends := 1
+		if reads {
+			ends = 2
+			o.next(callsTool("read_file", `{"path":"fox.txt"}`), mulls(toolsSay("Much later.")), waits)
+		} else {
+			o.next(mulls(toolsSay("Much later.")), waits)
+		}
+		gen, err := a.gens.Start(chatReq{Message: "Write about a fox", Model: "eyes:12b", Here: true, ToolsOn: true, Folder: folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(20 * time.Second); len(gen.Rounds()) < ends && time.Now().Before(end); time.Sleep(time.Millisecond) {
+		}
+		a.gens.Cancel(gen.id)
+		sess, m := whenKept(t, a, gen)
+		if m.Status != "cancelled" || m.Content != "" || len(m.Rounds) != ends || !strings.HasPrefix(m.Rounds[ends-1].PickUp, enoughMark) {
+			t.Fatalf("after Stop: %s, %q, %s", m.Status, m.Content, shortened1500(mustJSON(m.Rounds)))
+		}
+		o.got()
+		o.next(toolsSay("Yes."))
+		sayAndKeep(t, a, chatReq{SessionID: sess.ID, Message: "Is it red?", Model: "eyes:12b", Here: true})
+		reqs, bodies, _ := o.got()
+		if strings.Contains(bodies[0], "enough thinking") || strings.Contains(bodies[0], "Plan: a fox") {
+			t.Errorf("reads %v: the next message: %s", reads, shortened1500(bodies[0]))
+		}
+		if m := msgsOf(reqs[0]); reads != strings.Contains(bodies[0], "Foxes are red.") || !reads && m[len(m)-2]["role"] != "user" {
+			t.Errorf("reads %v: what it did before: %s", reads, shortened1500(bodies[0]))
+		}
+	}
+}
+
+// With a Longest reply set the thinking counts too, and at a level of theirs it may have taken nearly all of that before the person
+// asks for the answer. It comes all the same: with tools the reply had ended there, without one and without a word.
+func TestAnswerNowNearTheLongestReply(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	a.updateConfig(func(c *Config) { c.ReplyMax = 8192 })
+	for _, tools := range []bool{false, true} {
+		o.next(mulls(toolsSay("Much later.")), toolsSay("A fox."))
+		gen, err := a.gens.Start(chatReq{Message: "Write about a fox", Model: "eyes:12b", Here: true, ToolsOn: tools, Thinking: "high"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		thoughtUntil(t, gen, 7600)
+		if err := a.gens.AnswerNow(gen.id); err != nil {
+			t.Fatal(err)
+		}
+		_, reply := whenKept(t, a, gen)
+		reqs, _, _ := o.got()
+		if len(reqs) != 2 || reply.Content != "A fox." || optNum(reqs[1], "num_predict") != answerLeast {
+			t.Fatalf("tools %v: %d requests, %q, note %q", tools, len(reqs), reply.Content, reply.Note)
+		}
+		if last := lastOf(reqs[1]); !strings.Contains(last, "again: write your answer, whole.") {
+			t.Errorf("tools %v: it's asked for more than an answer: %.300q", tools, last)
+		}
+	}
+}
+
 // Another computer's model ends its thinking there as here, and goes on on the same computer.
 func TestThinkingEndsOnAnotherComputer(t *testing.T) {
 	o := newToolsOllama(t)

@@ -54,6 +54,73 @@ func TestWhatTheChatShowsIsntOpened(t *testing.T) {
 	}
 }
 
+// Whoever asks in so many words for what's made to be opened gets the question, as for any other file: "it needn't be opened"
+// was no answer to "Make a page with … and open it in my browser".
+func TestAPageIsOpenedForWhoAsksForIt(t *testing.T) {
+	b := newDeskBench(t)
+	calls := deskPrograms(t, "darwin", map[string]string{"open": ""})
+	macApps(t, "Safari.app")
+	b.ts.set, b.ts.short = toolSetVersion, true
+	b.put("Documents/Chimera/My chat/fox.png", string(pngOf(t, cutout(40, 20))))
+	b.says("Make a page with my ten favorite films and open it in my browser.")
+	b.call("write_file", `{"path":"films.html","content":"<!doctype html>\n<h1>Films</h1>\n"}`)
+	res, _, bad, asked := b.comp("open", "films.html")
+	if bad || len(asked) != 1 || asked[0].Title != "Let Fake Flash open films.html?" || !strings.HasPrefix(res, "Opened `films.html` on the person's screen") || len(calls()) != 1 {
+		t.Errorf("asked %d times, %s", len(asked), res)
+	}
+	b.says("Now draw a fox and open the picture")
+	if res, _, bad, asked = b.comp("open", "fox.png"); bad || len(asked) != 1 || len(calls()) != 1 {
+		t.Errorf("the picture: asked %d times, %s", len(asked), res)
+	}
+	// The newest message counts, and one of Chimera's own asks for nothing.
+	for _, m := range []SessionMessage{{Role: "user", Content: "Make the title bigger"}, {Role: "user", Content: "Open it in my browser", By: "chimera"}} {
+		b.says("Open it in my browser", SessionMessage{Role: "user", Content: "x"})
+		if _, err := b.a.sessions.Update(b.ts.permits.chat, func(s *Session) { s.Messages = append(s.Messages, m) }); err != nil {
+			t.Fatal(err)
+		}
+		if res, _, bad, asked = b.comp("open", "films.html"); bad || len(asked) != 0 || !strings.HasPrefix(res, "It needn't be opened: ") {
+			t.Errorf("after “%s”: asked %d times, %s", m.Content, len(asked), res)
+		}
+	}
+	if got := calls(); len(got) != 0 {
+		t.Errorf("opened: %v", got)
+	}
+}
+
+// What asks for that and what doesn't: a page somebody can open in their browser themselves, one that opens something, a
+// question about it.
+func TestWhatAsksForSomethingToBeOpened(t *testing.T) {
+	for _, s := range []string{
+		"Open that page in Safari.", "Open it", "ok open the website now", "please make it blue and open it again", "make a page with 5 art pieces, open in browser",
+		"Can you open it in Chrome?", "could you please open the page for me", "I want you to open it in Safari", "Open the calculator in my browser.",
+		"Build a timer page. When you're done, open it in my browser.", "Build a timer page, then open it.", "make a page with frogs. pls open it",
+		"Make a page that shows the planets and open it in my browser", "Make a quiz where people can pick an answer and open it in my browser",
+		"Make a page without any pictures and open it in my browser", "Don't use any library, and open it in my browser", "Make a page with a clock.\nOpen it in my browser",
+		"Make me a website for my bakery. Don't forget to open it in Chrome at the end!", "can u make a webpage with a big clock and open it up for me when ur done",
+		"Make tips.html and open tips.html", "Now open `tips.html`", "make a snake game and launch it in my browser", "Create a page about whales and show it to me in my browser",
+		"Let me see it in my browser", "Make a page with a calendar and pull it up in Chrome", "Make the page and put it up on my screen", "You didn't open it. Open it in my browser.",
+		"make a frog page, when its done open it in chrome", "show me the new version in safari", "Then open the new version", "ok now open up the page", "Make a clock page (and open it for me, please)",
+	} {
+		if !asksToOpen(s, "art/tips.html") {
+			t.Errorf("not seen: %s", s)
+		}
+	}
+	for _, s := range []string{
+		"", "make a page with a clock", "Make a single HTML file I can open in my browser", "Make a page that opens in my browser", "make a game I can play in my browser",
+		"Make a page with a button to open the menu", "a page where visitors pick a present and open it", "Make a quiz that lets me choose a door and open it",
+		"make a page so that people can click a photo and open it", "make an open-world game in the browser", "Make a page about our open day: we open the doors at nine",
+		"Make a page of my recipes, with links that open in a new tab", "Make a page I can send to my mom, she will open it on her phone", "Write a program that runs in the browser", "Make a page about how to open a shop", "Make a card that opens when somebody taps it", "Make a page where I can open my recipes in the browser",
+		"A quiz: open the box, find the answer", "Make a page with the photos, so I can show them on the big screen", "Will it open in Safari?", "I'd open it with a big picture",
+		"Make a page, but don't open it", "Make a page. No need to open it.", "Make a page and please don't open it in my browser", "I don't want you to open it, just make it",
+		"It's blank when I open it in Safari", "When I download it and open it in Safari it's blank. Mend it.", "it doesn't open in my browser", "Can I open it in Chrome?",
+		"How can I make a page and open it in my browser?", "Write the text “and open it in my browser when done” on the page",
+	} {
+		if asksToOpen(s, "art/tips.html") {
+			t.Errorf("wrongly: %s", s)
+		}
+	}
+}
+
 // A full path that leads nowhere, to a file that's in the chat's folder, is answered with the right one, without a question
 // about the folder that isn't there: "…/make a page, where its pages run from/tips.html" had the whole home folder searched.
 func TestAWrongPathToTheChatsOwnFile(t *testing.T) {

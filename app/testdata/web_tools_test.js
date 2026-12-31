@@ -22,6 +22,8 @@ const ctx = vm.createContext({ esc, console, setTimeout, clearTimeout,
   S: { settings: { web_search: { on: true } }, ollama: { models: [{ name: "tiny:4b", caps: ["tools"] }, { name: "hf.co/x/eyes:12b", caps: ["tools", "vision", "thinking"], think_default: "low" }, { name: "plain<b>:30b", caps: [] }] },
     ollama_tools: { set: 13, names: ["list_files", "read_file", "run_script", "web_search"], tokens: 900, note_tokens: 1500, see_names: ["list_files", "look_at", "run_script", "web_search"], see_tokens: 1000, see_note_tokens: 1700, best: "hf.co/x/eyes:12b",
       models: { "tiny:4b": { window: 65536, small: true }, "hf.co/x/eyes:12b": { window: 32768 }, "plain<b>:30b": { why: "can't use tools" } } } } });
+const app = fs.readFileSync(require("path").join(require("path").dirname(process.argv[2]), "app.js"), "utf8"), chips = ["chipsNot", "chipNot", "chipNever", "chipsGoTo"]; // what app.js keeps of a chip's "Not in this chat"
+vm.runInContext(chips.map((x) => app.split("\n").find((l) => l.startsWith(`const ${x} = `))).join("\n") + "\nObject.assign(this, { chipsGoTo });", ctx);
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8") + "\nObject.assign(this, { toolsHint, chatTools, toolsModel, toolsEngine, toolsSwitchHTML, setTools, toolsHintHTML, toolsFilesNeed });", ctx);
 const pick = (v) => { els["#sel-model"].value = v; };
 const fire = async (what, e = {}) => { for (const f of on[what] || []) await f(e); };
@@ -129,6 +131,18 @@ const box = () => ctx.toolsSwitchHTML();
   await fire("prompt:input");
   await settle(700);
   check("in another it is", sent.length === 1 && ctx.toolsHintHTML() !== "");
+  // Waved away in a new chat, it stays away there, also once that has its place in the list, and is back in the next new one.
+  await fire("chips:click", { target: { closest: (q) => (q === "[data-tools-nohint]" ? {} : null) } });
+  const asks = async (words) => { sent.length = 0; els["#prompt"].value = words; await fire("prompt:input"); await settle(700); return [sent.length, ctx.toolsHintHTML() !== ""].join(); };
+  const fresh = await asks("what's on my desktop?");
+  ctx.chat.current = "new-1"; ctx.chipsGoTo("new-1"); // its first message is there
+  const made = await asks("what's in my pictures folder?");
+  ctx.chat.current = null; ctx.chipsGoTo(""); // another new one
+  const next = await asks("what's in my movies folder?");
+  ctx.chat.current = "new-1";
+  const back = await asks("what's in my music folder?");
+  check("waved away in a new chat, it's that one's and no other's", [fresh, made, next, back].join(" ") === "0,false 0,false 1,true 0,false", [fresh, made, next, back].join(" "));
+  ctx.chat.current = null;
   // In a long run's chat what it made is in the folder: whoever writes on there is offered it at once.
   runs = [{ _m: { long_run: {}, pages: ["index.html"] } }]; sent.length = 0; ctx.toolsHint.offer = false;
   els["#prompt"].value = "make the rain heavier";

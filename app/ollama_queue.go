@@ -22,7 +22,8 @@ import (
 //
 //   - has a step take the window its model is loaded with, when that's big enough: another one would load it anew,
 //   - has a step wait outside of Ollama while what it needs would push out a model that's being used here, or somebody stands in
-//     the line already (turn). The line stays open for whatever fits beside,
+//     the line already (turn). The line stays open for whatever fits beside. What somebody sent here from another computer waits
+//     there too, but for as long as it takes, and no step goes in ahead of it that it would then have to wait for,
 //   - and lets go of a loaded model by itself once nothing here uses it any more and somebody stands in the line for its room, or
 //     stood there and was called off (move).
 //
@@ -33,7 +34,7 @@ import (
 var (
 	queueLook   = 2 * time.Second  // how often it's looked whether the way is free
 	queueStands = 5 * time.Second  // whoever has had no answer for this long, with the model not loaded as asked, stands in the line
-	queueMost   = 15 * time.Minute // a step that has waited outside for this long is given back
+	queueMost   = 15 * time.Minute // a step that has waited outside for this long is given back, but no message of somebody's
 )
 
 // queuedAsk is one question that this Chimera has for the Ollama here.
@@ -54,12 +55,13 @@ type queuedAsk struct {
 type ollamaQueue struct {
 	app *App
 
-	mu     sync.Mutex
-	asks   []*queuedAsk
-	owes   map[string]time.Time // since when: loaded models that somebody who was called off had to wait for: they're let go once nothing uses them
-	lets   map[string]time.Time // when Chimera let go of a loaded model last (move)
-	tends  bool                 // somebody looks after it (tend)
-	change chan struct{}        // closed when something here changes
+	mu      sync.Mutex
+	asks    []*queuedAsk
+	outside []*queuedAsk         // the messages from other computers that wait outside (turn)
+	owes    map[string]time.Time // since when: loaded models that somebody who was called off had to wait for: they're let go once nothing uses them
+	lets    map[string]time.Time // when Chimera let go of a loaded model last (move)
+	tends   bool                 // somebody looks after it (tend)
+	change  chan struct{}        // closed when something here changes
 }
 
 // changedLocked wakes whoever waits for a change.
@@ -88,6 +90,7 @@ func (q *ollamaQueue) addLocked(a *queuedAsk) {
 		o.beside, a.beside = true, true
 	}
 	q.asks = append(q.asks, a)
+	q.outside = slices.DeleteFunc(q.outside, func(o *queuedAsk) bool { return o == a })
 	q.changedLocked()
 }
 
@@ -200,6 +203,11 @@ func (q *ollamaQueue) suited(loaded []ollamaPS, a *queuedAsk) bool {
 	return slices.ContainsFunc(loaded, func(p ollamaPS) bool { return q.suits(p, a.model, a.window) })
 }
 
+// takesGB is about how much memory a model takes in a window.
+func takesGB(m ModelInfo, window int) float64 {
+	return m.SizeGB() + overheadGB(m.SizeGB()) + kvBytes(m)*float64(max(window, minCtx))/1e9
+}
+
 // pushes is whether loading a model in a window pushes out one of those that are loaded: itself in another window, or whatever
 // leaves it too little memory. What isn't known pushes nothing out.
 func (q *ollamaQueue) pushes(loaded []ollamaPS, model string, window int) bool {
@@ -216,7 +224,20 @@ func (q *ollamaQueue) pushes(loaded []ollamaPS, model string, window int) bool {
 		return false
 	}
 	usable, _ := usableMemory(sys)
-	return taken+m.SizeGB()+overheadGB(m.SizeGB())+kvBytes(m)*float64(max(window, minCtx))/1e9 > usable*maxShare
+	return taken+takesGB(m, window) > usable*maxShare
+}
+
+// apart is whether two can't have their models loaded side by side: whoever comes second waits for the first.
+func (q *ollamaQueue) apart(loaded []ollamaPS, a, b *queuedAsk) bool {
+	m, _ := q.app.ollamaModel(a.model)
+	if m.Remote != "" {
+		return false
+	}
+	as := ollamaPS{Name: a.model, Context: a.window, SizeVRAM: int64(takesGB(m, a.window) * 1e9)}
+	if i := slices.IndexFunc(loaded, func(p ollamaPS) bool { return q.suits(p, a.model, a.window) }); i >= 0 {
+		as = loaded[i]
+	}
+	return !q.suits(as, b.model, b.window) && q.pushes([]ollamaPS{as}, b.model, b.window)
 }
 
 // atItLocked is whether something here is at a loaded model: a question that's in it, or a reply for this computer's person,
@@ -245,14 +266,15 @@ func (q *ollamaQueue) replies(loaded []ollamaPS) map[string]int {
 }
 
 // repliesWith is how many replies for this computer's person are being written with a model of its Ollama now, one that's at its
-// tools too. A run's own steps aren't among them, nor one whose model waits for something to be made (standBy).
+// tools too. A run's own steps aren't among them, nor one whose model waits for something to be made (standBy), or has waited a
+// while for its person's answer: for the ten minutes a question stays open, a step for another model stood still behind it.
 func (g *GenManager) repliesWith(model string) (n int) {
 	if g == nil {
 		return 0
 	}
 	for _, gen := range g.going(func(*generation) bool { return true }) {
 		gen.mu.Lock()
-		if gen.status == "running" && !gen.waits && !gen.led && gen.meta.Local && normModel(gen.meta.Model) == normModel(model) {
+		if gen.status == "running" && !gen.waits && !gen.led && !gen.asksInVain() && gen.meta.Local && normModel(gen.meta.Model) == normModel(model) {
 			n++
 		}
 		gen.mu.Unlock()
@@ -267,13 +289,15 @@ type queueTurn struct {
 	model  string
 	window int              // the one it's to have when the model has to be loaded for it,
 	enough int              // and the smallest that will do when it's there already; 0: that one
-	step   bool             // it can wait outside: nobody here sits in front of it
+	step   bool             // it can wait outside: nobody here sits in front of it,
+	person bool             // but somebody does at another computer, and waits for it (ollamaQueue.outside)
 	reply  bool             // it's for a reply that's written here (queuedAsk)
 	says   func(waits bool) // told that it does, and that it goes on
 }
 
 // turn waits until a question can go to Ollama, and keeps its place there, which says the window to ask for. nil for a step that
-// couldn't for queueMost: somebody else may be able to do it.
+// couldn't for queueMost: somebody else may be able to do it. Not so for what somebody sent here from another computer: they may
+// have picked a model of this one, and would get an error for their patience.
 func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 	place := &queuedAsk{model: t.model, window: t.window, reply: t.reply}
 	if !q.here() {
@@ -286,10 +310,11 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 	for {
 		change := q.waits()
 		loaded, err := q.loaded(ctx)
-		place.window = q.windowFor(loaded, t)
+		window := q.windowFor(loaded, t)
 		at := q.replies(loaded)
 		q.mu.Lock()
-		if !t.step || err != nil || ctx.Err() != nil || !q.shutLocked(loaded, at, place) {
+		place.window = window
+		if !t.step || err != nil || ctx.Err() != nil || !q.shutLocked(loaded, at, place) && (t.person || !q.passesLocked(loaded, place)) {
 			q.addLocked(place)
 			q.mu.Unlock()
 			if told {
@@ -298,8 +323,11 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 			}
 			return place
 		}
+		if t.person && !slices.Contains(q.outside, place) {
+			q.outside = append(q.outside, place)
+		}
 		q.mu.Unlock()
-		if time.Since(began) > queueMost {
+		if !t.person && time.Since(began) > queueMost {
 			return nil
 		}
 		if !told {
@@ -353,6 +381,12 @@ func (q *ollamaQueue) shutLocked(loaded []ollamaPS, at map[string]int, place *qu
 		}
 	}
 	return stands || q.pushes(used, place.model, place.window)
+}
+
+// passesLocked is whether a step that went to Ollama now would have a message from another computer wait for longer that waits
+// outside already. There would always be one more: a run has its next step at once.
+func (q *ollamaQueue) passesLocked(loaded []ollamaPS, place *queuedAsk) bool {
+	return slices.ContainsFunc(q.outside, func(o *queuedAsk) bool { return q.apart(loaded, place, o) })
 }
 
 // ---------- the line itself ----------

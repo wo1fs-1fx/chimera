@@ -35,9 +35,14 @@ const (
 // ownRest is how long this computer keeps out of its long tasks once a piece has failed here.
 const ownRest = 10 * time.Minute
 
-// askedLong is how long a question stays open before nobody seems to be there to answer it (repliesHere). Whoever is
-// there answers sooner, and finds the model as the reply left it.
+// askedLong is how long a question stays open before nobody seems to be there to answer it (repliesHere, and repliesWith in
+// ollama_queue.go). Whoever is there answers sooner, and finds the model as the reply left it.
 const askedLong = 30 * time.Second
+
+// asksInVain says whether a reply has waited that long for its person's answer. With its lock held.
+func (gen *generation) asksInVain() bool {
+	return gen.ask != nil && time.Until(gen.ask.ask.Until) < askWait-askedLong
+}
 
 // secondLeast is how long another computer has to have been at a piece before this one does it too (a variable, for
 // tests), and pieceLikely how many tokens a piece takes, as long as this computer hasn't done one of the same task.
@@ -348,9 +353,7 @@ func (a *App) wantedHere() bool {
 // Dec 24 2026 such a question kept this computer out of a long task while a third of it waited for somebody. With the
 // answer the reply goes on, and whatever this computer does for the task meanwhile gives way to it as to any other.
 func (a *App) repliesHere() bool {
-	return a.gens.anyLocalBut(func(gen *generation) bool {
-		return gen.ask != nil && time.Until(gen.ask.ask.Until) < askWait-askedLong
-	})
+	return a.gens.anyLocalBut((*generation).asksInVain)
 }
 
 func (m *EngineManager) atWork() bool {

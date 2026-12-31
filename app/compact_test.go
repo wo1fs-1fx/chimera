@@ -486,6 +486,8 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 		Chat *Session `json:"chat"`
 		Upto int      `json:"upto"` // 0: nothing worth summing up
 	}
+	ended := chat(engine, 60) // of thinking that was ended only the line goes again (think_enough.go)
+	ended.Messages[1].Rounds = []ToolRound{{Thinking: words(2500), PickUp: enoughLine(words(2500), true, false, 8000)}}
 	jobs := chat(engine, 60)
 	jobs.Messages[1].Rounds[0].Calls[0] = ToolCall{ID: "c1", Name: "job_results", Args: json.RawMessage(`{}`), Result: words(9000)}
 	cases := []pick{
@@ -507,6 +509,7 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 		{"its newest two under 4,000 tokens, though over a quarter of a short chat", chat(engine, 5000, 1500, 1500), 2},
 		{"next to nothing before its newest one", chat(engine, 300, 3000), 4},
 		{"jobs' answers, which go whole", jobs, 2},
+		{"a long thought that was ended", ended, 0},
 	}
 	for _, c := range cases {
 		upto := 0

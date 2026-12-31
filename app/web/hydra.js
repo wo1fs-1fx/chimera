@@ -147,6 +147,14 @@ function hydraTook() {
   hydraBusy();
   syncOpenChat(chat.current);
 }
+// hydraEnding is whether they were stopped at a pixel game and what was finished still goes into it, for some seconds: a message
+// sent then waits for that in Chimera (afterRun in hydra_lead.go), and its reply says so (HYDRA_ENDING, waitLine).
+const HYDRA_ENDS = "Stopped. What's finished is being put into the game"; // gameEnds in Go
+const HYDRA_ENDING = "What was finished goes into the game first, then this is next…";
+function hydraEnding() {
+  const el = chat.current && $$("#messages > .msg.assistant").pop(), m = el && el._m, r = m && m.long_run;
+  return !!r && !!r.hydra && r.state !== "working" && r.says === HYDRA_ENDS && (m._session || chat.current) === chat.current;
+}
 const hydraWaits = () => { if ($("#prompt").value.trim()) toast("Your computers are still at work in this chat. Stop them first, or write in a new chat."); };
 
 function hydraStart() {

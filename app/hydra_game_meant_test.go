@@ -114,6 +114,7 @@ func TestWhyOneComputerMakesAGame(t *testing.T) {
 	for message, want := range map[string]string{
 		"Make me a zombie game": gameAloneKind, "make a tower defense in three.js": gameAloneKind, "Hey, can you build me a cool, scary zombie shooter?": gameAloneKind, "I'd really like a farming game with cows": gameAloneKind,
 		"I like zombie games. Make me one: a game with ten waves": gameAloneKind, "Create a custom three.js game here with two knights": gameAloneKind, "Kannst du mir ein Rennspiel bauen?": gameAloneKind, "Peux-tu me créer un jeu de course ?": gameAloneKind,
+		"Something for my two kids. A racing game with three cars, please": gameAloneKind, "I want something for a rainy day. A memory game with cats": gameAloneKind, "Make a 16 bit, scary zombie game in three.js": gameAloneKind, "A zombie game should be built in three.js": gameAloneKind,
 		"¿Puedes hacerme un juego de carreras?": gameAloneKind, "Vorrei un gioco di corse": gameAloneKind, "Make a pixel platformer in Godot": gameAloneWhere, "Make a 3D game in Unity": gameAloneKind, "A 2D platformer for two players": gameAlonePlayers,
 	} {
 		if got := gameAlone(message); got != want {
@@ -126,6 +127,8 @@ func TestWhyOneComputerMakesAGame(t *testing.T) {
 		"Plan a birthday party for 20 people: food, drinks, music, games and a timetable", "Make my game harder", "Make the game harder and give the hero a double jump", "The game breaks when I shoot", "I want to play a game with you", "Make a table of all racing games since 1990",
 		"Make a portfolio for a game programmer", "Schreib mir eine Geschichte über ein Spiel", "Mach das Spiel schwerer", "Écris une histoire sur un jeu", "Escribe un cuento sobre un juego", "Scrivi una storia su un gioco", "Zum Beispiel ein Gedicht",
 		"Make me five small racing games", "Make a list of games for a long car ride", "Draw a pixel art knight",
+		"Write 20 different ads for things a toy shop sells. A board game has to be among them.", "Write 20 different ads for a toy shop, each with a joke. One board game, two kites and a doll have to be among them.", "Write 20 ads: a board game, a kite, a doll and so on",
+		"Make a list of presents for a boy of nine. A video game should be on it.", "Build me a page about my dog. A memory game has to be on it.", "Schreib 20 verschiedene Anzeigen. Ein Brettspiel muss dabei sein.", "Écris 20 annonces différentes. Un jeu doit être parmi elles.",
 	} {
 		if why := gameAlone(message); why != "" {
 			t.Errorf("%q: %s", message, why)

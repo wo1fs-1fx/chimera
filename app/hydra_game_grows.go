@@ -332,10 +332,14 @@ func (g *gameWork) grownLocked(best map[string]*gameMade, last bool) bool {
 
 // ---------- Stop ----------
 
+// gameEnds stands under the block's title meanwhile. The page knows by it what a message waits for that's sent then (hydraEnding in
+// web/hydra.js).
+const gameEnds = "Stopped. What's finished is being put into the game"
+
 // putsIn has all that's finished and works by itself go into the game once somebody has pressed Stop, after a short look at it
 // (brief) instead of the long games. If it doesn't work together, or it takes too long, the last version stays.
 func (g *gameWork) putsIn() {
-	if g.thePlan() == nil || g.asWas || g.l.quits.Load() || !g.wasStopped() { // (a chat that's deleted needs nothing more either)
+	if g.thePlan() == nil || g.asWas || g.l.hurries() || !g.wasStopped() {
 		return
 	}
 	best := g.best()
@@ -345,15 +349,15 @@ func (g *gameWork) putsIn() {
 		return
 	}
 	_ = g.l.app.tellRun(g.l.run, func(r *LongRun, _ *SessionMessage) error {
-		r.Says = "Stopped. What's finished is being put into the game"
+		r.Says = gameEnds
 		return nil
 	})
 	ctx, over := context.WithTimeout(context.Background(), gameStops)
 	defer over()
-	go func() { // when Chimera is closed meanwhile, the reply has to be written in a moment
+	go func() { // when Chimera is closed meanwhile, the reply has to be written in a moment, and for a chat that's deleted nobody needs it
 		defer hydraNet("the look whether Chimera is closed", nil)
 		for ctx.Err() == nil {
-			if g.l.quits.Load() {
+			if g.l.hurries() {
 				over()
 			}
 			time.Sleep(50 * time.Millisecond)

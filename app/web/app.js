@@ -4733,6 +4733,7 @@ function liveMessage(el) {
           m.gen_id = ev.gen_id;
           if (!chat.current) {
             chat.current = live.shown = ev.session_id; chat.folder = ""; chat.group = "";
+            chipsGoTo(ev.session_id);
             if (chat.vmcWanted) { chat.vmcPendingFor = ev.session_id; chat.vmcWanted = false; } // its visual memory goes on once this reply ends
           }
           m._session = ev.session_id; m.content = ""; m.thinking = "";
@@ -4845,7 +4846,7 @@ function liveTask(el) {
   return {
     on(ev) {
       switch (ev.type) {
-        case "started": chat.busy = { kind: "task", id: ev.task_id }; m.task_id = ev.task_id; if (!chat.current) chat.current = live.shown = ev.session_id; m.content = ""; break;
+        case "started": chat.busy = { kind: "task", id: ev.task_id }; m.task_id = ev.task_id; if (!chat.current) { chat.current = live.shown = ev.session_id; chipsGoTo(ev.session_id); } m.content = ""; break;
         case "task": m.task = ev.task; m._says = ""; break;
         case "status": if (!ev.ask) m._says = ev.reason || ""; break; // what it waits for, or that another window follows it
         case "delta": m.content += ev.content || ""; break;
@@ -5010,6 +5011,12 @@ function hintHTML() {
   return `<button type="button" class="task-badge cmd-chip cmd-hint" data-skill-hint="${esc(names)}" title="${esc(`${fits} what you're asking: ${all.map((c) => c.about || c.name).join("; and ")}. Click to ${adds ? "use" : "start from"} ${one ? "it" : "them"}, with ${slashes} in your message. Nothing is added unless you do.`)}">${SKILL_ICON}<span>${adds ? "Use" : "Start from"} ${esc(slashes)}?</span><span class="x" data-skill-nohint="${esc(names)}" title="Not ${one ? "this one" : "these"}" aria-label="Not ${one ? "this one" : "these"}">×</span></button>`;
 }
 
+// "Not in this chat" on a chip that offers something for the chat (tools.js, programs.js) holds for that chat and no other. One that its
+// first message is still to make has no id: what was said there goes along with it once it has one, and not into the next new chat.
+const chipsNot = new Map(); // the chips a chat wants none of, by its id, "" for the one that has none yet
+const chipNot = (chip) => (chipsNot.get(chat.current || "") || []).includes(chip);
+const chipNever = (chip) => { chipsNot.set(chat.current || "", [...(chipsNot.get(chat.current || "") || []), chip]); };
+const chipsGoTo = (id) => { if (id && chipsNot.has("")) chipsNot.set(id, chipsNot.get("")); chipsNot.delete(""); };
 // The chips for what the draft calls, and what it means for sending.
 function renderCalls() {
   const calls = draftCalls();
@@ -5901,6 +5908,7 @@ async function openSession(id) {
   if (chat.busy) detachStream(); // the reply goes on; this chat picks it up again when opened
   if (listNarrow() && chatBox().classList.contains("list-drawer")) setListShown(false); // a chat picked from the list over it
   chat.current = id;
+  chipsGoTo("");
   chat.fresh = false;
   chat.sess = chat.sessions.find((s) => s.id === id) || null;
   renderSessions();
@@ -5926,6 +5934,7 @@ function newChat(group = "") {
   if (chat.busy) detachStream();
   chat.current = null; chat.sess = null; chat.fresh = true;
   chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = []; chat.noWeb = false; chat.vmcWanted = false; chat.toolsHere = undefined; chat.workIn = [];
+  chipsGoTo("");
   chatModelWait = null; chatModelSeq++; // this device's own pick, as before
   renderSessions();
   renderMessages(null);
@@ -6078,7 +6087,7 @@ async function send(opts = {}) {
     autosize();
     composeCalls();
   } else if (opts.form) opts.form.remove(); // what was typed shows as your message from here
-  const box = $("#messages");
+  const box = $("#messages"), ending = hydraEnding(); // your computers were stopped a moment ago (hydra.js)
   const wasEmpty = !!box.querySelector(".chat-empty");
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
   const base = chat.count;
@@ -6121,7 +6130,8 @@ async function send(opts = {}) {
     const on = live.on;
     live.on = (ev) => { on(ev); if (ev.type === "started") refreshAttached(ev.session_id, base, userEl); };
   }
-  if (vmcAwaited(body.session_id)) vmcWaitLine(live, el); // Chimera waits for that picture first (up to a minute)
+  if (ending) waitLine(live, el, HYDRA_ENDING);
+  else if (vmcAwaited(body.session_id)) vmcWaitLine(live, el); // Chimera waits for that picture first (up to a minute)
   else if (typeof programsAwaited === "function" && programsAwaited().length) waitLine(live, el, `Getting ${listWords(programsAwaited().map((p) => p.name))}'s tools…`); // programs.js
   if (body.session_id) { // stopped while Chimera readied it: never sent, so it goes back in the box
     chat.vmcStopped = "";
@@ -6145,8 +6155,10 @@ async function regenerate(el) {
   if (liveUnsaved(el) && asked && asked._m && asked._m.role === "user" && liveUnsaved(asked)) { sendUnsent(asked, asked._m.content); return; }
   const body = chatBody({ regenerate: true });
   const fresh = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, Number(el.dataset.index));
+  const ending = hydraEnding(), live = liveMessage(fresh);
   el.replaceWith(fresh);
-  await postReply("/api/chat", body, liveMessage(fresh));
+  if (ending) waitLine(live, fresh, HYDRA_ENDING);
+  await postReply("/api/chat", body, live);
   if (!fresh.isConnected || !liveUnsaved(fresh)) return;
   fresh.replaceWith(el); // refused (another window has it written again, say): the reply it was stands, and the chat is looked at
   syncRegen();
@@ -6208,7 +6220,7 @@ function editMessage(el) {
     const text = ta.value.trim();
     if (!text || $("[type=submit]", form).disabled || needsModel()) return; // (a run after it: syncRegen)
     if (liveUnsaved(el)) { sendUnsent(el, text); return; }
-    const after = [], count = chat.count; // what came after it, till Chimera has taken the change
+    const after = [], count = chat.count, ending = hydraEnding(); // what came after it, till Chimera has taken the change
     while (el.nextSibling) { after.push(el.nextSibling); el.nextSibling.remove(); }
     const user = messageEl({ role: "user", content: text, attached: m.attached, attached_in: m.attached_in, files_note: m.files_note, _session: m._session }, idx);
     el.replaceWith(user);
@@ -6219,6 +6231,7 @@ function editMessage(el) {
     // A message a compaction summed up: once it's taken, the chat goes to the model whole again
     // (Start), so nothing shows dimmed, and Change it looks at all of it.
     const live = liveMessage(reply), c = chat.sess && chat.sess.compact;
+    if (ending) waitLine(live, reply, HYDRA_ENDING);
     if (c && idx < c.upto) {
       const on = live.on;
       live.on = (ev) => { on(ev); if (ev.type === "started" && chat.sess && chat.sess.compact === c) { chat.sess.compact = null; $$(".msg.compacted", $("#messages")).forEach((x) => x.classList.remove("compacted")); } };
@@ -7672,13 +7685,18 @@ const PICS_LINE_TOKENS = 23, PIC_LINE_TOKENS = 19; // those lines for a message'
 const argsLen = ((seen) => (a) => { if (!a || typeof a !== "object") return JSON.stringify(a || {}).length; if (!seen.has(a)) seen.set(a, JSON.stringify(a).length); return seen.get(a); })(new WeakMap());
 // An answer that was gone over before you got it goes again with the line on what was found in it (goneOver in twins_tools.go).
 const goneOver = (r) => !!r.text && String(r.pick_up || "").startsWith("[Chimera: before the person gets this, ");
+// Of thinking that was ended only the line goes again, without what it had thought, and not even that when the reply was stopped
+// right after it (enoughAlone and sentRounds in think_enough.go).
+const wasEnough = (r) => String(r.pick_up || "").startsWith("[Chimera: that was enough thinking for this step");
+const pickUpSent = (r) => (wasEnough(r) ? r.pick_up.replace(/\]\n\n[^]*$/, "]") : r.pick_up);
+const sentRounds = (m) => { const all = m.rounds || []; let n = all.length; while (!(m.content || "").trim() && n && wasEnough(all[n - 1])) n--; return all.slice(0, n); };
 function chatParts(tools, sees, engine) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
   const p = { mine: 0, files: 0, pictures: 0, skills: 0, vmc: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
   const cs = chat.sess && chat.sess.loaded && chat.sess.id === chat.current ? chat.sess : null;
   const comp = cs && cs.compact && cs.compact.upto >= 2 ? cs.compact : null;
   let list = $$("#messages .msg").filter((el) => el._m).map((el) => ({ m: el._m, i: Number(el.dataset.index) }))
-    .filter(({ m }) => !(m.role === "assistant" && (m.status === "pending" || m.status === "error" || (!(m.content || "").trim() && !(tools && (m.rounds || []).length)))));
+    .filter(({ m }) => !(m.role === "assistant" && (m.status === "pending" || m.status === "error" || (!(m.content || "").trim() && !(tools && sentRounds(m).length)))));
   if (comp) { // its first message, the summary, then what comes after the part it sums up
     const head = list.filter((x) => x.i === 0), tail = list.filter((x) => x.i >= comp.upto);
     list = head.concat([{ m: { role: "assistant", _summary: true }, i: 1 }], tail);
@@ -7718,8 +7736,8 @@ function chatParts(tools, sees, engine) {
     p.replies += est(replySent(m, asked, engine));
     if (!tools) continue;
     if (m.thinking && !thinkOff) p.thinking += est(m.thinking) - 64;
-    for (const r of m.rounds || []) {
-      if (r.pick_up) { p.thinking += (goneOver(r) ? est((r.thinking || "") + r.text) : 0) + est(r.pick_up); continue; } // the line it went on from goes again (pickup.go)
+    for (const r of sentRounds(m)) {
+      if (r.pick_up) { p.thinking += (goneOver(r) ? est((r.thinking || "") + r.text) : 0) + est(pickUpSent(r)); continue; } // the line it went on from goes again (pickup.go)
       p.thinking += est((r.thinking || "") + (r.text || ""));
       for (const c of r.calls || []) {
         p.calls += Math.floor((String(c.name).length + argsLen(c.args)) / 3) + 64 + est(c.result);
@@ -7961,8 +7979,9 @@ function spanTokens(els, from, upto, work) {
     for (const r of m.rounds || []) for (const c of r.calls || []) if (cs.tools && c.picture) tokens += sees ? c.picture.tokens || 0 : PIC_LINE_TOKENS;
     if (!work || m.role !== "assistant") continue;
     tokens += third(m.thinking) + 64;
-    for (const r of m.rounds || []) {
-      tokens += third((r.thinking || "") + (r.text || "") + (r.pick_up || "")) + 64;
+    for (const r of sentRounds(m)) {
+      if (r.pick_up) { tokens += (goneOver(r) ? third((r.thinking || "") + r.text) + 64 : 0) + third(pickUpSent(r)) + 64; continue; }
+      tokens += third((r.thinking || "") + (r.text || "")) + 64;
       for (const c of r.calls || []) tokens += Math.floor(((c.name || "").length + (c.args ? argsLen(c.args) : 0) + (c.result || "").length) / 3) + 80;
     }
   }
