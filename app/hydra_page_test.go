@@ -475,6 +475,53 @@ func TestAMessageRightAfterStop(t *testing.T) {
 	}
 }
 
+// Stop while such a message still waits: it isn't sent, its words are back in the box, and they go as ever when they're sent again.
+// (Until then Stop did nothing there: the message was answered all the same, and with Hydra on that may change the game.)
+func TestStopWhileAMessageWaitsForTheGame(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	a, o := switchApp(t)
+	srv := httptest.NewServer(a.routes())
+	t.Cleanup(srv.Close)
+	s, now := a.sessions.New(), time.Now()
+	s.Messages = []SessionMessage{{Role: "user", Content: "A game", At: now}, {Role: "assistant", At: now, LongRun: &LongRun{Hydra: true, Kind: "hydra-game", State: "stopped", Says: gameEnds, Began: now, Ended: &now}}}
+	if err := a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	l := a.newHydraLead(s.ID, chatReq{}, "A game")
+	l.began = now
+	l.stop()
+	a.hydraGoing.Store(s.ID, l)
+	p := hydraWindow(t, srv.URL)
+	p.eval(`(() => { const s = $("#sel-model"); s.value = "here:eyes:12b"; s.dispatchEvent(new Event("change", { bubbles: true })); })(); 1`)
+	p.opens(s.ID)
+	p.untilTrue(`run().state === "stopped" && face() === "Send" && !chat.busy && !live.opening`, "at the stopped game")
+	p.says("Make the hero red.")
+	p.untilTrue(`last()._m.status === "pending" && last()._m._runner === HYDRA_ENDING && face() === "Stop"`, "waiting, with a Stop")
+	waitFor(t, "the message to be there", func() bool { return l.next.Load() == nextWaits })
+	pressed := time.Now()
+	p.press("#btn-send")
+	p.untilTrue(`$("#prompt").value === "Make the hero red." && $$("#messages > .msg").length === 2 && face() === "Send" && !chat.busy`, "as before it was sent")
+	p.until("#toast", regexp.MustCompile(`^Stopped: that message wasn't sent\.$`))
+	if waited := time.Since(pressed); waited > hydraEnds/2 {
+		t.Errorf("it was only given up for waiting too long, after %s", waited)
+	}
+	if s, _ = a.sessions.Get(s.ID); len(s.Messages) != 2 {
+		t.Errorf("it was sent all the same: %d messages, the last %q", len(s.Messages), s.Messages[len(s.Messages)-1].Content)
+	}
+	o.next(toolsSay("It's red."))
+	p.press("#btn-send")
+	p.untilTrue(`last()._m._runner === HYDRA_ENDING && face() === "Stop"`, "waiting again")
+	waitFor(t, "it to be there again", func() bool { return l.next.Load() == nextWaits })
+	l.over(hydraEnd{Text: "The game, as far as it came.", Says: "2 worlds"})
+	a.hydraGoing.Delete(s.ID)
+	p.untilTrue(`last()._m.content === "It's red." && last()._m.status === "" && $$("#messages > .msg").length === 4 && face() === "Send"`, "answered")
+	if e := p.errors(); e != "" {
+		t.Errorf("errors on the page: %s", e)
+	}
+}
+
 // "Not in this chat" on a chip, said in a new chat, goes along with it once its first message is there, and the next new chat is
 // offered the same again (chipsGoTo in web/app.js).
 func TestNotInThisChat(t *testing.T) {

@@ -17,11 +17,11 @@ function page({ mode = "hydra", pick = "", engines = [], devices = [], own = [m(
   const $ = (q) => (els[q] = els[q] || { q, checked: false, hidden: false, value: "", attrs: {}, classes: new Set(), on: {}, addEventListener(k, f) { this.on[k] = f; }, get classList() { const c = this.classes; return { toggle: (n, v) => (v ? c.add(n) : c.delete(n)) }; } });
   const env = { $, $$: () => msgs.map((x) => ({ _m: x })), S: { device: { id: "here", name: "Studio", owner: "Alex" }, engines, network: { joined: true, devices } }, offline: () => mode === "offline", pickedModel: () => ({ model: pick }), chat: { current, busy: null },
     normModel: (n) => n, engineFor: (v) => engines.find((e) => `engine:${e.id}` === v) || null, forChat: (x) => !/^hydra:/.test(x.name), lendingDevices: () => devices.filter((d) => d.online && d.lending && (d.ollama_ok || d.models.some((x) => x.engine))), ollamaModels: () => own, sameOwner: (a, b) => a === b, deviceLabel: (n) => n, shortModel: (n) => n,
-    esc, plural: (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, setProp: (e, k, v) => { e[k] = v; }, setText: (e, v) => { e.text = v; }, setAttr: (e, k, v) => { e.attrs[k] = String(v); }, setHTML: (e, v) => { e.html = v; }, toast: (w) => said.push(w), showRailAt: (id) => calls.push(["rail", id]),
+    esc, plural: (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, setProp: (e, k, v) => { e[k] = v; }, setText: (e, v) => { e.text = v; }, setAttr: (e, k, v) => { e.attrs[k] = String(v); }, setHTML: (e, v) => { e.html = v; }, toast: (w) => said.push(w), showRailAt: (id) => calls.push(["rail", id]), unsend: (...what) => calls.push(["unsent", ...what]),
     localStorage: { getItem: () => null, setItem: (k, v) => calls.push(["kept", k, v]) }, syncOpenChat: (id) => calls.push(["looked", id]) };
   env.setBusy = (on) => { calls.push(["busy", on]); if (!on) env.chat.busy = null; };
   $("#chk-hydra").checked = on; $("#chk-better").checked = better; $("#chk-private").checked = priv;
-  const lib = new Function(...Object.keys(env), read("hydra.js") + "\nreturn { hydraOn, hydraCant, hydraWho, syncHydra, setHydra, hydraLine, hydraAtWork, hydraBusy, hydraTook, hydraWaits, hydraEnding, hydraStart };")(...Object.values(env));
+  const lib = new Function(...Object.keys(env), read("hydra.js") + "\nreturn { hydraOn, hydraCant, hydraWho, syncHydra, setHydra, hydraLine, hydraAtWork, hydraBusy, hydraTook, hydraWaits, hydraEnding, hydraStopWaiting, HYDRA_ENDING, hydraStart };")(...Object.values(env));
   return { ...lib, $, said, calls, env, msgs };
 }
 
@@ -105,6 +105,9 @@ same([p.said.length, /^Your computers are still at work in this chat\. Stop them
 // Stopped at a pixel game, what was finished goes into it for some seconds: a message sent then waits, and its reply says so.
 const ends = "Stopped. What's finished is being put into the game", stopped = (state, says, more) => page({ msgs: [run(state, { long_run: { hydra: true, state, says }, ...more })] }).hydraEnding();
 same([stopped("stopped", ends), stopped("working", ends), stopped("stopped", "2 worlds and 4 monsters"), stopped("stopped", ends, { _session: "c0" }), page({ msgs: [run("stopped"), { role: "assistant" }] }).hydraEnding(), page().hydraEnding()], [true, false, false, false, false, false], "only for as long as that takes");
+// Stop has such a message not sent. One that waits for something else isn't this one's to stop.
+const waiting = (what, current = "c1") => { const q = page({ msgs: [run("stopped"), { role: "assistant", status: "pending", _runner: what || page().HYDRA_ENDING }], current }); return [q.hydraStopWaiting(current), ...q.calls]; };
+same([waiting(), waiting("Waiting for the visual memory…"), waiting("", null), page().hydraStopWaiting("c1")], [[true, ["unsent", "c1", "/api/runs/c1/stop-waiting"]], [false], [false], false], "Stop while one waits for the game has it not sent");
 for (const [name, what] of [["send", "a new message"], ["regenerate", "one written again"], ["editMessage", "one that was changed"]]) {
   const code = cut(app, name), at = code.indexOf("ending = hydraEnding()");
   same([at > 0 && at < code.search(/appendChild\((el|reply)\)|replaceWith\(fresh\)/), /if \(ending\) waitLine\(live, (el|fresh|reply), HYDRA_ENDING\);/.test(code)], [true, true], `${what} looks before its own reply stands there, and says it`);
@@ -132,9 +135,9 @@ for (const [name, what] of [["send", "a new message"], ["regenerate", "one writt
   same([el._m.status, el._m.hydra], ["", "it's one text"], "one computer's says why, at once");
 
   // ---------- Stop, and what isn't offered ----------
-  const stops = [], stopGen = (busy) => new Function("chat", "lrStop", "api", "vmcStopWaiting", "liveCrowd", "liveLetGo", "toast", cut(app, "stopGen") + "\nreturn stopGen;")({ busy }, (id) => stops.push(["run", id]), async (how, url) => stops.push([how, url]), () => stops.push(["waits"]), async () => 1, () => {}, () => {});
-  for (const b of [{ kind: "run", id: "c1" }, { kind: "gen", id: "g1" }, { kind: "gen", id: "starting" }, null]) await stopGen(b)();
-  same(stops, [["run", "c1"], ["POST", "/api/chat/g1/cancel"], ["waits"]], "Stop by the message box stops the run");
+  const stops = [], stopGen = (busy, game) => new Function("chat", "lrStop", "api", "hydraStopWaiting", "vmcStopWaiting", "liveCrowd", "liveLetGo", "toast", cut(app, "stopGen") + "\nreturn stopGen;")({ busy }, (id) => stops.push(["run", id]), async (how, url) => stops.push([how, url]), () => { if (game) stops.push(["waits for the game"]); return !!game; }, () => stops.push(["waits"]), async () => 1, () => {}, () => {});
+  for (const [b, game] of [[{ kind: "run", id: "c1" }], [{ kind: "gen", id: "g1" }], [{ kind: "gen", id: "starting" }], [{ kind: "gen", id: "starting" }, true], [null]]) await stopGen(b, game)();
+  same(stops, [["run", "c1"], ["POST", "/api/chat/g1/cancel"], ["waits"], ["waits for the game"]], "Stop by the message box stops the run, a reply, and a message that still waits");
   const row = (role, more = {}) => ({ _m: { role, status: "", ...more }, regen: { hidden: false }, edit: { hidden: false } });
   const chatOf = [row("user"), row("assistant"), row("user"), row("assistant", { long_run: {} }), row("user"), row("assistant")];
   const regen = (list) => { new Function("$", "$$", "chat", "liveUnsaved", "setProp", "syncChange", read("long-run.js").match(/^const lrNothing = .*$/m)[0] + "\n" + cut(app, "canBeModels") + "\n" + cut(app, "syncRegen") + "\nsyncRegen();")((q, x) => (x ? (/edit-form|bymodel/.test(q) ? null : /edit/.test(q) ? (x._m.role === "user" ? x.edit : null) : x._m.role === "user" ? null : x.regen) : {}), (q) => list.filter((x) => !/assistant/.test(q) || x._m.role === "assistant"), { current: "c1" }, () => false, (e, k, v) => { e[k] = v; }, () => {}); return [list.filter((x) => x._m.role === "user").map((x) => !x.edit.hidden), list.filter((x) => x._m.role !== "user").map((x) => !x.regen.hidden)]; };

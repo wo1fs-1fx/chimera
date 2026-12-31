@@ -231,14 +231,32 @@ func TestAMessageWaitsForWhatWasStopped(t *testing.T) {
 		t.Errorf("when that takes too long: %v", err)
 	}
 	hydraEnds = most
-	o.next(toolsSay("It's red."))
 	came := make(chan error, 1)
-	go func() { came <- send() }()
-	select {
-	case err := <-came:
-		t.Fatalf("it didn't wait: %v", err)
-	case <-time.After(300 * time.Millisecond):
+	waits := func() {
+		t.Helper()
+		go func() { came <- send() }()
+		select {
+		case err := <-came:
+			t.Fatalf("it didn't wait: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
 	}
+	// Stop, while it waits: it isn't sent. When none waits there's nothing to stop.
+	if a.unsend(s.ID) || a.unsend("another chat") {
+		t.Error("a message was stopped, and none waits")
+	}
+	waits()
+	if !a.unsend(s.ID) {
+		t.Error("it can't be stopped while it waits")
+	}
+	if err := <-came; !errors.Is(err, errHydraUnsent) {
+		t.Errorf("stopped while it waited: %v", err)
+	}
+	if s, _ = a.sessions.Get(s.ID); len(s.Messages) != 2 || a.unsend(s.ID) {
+		t.Errorf("stopped while it waited, the chat has %d messages", len(s.Messages))
+	}
+	o.next(toolsSay("It's red."))
+	waits() // the next one does, as if there had been none
 	l.over(hydraEnd{Text: "The game, as far as it came.", Says: "2 worlds"})
 	a.hydraGoing.Delete(s.ID)
 	if err := <-came; err != nil {
