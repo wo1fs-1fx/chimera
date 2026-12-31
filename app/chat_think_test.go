@@ -393,14 +393,14 @@ func TestThinkingChoicesAndTheRoomForAPage(t *testing.T) {
 // one the hub capped, or the asker's Longest reply, is left as it came.
 func TestAWorkerCapsAChatsReplyAtItsWindow(t *testing.T) {
 	msgs := []ChatMessage{{Role: "system", Content: strings.Repeat("x", 400)}, {Role: "user", Content: strings.Repeat("y", 3600)}}
-	if o := stepOptions(&Assignment{NumCtx: 8192, NoShift: true, Messages: msgs}); o["num_predict"] != 8192-1000 || o["num_ctx"] != 8192 {
+	if o := stepOptions(&Assignment{NumCtx: 8192, NoShift: true, Messages: msgs}, 8192); o["num_predict"] != 8192-1000 || o["num_ctx"] != 8192 {
 		t.Fatalf("an old hub's chat: %v", o)
 	}
 	in := map[string]any{"num_predict": 4096.0}
-	if o := stepOptions(&Assignment{NumCtx: 8192, NoShift: true, Messages: msgs, Options: in}); o["num_predict"] != 4096.0 {
+	if o := stepOptions(&Assignment{NumCtx: 8192, NoShift: true, Messages: msgs, Options: in}, 8192); o["num_predict"] != 4096.0 {
 		t.Fatalf("the Longest reply: %v", o)
 	}
-	if o := stepOptions(&Assignment{NumCtx: 8192, Messages: msgs}); o["num_predict"] != nil {
+	if o := stepOptions(&Assignment{NumCtx: 8192, Messages: msgs}, 8192); o["num_predict"] != nil {
 		t.Fatalf("a step that isn't a chat, or longer than the window: %v", o)
 	}
 	// A chat as long as its window still keeps a quarter of it for the reply.

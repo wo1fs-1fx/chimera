@@ -1685,6 +1685,10 @@ func TestSeveralAtOnceSayNothingOfAModelsSpeed(t *testing.T) {
 	alone := atomic.Bool{}
 	alone.Store(true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/chat" {
+			w.Write([]byte(`{}`))
+			return
+		}
 		speed := 40
 		if !alone.Load() {
 			together.Done()

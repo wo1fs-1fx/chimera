@@ -169,9 +169,10 @@ func NewPerfStore(dataDir string) *PerfStore {
 	return p
 }
 
-// Record folds one finished generation into the running averages.
+// Record folds one finished generation into the running averages: what the model does by itself. One that others were written
+// beside took its share of the computer only, and two versions of a model were told apart by that (hydraModel).
 func (p *PerfStore) Record(model string, st ChatStats) {
-	if st.EvalCount < 8 || st.EvalDuration <= 0 || st.Circles { // stopped: its tokens are only guessed
+	if st.EvalCount < 8 || st.EvalDuration <= 0 || st.Circles || st.beside { // (stopped, its tokens are only guessed)
 		return
 	}
 	p.mu.Lock()

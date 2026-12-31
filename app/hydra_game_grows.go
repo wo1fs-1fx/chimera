@@ -71,7 +71,7 @@ func (g *gameWork) noted(ctx context.Context, j gameJob, do func() (*gameMade, e
 		switch {
 		case done && err == nil:
 			d.there = true
-		case ctx.Err() != nil, errors.Is(err, errHydraAway): // somebody else was quicker, or it's nobody's fault
+		case ctx.Err() != nil, errors.Is(err, errHydraAway), errors.Is(err, errHydraSilent): // somebody else was quicker, or it's nobody's fault
 		case errors.Is(err, errHydraTold): // whoever stopped it doesn't want it
 			d.fails = gameGivesUp
 		case time.Since(began) >= hydraRefuse || time.Since(d.last) >= hydraRests: // refused by all in the same moment it came to nothing once, as in hydraShare

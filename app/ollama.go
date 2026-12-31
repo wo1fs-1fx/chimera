@@ -23,6 +23,8 @@ type OllamaClient struct {
 	hc   *http.Client
 	// window is the one a look at a picture asks for with a model, 0 for Ollama's usual one (OllamaMonitor.lookIn).
 	window func(model string) int
+	// queue keeps count of what goes on in it (ollama_queue.go); nil for a client nobody keeps count of.
+	queue *ollamaQueue
 }
 
 var sharedTransport = &http.Transport{
@@ -131,6 +133,8 @@ type ChatStats struct {
 	Circles bool `json:"circles,omitempty"`
 	// How long the model stood still meanwhile for its computer's own person (yours.go), in the times above.
 	HeldMS int64 `json:"held_ms,omitempty"`
+
+	beside bool // Ollama had others to answer at the same time, so its speed isn't what the model does alone (ollama_queue.go)
 }
 
 func (s ChatStats) TokPerSec() float64 {
@@ -241,10 +245,13 @@ func (c *OllamaClient) TryRun(ctx context.Context, model string) error {
 		"options": map[string]any{"num_predict": 1, "num_ctx": minCtx}})
 	req, _ := http.NewRequestWithContext(ctx, "POST", c.Base+"/api/generate", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
+	ask := c.queue.begin(ctx, nil, model, map[string]any{"num_ctx": minCtx})
+	defer c.queue.over(ctx, ask, 0)
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return err
 	}
+	c.queue.answers(ask)
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
@@ -316,6 +323,8 @@ func (c *OllamaClient) chatWhole(ctx context.Context, model string, msgs []ChatM
 	if len(format) > 0 && string(format) != "null" {
 		body["format"] = format
 	}
+	ask := c.queue.begin(ctx, nil, model, options)
+	defer c.queue.over(ctx, ask, 0)
 	for try := 0; try < 3; try++ {
 		b, _ := json.Marshal(body)
 		req, _ := http.NewRequestWithContext(ctx, "POST", c.Base+"/api/chat", bytes.NewReader(b))
@@ -324,6 +333,7 @@ func (c *OllamaClient) chatWhole(ctx context.Context, model string, msgs []ChatM
 		if err != nil {
 			return "", err
 		}
+		c.queue.answers(ask)
 		if resp.StatusCode != 200 {
 			err := readOllamaError(resp)
 			resp.Body.Close()
@@ -413,6 +423,7 @@ type chatTurn struct {
 	// request no longer in view: a reply on the Studio's Ollama 0.40.1 ran to 54,771
 	// tokens in a 32K window that way (Nov 28), and with num_ctx 1024 it wrote 2,500.
 	NoShift bool
+	place   *queuedAsk // the place that was kept for it (ollamaQueue.turn)
 }
 
 // thinkValue is what Ollama's think field gets for a Thinking choice, if anything: false
@@ -435,6 +446,13 @@ func thinkValue(choice string) (any, bool) {
 // ChatStreamTurn runs a chat as t says and calls onDelta for each streamed piece. A model
 // that can't take a format, or can't be told about thinking, is asked again without it.
 func (c *OllamaClient) ChatStreamTurn(ctx context.Context, model string, msgs []ChatMessage, t chatTurn, onDelta func(content, thinking string)) (ChatStats, error) {
+	t.place = c.queue.begin(ctx, t.place, model, t.Options)
+	st, err := c.chatStream(ctx, model, msgs, t, onDelta)
+	st.beside = c.queue.over(ctx, t.place, st.LoadDuration)
+	return st, err
+}
+
+func (c *OllamaClient) chatStream(ctx context.Context, model string, msgs []ChatMessage, t chatTurn, onDelta func(content, thinking string)) (ChatStats, error) {
 	clean := make([]ChatMessage, 0, len(msgs))
 	for _, m := range msgs {
 		clean = append(clean, ChatMessage{Role: m.Role, Content: m.Content, Images: m.Images})
@@ -459,6 +477,7 @@ func (c *OllamaClient) ChatStreamTurn(ctx context.Context, model string, msgs []
 	if err != nil {
 		return ChatStats{}, ollamaGone(err)
 	}
+	c.queue.answers(t.place)
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		err := readOllamaError(resp)
@@ -467,11 +486,11 @@ func (c *OllamaClient) ChatStreamTurn(ctx context.Context, model string, msgs []
 			// Some models don't support structured output; our prompts ask for
 			// JSON anyway, so try once more without it.
 			t.Format = nil
-			return c.ChatStreamTurn(ctx, model, msgs, t, onDelta)
+			return c.chatStream(ctx, model, msgs, t, onDelta)
 		}
 		if _, had := body["think"]; had && strings.Contains(low, "think") {
 			t.Think = ""
-			return c.ChatStreamTurn(ctx, model, msgs, t, onDelta)
+			return c.chatStream(ctx, model, msgs, t, onDelta)
 		}
 		return ChatStats{}, err
 	}
@@ -526,6 +545,8 @@ func (c *OllamaClient) Embed(ctx context.Context, model string, inputs []string)
 	var out struct {
 		Embeddings [][]float32 `json:"embeddings"`
 	}
+	ask := c.queue.begin(ctx, nil, model, nil)
+	defer c.queue.over(ctx, ask, 0)
 	err := c.postJSON(ctx, "/api/embed", map[string]any{"model": model, "input": inputs, "truncate": true, "keep_alive": "10m"}, &out)
 	if err != nil {
 		return nil, err
@@ -591,10 +612,13 @@ func (c *OllamaClient) chatImage(ctx context.Context, model, system, user string
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, "POST", c.Base+"/api/chat", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
+	ask := c.queue.begin(ctx, nil, model, options)
+	defer c.queue.over(ctx, ask, 0)
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return "", err
 	}
+	c.queue.answers(ask)
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		return "", readOllamaError(resp)
