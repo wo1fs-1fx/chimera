@@ -469,3 +469,27 @@ func TestFiguresOfDifferentTests(t *testing.T) {
 		}
 	}
 }
+
+// A table of which less than half is there says so before anything else. What every row has, its day and its side, counts for nothing there.
+func TestATableThatIsHalfEmpty(t *testing.T) {
+	p, _ := readTablePlan(boatPlan("Each row is one boat.", `"a sailing boat", "or a motor boat"`, "", boatsAlike), boatMessage)
+	r := &tableRun{l: &hydraLead{}, p: p}
+	r.l.ctx, r.l.stop = context.WithCancel(context.Background())
+	defer r.l.stop()
+	none, day, kind := tableCell{}, tableCell{Value: "2026-05-04"}, tableCell{Value: "sailing"}
+	in := []*tableThing{aRow("Elk 5", kind, aFigure(61.5), none, day), aRow("Fern 2", kind, none, none, day), aRow("Moor 9", kind, aFigure(70), none, day)}
+	const thin = "Less than half of what you asked for could be found: 2 of 6 cells. For the rest, no page that was read says it."
+	if s := r.reply(in, nil, []string{"The best is Moor 9."}, true); !strings.HasPrefix(s, thin+" The best is Moor 9.\n\n| Boat |") || strings.Contains(s, "cells are empty") {
+		t.Error(s)
+	}
+	if s := r.reply(in, nil, nil, true); !strings.HasPrefix(s, thin+"\n\n| Boat |") {
+		t.Error(s)
+	}
+	if s := r.reply(in, nil, nil, false); !strings.HasPrefix(s, "| Boat |") { // it's still growing
+		t.Error(s)
+	}
+	in[1].cells[1] = aFigure(65)
+	if s := r.reply(in, nil, []string{"The best is Moor 9."}, true); !strings.HasPrefix(s, "The best is Moor 9.\n\n") || !strings.Contains(s, "3 cells are empty: no page that was read says it.") {
+		t.Error(s)
+	}
+}
