@@ -989,6 +989,7 @@ func TestWhoIsAsked(t *testing.T) {
 		"written short":                      {[]DeviceView{attic, loft, cellar}, "reed", "", "", want{"l", "reed:9b"}, ""},
 		"as the person wrote it":             {[]DeviceView{attic, loft, cellar}, "cedar4", "", "Ask cedar4 for the rules.", want{"c", "cedar4:26b"}, ""},
 		"shorter still, both of them":        {[]DeviceView{attic, loft, cellar}, "cedar", "", "Ask Cedar for the rules.", want{"c", "cedar4:26b"}, ""},
+		"with a tag that only it wrote":      {[]DeviceView{attic, loft, cellar}, "cedar4:120b", "", "Ask Cedar for the rules.", want{"c", "cedar4:26b"}, ""},
 		"short, and a small one fits too":    {[]DeviceView{attic, pc("s", "Shed", readyModel("cedar4:4b", 4, 90), readyModel("cedar4:26b", 26, 40))}, "cedar4", "", "Ask cedar4 for the rules.", want{"s", "cedar4:26b"}, ""},
 		"or another one that's called alike": {[]DeviceView{attic, pc("s", "Shed", readyModel("cedar4-wild:26b", 26, 60), readyModel("cedar4.5:27b", 27, 60)), cellar}, "cedar4", "", "Ask cedar4 for the rules.", want{"c", "cedar4:26b"}, ""},
 		"with nobody that's called just so":  {[]DeviceView{attic, pc("s", "Shed", readyModel("cedar4-wild:26b", 26, 60))}, "cedar4", "", "Ask cedar4 for the rules.", want{"s", "cedar4-wild:26b"}, ""},
@@ -1012,6 +1013,17 @@ func TestWhoIsAsked(t *testing.T) {
 				t.Errorf("it's told %q", note)
 			}
 		})
+	}
+}
+
+// When nobody has the model whose name the person wrote out in full, the model is told so, and who can be asked. Its little sister
+// doesn't answer in its place.
+func TestAWholeNameThatNobodyHas(t *testing.T) {
+	a := newBenchAsker(t)
+	b := newAskBench(t, a.App, pc("a", "Attic", readyModel("cedar4:4b", 4, 90)))
+	c := a.asks("Ask cedar4:120b for the rules.", askTask("the rules", `"model":"cedar4:120b"`))[0]
+	if len(b.got) > 0 || !c.Error || c.Result != "No computer lending now has cedar4:120b. Lending now: Attic (cedar4:4b)." || c.Shown != "Couldn't ask for cedar4:120b" {
+		t.Errorf("asked %v, and the model gets: %s (%s)", b.asked(), c.Result, c.Shown)
 	}
 }
 

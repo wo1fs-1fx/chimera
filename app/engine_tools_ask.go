@@ -127,7 +127,10 @@ func (ts *toolSet) askNames(a toolArgs, task string, others []DeviceView) (q *as
 			return (id == "" || d.ID == id) && slices.ContainsFunc(d.Models, func(m ModelInfo) bool { return q.names(m.Name) })
 		})
 	}
-	if base := modelBase(model); !has("") && len(base) > 3 { // written shorter: "gemma4" for gemma4:26b
+	// It may be written shorter, "gemma4" for gemma4:26b. But when nobody has one that the person wrote out in full, no other model
+	// takes its place.
+	written := strings.Contains(model, ":") && saysName(words, model)
+	if base := modelBase(model); !has("") && len(base) > 3 && !written {
 		begins, whole := func(name string) bool { return strings.HasPrefix(modelBase(name), base) }, map[string]bool{}
 		for _, d := range others {
 			for _, m := range d.Models {
