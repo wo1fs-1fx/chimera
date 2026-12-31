@@ -47,6 +47,9 @@ type tableColumn struct {
 	scale float64
 	per   string          // what it's for each of, where that's no unit: "year", "night"
 	words map[string]bool // that a line about it has
+
+	scored bool     // it has what a test gave (hydra_table_compare.go),
+	tests  []string // and by which names a page calls that test
 }
 
 // tableCell is a cell as it stands in the table.
@@ -85,14 +88,21 @@ var tableNothing = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|state
 // forms is how the lines' pages write their figures, by their addresses.
 func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all []*tableThing, forms ...map[string]tableForm) (cell tableCell, why, doubt string) {
 	value := strings.Trim(strings.TrimSpace(strings.ReplaceAll(said.value, "**", "")), "\"“”`' ")
-	if label, rest, ok := strings.Cut(value, ":"); ok && squashed(label) == squashed(c.Name) { // its own heading in front
-		value = strings.Trim(rest, "\"“”`' ")
+	for _, mark := range []string{":", " — ", " – ", " - "} { // its own heading in front
+		if label, rest, ok := strings.Cut(value, mark); ok && squashed(label) == squashed(c.Name) {
+			value = strings.Trim(rest, "\"“”`' ")
+		}
 	}
 	if c.Kind == tableWords {
 		value = c.ownPart(value, t)
 	}
-	if squashed(value) == "" || squashed(value) == squashed(c.Name) {
+	switch {
+	case squashed(value) == "" || squashed(value) == squashed(c.Name):
 		return cell, "that's no answer", ""
+	case c.echoes(value, lines):
+		return cell, "that only says again what the column is for", ""
+	case c.ofAnother() && t.isCalled(value):
+		return cell, "that's " + t.name + " itself, and this column is for another one", ""
 	}
 	form := func(url string) []tableForm {
 		for _, m := range forms {
@@ -131,6 +141,10 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 		}
 		if own := c.headedElsewhere(words, got.at, form(url)...); own != "" {
 			why = firstOf(why, "in that row it's \""+own+"\"")
+			return false
+		}
+		if len(c.tests) > 0 && !c.ofTest(words, url) {
+			why = firstOf(why, "nothing there says that it's of "+c.tests[0])
 			return false
 		}
 		if got.doubt == "" {
@@ -178,6 +192,29 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 		return cell, fmt.Sprintf("there is no line %d", said.at[0]), ""
 	}
 	return cell, firstOf(was, why) + fmt.Sprintf(". Line %d says: %s", at[0], cutAtWord(lines[at[0]-1].text, 260)), ""
+}
+
+// echoes is whether an answer only says again what the reader was told of the column: "Rival: the name of the boat it is compared to" stood in a
+// table, since the column's own words needn't stand on the page. What does stand there may be the answer, whatever the column says.
+func (c *tableColumn) echoes(value string, lines []tableLine) bool {
+	is := squashed(value)
+	return c.Kind == tableWords && len(strings.Fields(value)) > 2 && strings.Contains(squashed(c.Counts), is) && !slices.ContainsFunc(lines, func(l tableLine) bool { return strings.Contains(squashed(l.text), is) })
+}
+
+// ofAnotherRe is a column for another thing of the row's kind: the one it's compared with, the one before it. A capital may be called like its
+// country, and a boat's full name like the boat.
+var ofAnotherRe = regexp.MustCompile(`(?i)\b(?:counterparts?|rivals?|competitors?|opponents?|equivalents?|alternatives?|predecessors?|successors?|compared (?:to|with|against)|held against|replaced(?: by)?|Vorgänger\w*|Nachfolger\w*|Gegenstück|prédécesseur|successeur|predecesor|sucesor|predecessore|successore)\b`)
+
+func (c *tableColumn) ofAnother() bool {
+	return c.Kind == tableWords && ofAnotherRe.MatchString(c.Name+" "+c.Counts)
+}
+
+// isCalled is whether some words are the thing's name, in one of its forms, and nothing else.
+func (t *tableThing) isCalled(words string) bool {
+	is := strings.Join(nameTokens(namesAsideRe.ReplaceAllString(words, " ")), " ")
+	return is != "" && slices.ContainsFunc(append([]string{t.name}, t.names...), func(n string) bool {
+		return strings.Join(nameTokens(namesAsideRe.ReplaceAllString(n, " ")), " ") == is
+	})
 }
 
 // aTitleRe is a column whose words begin with the thing's own name: "Sapling: A Brief History of the Woods".
@@ -443,7 +480,7 @@ func yearsIn(s string) (all []yearAt) {
 // checkNumber finds which of the figures in the words the value is, and gives it in the column's unit.
 func (c *tableColumn) checkNumber(value, words string, f tableForm) (h tableHeld, why string) {
 	h.at = -1
-	ws := figuresOf(words, c.unit, f)
+	ws := c.withoutShares(figuresOf(words, c.unit, f))
 	for _, lang := range []string{f.lang, "en"} { // a billion is said in the page's language or in English
 		if h, why = c.oneOf(value, words, ws, f, tableForm{lang: lang, region: f.region}); why == "" || lang == "en" {
 			break
@@ -455,7 +492,7 @@ func (c *tableColumn) checkNumber(value, words string, f tableForm) (h tableHeld
 // oneOf finds which of a page's figures an answer in that form is.
 func (c *tableColumn) oneOf(value, words string, ws []tableAmount, f, answered tableForm) (h tableHeld, why string) {
 	h.at, ws, value = -1, slices.Clone(ws), leadingMinusRe.ReplaceAllString(value, "-")
-	vs := figuresOf(value, c.unit, answered)
+	vs := c.withoutShares(figuresOf(value, c.unit, answered))
 	if len(vs) > 1 && vs[0].yearLike() && vs[1].at > vs[0].end { // "2025: 1,967,367", but neither "2000 (2019)" nor "2000 employees in 3 places"
 		if between := value[vs[0].end:vs[1].at]; strings.Contains(between, ":") || !vs[1].yearLike() && !c.about(between) {
 			vs = vs[1:]
@@ -900,7 +937,7 @@ func (c *tableColumn) checkQuote(value, words string) (h tableHeld, why string) 
 
 // about is whether a line speaks of what the column holds.
 func (c *tableColumn) about(line string) bool {
-	return slices.ContainsFunc(nameTokens(line), func(w string) bool {
+	return len(c.tests) > 0 && c.ofTest(line, "") || slices.ContainsFunc(nameTokens(line), func(w string) bool {
 		if c.words[w] {
 			return true
 		}

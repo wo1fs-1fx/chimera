@@ -232,6 +232,26 @@ func cellsOf(in []*tableThing) (full, all int) {
 	return full, all
 }
 
+// thin is what's said first of a table of which less than half is there. What only shows that a thing belongs, its day or which side it's on,
+// stands in every row, or the row wouldn't be there: that counts for nothing.
+func (r *tableRun) thin(in []*tableThing) string {
+	full, all := 0, 0
+	for k, c := range r.p.Columns {
+		if slices.ContainsFunc(r.p.Limits, func(x *tableLimit) bool { return x.col == k }) && strings.TrimSpace(c.Asked) == "" || c.Kind == tableOne && r.p.compares() && r.p.names(c.Of) {
+			continue
+		}
+		for _, t := range in {
+			if all++; !t.cells[k].empty() {
+				full++
+			}
+		}
+	}
+	if 2*full >= all {
+		return ""
+	}
+	return fmt.Sprintf("Less than half of what you asked for could be found: %s of %s. For the rest, no page that was read says it.", fmtNum(full), countOf(all, "cell", "cells"))
+}
+
 // made is how a table came about, as a program counted it.
 func (r *tableRun) made(in []*tableThing) (out []string) {
 	full, all := cellsOf(in)
@@ -362,6 +382,12 @@ func (r *tableRun) markdown(in []*tableThing) string {
 // reply is the reply's words: what stands out, the table, and what isn't there.
 func (r *tableRun) reply(in []*tableThing, out []tableLeft, says []string, final bool) string {
 	var parts []string
+	thin := ""
+	if final {
+		if thin = r.thin(in); thin != "" {
+			says = append([]string{thin}, says...)
+		}
+	}
 	if len(says) > 0 {
 		parts = append(parts, strings.Join(says, " "))
 	}
@@ -380,7 +406,7 @@ func (r *tableRun) reply(in []*tableThing, out []tableLeft, says []string, final
 			notes = append(notes, fmt.Sprintf("%s, as the pages have it: %s.", c.Name, strings.TrimSuffix(tableMarks.Replace(s), ".")))
 		}
 	}
-	if full, all := cellsOf(in); final && full < all {
+	if full, all := cellsOf(in); final && full < all && thin == "" {
 		notes = append(notes, fmt.Sprintf("%s empty: no page that was read says it.", countOf(all-full, "cell is", "cells are")))
 	}
 	some := func(names []string) string { // the first of many

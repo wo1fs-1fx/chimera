@@ -694,3 +694,41 @@ func TestTheFirstOfTwoYearsBeforeChrist(t *testing.T) {
 		}
 	}
 }
+
+// A cell that only says again what the column is for is empty, and so is one that has the row's own name where another one's is wanted. A capital
+// may be called like its country.
+func TestACellThatSaysNothing(t *testing.T) {
+	elk, fern := &tableThing{names: []string{"Elk 5"}}, &tableThing{names: []string{"Fern 2"}}
+	land := &tableThing{names: []string{"Moorland"}}
+	for _, x := range []*tableThing{elk, fern, land} {
+		(&tablePlan{}).settle(x)
+	}
+	rival := aColumn(tableWords, "Motor Boat", "", "compared to", "motor boat")
+	rival.Counts = "the name of the motor boat it is compared to"
+	next := aColumn(tableWords, "Successor", "", "followed by")
+	capital := aColumn(tableWords, "Capital", "", "capital")
+	hull := aColumn(tableWords, "Hull", "", "hull")
+	hull.Counts = "what its hull is made of, like oak and steel"
+	for _, x := range []struct {
+		c          *tableColumn
+		t          *tableThing
+		said, line string
+		want, why  string
+	}{
+		{rival, elk, "Motor Boat — the name of the motor boat it is compared to", "Elk 5 has a motor and a name, compared to others.", "", "only says again what the column is for"},
+		{rival, elk, "the name of the motor boat it is compared to", "Elk 5 has a motor and a name, compared to others.", "", "only says again what the column is for"},
+		{rival, elk, "Motor Boat — Fern 2", "Elk 5 is faster than Fern 2.", "Fern 2", ""},
+		{rival, elk, "Motor Boat", "Elk 5 is a motor boat.", "", "that's no answer"},
+		{rival, elk, "Elk 5", "Test: HTX | Elk 5: 61.5 | Fern 2: 70.1", "", "that's Elk 5 itself, and this column is for another one"},
+		{rival, elk, "Fern 2", "Elk 5 is faster than Fern 2.", "Fern 2", ""},
+		{next, elk, "Elk 5", "Elk 5 was followed by nothing.", "", "that's Elk 5 itself"},
+		{next, elk, "Elk 5 Mark II", "Elk 5 was followed by the Elk 5 Mark II.", "Elk 5 Mark II", ""},
+		{capital, land, "Moorland", "Moorland's capital is Moorland as well.", "Moorland", ""},
+		{hull, elk, "oak and steel", "Elk 5 has a hull of oak and steel.", "oak and steel", ""},
+	} {
+		cell, why, _ := x.c.hold(tableSaid{value: x.said, at: []int{1}}, []tableLine{{x.line, "https://a.example/"}}, x.t, []*tableThing{elk, land})
+		if cell.Value != x.want || (x.why == "") != (why == "") || !strings.Contains(why, x.why) {
+			t.Errorf("%s, %q: %q, for %q", x.c.Name, x.said, cell.Value, why)
+		}
+	}
+}

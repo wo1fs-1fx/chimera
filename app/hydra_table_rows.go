@@ -48,6 +48,8 @@ type tableRun struct {
 
 	forms sync.Map // how each page writes its figures, by its address
 
+	results map[int][]tableResult // rows of tests' results on any page, by their column (hydra_table_compare.go)
+
 	fits map[*tableThing]*tableSuits // whether they're what the message asked for
 
 	shown tableShown // hydra_table_out.go
@@ -184,6 +186,7 @@ func (r *tableRun) fetch(ctx context.Context) {
 			r.mu.Lock()
 			t.pages, t.got, t.unread = pages, true, why
 			r.mu.Unlock()
+			r.noteResults(t, pages)
 		}()
 	}
 	wg.Wait()
@@ -280,6 +283,7 @@ func (r *tableRun) more(ctx context.Context, t *tableThing, cols []int) {
 		q += " " + r.p.Columns[k].Name
 	}
 	pages, _ := r.searched(ctx, t, q, have)
+	r.noteResults(t, pages)
 	r.mu.Lock()
 	t.pages, t.looking = append(have, pages...), false
 	r.mu.Unlock()
@@ -331,7 +335,7 @@ func (r *tableRun) linesFor(t *tableThing, cols []int, most int) (out []tableLin
 			most -= utf8.RuneCountInString(l)
 		}
 	}
-	return out
+	return append(out, r.elsewhere(t, cols, out)...)
 }
 
 // passage is the lines of a page that fit: its beginning, then those that have most to do with the columns, in their order.
@@ -368,6 +372,9 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 		own := map[int]float64{}
 		for _, i := range is {
 			s := weigh
+			if len(c.tests) > 0 && c.ofTest(lines[i], "") { // many a line speaks of scores, and few of this test's
+				s *= 4
+			}
 			if hasDigit(lines[i]) && slices.Contains([]string{tableNumber, tableYear, tableDate}, c.Kind) {
 				s *= 1.6
 			}
@@ -531,16 +538,32 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 	if belongs == nil && len(answers) == 0 {
 		return told, errors.New("it didn't answer in the form")
 	}
-	if belongs != nil && !*belongs && !r.own && len(r.p.Belongs) > 0 {
-		rank := ""
+	none := "" // why its reason is none, as a program can tell
+	if belongs != nil && !*belongs && !r.own {
+		none = r.p.noReason(why)
+	}
+	if belongs != nil && !*belongs && !r.own && (none != "" || len(r.p.Belongs) > 0) {
+		rank, when := "", strings.Join(r.p.Belongs, "; ")
 		if r.p.many > 0 {
 			rank = fmt.Sprintf(tableRowRank, r.p.many)
 		}
-		q.Chat, q.Words = said.Chat, fmt.Sprintf(tableRowBroken, firstOf(why, "no reason"), strings.Join(r.p.Belongs, "; "), rank)
+		q.Chat, q.Words = said.Chat, fmt.Sprintf(tableRowBroken, firstOf(why, "no reason"), when, rank)
+		if none != "" {
+			if when != "" {
+				when = " It belongs when: " + when + "."
+			}
+			q.Words = fmt.Sprintf(tableRowNoReason, why, none, when)
+		}
 		if again, err := r.ask(ctx, on, q); err == nil {
-			if b, w, a := readAnswers(again.Text, len(cols)); (b != nil && *b || b == nil && len(a) > 0) && (!r.unsupported(t) || itsPlaceRe.MatchString(why)) {
+			b, w, a := readAnswers(again.Text, len(cols))
+			switch yes := b != nil && *b || b == nil && len(a) > 0; {
+			case yes && (none != "" || !r.unsupported(t) || itsPlaceRe.MatchString(why)):
 				said, belongs, answers = again, b, a
-			} else {
+			case none != "" && (w == "" || r.p.noReason(w) != ""): // it has no other one, so the row stays, and somebody else reads what it says
+				said, belongs, answers = again, nil, map[int]tableSaid{}
+			case none != "":
+				why = w
+			default:
 				why = firstOf(why, w)
 			}
 		} else if ctx.Err() != nil || errors.Is(err, errHydraAway) {

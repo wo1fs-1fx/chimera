@@ -102,7 +102,7 @@ func (p *tablePlan) asSaid(said []map[int]string) {
 	}
 	var stay, gone, out []string
 	for i, s := range p.Belongs {
-		if added, found, all := votes(i + 2); added > 1 && 2*added > all && found == 0 && !letsMoreRe.MatchString(s) {
+		if added, found, all := votes(i + 2); added > 1 && 2*added > all && found == 0 && !letsMoreRe.MatchString(s) && !(p.compares() && letsBoth(s)) {
 			gone = append(gone, s)
 		} else {
 			stay = append(stay, s)
