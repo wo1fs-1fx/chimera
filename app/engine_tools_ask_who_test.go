@@ -23,6 +23,7 @@ type askBench struct {
 	now     map[string]int // questions each has now, and the most it had at a time
 	most    map[string]int
 	stopped int
+	run     map[string]time.Duration // a computer that's at somebody else's run is always seen busy: a question gets its turn after so long (none: never)
 }
 
 type askGot struct {
@@ -33,7 +34,7 @@ type askGot struct {
 // newAskBench has an app ask these computers, and the times it goes by be short: a second is a hundredth of one.
 func newAskBench(t *testing.T, a *App, ds ...DeviceView) *askBench {
 	t.Helper()
-	b := &askBench{ds: ds, does: map[string]func(context.Context, submitReq, func(genEvent)) genEvent{}, now: map[string]int{}, most: map[string]int{}}
+	b := &askBench{ds: ds, does: map[string]func(context.Context, submitReq, func(genEvent)) genEvent{}, now: map[string]int{}, most: map[string]int{}, run: map[string]time.Duration{}}
 	run, lend, silent, rate, none := askRunPrompt, jobLenders, jobSilent, jobReadRate, jobsNoneFor
 	was := []time.Duration{askTime, askTicks, askNet, askStands, askMulls, askLetsGo}
 	askTime, askTicks, askNet, askStands, askMulls, askLetsGo = 6*time.Second, 10*time.Millisecond, 30*time.Millisecond, 200*time.Millisecond, 2400*time.Millisecond, 300*time.Millisecond
@@ -54,6 +55,10 @@ func newAskBench(t *testing.T, a *App, ds ...DeviceView) *askBench {
 		b.most[r.Target] = max(b.most[r.Target], b.now[r.Target])
 		does := b.does[r.Target]
 		on := slices.IndexFunc(b.ds, func(d DeviceView) bool { return d.ID == r.Target })
+		var d DeviceView
+		if on >= 0 {
+			d = b.ds[on]
+		}
 		b.mu.Unlock()
 		defer func() {
 			b.mu.Lock()
@@ -66,7 +71,12 @@ func newAskBench(t *testing.T, a *App, ds ...DeviceView) *askBench {
 		if on < 0 {
 			return genEvent{Type: "error", Error: "No device is lending a model right now."}
 		}
-		emit(genEvent{Type: "assigned", DeviceName: b.ds[on].Name, Owner: b.ds[on].Owner, Model: r.Model})
+		for came := time.Now(); !b.gives(r.Target, came); time.Sleep(2 * time.Millisecond) { // in line at the network's host
+			if ctx.Err() != nil {
+				return genEvent{Type: "cancelled"}
+			}
+		}
+		emit(genEvent{Type: "assigned", DeviceName: d.Name, Owner: d.Owner, Model: r.Model})
 		if does == nil {
 			does = answersAfter(0)
 		}
@@ -77,6 +87,16 @@ func newAskBench(t *testing.T, a *App, ds ...DeviceView) *askBench {
 		askTime, askTicks, askNet, askStands, askMulls, askLetsGo = was[0], was[1], was[2], was[3], was[4], was[5]
 	})
 	return b
+}
+
+// gives is whether the network's host gives a question that came then to a computer: once somebody else's steps leave it a place, or
+// after the step of a run that was there.
+func (b *askBench) gives(id string, came time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	i := slices.IndexFunc(b.ds, func(d DeviceView) bool { return d.ID == id })
+	turn, run := b.run[id]
+	return i < 0 || b.ds[i].Busy < max(b.ds[i].Slots, 1) || run && time.Since(came) > turn
 }
 
 // benchAsker is an app in a network whose other computers a bench makes up.
@@ -255,6 +275,8 @@ func TestWhatTheLineSaysOfThoseAtWork(t *testing.T) {
 		return &askOne{runs: true, ran: ran, at: askSeat{d: DeviceView{ID: name, Name: name, Owner: owner}}}
 	}
 	attic, loft, tower, waits := at("Attic", "Sam", "m:30b"), at("Loft", "Sam", ""), at("Tower", "Robin", "m:30b"), &askOne{waits: true}
+	lines := at("Loft", "Sam", "")
+	lines.at.starts = 60
 	for _, c := range []struct {
 		asks []*askOne
 		want string
@@ -264,6 +286,7 @@ func TestWhatTheLineSaysOfThoseAtWork(t *testing.T) {
 		{[]*askOne{attic, waits}, "Waiting for Attic's m:30b to answer, with one more to ask… 40 s"},
 		{[]*askOne{attic, attic}, "Waiting for Attic to answer two questions… 40 s"},
 		{[]*askOne{{}, loft}, "Handing the job to Loft… 40 s"},
+		{[]*askOne{lines}, "Waiting for a turn at Loft… 40 s"},
 		{[]*askOne{waits}, "Waiting for a computer that's free… 40 s"},
 		{[]*askOne{{}}, ""},
 	} {
@@ -447,6 +470,86 @@ func TestAFreeComputerIsAskedInTheEnd(t *testing.T) {
 	got := a.asks("", askTask("the rules"), askTask("the story"), askTask("the names"))
 	if got[0].Error || got[1].Error || got[2].Error || b.most["a"]+b.most["l"] != 2 || b.most["c"] != 0 {
 		t.Errorf("the quick ones at two of three questions: asked %v: %s", b.asked(), mustJSON(got))
+	}
+}
+
+// Where every computer is at somebody else's run, which sends its next step the moment one ends, a question gets in line there after
+// two minutes, and has its turn. How long it was in line doesn't count against its answer, nor against that computer.
+func TestAQuestionHasItsTurnBesideARun(t *testing.T) {
+	a := newBenchAsker(t)
+	at := func(id, name string, speed float64) DeviceView {
+		d := pc(id, name, readyModel("m:30b", 30, speed))
+		d.Busy = 1
+		return d
+	}
+	b := newAskBench(t, a.App, at("a", "Attic", 50))
+	askTime = 2 * time.Second // as ten minutes: two of them are 400 ms
+	b.run["a"], b.does["a"] = 1700*time.Millisecond, func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+		time.Sleep(500 * time.Millisecond) // it reads it: with its time in line that's longer than one may say nothing
+		return answersAfter(400*time.Millisecond)(ctx, r, say)
+	}
+	if c := a.asks("", askTask("the rules"))[0]; !strings.HasPrefix(c.Result, "The answer from m:30b on Attic (9 tokens") || c.Secs < 2.9 {
+		t.Errorf("a long step before it: after %.1f s the model gets: %s", c.Secs, c.Result)
+	}
+	b.does["a"] = func(context.Context, submitReq, func(genEvent)) genEvent {
+		return genEvent{Type: "error", Error: "out of memory"}
+	}
+	if c := a.asks("", askTask("the rules"))[0]; !strings.HasPrefix(c.Result, "No answer. m:30b on Attic couldn't do it: out of memory (0 s).") || c.Secs < 1.7 {
+		t.Errorf("it broke off after that: after %.1f s the model gets: %s", c.Secs, c.Result)
+	}
+
+	// Several questions: one in line at each computer, and the next where one has been answered.
+	b = newAskBench(t, a.App, at("a", "Attic", 50), at("l", "Loft", 40))
+	askTime = 2 * time.Second
+	b.run["a"], b.run["l"] = 200*time.Millisecond, 300*time.Millisecond
+	got := a.asks("", askTask("the rules"), askTask("the story"), askTask("the names"))
+	if got[0].Error || got[1].Error || got[2].Error || b.most["a"] != 1 || b.most["l"] != 1 || len(b.got) != 3 {
+		t.Errorf("three questions: asked %v: %s", b.asked(), mustJSON(got))
+	}
+
+	// One computer is long at a question of this step, and slow: the others don't wait for that one, but get in line at the run. The slow
+	// one isn't lined up for either while a quick one is at a question of this step.
+	slow := pc("s", "Shed", readyModel("m:30b", 30, 12))
+	b = newAskBench(t, a.App, at("a", "Attic", 50), slow)
+	askTime = 2 * time.Second
+	b.run["a"], b.does["s"] = 100*time.Millisecond, answersAfter(1800*time.Millisecond)
+	got = a.asks("", askTask("the rules"), askTask("the story"), askTask("the names"))
+	if got[0].Error || got[1].Error || got[2].Error || b.most["s"] != 1 || len(b.got) != 3 || max(got[1].Secs, got[2].Secs) > 1.7 {
+		t.Errorf("one is long at one of them: asked %v: %s", b.asked(), mustJSON(got))
+	}
+	b = newAskBench(t, a.App, pc("a", "Attic", readyModel("m:30b", 30, 50)), at("s", "Shed", 12))
+	askTime = 2 * time.Second
+	b.run["s"], b.does["a"] = 50*time.Millisecond, answersAfter(700*time.Millisecond)
+	if got = a.asks("", askTask("the rules"), askTask("the story")); got[0].Error || got[1].Error || b.most["s"] != 0 {
+		t.Errorf("a quick one is at one of them: asked %v: %s", b.asked(), mustJSON(got))
+	}
+
+	// It leaves the line for a computer that comes free, and nobody hears of the one that never had it: a small one after two more minutes.
+	for name, c := range map[string]struct {
+		m           ModelInfo
+		least, most float64
+	}{"a good one": {readyModel("m:30b", 30, 40), .9, 1.5}, "a small one": {readyModel("pebble:4b", 4, 90), 1.5, 3}} {
+		loft := pc("l", "Loft", c.m)
+		loft.Busy = 1
+		b = newAskBench(t, a.App, at("a", "Attic", 50), loft)
+		askTime = 4 * time.Second // two minutes of it are 800 ms
+		time.AfterFunc(900*time.Millisecond, func() { b.mu.Lock(); b.ds[1].Busy = 0; b.mu.Unlock() })
+		if got := a.asks("", askTask("the rules"))[0]; !strings.HasPrefix(got.Result, "The answer from "+c.m.Name+" on Loft (9 tokens") || got.Secs < c.least || got.Secs > c.most || strings.Join(b.asked(), ", ") != "the rules → a m:30b, the rules → l "+c.m.Name {
+			t.Errorf("%s comes free: asked %v, and after %.1f s the model gets: %s", name, b.asked(), got.Secs, got.Result)
+		}
+	}
+
+	// Its computer stops lending while it's in line: the network's host says so after a while, and another one has it.
+	b = newAskBench(t, a.App, pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)))
+	run := askRunPrompt
+	askRunPrompt = func(_ *App, ctx context.Context, r submitReq, emit func(genEvent)) genEvent {
+		if r.Target == "a" {
+			return genEvent{Type: "error", Error: "No device that can run this is lending right now."}
+		}
+		return run(a.App, ctx, r, emit)
+	}
+	if got := a.asks("", askTask("the rules"))[0]; !strings.HasPrefix(noSecs(got.Result), "[Chimera: m:30b on Attic stopped lending before it could begin (N s). So it went to the one below.]\nThe answer from m:30b on Loft") {
+		t.Errorf("it stops lending: the model gets: %s", got.Result)
 	}
 }
 
@@ -649,6 +752,19 @@ func TestAComputerThatsTakenNextIsntFree(t *testing.T) {
 	b.ds = append(b.ds, tower)
 	if !r.elsewhere(at) {
 		t.Error("with one that waits and two free, none is")
+	}
+	// Of two that are in line somewhere only the first leaves it for one that comes free, and none that's at work is called off for that.
+	attic.Busy, tower.Busy = 1, 1
+	b.ds = []DeviceView{attic, loft, tower}
+	first := &askOne{n: 3, task: "the names", est: 100, runs: true, since: time.Now(), at: askSeat{d: attic, m: attic.Models[0]}}
+	second := &askOne{n: 4, task: "the rest", est: 100, runs: true, since: time.Now(), at: askSeat{d: tower, m: tower.Models[0]}}
+	at.whom = "Attic"
+	r.asks = []*askOne{first, second}
+	if !r.elsewhere(first) || r.elsewhere(second) {
+		t.Errorf("two in line: the first may leave it %v, the second %v", r.elsewhere(first), r.elsewhere(second))
+	}
+	if r.asks = []*askOne{at, first}; r.elsewhere(at) {
+		t.Error("one that's at work is called off for a computer that one in line gets")
 	}
 }
 
@@ -936,12 +1052,25 @@ func TestTheNamesAPersonGivesAModel(t *testing.T) {
 	}
 }
 
-// Through a real network's host: two questions of one step for two computers that lend are written at the same time, without
-// thinking, in a window with room for a whole answer that ends when it's full.
-func TestQuestionsReachTwoComputersOfANetwork(t *testing.T) {
+// askNetwork is a network with a real host, a computer that asks in it, and others that lend a model in a made-up Ollama.
+type askNetwork struct {
+	hub   *Hub
+	asker *App
+
+	mu        sync.Mutex
+	got       []map[string]any // what those Ollamas were asked
+	now, most int              // how many of them are at an answer, and were at a time
+}
+
+// newAskNetwork has these computers lend, each known by its small first letter. An answer takes one of them so long.
+func newAskNetwork(t *testing.T, takes time.Duration, names ...string) *askNetwork {
+	t.Helper()
 	h := helperTestHub(t)
 	hubSrv := httptest.NewServer(h.routes())
-	defer hubSrv.Close()
+	t.Cleanup(func() {
+		hubSrv.CloseClientConnections() // one that still asks for work would hold this up for 25 seconds
+		hubSrv.Close()
+	})
 	joined := func(id, name, ollama string) *App {
 		a := NewApp(t.TempDir(), 0, 0, ollama)
 		a.sysMu.Lock()
@@ -956,11 +1085,11 @@ func TestQuestionsReachTwoComputersOfANetwork(t *testing.T) {
 		h.mu.Unlock()
 		return a
 	}
-	asker := joined("me", "Studio", "http://127.0.0.1:1")
-	var mu sync.Mutex
-	var got []map[string]any
-	now, most := 0, 0
-	for id, name := range map[string]string{"a": "Attic", "l": "Loft"} {
+	n := &askNetwork{hub: h, asker: joined("me", "Studio", "http://127.0.0.1:1")}
+	var ids []string
+	for _, name := range names {
+		id := strings.ToLower(name[:1])
+		ids = append(ids, id)
 		o := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/version":
@@ -978,21 +1107,21 @@ func TestQuestionsReachTwoComputersOfANetwork(t *testing.T) {
 					w.Write([]byte(`{"done":true}`))
 					return
 				}
-				mu.Lock()
-				got = append(got, req)
-				now++
-				most = max(most, now)
-				mu.Unlock()
-				time.Sleep(time.Second)
-				mu.Lock()
-				now--
-				mu.Unlock()
+				n.mu.Lock()
+				n.got = append(n.got, req)
+				n.now++
+				n.most = max(n.most, n.now)
+				n.mu.Unlock()
+				time.Sleep(takes)
+				n.mu.Lock()
+				n.now--
+				n.mu.Unlock()
 				fmt.Fprintf(w, "%s\n", mustJSON(map[string]any{"message": map[string]string{"role": "assistant", "content": "From " + name + "."}, "done": true, "done_reason": "stop", "eval_count": 9, "eval_duration": 1e9, "prompt_eval_count": 40}))
 			default:
 				w.Write([]byte(`{}`))
 			}
 		}))
-		defer o.Close()
+		t.Cleanup(o.Close)
 		w := joined(id, name, o.URL)
 		w.ollama.check()
 		go w.node.membershipLoop()
@@ -1000,26 +1129,94 @@ func TestQuestionsReachTwoComputersOfANetwork(t *testing.T) {
 		if err := w.node.Connect(); err != nil {
 			t.Fatal(err)
 		}
-		defer w.node.Disconnect("now")
+		t.Cleanup(func() { w.node.Disconnect("now") })
 	}
-	waitFor(t, "both to lend", func() bool {
+	waitFor(t, "all of them to lend", func() bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		a, l := h.st.Devices["a"], h.st.Devices["l"]
-		return a.lending && l.lending && len(a.models) > 0 && len(l.models) > 0
+		return !slices.ContainsFunc(ids, func(id string) bool { return !h.st.Devices[id].lending || len(h.st.Devices[id].models) == 0 })
 	})
-	ts := &toolSet{app: asker, engine: "x", set: toolSetVersion, short: true}
+	return n
+}
+
+// Through a real network's host: two questions of one step for two computers that lend are written at the same time, without
+// thinking, in a window with room for a whole answer that ends when it's full.
+func TestQuestionsReachTwoComputersOfANetwork(t *testing.T) {
+	n := newAskNetwork(t, time.Second, "Attic", "Loft")
+	ts := &toolSet{app: n.asker, engine: "x", set: toolSetVersion, short: true}
 	res := runStep(ts, stepCalls("ask_computer", askTask("the rules"), "ask_computer", askTask("the story")))
 	both := res[0].Result + res[1].Result
-	mu.Lock()
-	defer mu.Unlock()
-	if res[0].Error || res[1].Error || !strings.Contains(both, "The answer from mid:14b on Attic") || !strings.Contains(both, "From Loft.") || most != 2 || len(got) != 2 {
-		t.Fatalf("%d at a time, %d asked: %s", most, len(got), mustJSON(res))
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if res[0].Error || res[1].Error || !strings.Contains(both, "The answer from mid:14b on Attic") || !strings.Contains(both, "From Loft.") || n.most != 2 || len(n.got) != 2 {
+		t.Fatalf("%d at a time, %d asked: %s", n.most, len(n.got), mustJSON(res))
 	}
-	for _, r := range got {
+	for _, r := range n.got {
 		o, _ := r["options"].(map[string]any)
 		if r["think"] != false || r["shift"] != false || o["num_predict"] != float64(jobRoom) || o["num_ctx"].(float64) < jobRoom {
 			t.Errorf("asked with think %v, shift %v, %v", r["think"], r["shift"], o)
 		}
 	}
+}
+
+// Through one too: the only computer that lends is at a run that always has its next step at the host. Both questions of a step have
+// their turn there, one after the other, and Stop takes one out of that line.
+func TestQuestionsHaveTheirTurnBesideARealRun(t *testing.T) {
+	n := newAskNetwork(t, 150*time.Millisecond, "Attic")
+	was := []time.Duration{askTime, askTicks, askNet, askStands}
+	askTime, askTicks, askNet, askStands = 5*time.Second, 20*time.Millisecond, 100*time.Millisecond, 200*time.Millisecond // two minutes are a second
+	ctx, stop := context.WithCancel(context.Background())
+	var run sync.WaitGroup
+	defer func() {
+		stop()
+		run.Wait()
+		askTime, askTicks, askNet, askStands = was[0], was[1], was[2], was[3]
+	}()
+	for range 2 {
+		run.Add(1)
+		go func() {
+			defer run.Done()
+			for ctx.Err() == nil {
+				n.asker.runPrompt(ctx, submitReq{Model: "mid:14b", Target: "a", NotHere: true, Messages: []ChatMessage{{Role: "user", Content: "The run's next step."}}}, func(genEvent) {}, nil)
+			}
+		}()
+	}
+	waitFor(t, "the run to be at work", func() bool { n.mu.Lock(); defer n.mu.Unlock(); return len(n.got) > 2 })
+	ts := &toolSet{app: n.asker, engine: "x", set: toolSetVersion, short: true}
+	for i, c := range runStep(ts, stepCalls("ask_computer", askTask("the rules"), "ask_computer", askTask("the story"))) {
+		if c.Error || !strings.HasPrefix(c.Result, "The answer from mid:14b on Attic") || c.Secs > 5 {
+			t.Errorf("question %d, after %.1f s: %s", i+1, c.Secs, c.Result)
+		}
+	}
+
+	asked, call := context.WithCancel(context.Background())
+	defer call()
+	said := make(chan string, 1)
+	go func() {
+		res, _, _ := ts.run(asked, "ask_computer", json.RawMessage(askTask("the names")))
+		said <- res
+	}()
+	var step *hubStep
+	waitFor(t, "a question to be in line", func() bool {
+		n.hub.mu.Lock()
+		defer n.hub.mu.Unlock()
+		if i := slices.IndexFunc(n.hub.queue, func(st *hubStep) bool { return st.Messages[len(st.Messages)-1].Content == "the names" }); i >= 0 {
+			step = n.hub.queue[i]
+		}
+		return step != nil
+	})
+	call()
+	select {
+	case res := <-said:
+		if !strings.HasPrefix(res, "Stopped: the person stopped the reply") {
+			t.Errorf("stopped in line: %s", res)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("one in line doesn't hear of Stop")
+	}
+	waitFor(t, "the line to be without it", func() bool {
+		n.hub.mu.Lock()
+		defer n.hub.mu.Unlock()
+		return step.Status == "cancelled" && !slices.Contains(n.hub.queue, step)
+	})
 }
