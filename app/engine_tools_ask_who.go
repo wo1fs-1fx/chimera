@@ -53,7 +53,7 @@ var (
 	askTime   = 10 * time.Minute // for one question, from when it's first asked
 	askTicks  = time.Second      // how often it's looked how they get on
 	askNet    = 3 * time.Second  // and how the network stands, while one of them waits for a computer
-	askStands = 20 * time.Second // how long a question may stand still for its computer's own person, with another computer free
+	askStands = 20 * time.Second // how long a question may stand still for its computer's own person, with another computer free: longer once there's something of an answer (ask)
 	askMulls  = 4 * time.Minute  // and how long a model may only think about it, with one free
 	askLetsGo = 5 * time.Second  // how long one that was called off is waited for
 	askHears  = 2 * time.Second  // and how long the network's word on who is free
@@ -63,6 +63,7 @@ var (
 var (
 	errAskLate   = errors.New("its time was up")
 	errAskSilent = errors.New("it hadn't said a word")
+	errAskStands = errors.New("it stood still for its own person")
 	errAskMulled = errors.New("it had only thought")
 )
 
@@ -113,9 +114,9 @@ type askTry struct {
 	device, owner, model string
 	took                 time.Duration
 	text                 string // its answer ("": none)
-	cut                  string // why that isn't whole ("": it is)
+	cut                  string // why that isn't whole ("": it is), or what there is of one (part)
 	why                  string // and why there's none, in words that go after its name
-	part                 string // what there was of one when it broke off: better than nothing, once nobody else can have the question
+	part                 string // what there was of one when it ended early: better than nothing, once nobody else can have the question
 	final                genEvent
 	reached              bool // a computer had it
 	silent               bool // and never said a word
@@ -554,7 +555,7 @@ func (q *askOne) takePart() {
 	}
 	for i := n - 1; i >= 0; i-- {
 		if t := q.tries[i]; t.part != "" {
-			t.text, t.cut = t.part, "cut off there: "+strings.TrimPrefix(t.why, askCouldnt)
+			t.text = t.part
 			q.tries = append(slices.Delete(q.tries, i, i+1), t)
 			return
 		}
@@ -634,7 +635,7 @@ type askHeard struct {
 	answer               strings.Builder
 	thought              int       // characters of its thinking
 	word                 time.Time // when its first word came
-	stands               time.Time // since when it stands still for that computer's own person,
+	stands               time.Time // since when it stands still for that computer's own person, till it says that it goes on,
 	standsFor            string    // and what it says of that
 	now                  nowDoing  // what it does, for the Helpers panel (helper_now.go)
 }
@@ -657,10 +658,11 @@ func (h *askHeard) event(ev genEvent) bool {
 		} else if h.standsFor = why; h.stands.IsZero() {
 			h.stands = time.Now()
 		}
-	case "requeued": // its computer lost it: it's answered from its start again
+	case "requeued": // its computer lost it: it's answered from its start again, and whoever takes it next reads it first
 		h.answer.Reset()
 		h.word, h.thought = time.Time{}, 0
-		h.now.is = "" // whoever takes it next reads it first
+		h.stands, h.standsFor = time.Time{}, "" // (a pause was that computer's)
+		h.now.is = ""
 	case "delta", "replay":
 		if ev.Type == "replay" {
 			h.answer.Reset()
@@ -668,18 +670,13 @@ func (h *askHeard) event(ev genEvent) bool {
 		}
 		h.answer.WriteString(ev.Content)
 		h.thought += len(ev.Thinking)
-		if ev.Content+ev.Thinking != "" {
-			h.stands, h.standsFor = time.Time{}, ""
-			if h.word.IsZero() {
-				h.word = time.Now()
-			}
+		if ev.Content+ev.Thinking != "" && h.word.IsZero() { // (a model that stands still writes for three seconds every half minute)
+			h.word = time.Now()
 		}
 		h.now.heard(ev.Content, ev.Thinking)
 	}
 	return true
 }
-
-const askCouldnt = "couldn't do it: " // and what the computer says
 
 // ask puts a question to one computer and waits for what comes of it, for as long as that computer may take.
 func (r *askRound) ask(ctx context.Context, q *askOne, s askSeat) (t askTry) {
@@ -725,6 +722,7 @@ func (r *askRound) ask(ctx context.Context, q *askOne, s askSeat) (t askTry) {
 	// goes is whether another computer can have it instead. One that thinks or stands still is called off only for that: with the
 	// question on its last computer, or half of its time gone, what it's at would be thrown away for nobody.
 	moves, goes := false, func() bool { return q.mayMove(len(q.tries)+1) && r.elsewhere(q) }
+	stood := "" // what it stood still for, when that ended it
 wait:
 	for {
 		select {
@@ -736,7 +734,13 @@ wait:
 			break wait
 		case <-tick.C:
 			h.mu.Lock()
-			quiet, stands := h.word.IsZero(), !h.stands.IsZero() && time.Since(h.stands) > askStands
+			quiet, stands, still := h.word.IsZero(), "", askStands
+			if !quiet { // what it has written is worth waiting for, and for as long as it took: another one has to begin anew
+				still = max(still, h.stands.Sub(h.word))
+			}
+			if !h.stands.IsZero() && time.Since(h.stands) > still {
+				stands = h.standsFor
+			}
 			mulls := !quiet && h.answer.Len() == 0 && time.Since(h.word) > askMulls
 			h.mu.Unlock()
 			switch been := time.Since(began); {
@@ -745,9 +749,9 @@ wait:
 				call(errAskLate)
 			case been > 2*silent && quiet, been > silent && quiet && r.elsewhere(q): // it's most likely dead: that's soon enough known
 				call(errAskSilent)
-			case stands && goes():
-				moves = true
-				call(errAskSilent)
+			case stands != "" && goes():
+				moves, stood = true, stands
+				call(errAskStands)
 			case mulls && goes():
 				moves = true
 				call(errAskMulled)
@@ -760,32 +764,39 @@ wait:
 	t = askTry{device: firstOf(h.device, s.d.Name), owner: firstOf(h.owner, s.d.Owner), model: firstOf(h.model, req.Model), took: time.Since(began), final: final,
 		reached: h.device != "" || h.model != "", lost: final.Error == stepLost, moves: moves}
 	text, why := strings.TrimSpace(h.answer.String()), context.Cause(actx)
-	switch {
+	t.part, t.cut = enoughWords(wholeLines(text)), "cut off there" // whatever ended it: what it has written isn't thrown away
+	if errors.Is(why, errAskLate) || errors.Is(why, errAskSilent) {
+		stood = h.standsFor
+	}
+	switch called := why != nil; {
 	case ctx.Err() != nil:
 	case final.Type == "done" && text != "":
-		t.text = text
+		t.text, t.cut = text, ""
 		switch {
 		case final.Circles:
 			t.cut = "stopped where it began to say the same things over again"
 		case final.DoneReason == "length":
 			t.cut = "cut off at its length limit"
 		}
-	case errors.Is(why, errAskLate) && enoughWords(wholeLines(text)) != "":
-		t.text, t.cut = wholeLines(text), "cut off, since its "+durWords(askTime)+" were up"
-	case errors.Is(why, errAskSilent) && h.standsFor != "":
-		t.why, t.silent = "couldn't begin: "+h.standsFor, true
-	case errors.Is(why, errAskSilent) || errors.Is(why, errAskLate) && text == "" && h.thought == 0:
+	case errors.Is(why, errAskLate) && t.part != "":
+		t.text, t.cut = t.part, "cut off, since its "+durWords(askTime)+" were up"
+	case stood != "" && h.word.IsZero():
+		t.why, t.silent = "couldn't begin: "+stood, true
+	case stood != "":
+		t.why, t.cut = "stood still: "+stood, "cut off there: "+stood
+	case called && h.word.IsZero():
 		t.why, t.silent = "didn't say a word", true
-	case errors.Is(why, errAskMulled), errors.Is(why, errAskLate) && text == "", final.Type == "done" && h.thought > 0:
+	case called && text == "", final.Type == "done" && h.thought > 0:
 		t.why = "only thought, and wrote no answer"
-	case errors.Is(why, errAskLate):
+	case called:
 		t.why = "had hardly begun to answer"
 	case final.Type == "done":
 		t.why = "ended without writing anything"
 	case final.Type == "cancelled":
-		t.why, t.part = "was stopped there", enoughWords(wholeLines(text))
+		t.why, t.cut = "was stopped there", "cut off there: it was stopped"
 	default:
-		t.why, t.part = askCouldnt+strings.TrimSuffix(firstOf(final.Error, "it doesn't say why"), "."), enoughWords(wholeLines(text))
+		said := strings.TrimSuffix(firstOf(final.Error, "it doesn't say why"), ".")
+		t.why, t.cut = "couldn't do it: "+said, "cut off there: "+said
 	}
 	return t
 }
