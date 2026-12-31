@@ -116,7 +116,7 @@ func (ts *toolSet) askNames(a toolArgs, task string, others []DeviceView) (q *as
 			}
 			return nil, fmt.Sprintf("%s isn't lending in this network right now. %s", computer, lendingWords(others)), "Couldn't ask " + computer
 		}
-		q.sureComputer = saysName(words, where)
+		q.sureComputer = saysName(words, where) || askWantsComputers.MatchString(words)
 	}
 	if model == "" || len(others) == 0 {
 		return q, "", ""

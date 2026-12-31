@@ -789,6 +789,36 @@ func TestWhoIsAsked(t *testing.T) {
 	}
 }
 
+// "Ask each of my computers" is the person's own wish for each of them: the slow one is asked too, and so is one with only a small
+// model that has to be loaded. No quick one answers twice instead.
+func TestEachOfMyComputersIsAsked(t *testing.T) {
+	a := newBenchAsker(t)
+	cold := readyModel("pebble:4b", 4, 30)
+	cold.Loaded, cold.StartSecs = false, 40
+	b := newAskBench(t, a.App, pc("a", "Attic", readyModel("river4:35b", 35, 55)), pc("c", "Cellar", readyModel("stone3:30b", 30, 9)), pc("s", "Shed", cold))
+	a.asks("Ask each of my computers for a haiku, and tell me what each one wrote.",
+		askTask("a haiku on rain", `"computer":"Cellar"`), askTask("a haiku on snow", `"computer":"Attic"`), askTask("a haiku on fog", `"computer":"Shed"`))
+	got := b.asked()
+	if slices.Sort(got); !slices.Equal(got, []string{"a haiku on fog → s pebble:4b", "a haiku on rain → c stone3:30b", "a haiku on snow → a river4:35b"}) {
+		t.Errorf("asked %v", got)
+	}
+	for words, want := range map[string]bool{
+		"ask each of my computers for a haiku": true, "ask each one of my computers": true, "ask every computer": true, "have every single one of my five computers write one": true,
+		"ask all my computers": true, "ask all five computers what they think": true, "use all of the other computers": true, "ask my 5 computers": true, "let both computers write it": true,
+		"have three different computers write it": true, "ask each of my machines": true, "ask all of our macs": true, "ask both of my other laptops": true, "ask all my pcs": true,
+		"frag jeden meiner rechner": true, "frag alle meine computer": true, "lass alle fünf computer antworten": true, "frag jeden einzelnen meiner fünf rechner": true, "mit beiden rechnern": true,
+		"demande à chacun de mes ordinateurs": true, "demande à tous mes ordinateurs": true, "chaque ordinateur écrit un poème": true, "pregunta a cada uno de mis ordenadores": true, "pregunta a todas mis computadoras": true,
+		"chiedi a ognuno dei miei computer": true, "chiedi a tutti i miei computer": true,
+		"render each machine": false, "a page that works on all devices": false, "draw all the machines of a harbor": false, "ask another computer": false, "ask a different computer": false, "have one computer do it": false,
+		"write two poems on my computer": false, "how do i clean my computer": false, "compare all laptops under 900 dollars": false, "ask one of my computers": false, "is it faster on 1 computer?": false, "a museum of old dos computers": false,
+		"alle sprachen, die mein rechner kennt": false, "ein gedicht über meinen computer": false,
+	} {
+		if askWantsComputers.MatchString(words) != want {
+			t.Errorf("each computer wanted in %q: %v", words, !want)
+		}
+	}
+}
+
 // A team's questions are spread by what each would take: one for each computer that's quick enough, whatever they name, and none
 // for a slow one that would still be at it when a quick one has done two.
 func TestATeamsQuestionsAreSpread(t *testing.T) {
