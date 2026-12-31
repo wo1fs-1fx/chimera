@@ -868,7 +868,8 @@ func TestAPixelGameSaysWhatAClickOnChromeDoes(t *testing.T) {
 		}
 		must(t, a.stopRun(l.run))
 	})
-	if m := s.Messages[1]; r.Made != 1 || strings.Contains(r.Says+m.Content+m.Note, "click on") {
+	// (what was finished after the first version goes in at Stop)
+	if m := s.Messages[1]; r.Made < 1 || r.Made > 2 || strings.Contains(r.Says+m.Content+m.Note, "click on") {
 		t.Errorf("brought %d times, and at the end it says %q: %s%s", r.Made, r.Says, m.Content, m.Note)
 	}
 }

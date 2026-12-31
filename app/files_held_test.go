@@ -344,7 +344,7 @@ func TestTheMacsTrashTakesWhatWasNamed(t *testing.T) {
 			}
 			continue
 		}
-		if !errors.Is(err, errElsewhere) || to != "" || !strings.Contains(err.Error(), "what had its name there went into the Trash instead (~/bin/work.txt)") || b.read("Documents/work/work.txt") != "mine" || b.read("bin/work.txt") != "theirs" {
+		if !errors.Is(err, errElsewhere) || to != "" || !strings.Contains(err.Error(), "what had its name there went into the Trash instead (`~/bin/work.txt`)") || b.read("Documents/work/work.txt") != "mine" || b.read("bin/work.txt") != "theirs" {
 			t.Errorf("with a link in its folder's place: %q %v", to, err)
 		}
 	}
