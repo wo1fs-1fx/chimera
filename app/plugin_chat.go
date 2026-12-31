@@ -306,8 +306,9 @@ func (a *App) choosePlugin(ctx context.Context, text, mime string, scope pluginS
 // model, with the Head's own description in front of it, so Heads don't take
 // over ordinary conversation ("how does image generation work?" stays a chat).
 // On a no, the next Head is asked about, up to headGateHeads. With no model to
-// ask, only a very strong word match counts, for the first Head. Returns the
-// Head when one should run.
+// ask, only a very strong word match counts, or a message that names what's to be
+// made, for the first Head. What the words rule out for sure is never asked about
+// (head_words.go). Returns the Head when one should run.
 func (a *App) headForText(ctx context.Context, text string, scope pluginScope) *pluginChoice {
 	if strings.TrimSpace(text) == "" {
 		return nil
@@ -325,17 +326,19 @@ func (a *App) headForPicture(ctx context.Context, text, mime string, scope plugi
 }
 
 func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope) *pluginChoice {
+	asks := readHeadAsk(text) // what the words say for sure comes before anybody is asked (head_words.go)
 	var cands []PluginCandidate
 	local := false
 	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
 		if c, err := a.node.client(); err == nil {
 			sctx, sc := context.WithTimeout(ctx, 8*time.Second)
 			cands, _ = a.headsInNetwork(sctx, c, text, mime, scope)
+			cands = asks.left(cands, mime != "")
 			sc()
 		}
 	}
 	if (len(cands) == 0 || cands[0].waits) && !a.elsewhere(scope) {
-		if own := a.localPluginCandidates(text, mime); len(own) > 0 { // rather than wait for another computer's
+		if own := asks.left(a.localPluginCandidates(text, mime), mime != ""); len(own) > 0 { // rather than wait for another computer's
 			cands, local = own, true
 		}
 	}
@@ -358,7 +361,7 @@ func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope)
 		use, asked := a.headGate(ctx, p, text, !mine, scope.Offline)
 		if !asked { // no model around to ask: only a request that plainly names the Head's job
 			if i == 0 {
-				use = best.Relevance >= 0.75
+				use = best.Relevance >= headWordsSure || mime == "" && asks.names(best)
 			}
 			if !use {
 				return nil // and no other Head is asked about
@@ -550,8 +553,12 @@ func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginSc
 	if len(cands) == 0 && !a.elsewhere(scope) {
 		cands, local = withRest(a.localPluginCandidates(text, mime), a.localPluginCandidates("", mime)), true
 	}
+	asks := readHeadAsk(text)
 	for _, use := range pictureUseOrder(text) {
 		group := pictureCandidates(cands, use)
+		if use.kind == "3d" { // "now build that in Blender" isn't for a tool that makes one object (head_words.go)
+			group = asks.left(group, true)
+		}
 		if len(group) == 0 || use.named && !mentions(strings.ToLower(text), use.hints) {
 			continue
 		}
