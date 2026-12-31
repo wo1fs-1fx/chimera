@@ -368,6 +368,9 @@ func passage(lines []string, cols []*tableColumn, most, begin int) (out []string
 		own := map[int]float64{}
 		for _, i := range is {
 			s := weigh
+			if len(c.tests) > 0 && c.ofTest(lines[i], "") { // many a line speaks of scores, and few of this test's
+				s *= 4
+			}
 			if hasDigit(lines[i]) && slices.Contains([]string{tableNumber, tableYear, tableDate}, c.Kind) {
 				s *= 1.6
 			}

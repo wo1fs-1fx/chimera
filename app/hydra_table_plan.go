@@ -49,6 +49,7 @@ type tablePlan struct {
 	order   int             // the column it's sorted by, -1 for the name
 	up      bool            // from the smallest or the earliest on
 	rank    int             // the column that says which come first, where the message wants those: "the twenty largest lakes"; else -1
+	mixed   []string        // what's wrong with columns that have something else in every row (hydra_table_compare.go)
 }
 
 // tableFirstBy is by which column the message wants the first ones, and whether that's the most of it or the least.
@@ -100,11 +101,13 @@ Answer with this JSON and nothing else:
  "lists": ["what an encyclopedia would call a list of them"],
  "searches": ["a web search that finds lists of them"]}
 
-- belongs and out: only what the message says, and what its words mean to anybody. One to four each. Make up no condition of your own: whatever it turns away would be missing. Where there are doubtful ones, one of these says in a few words how it is with them, so that nobody has to decide it alone, like "also those that lie only partly in the country", "also closed ones" or "a new version of an old one counts by its own day".
+- belongs and out: only what the message says, and what its words mean to anybody. One to four each. Make up no condition of your own: whatever it turns away would be missing. That somebody wants things compared is no condition either: nothing here about having a counterpart, a published result or standing beside another on a page. Where there are doubtful ones, one of these says in a few words how it is with them, so that nobody has to decide it alone, like "also those that lie only partly in the country", "also closed ones" or "a new version of an old one counts by its own day".
 - columns: one for each thing the message wants to know, in its order, and none it doesn't ask for. A thing's name and a link to its page are there without a column. If the message doesn't say what it wants to know, take the three to five facts people ask first about such things, and leave "asked" empty.
+  Where the message wants things compared by tests that many of them have taken (benchmarks, ratings, test results, prices in several shops), each of those is a column of its own, the same for every row: the four to six best known ones, which you pick, each called by its own name, like "Cooper test" and "Bench press" for athletes. Never make a column that says which test a figure is of or whom a row is compared with, nor one that's only called "Score": that would be something else in every row, and then no two rows can be held against each other.
+  Where the message sets one kind of thing against another, things of both kinds are rows of this one table: "row" takes in both, "belongs" does in one condition ("a sailing boat, or a motor boat"), "corners", "lists" and "searches" look for both, and one more column says which kind a row is ("one of", with both kinds in "of", and in "counts" how to tell them apart).
 - kind is one of these: "words" (a few), "number", "year", "date", "yes/no", "one of" (then "of" has the answers there are), "quote" (a sentence of the page's own, copied).
   "The longest river" or "the biggest city" of each asks which one it is: that's its name, so "words". How long or big it is gets a column only where the message asks for that as well.
-- unit: only for a number, what it's measured in or what it counts, one for all rows, like "km²", "US dollars" or "visitors a year". Only a unit of measure is its sign or its English name whatever the language, like "km²"; what's counted is said in the message's. Sums that run into the millions say so in it: "billion US dollars".
+- unit: only for a number, what it's measured in or what it counts, one for all rows, like "km²", "US dollars" or "visitors a year". Only a unit of measure is its sign or its English name whatever the language, like "km²"; what's counted is said in the message's. Sums that run into the millions say so in it: "billion US dollars". The result of a test is in "points" when some pages give it in percent and others without a sign.
 - counts: so exact that two readers write the same. Where there are several, say which one: the whole or a part of it, the newest, the first. Where it can be written in several ways, say which one: a state's name in full, not its letters. It has to stand on a page: nobody works anything out or converts it.
 - look: two to six words a page may use where it says it.
 - many: how many rows the message asks for. 0 when it wants all there are, or doesn't say.
@@ -147,7 +150,7 @@ func (l *hydraLead) tablePlanned(again string) (*tablePlan, error) {
 
 func (l *hydraLead) tablePlannedBy(on hydraLane, words string) (kept *tablePlan, err error) {
 	q := hydraPrompt{Phase: "columns", Title: "What goes into the table", Doing: "thinking", Notes: true, Words: words, Most: answerTime(on, tablePlanTokens), Tokens: tablePlanTokens}
-	least := 0
+	least, told := 0, false
 	for turn := 0; ; turn++ {
 		said, err := l.send(l.ctx, on, q)
 		if err != nil && !errors.Is(err, errHydraLong) { // one that went on and on may have it in what it wrote
@@ -157,8 +160,15 @@ func (l *hydraLead) tablePlannedBy(on hydraLane, words string) (kept *tablePlan,
 			return nil, err
 		}
 		p, bad := readTablePlan(said.Text, l.goal, l.asked)
-		if p != nil && (kept == nil || len(bad) < least) {
-			kept, least = p, len(bad)
+		weighs := len(bad)
+		if p != nil && len(p.mixed) > 0 {
+			if weighs += 2 * tableColumnsMost; told { // it was told once and stands by it
+				bad = slices.DeleteFunc(bad, func(s string) bool { return slices.Contains(p.mixed, s) })
+			}
+			told = true
+		}
+		if p != nil && (kept == nil || weighs < least) {
+			kept, least = p, weighs
 		}
 		if kept != nil {
 			l.says(said.Chat, countOf(len(kept.Columns), "column", "columns"))
@@ -199,7 +209,9 @@ func readTablePlan(answer, message string, before ...string) (*tablePlan, []stri
 		return nil, []string{"it can't be read as JSON"}
 	}
 	p.limitDays()
-	bad := p.faults()
+	p.picked()
+	p.mixed = p.changing()
+	bad := append(p.faults(), p.mixed...)
 	if p.tidy(); p.Row == "" || len(p.Columns) == 0 {
 		return nil, bad
 	}
@@ -597,6 +609,8 @@ func (p *tablePlan) tidy() {
 			all[i] = strings.TrimSpace(exampleRe.ReplaceAllString(namesAsideRe.ReplaceAllString(s, ""), ""))
 		}
 	}
+	p.notToCompare()
+	p.eitherSide()
 	p.Belongs, p.Out = lines(p.Belongs, 8, 240), lines(p.Out, 8, 240)
 	p.Belongs = slices.DeleteFunc(p.Belongs, p.keptOut)
 	if p.many > 0 { // that it's among the twelve nobody can say who reads about one
@@ -626,7 +640,9 @@ func (p *tablePlan) tidy() {
 		if c.Unit = line(c.Unit, 40); c.Kind != tableNumber {
 			c.Unit = ""
 		}
-		c.unit, c.scale, c.per = columnMeasure(c.Unit)
+		if c.unit, c.scale, c.per = columnMeasure(c.Unit); p.tested(c) {
+			c.unit, c.scale, c.per, c.scored, c.tests = tableUnit{}, 1, "", true, c.testNames()
+		}
 		c.words = map[string]bool{}
 		for _, w := range append(slices.Clone(c.Look), c.Name) {
 			for _, k := range nameTokens(w) {

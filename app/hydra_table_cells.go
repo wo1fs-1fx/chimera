@@ -47,6 +47,9 @@ type tableColumn struct {
 	scale float64
 	per   string          // what it's for each of, where that's no unit: "year", "night"
 	words map[string]bool // that a line about it has
+
+	scored bool     // it has what a test gave (hydra_table_compare.go),
+	tests  []string // and by which names a page calls that test
 }
 
 // tableCell is a cell as it stands in the table.
@@ -131,6 +134,10 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 		}
 		if own := c.headedElsewhere(words, got.at, form(url)...); own != "" {
 			why = firstOf(why, "in that row it's \""+own+"\"")
+			return false
+		}
+		if len(c.tests) > 0 && !c.ofTest(words, url) {
+			why = firstOf(why, "nothing there says that it's of "+c.tests[0])
 			return false
 		}
 		if got.doubt == "" {
@@ -443,7 +450,7 @@ func yearsIn(s string) (all []yearAt) {
 // checkNumber finds which of the figures in the words the value is, and gives it in the column's unit.
 func (c *tableColumn) checkNumber(value, words string, f tableForm) (h tableHeld, why string) {
 	h.at = -1
-	ws := figuresOf(words, c.unit, f)
+	ws := c.withoutShares(figuresOf(words, c.unit, f))
 	for _, lang := range []string{f.lang, "en"} { // a billion is said in the page's language or in English
 		if h, why = c.oneOf(value, words, ws, f, tableForm{lang: lang, region: f.region}); why == "" || lang == "en" {
 			break
@@ -455,7 +462,7 @@ func (c *tableColumn) checkNumber(value, words string, f tableForm) (h tableHeld
 // oneOf finds which of a page's figures an answer in that form is.
 func (c *tableColumn) oneOf(value, words string, ws []tableAmount, f, answered tableForm) (h tableHeld, why string) {
 	h.at, ws, value = -1, slices.Clone(ws), leadingMinusRe.ReplaceAllString(value, "-")
-	vs := figuresOf(value, c.unit, answered)
+	vs := c.withoutShares(figuresOf(value, c.unit, answered))
 	if len(vs) > 1 && vs[0].yearLike() && vs[1].at > vs[0].end { // "2025: 1,967,367", but neither "2000 (2019)" nor "2000 employees in 3 places"
 		if between := value[vs[0].end:vs[1].at]; strings.Contains(between, ":") || !vs[1].yearLike() && !c.about(between) {
 			vs = vs[1:]
@@ -900,7 +907,7 @@ func (c *tableColumn) checkQuote(value, words string) (h tableHeld, why string) 
 
 // about is whether a line speaks of what the column holds.
 func (c *tableColumn) about(line string) bool {
-	return slices.ContainsFunc(nameTokens(line), func(w string) bool {
+	return len(c.tests) > 0 && c.ofTest(line, "") || slices.ContainsFunc(nameTokens(line), func(w string) bool {
 		if c.words[w] {
 			return true
 		}
