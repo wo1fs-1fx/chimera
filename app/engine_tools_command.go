@@ -156,6 +156,9 @@ func (ts *toolSet) pageTried(c commandAsk) (page string) {
 		case w.writes || slices.Contains(passesOn, name):
 		case assignment.MatchString(w.text):
 			k, v, _ := strings.Cut(says(w.text), "=")
+			if len(v) > 1000 { // no path, and A=$A$A, again and again, would fill the memory before anybody is asked (as in command_names.go)
+				return ""
+			}
 			said[k] = v
 		case browserProgram.MatchString(name):
 			unseen, its := false, ""

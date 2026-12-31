@@ -297,6 +297,22 @@ func TestOnlyATryOfTheChatsPageIsntAskedAbout(t *testing.T) {
 	}
 }
 
+// What a line gives a name is put in where the line says it, before anybody is asked. A=$A$A doubles it each time: a line of 172 characters took
+// 351 MB, and one may have 4,000. Never test it with many more than these 22, which are harmless without the mend.
+func TestALineThatDoublesItselfDoesntFillTheMemory(t *testing.T) {
+	b := newDeskBench(t)
+	b.answer = "no"
+	b.says("Make a page with two frogs and look whether it works.")
+	line := "A=xxxxxxxx" + strings.Repeat(";A=$A$A", 22) + ";echo $A"
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	res, _, _, asked := b.runIt(line)
+	runtime.ReadMemStats(&after)
+	if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 100 || len(asked) != 1 {
+		t.Errorf("a line of %d characters took %d MB and was asked about %d times: %s", len(line), mb, len(asked), res)
+	}
+}
+
 // Every byte of a result is read again and again: a build's hundred files are its folder and how many.
 func TestWhatACommandChangedIsSaidInFewWords(t *testing.T) {
 	many := func(dir string, n int) (out []string) {
