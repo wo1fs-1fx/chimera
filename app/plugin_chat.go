@@ -209,7 +209,7 @@ func (a *App) runPluginChat(ctx context.Context, gen *generation, req chatReq, t
 		c, err := a.node.client()
 		if err == nil {
 			sreq := submitReq{Kind: "run_plugin", Plugin: choice.ID, Input: input, Target: req.Target, Private: req.Private,
-				Purpose: "Head: " + choice.Name}
+				Purpose: "Head: " + choice.Name, Person: !gen.led} // (as a chat's: the hub doesn't give it up behind a message that waits there)
 			id, serr := c.HandIn(ctx, sreq, 30*time.Second)
 			if serr != nil && ctx.Err() != nil {
 				return finish(genEvent{Type: "cancelled"})
