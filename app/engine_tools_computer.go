@@ -321,33 +321,50 @@ func (ts *toolSet) inTheChat(pl place, full string, st os.FileInfo) string {
 	return fmt.Sprintf("It needn't be opened: the person has `%s` in the chat, which shows it by itself, and one click there opens it. Go on, or finish your answer.", pl.name)
 }
 
-// What opening something that was made is called in a message: what's opened (openWhat), and what in (openIn).
+// What opening something that was made is called in a message: what's opened (openSite; openWhat has the files that aren't a page as well, and
+// openThat is it by whatever name: "the quiz"), what in (openIn; openMine only where it's the person's own) and when (openDone).
 const (
-	openWhat = `(?:it|that|this|them|those|these|both|(?:the|that|this|those|these|my|your|each|every) (?:[\w'-]+ ){0,3}?(?:pages?|web ?pages?|web ?sites?|sites?|html|files?|games?|apps?|pictures?|images?|photos?|drawings?|versions?|results?|ones?))\b`
-	openIn   = `(?:my |the |a |your )?(?:(?:web |default |own |usual )*browser|safari|(?:google )?chrome|firefox|(?:microsoft )?edge|brave|opera|vivaldi|(?:computer |big )?screen)\b`
+	openSite = `(?:(?:the|that|this|those|these|my|your|each|every|both|all) (?:[\w'-]+ ){0,3}?(?:pages?|web ?pages?|web ?sites?|sites?|html|games?|apps?|versions?)|it|that|this|them|those|these|both)\b`
+	openWhat = `(?:(?:the|that|this|those|these|my|your|each|every|both|all) (?:[\w'-]+ ){0,3}?(?:files?|pictures?|images?|photos?|drawings?|results?|ones?)\b|` + openSite + `)`
+	openThat = `(?:the|my|your|that|this) (?:[\w'-]+ ){1,4}?`
+	openMine = `(?:my (?:(?:web |default |own |usual )*browser|(?:own |computer |big )?screen)|safari|(?:google )?chrome|firefox|(?:microsoft )?edge|brave|opera|vivaldi)\b`
+	openIn   = `(?:in|with|on) (?:(?:the |a |your )?(?:(?:web |default |own |usual )*browser\b|` + openMine + `)|` + openMine + `)`
+	openDone = `(?:when|once|after|as soon as) (?:(?:you|u|it|that|everything|all|they|ur|its|thats|youre|the (?:page|web ?site|site|game|app|file))(?:'s|'re|'ve| is| are| r| have)?(?: all)? )?(?:done|finish(?:ed)?|ready|there|built|made|works?|over|complete)\b`
 	openBy   = `(?:i|we|they|people|users?|someone|somebody|anyone|visitors?|customers?|guests?|players?|readers?|the (?:user|visitor|customer|guest|player|reader|person)s?)\b`
+	// A wish begins with openPlease or with what's to be made (openMake), and openToo may stand behind "open it".
+	openPlease = `(?:hey|hi|hello|ok|okay|sure|alright|so|and|then|now|next|also|please|pls|plz|just|yes|yeah|yep|great|good|nice|perfect|cool|thanks|thank you|finally|lastly|afterwards?|go ahead|let's|lets|(?:can|could|would|will) (?:you|u)|i(?:'d| would) like you to|i (?:want|need) you to|(?:at|in) the end|after (?:that|this)|` + openDone + `)\b`
+	openMake   = `(?:make|build|create|write|code|program|design|draw|paint|sketch|generate|give|change|convert|translate|turn [^:;(–—]*into|fix|mend|correct|update|edit|add|remove|delete|put|set|save|finish|i (?:want|need)|i'd like)\b`
+	openToo    = `(?:up|all|now|again|once more|please|pls|plz|too|also|as well|then|afterwards?|directly|immediately|automatically|right away|right now|straight away|(?:at|in) the end|thanks|thank you)`
 )
 
 var (
-	opensIt = regexp.MustCompile(`\b(?:(?:open|launch|pull|bring|fire)(?: up)? (?:` + openWhat + `(?: up)?|(?:(?:the|my|your|that|this) (?:[\w'-]+ ){1,4}?)?(?:in|with|on) ` + openIn + `)` +
-		`|(?:show|view|display|run|start|load|put|play|see|pop)(?: me| us)? (?:` + openWhat + `|(?:the|my|your) (?:[\w'-]+ ){1,4}?)(?: up| open| to (?:me|us)| for (?:me|us)| now| again)* ?(?:in|with|on) ` + openIn + `)`)
-	// opensNow is what stands before it when that's to be done, and not told of ("a page I can open in my browser").
-	opensNow = regexp.MustCompile(`(?:^|[,;:()&–—]|- |\b(?:and|then|also|please|pls|plz|just|now|finally|lastly|afterwards?|next|so|plus|ok|okay|yes|yeah|great|good|nice|perfect|cool|thanks|hey|hi|(?:can|could|would|will) (?:you|u)|(?:you|u) to|(?:be sure|remember) to|make sure (?:to|you)|let (?:me|us)` +
-		`|at the end|in the end|after (?:that|this)|(?:when|once|after|as soon as) (?:(?:you|u|it|that|everything|all|they|ur|its|thats|youre)(?:'s|'re|'ve| is| are| r| have)?(?: all)? )?(?:done|finish(?:ed)?|ready|there|built|made|works?|over|complete)))[\s"'*]*$`)
-	opensNot = regexp.MustCompile(`\b(?:don'?t|do not|never|not|no need)(?: (?:want|need|like|have|bother|for|you|to|go|and|just|please|then|even))*\s*$`)
-	// opensTold is a sentence that tells of somebody doing it, or asks how; opensThen of what they'd do on the page itself,
-	// which a browser named with it speaks against ("where visitors pick a present and open it").
-	opensTold = regexp.MustCompile(`\b(?:when(?:ever)?|if|each time|every time|how|why) (?:(?:do|does|can|could|should|would|did) )?` + openBy)
-	opensThen = regexp.MustCompile(`\b(?:where|so(?: that)?|lets?|letting|allows?|allowing|who|for|have|makes?) ` + openBy + `|\blets? (?:me|us|you|them) [a-z]+ (?:an?|one|the|any|which|what)\b`)
-	opensHere = regexp.MustCompile(openIn + `|\b(?:for|to) (?:me|us)\b|\b(?:done|finished|ready)\b`)
+	opensIt = regexp.MustCompile(`\b(?:(?:re-?)?(?:open|launch|pull|bring|fire)(?: up)? (?:(` + openWhat + `)|(?:` + openThat + `)?(?:` + openIn + `|` + openDone + `))` +
+		`|(?:show|view|display|preview|run|start|load|put|play|see|pop) (?:(?:me |us )?` + openSite + `(?: up| open| to (?:me|us)| for (?:me|us)| now| again)* ?` + openIn + `|(?:me|us) (?:` + openThat + `)?` + openIn + `|` + openThat + `(?:in|on) ` + openMine + `))`)
+	// opensNow is what stands before it when that's to be done, and not told of ("a page I can open in my browser", "it should also open in
+	// Safari"). opensLater needs nothing before it.
+	opensNow   = regexp.MustCompile(`(?:^|[,;:()&–—]|- |\b(?:` + openPlease + `|plus|automatically|directly|immediately|(?:you|u) to|(?:be sure|remember) to|make sure (?:to|you)|let (?:me|us)|have (?:it|them|the \w+)))[\s"'*]*$`)
+	opensNot   = regexp.MustCompile(`\b(?:don'?t|do not|never|not|no need)(?: (?:want|need|like|have|bother|for|you|to|go|and|just|please|then|even))*\s*$|\b(?:should|must|can|could|may|might|will|would|to)(?: (?:also|then|now|just|so|still))+\s*$`)
+	opensLater = regexp.MustCompile(`\bshould (?:automatically |directly )?open (?:up )?(?:automatically |directly )?` + openIn + ` ` + openDone)
+	// opensTold is a sentence that tells of somebody doing it ("a file I can save and open in Chrome"), or asks how; opensThen of what they'd do on
+	// the page itself.
+	opensTold = regexp.MustCompile(`\b(?:when(?:ever)?|if|each time|every time|how|why) (?:(?:do|does|can|could|should|would|did) )?` + openBy + `|\b` + openBy + ` (?:can|could|may|might|will|would)\b[^,;:]*\bopen(?: up)? ` + openIn)
+	opensThen = regexp.MustCompile(`\b(?:where|which|who)\b|\b(?:so(?: that)?|lets?|letting|allows?|allowing|for|have|makes?) ` + openBy + `|\blets? (?:me|us|you|them) [a-z]+ (?:an?|one|the|any|which|what)\b`)
+	// opensHere says what in, for whom or when, right behind it: then the file is meant. Where nothing does, the sentence has to be that wish
+	// and no more (opensOnly before it, opensOn behind): "Build a timer page, then open it." All else is what the page does by itself: "find
+	// a chest, then open it", "open each photo in a new tab".
+	opensHere = regexp.MustCompile(`^(?:,? ` + openToo + `)*,? (?:` + openIn + `|(?:for|to) (?:me|us)\b|` + openDone + `)`)
+	opensOnly = regexp.MustCompile(`^\W*(?:` + openPlease + `\W+)*(?:` + openMake + `[^:;(–—]*(?:[,&]|\b(?:and|then))\W+(?:` + openPlease + `\W+)*)?$`)
+	opensOn   = regexp.MustCompile(`^(?:,? (?:` + openToo + `|on (?:my|this) (?:computer|mac|laptop|pc)|after (?:you|that|this)\b[^,;]*|(?:so (?:that )?|and )(?:i|we|let me|let us|show me)\b.*))*\W*$`)
 	opensEnd  = regexp.MustCompile(`[.!?]+(?:\s+|$)|\n+`) // the end of a sentence, or of a line
 )
 
 // asksToOpen says whether a message asks for a file that was made to be opened on the screen: "Make a page with … and open it in
 // my browser", "Open that page in Safari". English only, as with everything a message is asked for in so many words
-// (ollama_asked.go).
+// (ollama_asked.go). Where that isn't plain it's a no: the chat has the page, a click away, and a question that nobody expects holds a
+// finished reply up for minutes.
 func asksToOpen(text, rel string) bool {
-	s := strings.NewReplacer("`", "", `"`, "", "don't forget to", "remember to").Replace(notQuoted(askText(text)))
+	s := strings.NewReplacer("`", "", `"`, "", "don't forget to", "remember to",
+		"browser tab", "tab", "browser title", "title", "browser's", "its").Replace(notQuoted(askText(text))) // ("the name of the game in the browser tab")
 	for _, name := range []string{rel, filepath.Base(filepath.FromSlash(rel))} {
 		s = strings.ReplaceAll(s, strings.ToLower(name), "it")
 	}
@@ -360,9 +377,16 @@ func asksToOpen(text, rel string) bool {
 		if howToAsk.MatchString(one) {
 			continue
 		}
-		for _, at := range opensIt.FindAllStringIndex(one, -1) {
-			before := one[:at[0]]
-			if opensNow.MatchString(before) && !opensNot.MatchString(before) && !opensTold.MatchString(before) && (!opensThen.MatchString(before) || opensHere.MatchString(one[at[0]:])) {
+		if opensLater.MatchString(one) {
+			return true
+		}
+		for _, at := range opensIt.FindAllStringSubmatchIndex(one, -1) {
+			before, after := one[:at[0]], one[at[1]:]
+			if opensNot.MatchString(before) || opensTold.MatchString(one[:at[1]]) {
+				continue
+			}
+			if says := at[2] < 0 || opensHere.MatchString(after); says && opensNow.MatchString(before) ||
+				opensOnly.MatchString(before) && !opensThen.MatchString(before) && opensOn.MatchString(after) {
 				return true
 			}
 		}
