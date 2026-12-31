@@ -345,6 +345,15 @@ func (g *gameWork) putsIn() {
 	})
 	ctx, over := context.WithTimeout(context.Background(), gameStops)
 	defer over()
+	go func() { // when Chimera is closed meanwhile, the reply has to be written in a moment
+		defer hydraNet("the look whether Chimera is closed", nil)
+		for ctx.Err() == nil {
+			if g.l.quits.Load() {
+				over()
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
 	g.last = ""
 	g.joins(ctx, 0, "What was finished", true)
 	if ctx.Err() != nil {

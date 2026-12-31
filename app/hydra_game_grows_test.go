@@ -250,7 +250,14 @@ func TestASecondVersionWaitsForTheFirstOnes(t *testing.T) {
 			}
 			return true
 		})
-		time.Sleep(1500 * time.Millisecond) // the others have nothing to do now
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) { // the others have nothing to do now
+			mu.Lock()
+			n := len(early)
+			mu.Unlock()
+			if n > 0 {
+				break
+			}
+		}
 		mu.Lock()
 		silent = false
 		mu.Unlock()

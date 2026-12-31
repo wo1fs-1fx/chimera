@@ -29,7 +29,8 @@ import (
 //	mended         what a program still finds goes back once more
 //
 // The models give all that's content: a program only says what form an answer has, tries it, sets numbers and joins. A first
-// version is in the chat as soon as it can be played, and a better one takes its place; never a worse one.
+// version is in the chat as soon as it can be played, and one with more in it takes its place about every minute, and at Stop
+// (_grows.go); never a worse one.
 //
 // How much of everything there's to be is read out of the message (_asks.go), and a plan with less than that goes back. A later
 // message that wants more in it goes on from the folder as it is then (_folder.go), and one that wants something in it to be
