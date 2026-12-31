@@ -34,10 +34,10 @@ type askGot struct {
 func newAskBench(t *testing.T, a *App, ds ...DeviceView) *askBench {
 	t.Helper()
 	b := &askBench{ds: ds, does: map[string]func(context.Context, submitReq, func(genEvent)) genEvent{}, now: map[string]int{}, most: map[string]int{}}
-	run, lend, silent, rate := askRunPrompt, jobLenders, jobSilent, jobReadRate
+	run, lend, silent, rate, none := askRunPrompt, jobLenders, jobSilent, jobReadRate, jobsNoneFor
 	was := []time.Duration{askTime, askTicks, askNet, askStands, askMulls, askLetsGo}
 	askTime, askTicks, askNet, askStands, askMulls, askLetsGo = 6*time.Second, 10*time.Millisecond, 30*time.Millisecond, 200*time.Millisecond, 2400*time.Millisecond, 300*time.Millisecond
-	jobSilent, jobReadRate = time.Second, 100_000
+	jobSilent, jobReadRate, jobsNoneFor = time.Second, 100_000, 900*time.Millisecond
 	jobLenders = func(*App) []DeviceView {
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -73,7 +73,7 @@ func newAskBench(t *testing.T, a *App, ds ...DeviceView) *askBench {
 		return does(ctx, r, emit)
 	}
 	t.Cleanup(func() {
-		askRunPrompt, jobLenders, jobSilent, jobReadRate = run, lend, silent, rate
+		askRunPrompt, jobLenders, jobSilent, jobReadRate, jobsNoneFor = run, lend, silent, rate, none
 		askTime, askTicks, askNet, askStands, askMulls, askLetsGo = was[0], was[1], was[2], was[3], was[4], was[5]
 	})
 	return b
@@ -720,6 +720,60 @@ func TestTwoQuestionsForOneComputer(t *testing.T) {
 		if len(got) != 3 || got[0].Error || got[1].Error || got[2].Error || b.most["a"] != c.most {
 			t.Errorf("%s: %d at a time: %s", name, b.most["a"], mustJSON(got))
 		}
+	}
+}
+
+// A question in line isn't given up because the computer it waits for pauses for a moment (yours.go): not one for a model that only
+// that one has, nor one that anybody could have where there's no other computer. When that computer stays away it's said so. One that
+// has come to nothing there isn't kept waiting for it.
+func TestAPauseDoesntEndAQuestionInLine(t *testing.T) {
+	a := newBenchAsker(t)
+	attic, loft := pc("a", "Attic", readyModel("gemma4:26b", 26, 50)), pc("l", "Loft", readyModel("river4:35b", 35, 40))
+	const person = "Ask Gemma for two poems, on rain and on snow."
+	both := []string{askTask("rain", `"model":"gemma4:26b"`), askTask("snow", `"model":"gemma4:26b"`)}
+	pausesAs := func(b *askBench, back time.Duration) { // as the first question is there it takes nothing new, for so long (0: for good)
+		var once sync.Once
+		b.does["a"] = func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+			once.Do(func() {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				all := b.ds
+				if b.ds = b.ds[1:]; back > 0 {
+					time.AfterFunc(back, func() { b.mu.Lock(); b.ds = all; b.mu.Unlock() })
+				}
+			})
+			return answersAfter(200*time.Millisecond)(ctx, r, say)
+		}
+	}
+	for name, c := range map[string]struct {
+		ds    []DeviceView
+		tasks []string
+	}{"only it has the model": {[]DeviceView{attic, loft}, both}, "there's no other": {[]DeviceView{attic}, []string{askTask("rain"), askTask("snow")}}} {
+		b := newAskBench(t, a.App, c.ds...)
+		pausesAs(b, 500*time.Millisecond)
+		for _, got := range a.asks(person, c.tasks...) {
+			if got.Error || !strings.Contains(got.Result, "gemma4:26b on Attic") {
+				t.Errorf("%s: asked %v, and the model gets: %s", name, b.asked(), got.Result)
+			}
+		}
+	}
+
+	b := newAskBench(t, a.App, attic, loft)
+	pausesAs(b, 0)
+	got := a.asks(person, both...)
+	if want := "Nobody was asked: whom the person asked for by name has stopped lending. Tell them so. Ask again and leave the name out, or do this part yourself. Lending now: Loft (river4:35b)."; got[0].Error || got[1].Result != want || got[1].Secs > 3 {
+		t.Errorf("it stays away: after %.1f s the model gets: %s", got[1].Secs, mustJSON(got))
+	}
+
+	b = newAskBench(t, a.App, attic, loft)
+	b.does["a"] = func(context.Context, submitReq, func(genEvent)) genEvent {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.ds = b.ds[1:]
+		return genEvent{Type: "error", Error: "out of memory"}
+	}
+	if got := a.asks(person, both[0])[0]; !strings.HasPrefix(noSecs(got.Result), "No answer. gemma4:26b on Attic couldn't do it: out of memory (N s). The person asked for it by name") || got.Secs > .7 {
+		t.Errorf("it broke off there: after %.1f s the model gets: %s", got.Secs, got.Result)
 	}
 }
 

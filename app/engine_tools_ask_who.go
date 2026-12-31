@@ -137,12 +137,19 @@ type askRound struct {
 	mu    sync.Mutex
 	open  bool // all of the step's questions are in
 	asks  []*askOne
+	seen  []askSeen     // who lent when they were handed out
 	news  chan struct{} // closed when something has changed
 	came  time.Time     // when a computer was last done with one
 	began time.Time
 	line  string // what the status line says
 	stop  chan struct{}
 	over  chan struct{}
+}
+
+// askSeen is a computer that lent when a step's questions were handed out, and since when it doesn't any more (zero: it does).
+type askSeen struct {
+	d    DeviceView
+	gone time.Time
 }
 
 func (ts *toolSet) newAskRound(say func(string)) *askRound {
@@ -411,6 +418,29 @@ func (r *askRound) end() {
 	}
 }
 
+// pausedLocked is who has stopped lending since this step's questions went out, and only just now, as long as start_jobs waits for one
+// (jobsNoneFor). A computer whose person's own program needs its graphics chip does so, though it goes on with what it has
+// (yours.go), and most are back in a moment. ds is who lends now.
+func (r *askRound) pausedLocked(ds []DeviceView) (paused []DeviceView) {
+	var seen []askSeen
+	for _, d := range ds {
+		seen = append(seen, askSeen{d: d})
+	}
+	for _, s := range r.seen {
+		if slices.ContainsFunc(ds, func(d DeviceView) bool { return d.ID == s.d.ID }) {
+			continue
+		}
+		if s.gone.IsZero() {
+			s.gone = time.Now()
+		}
+		if time.Since(s.gone) < jobsNoneFor {
+			seen, paused = append(seen, s), append(paused, s.d)
+		}
+	}
+	r.seen = seen
+	return paused
+}
+
 func (r *askRound) changedLocked() {
 	close(r.news)
 	r.news = make(chan struct{})
@@ -418,7 +448,8 @@ func (r *askRound) changedLocked() {
 
 // handOutLocked gives out the questions that wait, each to whoever would be done with it first: those with a name that the person
 // asked for go before the others, then those whose own wish can be had right now. One that would be done sooner behind another
-// question than on a computer that's free now waits for that.
+// question than on a computer that's free now waits for that, and one that nobody can have but a computer that has just paused waits
+// for that one.
 func (r *askRound) handOutLocked() {
 	if !r.open {
 		return
@@ -431,14 +462,21 @@ func (r *askRound) handOutLocked() {
 	}
 	if len(waiting) > 0 {
 		ds, pace := r.lenders(), r.app.jobPaceOf()
+		paused := r.pausedLocked(ds)
 		places := map[string]*askPlaces{}
-		for _, d := range ds {
+		for _, d := range slices.Concat(ds, paused) {
 			places[d.ID] = r.placesLocked(d)
+		}
+		back := func(q *askOne) bool { // somebody who can have it is, in a moment
+			_, _, ok := q.pick(paused, places, pace, r.mute)
+			return ok
 		}
 		for turn := range 3 {
 			waiting = slices.DeleteFunc(waiting, func(q *askOne) bool {
 				if len(ds) == 0 { // nobody that this computer knows of: the network's host says who can, or why nobody can
-					r.giveLocked(q, askSeat{})
+					if !back(q) {
+						r.giveLocked(q, askSeat{})
+					}
 					return true
 				}
 				if turn == 0 && !q.named() {
@@ -448,7 +486,7 @@ func (r *askRound) handOutLocked() {
 				if turn == 1 && (passed != nil || s.starts > 0 || !ok || q.names == nil && q.computer == "") {
 					return false
 				}
-				if q.nobody = !ok; !ok {
+				if q.nobody = !ok && !back(q); !ok {
 					return true
 				}
 				if places[s.d.ID].take(s); s.starts > 0 {
@@ -469,6 +507,11 @@ func (r *askRound) handOutLocked() {
 
 // named is whether the person has asked for whom a question names.
 func (q *askOne) named() bool { return q.sureModel != nil || q.sureComputer }
+
+// meant is whether a computer is the one the person has asked for, or has the model that they have.
+func (q *askOne) meant(d DeviceView) bool {
+	return (!q.sureComputer || d.ID == q.computer) && (q.sureModel == nil || slices.ContainsFunc(d.Models, func(m ModelInfo) bool { return q.sureModel(m.Name) }))
+}
 
 // wish is whom a question names, as its model wrote it, and the beginning of what's to be said of that.
 func (q *askOne) wish(s *askSeat) string {

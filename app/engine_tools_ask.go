@@ -259,6 +259,8 @@ func triesSay(tries []askTry, me string) string {
 func (ts *toolSet) askNothing(q *askOne, r *askRound) string {
 	if len(q.tries) == 0 { // nobody was asked
 		switch others := r.lenders(); {
+		case q.nobody && q.named() && !slices.ContainsFunc(others, q.meant):
+			return "Nobody was asked: whom the person asked for by name has stopped lending. Tell them so. Ask again and leave the name out, or do this part yourself. " + lendingWords(others)
 		case q.nobody && len(others) > 0:
 			return fmt.Sprintf("Nobody was asked: no model on the other computers can take this now. With its answer it takes %s of its window at least. %s Ask for less at a time, or do this part yourself.",
 				countOf(q.est+jobRoomLeast, "token", "tokens"), lendingWords(others))
