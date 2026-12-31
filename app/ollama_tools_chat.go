@@ -292,7 +292,7 @@ func withoutOldThinking(msgs []ChatMessage) []ChatMessage {
 			ex := *m.extra
 			ex.rounds = slices.Clone(rounds)
 			for j := range ex.rounds {
-				ex.rounds[j].Thinking = ""
+				ex.rounds[j].Thinking, ex.rounds[j].PickUp = "", enoughAlone(ex.rounds[j].PickUp)
 			}
 			out[i].extra = &ex
 		}
@@ -329,6 +329,7 @@ func (g *GenManager) runTools(ctx context.Context, gen *generation, history []Ch
 	if made != nil {
 		made.ctx = ctx // Stop stops what it asked for, too
 	}
+	gen.tools.run.Watch = gen.thinks
 	history = g.orchestrate(ctx, gen, gen.tools.engine, history, &gen.tools.run) // its pieces first, when it has any (orchestra_chat.go)
 	final := g.app.engines.RunWith(ctx, gen.tools.engine, history, gen.tools.run, emit)
 	g.twinKeep(gen, final)

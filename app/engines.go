@@ -3546,6 +3546,8 @@ type engineRun struct {
 	// chat's painting rather than the program the chat works in (inPainting).
 	Newest   string
 	Painting bool
+	// Watch ends its thinking, step by step, for a model in Ollama (think_enough.go; nil: nothing does).
+	Watch *thinkWatch
 	// Permits is whom its tools ask before they reach past the chat's folder (permit.go; nil: nobody, so
 	// they don't).
 	Permits *permits
@@ -4504,6 +4506,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 	}
 	takes, crowded := prompt, false // what its next request takes; and whether the one before had to stop, since others had the rest of the window
+	enough := false                 // it goes on from thinking that was ended, and thinks no more in this step (think_enough.go)
 	for round := 0; ; round++ {
 		if end := sit(takes, crowded); end != nil {
 			return *end
@@ -4520,11 +4523,15 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		for k, v := range run.Sampling {
 			body[k] = v
 		}
-		spec.thinkingFields(run.Thinking, body)
+		level := run.Thinking
+		if enough {
+			level = "off"
+		}
+		spec.thinkingFields(level, body)
 		early := &earlyCalls{free: ts.takesOnlyWhatsThere}
 		ectx, callOff := context.WithCancel(rctx)
 		early.run = func(c engineCall) (ToolCall, bool) { return runCall(ectx, c, false) }
-		part, failed := m.ask(rctx, e, place, spec, body, tools, adopted, status, emit, early.complete)
+		part, failed := m.ask(rctx, e, place, spec.watched(run.Watch, level, maxTok), body, tools, adopted, status, emit, early.complete)
 		if failed != nil { // a question still open is over with it: a yes would come too late
 			callOff()
 		}
@@ -4578,6 +4585,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			continue
 		}
 		if failed != nil {
+			if failed.Type == "cancelled" {
+				failed.Tokens = written // the steps before it count
+			}
 			return *failed
 		}
 		if part.completion > 0 {
@@ -4588,7 +4598,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if part.predN > 0 && part.tokPerSec > 0 {
 			predN += part.predN
 			predSecs += float64(part.predN) / part.tokPerSec
-			if !part.shared {
+			if !part.shared && !part.enough { // (one that was ended is counted by its pieces)
 				soloN += part.predN
 				soloSecs += float64(part.predN) / part.tokPerSec
 			}
@@ -4602,6 +4612,21 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		}
 		if round == 0 {
 			final.WaitSecs = part.waitSecs
+		}
+		if enough = part.enough && rctx.Err() == nil; enough { // it has thought for long enough: it goes on without (think_enough.go)
+			most := min(carryOnRead, (window-sentEst-512)/2)
+			rec := ToolRound{Thinking: part.thinking, ThinkSecs: part.thinkSecs, PickUp: enoughLine(part.thinking, tools && !over(), part.wanted, most)}
+			emit(genEvent{Type: "round", Round: &rec})
+			extra = append(extra, roundMessagesWith(rec, pics)...)
+			rounds = append(rounds, rec)
+			sentEst += roundTokensWith(rec, pics)
+			budget = nextBudget(budget, written, budget0, run.MaxTokens)
+			takes, maxTok = sentEst, min(budget-written, window-sentEst-512)
+			if maxTok < 1024 { // the longest reply set in Settings, say
+				return finish(enginePart{finish: "length"})
+			}
+			status(enoughSays)
+			continue
 		}
 		if len(part.calls) == 0 || !tools || over() || rctx.Err() != nil {
 			// It stopped after its thinking with no call and no answer (Dec 21 2026: Qwen3.8 Flash Next
@@ -4924,6 +4949,8 @@ type enginePart struct {
 	circles             bool // it was stopped as it went round in circles (job_circles.go)
 	shared              bool // its server wrote other replies meanwhile (engine_places.go)
 	crowded             bool // and those had the rest of the window, so it had to stop
+	enough              bool // its thinking was ended, by the person when wanted (think_enough.go)
+	wanted              bool
 }
 
 type engineCall struct {

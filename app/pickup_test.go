@@ -372,7 +372,7 @@ func TestAReplyIsPickedUpWhereItWasWritten(t *testing.T) {
 			t.Fatal("the asker never saw the other computer's model")
 		}
 	}
-	gen, err := me.gens.Start(chatReq{Message: "make a souls-like game with three rooms"})
+	gen, err := me.gens.Start(chatReq{Message: "make a souls-like game with three rooms", Thinking: "high"}) // picked, or its thinking ends long before (think_enough.go)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +390,7 @@ func TestAReplyIsPickedUpWhereItWasWritten(t *testing.T) {
 	// A model picked by name gets all the room it has for its thinking, so what it goes on from can't ask for more: the
 	// other computer turned that down, and 25 minutes of work ended in an error (FX0, Dec 26).
 	long := "make a souls-like game with three rooms. " + strings.Repeat("Each room has its own light and its own sounds. ", 1700)
-	gen, err = me.gens.Start(chatReq{Message: long, Model: "qwen4:35b", Target: "w"})
+	gen, err = me.gens.Start(chatReq{Message: long, Model: "qwen4:35b", Target: "w", Thinking: "high"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,11 +40,12 @@ const toolsLeast = 16384
 
 // ollamaChatRun is what makes an EngineSpec a model in Ollama (nil for an engine).
 type ollamaChatRun struct {
-	Model  string   // its name in Ollama
-	Levels []string // how its thinking can be set, as Ollama says (ModelInfo.ThinkLevels)
-	Thinks bool     // it can think
-	Sees   bool     // it sees pictures
-	Asked  string   // the person's newest message (RunWith)
+	Model  string      // its name in Ollama
+	Levels []string    // how its thinking can be set, as Ollama says (ModelInfo.ThinkLevels)
+	Thinks bool        // it can think
+	Sees   bool        // it sees pictures
+	Asked  string      // the person's newest message (RunWith)
+	Watch  *thinkWatch // what may end this request's thinking (think_enough.go)
 }
 
 // ollamaEngineModel is the model in Ollama an engine's id names, if it names one.
@@ -374,7 +375,13 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 		status("Loading " + spec.Name + "…")
 	}
 	start := time.Now()
-	res, err := client.chatLines(ctx, req)
+	// Its thinking may be ended on its way, by the clock or the person (think_enough.go): then this request ends there.
+	watch := spec.Ollama.Watch
+	thinks, end := context.WithCancel(ctx)
+	defer end()
+	watch.begin(end, true)
+	defer watch.over()
+	res, err := client.chatLines(thinks, req)
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:
@@ -396,9 +403,16 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 		calls             []engineCall
 		names             = requestTools(body["tools"])
 		done              bool
+		pieces            int // lines that had something to say, a token each
 	)
 	// Nothing comes while it reads the chat or writes a call, which can take minutes on a slow computer.
-	quiet := watchQuiet(status)
+	quiet := watchQuiet(func(s string) {
+		if s == thinkingSays && watch.can() {
+			emit(genEvent{Type: "status", Reason: s, CanAnswer: true})
+			return
+		}
+		status(s)
+	})
 	defer quiet.stop()
 	came := func() {
 		if firstAt.IsZero() {
@@ -408,6 +422,9 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 	sc := bufio.NewScanner(res.Body)
 	sc.Buffer(make([]byte, 0, 64<<10), 32<<20)
 	for !done && sc.Scan() {
+		if part.enough, part.wanted = watch.ended(); part.enough {
+			break
+		}
 		var l ollamaLine
 		if json.Unmarshal(sc.Bytes(), &l) != nil {
 			continue
@@ -429,15 +446,17 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 			case w != "" && words.Len() == 0:
 				quiet.say("Writing…")
 			case w == "" && thinking.Len() == 0:
-				quiet.say("Thinking…")
+				quiet.say(thinkingSays)
 			}
 			came()
+			pieces++
 			if w != "" && thinkEnd.IsZero() {
 				thinkEnd = time.Now()
 			}
 			thinking.WriteString(t)
 			words.WriteString(w)
 			quiet.heard()
+			watch.heard(t, w)
 			emit(genEvent{Type: "delta", Content: w, Thinking: t})
 			if circles.add(w) { // Ollama stops once nobody listens any more
 				done, part.circles, part.finish = true, true, "length"
@@ -446,6 +465,7 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 		}
 		for _, c := range l.Message.ToolCalls {
 			came()
+			watch.called()
 			if thinkEnd.IsZero() {
 				thinkEnd = time.Now()
 			}
@@ -467,7 +487,14 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 		part.content = withoutRounds(part.content)
 		emit(genEvent{Type: "replay", Content: part.content, Thinking: part.thinking})
 	}
-	if ctx.Err() == nil && !done {
+	part.enough, part.wanted = watch.ended()
+	if part.enough {
+		part.completion, part.predN = pieces, pieces
+		if secs := time.Since(firstAt).Seconds(); secs > 0 {
+			part.tokPerSec = float64(pieces) / secs
+		}
+	}
+	if ctx.Err() == nil && !done && !part.enough {
 		why := "the connection broke"
 		if err := sc.Err(); err != nil {
 			why = err.Error()
@@ -598,6 +625,9 @@ type quietWatch struct {
 	any    bool   // something has come
 	done   chan struct{}
 }
+
+// thinkingSays is the line while a model thinks, which the page puts the time and Answer now to (thinksNow in ask.js).
+const thinkingSays = "Thinking…"
 
 // quietAfter is how long nothing may come before the line says so (tests set their own).
 var quietAfter = 6 * time.Second
