@@ -352,6 +352,11 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	store := g.app.sessions
 	started, mine := g.oneStart(req.SessionID)
 	defer started()
+	if mine {
+		if err := g.app.afterRun(req.SessionID); err != nil {
+			return nil, err
+		}
+	}
 	var sess *Session
 	if req.SessionID != "" {
 		if s, err := store.Get(req.SessionID); err == nil {

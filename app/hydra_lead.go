@@ -68,7 +68,8 @@ type hydraLead struct {
 	noWeb  bool     // the chat's own: nothing of it goes to the web,
 	noNote bool     // nor do your notes go with it
 	began  time.Time
-	quits  atomic.Bool // Chimera is quitting
+	quits  atomic.Bool // Chimera is quitting,
+	gone   atomic.Bool // or its chat is being deleted: either way nobody waits for its end (hurries)
 	ctx    context.Context
 	stop   context.CancelFunc
 
@@ -116,9 +117,15 @@ var (
 	errHydraLong = errors.New("it took too long")
 	errHydraTold = errors.New("somebody stopped it") // in the step's own chat: it isn't begun again
 
-	// errHydraAtWork is why nothing else begins in a chat whose run is still going.
+	// errHydraAtWork is why nothing else begins in a chat whose run is still going, and errHydraEnds one whose run was stopped
+	// and still isn't over (afterRun).
 	errHydraAtWork = errors.New("your computers are still at work on this chat's last message: stop that first, or send this one in a new chat")
+	errHydraEnds   = errors.New("what your computers had finished as you stopped them is still being put together: send this again in a moment")
 )
+
+// hydraEnds is how long a message waits at most for a run that was stopped to be over (a variable, for tests): longer than what
+// was finished of a game takes to go into it (gameStops).
+var hydraEnds = 40 * time.Second
 
 // ---------- from a message to a run ----------
 
@@ -301,9 +308,17 @@ func (a *App) hydraLeadOf(chat string) *hydraLead {
 	return l
 }
 
-// hydraStops has whoever leads a chat's run stop, and hydraGone waits until nobody leads it any more.
+// hydraStops has whoever leads a chat's run stop, hydraDrops as well when the chat is about to be deleted, and hydraGone waits
+// until nobody leads it any more.
 func (a *App) hydraStops(chat string) {
 	if l := a.hydraLeadOf(chat); l != nil {
+		l.stop()
+	}
+}
+
+func (a *App) hydraDrops(chat string) {
+	if l := a.hydraLeadOf(chat); l != nil {
+		l.gone.Store(true)
 		l.stop()
 	}
 }
@@ -311,6 +326,25 @@ func (a *App) hydraStops(chat string) {
 func (a *App) hydraGone(chat string, wait time.Duration) {
 	for end := time.Now().Add(wait); a.hydraLeads(chat) && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 	}
+}
+
+// afterRun has a message wait whose chat's last run was stopped and isn't over yet: what was finished of a pixel game still goes
+// into it, for up to 20 seconds (putsIn), and until Dec 31 2026 the message came back meanwhile, with the advice to stop what had
+// been stopped. It's asked before the chat is read, which then has that run's end in it. A run that's at work refuses the message.
+func (a *App) afterRun(chat string) error {
+	if !a.hydraLeads(chat) {
+		return nil
+	}
+	l := a.hydraLeadOf(chat)
+	if l == nil || !l.stopped() {
+		if s, err := a.sessions.Get(chat); err != nil || longRunOf(s) == nil || longRunOf(s).State == "working" {
+			return errHydraAtWork
+		}
+	}
+	if a.hydraGone(chat, hydraEnds); a.hydraLeads(chat) || l != nil && l.hurries() { // (Chimera is quitting, or the chat was deleted: nothing begins any more)
+		return errHydraEnds
+	}
+	return nil
 }
 
 // hydraQuits ends all runs as Chimera quits: what's done is in their replies then.
@@ -330,6 +364,9 @@ func (a *App) hydraQuits(wait time.Duration) {
 }
 
 func (l *hydraLead) stopped() bool { return l.ctx.Err() != nil }
+
+// hurries is whether its end has to be written in a moment.
+func (l *hydraLead) hurries() bool { return l.quits.Load() || l.gone.Load() }
 
 // ---------- who takes part ----------
 
@@ -809,7 +846,7 @@ func (l *hydraLead) over(end hydraEnd) {
 			}
 		}
 		err := l.app.endRun(l.run, state, last)
-		if err == nil || errors.Is(err, errRunOver) || errors.Is(err, os.ErrNotExist) || !notWritten(err) || l.quits.Load() {
+		if err == nil || errors.Is(err, errRunOver) || errors.Is(err, os.ErrNotExist) || !notWritten(err) || l.hurries() {
 			if err != nil && !errors.Is(err, errRunOver) && !errors.Is(err, os.ErrNotExist) {
 				l.app.logRun(l.run, err)
 			}

@@ -6073,7 +6073,7 @@ async function send(opts = {}) {
     autosize();
     composeCalls();
   } else if (opts.form) opts.form.remove(); // what was typed shows as your message from here
-  const box = $("#messages");
+  const box = $("#messages"), ending = hydraEnding(); // your computers were stopped a moment ago (hydra.js)
   const wasEmpty = !!box.querySelector(".chat-empty");
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
   const base = chat.count;
@@ -6116,7 +6116,8 @@ async function send(opts = {}) {
     const on = live.on;
     live.on = (ev) => { on(ev); if (ev.type === "started") refreshAttached(ev.session_id, base, userEl); };
   }
-  if (vmcAwaited(body.session_id)) vmcWaitLine(live, el); // Chimera waits for that picture first (up to a minute)
+  if (ending) waitLine(live, el, HYDRA_ENDING);
+  else if (vmcAwaited(body.session_id)) vmcWaitLine(live, el); // Chimera waits for that picture first (up to a minute)
   else if (typeof programsAwaited === "function" && programsAwaited().length) waitLine(live, el, `Getting ${listWords(programsAwaited().map((p) => p.name))}'s tools…`); // programs.js
   if (body.session_id) { // stopped while Chimera readied it: never sent, so it goes back in the box
     chat.vmcStopped = "";
@@ -6140,8 +6141,10 @@ async function regenerate(el) {
   if (liveUnsaved(el) && asked && asked._m && asked._m.role === "user" && liveUnsaved(asked)) { sendUnsent(asked, asked._m.content); return; }
   const body = chatBody({ regenerate: true });
   const fresh = messageEl({ role: "assistant", status: "pending", content: "", think_level: body.thinking, offline: body.offline }, Number(el.dataset.index));
+  const ending = hydraEnding(), live = liveMessage(fresh);
   el.replaceWith(fresh);
-  await postReply("/api/chat", body, liveMessage(fresh));
+  if (ending) waitLine(live, fresh, HYDRA_ENDING);
+  await postReply("/api/chat", body, live);
   if (!fresh.isConnected || !liveUnsaved(fresh)) return;
   fresh.replaceWith(el); // refused (another window has it written again, say): the reply it was stands, and the chat is looked at
   syncRegen();
@@ -6203,7 +6206,7 @@ function editMessage(el) {
     const text = ta.value.trim();
     if (!text || $("[type=submit]", form).disabled || needsModel()) return; // (a run after it: syncRegen)
     if (liveUnsaved(el)) { sendUnsent(el, text); return; }
-    const after = [], count = chat.count; // what came after it, till Chimera has taken the change
+    const after = [], count = chat.count, ending = hydraEnding(); // what came after it, till Chimera has taken the change
     while (el.nextSibling) { after.push(el.nextSibling); el.nextSibling.remove(); }
     const user = messageEl({ role: "user", content: text, attached: m.attached, attached_in: m.attached_in, files_note: m.files_note, _session: m._session }, idx);
     el.replaceWith(user);
@@ -6214,6 +6217,7 @@ function editMessage(el) {
     // A message a compaction summed up: once it's taken, the chat goes to the model whole again
     // (Start), so nothing shows dimmed, and Change it looks at all of it.
     const live = liveMessage(reply), c = chat.sess && chat.sess.compact;
+    if (ending) waitLine(live, reply, HYDRA_ENDING);
     if (c && idx < c.upto) {
       const on = live.on;
       live.on = (ev) => { on(ev); if (ev.type === "started" && chat.sess && chat.sess.compact === c) { chat.sess.compact = null; $$(".msg.compacted", $("#messages")).forEach((x) => x.classList.remove("compacted")); } };

@@ -451,7 +451,7 @@ func (a *App) chatRoutes(mux *http.ServeMux) {
 // deleteChat stops anything still being written in a chat, then deletes it.
 func (a *App) deleteChat(id string) error {
 	if a.hydraLeads(id) { // its run ends first, or it would go on for a chat that's gone
-		a.hydraStops(id)
+		a.hydraDrops(id)
 		a.hydraGone(id, 15*time.Second)
 	}
 	sess, err := a.sessions.Get(id)

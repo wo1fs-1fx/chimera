@@ -312,6 +312,50 @@ func TestStopLeavesOutWhatBreaks(t *testing.T) {
 	}
 }
 
+// A chat whose game was stopped can be deleted at once, also while what was finished still goes into it: that waited for up to 15
+// seconds, for a game nobody will play.
+func TestDeletingAChatDoesntWaitForItsGame(t *testing.T) {
+	a := gameApp(t)
+	slow := filepath.Join(t.TempDir(), "chrome") // a hidden browser that never says a word
+	if err := os.WriteFile(slow, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHIMERA_CHROME", slow)
+	p := standGame(t, gameWant{worlds: exactly(1), monsters: exactly(2), weapons: exactly(1), bosses: "last"}, nil)
+	s, now := a.sessions.New(), time.Now()
+	s.Messages = []SessionMessage{{Role: "user", Content: "A game", At: now}, {Role: "assistant", At: now, LongRun: &LongRun{Hydra: true, State: "stopped", Began: now}}}
+	if err := a.sessions.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	g := newGameWork(a.newHydraLead(s.ID, chatReq{}, "A game"))
+	t.Cleanup(func() { _ = os.RemoveAll(g.dir) })
+	g.plan = p
+	for _, k := range p.keys() {
+		g.made[k] = []*gameMade{{key: k, gameTried: gameTried{stage: 2}}}
+	}
+	g.l.stop()
+	a.hydraGoing.Store(s.ID, g.l)
+	go func() {
+		defer a.hydraGoing.Delete(s.ID)
+		g.l.over(g.end(nil))
+	}()
+	waitFor(t, "what was finished goes into it", func() bool {
+		s, err := a.sessions.Get(s.ID)
+		return err == nil && longRunOf(s).Says == gameEnds
+	})
+	time.Sleep(300 * time.Millisecond)
+	at := time.Now()
+	if err := a.deleteChat(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(at); took > 5*time.Second || a.hydraLeads(s.ID) {
+		t.Errorf("it took %v, and somebody still leads it: %v", took, a.hydraLeads(s.ID))
+	}
+	if _, err := a.sessions.Get(s.ID); err == nil {
+		t.Error("the chat is there again")
+	}
+}
+
 // Whoever closes Chimera or deletes the chat doesn't wait for a last version, and at Stop there's none when nothing is new.
 func TestStopWithNothingNew(t *testing.T) {
 	a := gameApp(t)

@@ -21,7 +21,7 @@ function page({ mode = "hydra", pick = "", engines = [], devices = [], own = [m(
     localStorage: { getItem: () => null, setItem: (k, v) => calls.push(["kept", k, v]) }, syncOpenChat: (id) => calls.push(["looked", id]) };
   env.setBusy = (on) => { calls.push(["busy", on]); if (!on) env.chat.busy = null; };
   $("#chk-hydra").checked = on; $("#chk-better").checked = better; $("#chk-private").checked = priv;
-  const lib = new Function(...Object.keys(env), read("hydra.js") + "\nreturn { hydraOn, hydraCant, hydraWho, syncHydra, setHydra, hydraLine, hydraAtWork, hydraBusy, hydraTook, hydraWaits, hydraStart };")(...Object.values(env));
+  const lib = new Function(...Object.keys(env), read("hydra.js") + "\nreturn { hydraOn, hydraCant, hydraWho, syncHydra, setHydra, hydraLine, hydraAtWork, hydraBusy, hydraTook, hydraWaits, hydraEnding, hydraStart };")(...Object.values(env));
   return { ...lib, $, said, calls, env, msgs };
 }
 
@@ -102,6 +102,13 @@ p.hydraWaits();
 p.$("#prompt").value = "And one more";
 p.hydraWaits();
 same([p.said.length, /^Your computers are still at work in this chat\. Stop them first, or write in a new chat\.$/.test(p.said[0])], [1, true], "Enter says why nothing goes");
+// Stopped at a pixel game, what was finished goes into it for some seconds: a message sent then waits, and its reply says so.
+const ends = "Stopped. What's finished is being put into the game", stopped = (state, says, more) => page({ msgs: [run(state, { long_run: { hydra: true, state, says }, ...more })] }).hydraEnding();
+same([stopped("stopped", ends), stopped("working", ends), stopped("stopped", "2 worlds and 4 monsters"), stopped("stopped", ends, { _session: "c0" }), page({ msgs: [run("stopped"), { role: "assistant" }] }).hydraEnding(), page().hydraEnding()], [true, false, false, false, false, false], "only for as long as that takes");
+for (const [name, what] of [["send", "a new message"], ["regenerate", "one written again"], ["editMessage", "one that was changed"]]) {
+  const code = cut(app, name), at = code.indexOf("ending = hydraEnding()");
+  same([at > 0 && at < code.search(/appendChild\((el|reply)\)|replaceWith\(fresh\)/), /if \(ending\) waitLine\(live, (el|fresh|reply), HYDRA_ENDING\);/.test(code)], [true, true], `${what} looks before its own reply stands there, and says it`);
+}
 
 (async () => {
   // ---------- what's sent ----------
