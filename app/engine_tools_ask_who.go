@@ -1028,15 +1028,18 @@ var (
 )
 
 // askWantsComputers is somebody who wants each of their computers asked, or so many of them, in the languages askWantsModels knows:
-// then each stays the one its question names, a slow one too. Machines and Macs only when they're theirs: "render each machine" is
-// about something else.
-var askWantsComputers = regexp.MustCompile(`\b(?:` +
-	`(?:each|every|all|both|two|three|four|five|[2-9])\s+(?:(?:one|single|of|the|my|our|other|different|two|three|four|five|[2-9])\s+){0,5}computers?|` +
-	`(?:each|every|all|both|two|three|four|five|[2-9])\s+(?:(?:one|single|of|the|other)\s+){0,3}(?:my|our)\s+(?:(?:other|different|two|three|four|five|[2-9])\s+){0,2}(?:machines?|macs?|pcs?|laptops?)|` +
-	`(?:jede[mnrs]?|alle[nr]?|beiden?|zwei|drei|vier|fünf)\s+(?:(?:einzelnen?|meine[nr]?|unsere[nr]?|de[rn]|die|anderen?|zwei|drei|vier|fünf|[2-9])\s+){0,4}(?:computer[ns]?|rechnern?)|` +
-	`(?:chaque|chacune?|tous|toutes|deux|trois|quatre|cinq)\s+(?:(?:de|mes|nos|les|autres|deux|trois|quatre|cinq|[2-9])\s+){0,4}ordinateurs?|` +
-	`(?:cada|tod[oa]s|amb[oa]s|dos|tres|cuatro|cinco)\s+(?:(?:un[oa]|de|los|las|mis|nuestr[oa]s|otr[oa]s|dos|tres|cuatro|cinco|[2-9])\s+){0,4}(?:ordenador(?:es)?|computador(?:as?|es))|` +
-	`(?:ogni|ciascuno|ognuno|tutti|entrambi|due|tre|quattro|cinque)\s+(?:(?:dei|i|miei|nostri|altri|due|tre|quattro|cinque|[2-9])\s+){0,4}computer)\b`)
+// then each stays the one its question names, a slow one too. In English they're said to be theirs, or a word of asking stands right
+// before them: "it has to look right on every computer", "a story about two computers" and "I have two computers" ask for nobody.
+// Machines and Macs only when they're theirs: "render each machine" is about something else.
+var askWantsComputers = regexp.MustCompile(`(?:` +
+	`(?:\b(?:ask|let|give|tell)|(?:(?m:^)|[^\w\s]|\b(?:and|then|please|now|also|just|you(?:\s+to)?))\s*(?:have|use))\s+(?:(?:my|our|the|other)\s+){0,2}` +
+	`(?:each|every|all|both|two|three|four|five|[2-9])\s+(?:(?:one|single|of|the|other|different|two|three|four|five|[2-9])\s+){0,5}computers?|` +
+	`\b(?:(?:each|every|all|both|two|three|four|five|[2-9])\s+(?:(?:one|single|of|the|other)\s+){0,3}(?:my|our)|(?:my|our)\s+(?:other\s+)?(?:two|three|four|five|[2-9]))\s+` +
+	`(?:(?:other|different|two|three|four|five|[2-9])\s+){0,2}(?:computers?|machines?|macs?|pcs?|laptops?)|` +
+	`\b(?:jede[mnrs]?|alle[nr]?|beiden?|zwei|drei|vier|fünf)\s+(?:(?:einzelnen?|meine[nr]?|unsere[nr]?|de[rn]|die|anderen?|zwei|drei|vier|fünf|[2-9])\s+){0,4}(?:computer[ns]?|rechnern?)|` +
+	`\b(?:chaque|chacune?|tous|toutes|deux|trois|quatre|cinq)\s+(?:(?:de|mes|nos|les|autres|deux|trois|quatre|cinq|[2-9])\s+){0,4}ordinateurs?|` +
+	`\b(?:cada|tod[oa]s|amb[oa]s|dos|tres|cuatro|cinco)\s+(?:(?:un[oa]|de|los|las|mis|nuestr[oa]s|otr[oa]s|dos|tres|cuatro|cinco|[2-9])\s+){0,4}(?:ordenador(?:es)?|computador(?:as?|es))|` +
+	`\b(?:ogni|ciascuno|ognuno|tutti|entrambi|due|tre|quattro|cinque)\s+(?:(?:dei|i|miei|nostri|altri|due|tre|quattro|cinque|[2-9])\s+){0,4}computer)\b`)
 
 // askFamily is what a model is called for short, and its number: "gemma" and "4" for gemma4:26b.
 var askFamily = regexp.MustCompile(`^([a-z]{3,})[-_. ]?(\d+(?:\.\d+)?)?`)

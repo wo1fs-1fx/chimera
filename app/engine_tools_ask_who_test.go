@@ -1040,14 +1040,23 @@ func TestEachOfMyComputersIsAsked(t *testing.T) {
 	if slices.Sort(got); !slices.Equal(got, []string{"a haiku on fog → s pebble:4b", "a haiku on rain → c stone3:30b", "a haiku on snow → a river4:35b"}) {
 		t.Errorf("asked %v", got)
 	}
+	// Whoever only speaks of computers has asked for none: the slow one is a pick of the model's own then, and a quick one is asked.
+	b.got = nil
+	if a.asks("Make a page about our harbor. It has to look right on every computer.", askTask("the rules", `"computer":"Cellar"`)); strings.Join(b.asked(), ", ") != "the rules → a river4:35b" {
+		t.Errorf("a page for every computer: asked %v", b.asked())
+	}
 	for words, want := range map[string]bool{
 		"ask each of my computers for a haiku": true, "ask each one of my computers": true, "ask every computer": true, "have every single one of my five computers write one": true,
 		"ask all my computers": true, "ask all five computers what they think": true, "use all of the other computers": true, "ask my 5 computers": true, "let both computers write it": true,
 		"have three different computers write it": true, "ask each of my machines": true, "ask all of our macs": true, "ask both of my other laptops": true, "ask all my pcs": true,
+		"ask the other two computers": true, "tell every computer the same": true, "give each computer one chapter": true, "a haiku from each of my computers": true, "i want my five computers to write one each": true,
+		"a poem\nhave both computers translate it": true, "write a poem, then have all computers judge it": true, "can you have each computer write one": true, "i want you to use all five computers": true,
 		"frag jeden meiner rechner": true, "frag alle meine computer": true, "lass alle fünf computer antworten": true, "frag jeden einzelnen meiner fünf rechner": true, "mit beiden rechnern": true,
 		"demande à chacun de mes ordinateurs": true, "demande à tous mes ordinateurs": true, "chaque ordinateur écrit un poème": true, "pregunta a cada uno de mis ordenadores": true, "pregunta a todas mis computadoras": true,
 		"chiedi a ognuno dei miei computer": true, "chiedi a tutti i miei computer": true,
 		"render each machine": false, "a page that works on all devices": false, "draw all the machines of a harbor": false, "ask another computer": false, "ask a different computer": false, "have one computer do it": false,
+		"it has to look right on every computer": false, "use only letters that all computers know": false, "a story about two computers that fall in love": false, "one line for each computer": false, "a network where each computer runs a model": false,
+		"five computers will build it": false, "i have five computers at home": false, "the desk should have two computers on it": false, "we use two computers at work": false, "tell me how two computers talk": false,
 		"write two poems on my computer": false, "how do i clean my computer": false, "compare all laptops under 900 dollars": false, "ask one of my computers": false, "is it faster on 1 computer?": false, "a museum of old dos computers": false,
 		"alle sprachen, die mein rechner kennt": false, "ein gedicht über meinen computer": false,
 	} {
