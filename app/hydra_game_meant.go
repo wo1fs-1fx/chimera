@@ -161,9 +161,15 @@ var (
 	// game, a kite …".
 	gameSeveralRe = regexp.MustCompile(`(?i)^(?:[^\pL\pN]+(?:me|us|up|a|an|the|my|about|at least|exactly|just|mir|uns|eine?|etwa|genau|moi|nous|une?|environ|una|unos|unas|circa))*[^\pL\pN]+` + gameSeveral + `[^\pL\pN]+(\pL+)`)
 	gameListRe    = regexp.MustCompile(`(?i)^[^,:;(–—]*(?:[,:;(–—]|$)`)
-	// gameToldRe goes on to say something of a game: "a board game has to be among them". gameMadeRe says that it's to be made all the same.
-	gameToldRe = regexp.MustCompile(`(?i)^\s+(?:too |also |auch |aussi |también |anche )?(?:has|have|needs?|must|should|is|are|was|belongs?|comes?|goes|counts?|(?:would|could|can|may|might) be|muss|soll(?:te)?|ist|gehört|darf|kommt|doit|devrait|est|tiene|debe|debería|es|está|deve|dovrebbe|è|va)(?:$|[^\pL])`)
-	gameMadeRe = regexp.MustCompile(`(?i)^[^.!?;\n]*\b(?:made|built|created|programmed|coded|developed|designed|gemacht|gebaut|programmiert)\b`)
+	// gameToldRe goes on to say something of a game: "a board game has to be among them". gameMadeRe says that it's to be made all the same, and
+	// gameLikedRe is somebody who'd like to have it: "a racing game would be great for my son".
+	gameToldRe  = regexp.MustCompile(`(?i)^\s+(?:too |also |auch |aussi |también |anche )?(?:has|have|needs?|must|should|is|are|was|belongs?|comes?|goes|counts?|(?:would|could|can|may|might) be|muss|soll(?:te)?|ist|gehört|darf|kommt|doit|devrait|est|tiene|debe|debería|es|está|deve|dovrebbe|è|va)(?:$|[^\pL])`)
+	gameMadeRe  = regexp.MustCompile(`(?i)^[^.!?;\n]*\b(?:made|built|created|programmed|coded|developed|designed|gemacht|gebaut|programmiert)\b`)
+	gameLikedRe = regexp.MustCompile(`(?i)^\s+(?:would|could|might) be (?:(?:an?|the|so|such|really|very|just|pretty|super|absolutely|quite) )*(?:great|good|nice|cool|fun|awesome|amazing|lovely|perfect|ideal|fantastic|wonderful|brilliant|neat|fine|better|enough|welcome|lot of fun)\b`)
+	// Some words for several also stand before a single thing (gameLooseRe): "some action", "some cool, scary zombie game". Then there has to be
+	// more than one of it close behind (gameManyRe): "some ads", "many different presents".
+	gameLooseRe = regexp.MustCompile(`(?i)[^\pL\pN](?:some|many|different|various)[^\pL\pN]+\pL+$`)
+	gameManyRe  = regexp.MustCompile(`(?i)[^\pL\pN](?:some|many|different|various)(?: [\pL'-]+){0,2} [\pL'-]*[^\PLs]s(?:$|[^\pL])`)
 )
 
 const gameSeveral = `(?:\d{1,3}|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|(?:a )?(?:hundred|dozen)|several|many|some|different|various|lists?|sets?|series|collection|pile` +
@@ -176,7 +182,7 @@ var gameOwnCounts = gameWordSet("bit bits player players person persons people m
 // gameSeveralAsked is whether what's said behind a word that asks for something has several things asked for, no counts of a game's own.
 func gameSeveralAsked(behind string) bool {
 	m := gameSeveralRe.FindStringSubmatch(behind)
-	return m != nil && !gameOwnCounts[strings.ToLower(m[1])]
+	return m != nil && !gameOwnCounts[strings.ToLower(m[1])] && (!gameLooseRe.MatchString(m[0]) || gameManyRe.MatchString(behind))
 }
 
 // gameAskWords is how a question begins.
@@ -323,7 +329,8 @@ func wantsGame(message string) bool {
 				continue // "write 20 ads: a board game, a kite …"
 			}
 		} else if begins := gameBeginsRe.FindStringIndex(before); begins != nil {
-			if gameToldRe.MatchString(behind) && !gameMadeRe.MatchString(behind) || gameOneOfThem(earlier) {
+			liked := gameLikedRe.MatchString(behind) && !wantsTelling(earlier) // ("Suggest some gifts. A video game would be fine.")
+			if gameToldRe.MatchString(behind) && !gameMadeRe.MatchString(behind) && !liked || gameOneOfThem(earlier) {
 				continue // "Write 20 different ads. A board game has to be among them."
 			}
 			between = before[begins[1]-1:]
