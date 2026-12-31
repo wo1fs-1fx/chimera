@@ -38,9 +38,9 @@ import (
 
 func hydraGameWay() *hydraWay {
 	return &hydraWay{id: "game", name: "A pixel game",
-		when: `a new 2D pixel art action game with several worlds, monsters and weapons, or one that's to be big and rich. Not for a puzzle, a card or board game, a race, a 3D game, or a game that's to be small and simple`,
+		when: `a new 2D pixel art action game with several worlds, monsters and weapons, or one that's to be big and rich. What comes is seen from the side: the hero runs from left to right by himself, and one has him jump and shoot. That suits every such game whose request says nothing else about how it's played. Not for a game in which one walks about freely, or that's seen from above or in 3D, nor for a puzzle, cards, a casino, a board game, a race, sports or building something, nor for a game that's to be small and simple`,
 		sure: `Which kind of game is asked for above? Answer with one word:
-action (somebody runs, jumps, flies, swims or drives about and fights or dodges), puzzle, board, cards, race, quiz, story, other.`, saysSure: "action",
+action (seen from the side: somebody runs, jumps, swims or flies from left to right, and fights or dodges), walking (one walks about freely, in a town, a house, a hall or on a map), above (seen from above), 3D, puzzle, board, cards, casino, race, sports, building, quiz, story, other.`, saysSure: "action", notSure: gameAloneKind,
 		phases: func(l *hydraLead) []RunPhase {
 			return gamePhases(l, "The plan", "The pieces")
 		},

@@ -8,7 +8,7 @@
 // while they're at work. An older long task keeps the card it had. Loaded before app.js, which starts it with hydraStart.
 
 const HYDRA_KEY = "chimera.hydra", HYDRA_BETTER = "chimera.hydra.better"; // how the switch and its option were last left
-const HYDRA_BIG = "a game with many worlds, a big table, a pile of mails, a set of texts"; // what goes to all of them
+const HYDRA_BIG = "a pixel game with many worlds, a big table, a pile of mails, a set of texts"; // what goes to all of them
 const HYDRA_SEATS = 4; // answers at once at one computer, at most (hydraSeatsMost)
 const hydraTooSmall = (b, top) => (b < 10 && b < top / 4) || (b < 6 && top >= 9); // billions of parameters, beside the biggest (tooSmallBeside)
 
