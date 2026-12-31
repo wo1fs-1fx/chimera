@@ -79,6 +79,9 @@ func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, 
 	if tell, shown := oddCommand(line); tell != "" {
 		return tell, "Didn't run a command: " + shown, true
 	}
+	if tell := ts.triesAPage(line); tell != "" { // nobody has to be asked for that
+		return tell, "Didn't run a command: check_page opens a page for that", true
+	}
 	tick := "`" + shortLine(line, 80) + "`"
 	c, err := ts.commandPlace(ctx, line, a.Folder)
 	if err != nil {
@@ -100,6 +103,18 @@ func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, 
 	res, shown, bad := ts.doCommand(ctx, c, online, wide)
 	ts.did("ran `"+line+"` in "+tellPath(c.at.full), how, bad)
 	return res, shown, bad
+}
+
+// hiddenBrowser is a command that starts a browser nobody sees, to try a page out.
+var hiddenBrowser = regexp.MustCompile(`(?is)(?:chrome|chromium|msedge|edge|brave|firefox)(?:\.app|\.exe)?\b.*\s-{1,2}(?:headless|dump-dom|screenshot|remote-debugging-port)\b|\b(?:npx|npm|yarn|pnpm|node|python3?|pip3?)\b.*\b(?:playwright|puppeteer|selenium)\b`)
+
+// triesAPage is what a model hears that wants to open its page in a hidden browser with a command, "" for any other. The person was asked
+// about it, and in the night to Dec 31 2026 nobody was there to answer: ten minutes went by, for what check_page does without a question.
+func (ts *toolSet) triesAPage(line string) string {
+	if !ts.has("check_page") || !hiddenBrowser.MatchString(line) {
+		return ""
+	}
+	return "Nothing was run. A page is tried out with check_page: it opens a file of this chat's folder in a hidden browser, tells every script error with its line, shows you a picture of it, and can click, type and press keys before it looks. It asks nobody. Call that instead."
 }
 
 // cdInFront is a command that first goes to a folder: the folder, and the command.

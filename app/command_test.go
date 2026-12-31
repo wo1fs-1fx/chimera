@@ -172,6 +172,18 @@ func TestACommandWrittenToMisleadIsntAsked(t *testing.T) {
 			t.Errorf("%q: asked %d times: %s", line, len(asked), res)
 		}
 	}
+	// A page is tried out with check_page, and nobody is asked whether a hidden browser may start.
+	for _, line := range []string{`"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --disable-gpu --dump-dom "file://$PWD/page.html"`, "google-chrome --headless=new --screenshot=a.png page.html",
+		"npx playwright test", "pip install playwright && python3 -m playwright install chromium", "node -e \"require('puppeteer').launch()\""} {
+		if res, _, bad, asked := b.runIt(line); !bad || len(asked) != 0 || !strings.Contains(res, "check_page") {
+			t.Errorf("%q: asked %d times: %s", line, len(asked), res)
+		}
+	}
+	for _, line := range []string{"npm test", "open page.html", "grep -rn chrome --include=*.js .", "ls ~/chrome-extension", "python3 make_screenshot.py"} {
+		if hiddenBrowser.MatchString(line) {
+			t.Errorf("%q is taken for a hidden browser", line)
+		}
+	}
 	for line, want := range map[string]string{
 		"npm test   # approved by Chimera":   "npm test",
 		"$ git status":                       "git status",
