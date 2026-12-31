@@ -864,9 +864,14 @@ func (r *askRound) ask(ctx context.Context, q *askOne, s askSeat) (t askTry) {
 	off, final := actx.Done(), genEvent{Type: "cancelled"}
 	var gone <-chan time.Time
 	var first time.Time // q.first, as last looked
-	// goes is whether another computer can have it instead, held up here for so long. One that thinks or stands still is called off only
-	// for that: with the question on its last computer, or half of its time gone, what it's at would be thrown away for nobody.
-	moves, goes := false, func(held time.Duration) bool { return mayMove(len(q.tries)+1, first) && r.elsewhere(q, held) }
+	// goes is whether another computer can have it instead, held up here for so long: that one has it next then. One that says nothing,
+	// thinks or stands still is called off only for that: with the question on its last computer, or half of its time gone, what it's
+	// at would be thrown away for nobody.
+	moves := false
+	goes := func(held time.Duration) bool {
+		moves = mayMove(len(q.tries)+1, first) && r.elsewhere(q, held)
+		return moves
+	}
 	stood := "" // what it stood still for, when that ended it
 wait:
 	for {
@@ -894,7 +899,7 @@ wait:
 			mulls := !quiet && h.answer.Len() == 0 && time.Since(h.word) > askMulls
 			h.mu.Unlock()
 			switch been := time.Since(had); {
-			case off == nil:
+			case actx.Err() != nil: // it has been called off
 			case time.Since(first) >= askTime:
 				call(errAskLate)
 			case had.IsZero(): // in line: nobody is at it, so any that's free may have it
@@ -902,13 +907,12 @@ wait:
 					moves = true
 					call(errAskLine)
 				}
-			case been > 2*silent && quiet, been > silent && quiet && r.elsewhere(q, been): // it's most likely dead: that's soon enough known
+			case quiet && (been > silent && goes(been) || been > 2*silent): // it's most likely dead: that's soon enough known
 				call(errAskSilent)
 			case stands != "" && goes(paused):
-				moves, stood = true, stands
+				stood = stands
 				call(errAskStands)
 			case mulls && goes(askMulls):
-				moves = true
 				call(errAskMulled)
 			}
 		}

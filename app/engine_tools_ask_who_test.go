@@ -629,6 +629,34 @@ func TestNobodyIsCalledOffForNobody(t *testing.T) {
 	}
 }
 
+// One that hasn't said a word yet, silent or since its own person comes first, isn't called off either for a computer that can't have
+// the question any more.
+func TestASilentOneIsntCalledOffForNobody(t *testing.T) {
+	a := newBenchAsker(t)
+	for name, why := range map[string]string{"its person comes first": stepWaits + "a reply on Loft comes first", "it reads for long": ""} {
+		b := newAskBench(t, a.App, pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)), pc("s", "Shed", readyModel("pebble:4b", 4, 90)))
+		b.does["a"] = func(_ context.Context, _ submitReq, say func(genEvent)) genEvent {
+			say(genEvent{Type: "delta", Content: "About "})
+			time.Sleep(2 * time.Second) // it breaks off after more than three minutes
+			return genEvent{Type: "error", Error: "out of memory"}
+		}
+		b.does["l"] = func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+			if why != "" {
+				say(genEvent{Type: "status", Reason: why})
+			}
+			select {
+			case <-ctx.Done():
+				return genEvent{Type: "cancelled"}
+			case <-time.After(1500 * time.Millisecond): // two and a half minutes: by then more than half of its time is gone
+			}
+			return answersAfter(0)(ctx, r, say)
+		}
+		if c := a.asks("", askTask("the rules"))[0]; !strings.Contains(c.Result, "The answer from m:30b on Loft") || len(b.got) != 2 {
+			t.Errorf("%s: asked %v, and after %.1f s the model gets: %s", name, b.asked(), c.Secs, c.Result)
+		}
+	}
+}
+
 // pausesFor is a computer that writes for so long and then stands still for its own person's program, for as long as stands says. Its
 // model writes a line now and then meanwhile, as one does (yoursBreath). After that it writes to its end.
 func pausesFor(writes, stands time.Duration) func(context.Context, submitReq, func(genEvent)) genEvent {
