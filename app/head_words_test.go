@@ -107,6 +107,15 @@ var headMessages = []struct{ text, to string }{
 	{"make a simple coloring page for the iPad", ""},
 	{"a coloring page where you pick a color and fill the shapes", ""},
 	{"mach mir ein interaktives Ausmalbild mit einem Drachen", ""},
+	{"make a coloring page with a brush and an eraser", ""},
+	{"build a coloring page with 12 colors and a paint bucket", ""},
+	{"make a coloring page I can color with my mouse", ""},
+	{"make a coloring page where my son can choose the colors", ""},
+	{"a coloring page where kids tap a shape to fill it", ""},
+	{"make a coloring page she can color on her tablet", ""},
+	{"make a coloring page with a dragon and buttons to change the color", ""},
+	{"make the coloring page bigger", ""},
+	{"fix the coloring page", ""},
 	// one object, also one that's to be used in a program afterwards
 	{"a 3D model of a chair", "model"},
 	{"a low-poly tractor as a GLB for Blender", "model"},
@@ -159,6 +168,13 @@ var headMessages = []struct{ text, to string }{
 	{"a coloring page of a snowman with three buttons and a scarf", "image"},
 	{"a coloring page of a phone", "image"},
 	{"a coloring page of a football player scoring a touchdown", "image"},
+	{"make a coloring page of a teddy bear with buttons for eyes", "image"},
+	{"make a coloring page of a jacket with big buttons to color", "image"},
+	{"a coloring page of a cat on a computer with a mouse", "image"},
+	{"a coloring page of a painter with a brush and a paint bucket", "image"},
+	{"make a simple coloring page of a butterfly, so my daughter can pick the colors herself", "image"}, // on paper
+	{"make a coloring page of a dragon, I'll print it on my computer", "image"},
+	{"Create this coloring page: a fox in a scarf under a big leaf", "image"},
 	{"a picture of my daughter with Maya at the beach", "image"}, // somebody, and not the program
 	{"paint Leo with Maya in the garden", "image"},
 	{"a picture of two hands in unity", "image"}, // together, and not in the program

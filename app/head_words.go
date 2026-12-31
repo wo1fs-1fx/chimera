@@ -144,13 +144,15 @@ var (
 	elisionRe  = regexp.MustCompile(`(^|[^\pL])(d|l|un|qu|nell|dell|all|dall|sull)'(\pL)`)
 	lowPolyRe  = regexp.MustCompile(`(?i)\b(low) (poly)\b`)
 	// coloringRe is a page to color in: a picture, and nothing that somebody writes. coloredThere is one that's to be colored on a screen, by what's
-	// done there, what it has and what it's for, or one that's here already: a model writes those. "A frog on a lily pad" and "a snowman with three
-	// buttons" only say what's on the picture.
+	// done there, what it has and what it's for, or one that's here already: a model writes those. "A teddy bear with buttons for eyes" and "a cat on
+	// a computer" only say what's on the picture, and "so she can pick the colors herself, I'll print it on my computer" is for paper.
 	coloringRe   = regexp.MustCompile(`(?i)\b` + coloringPages + `\b`)
-	coloredThere = gameWords(`(?:an)?(?:cli(?:ck|qu|c)|klick)\pL*|(?:can|could|by) (?:tap|touch)\pL*|(?:pick|choose|select)s? (?:(?:an?|the|her|his|their|your) )?colou?rs?|colou?r(?:ed)?(?: it)? online`,
-		`intera[ck]ti\pL*|interattiv\pL*|online colou?ring|undo|colou?r (?:palette|picker)|buttons? (?:for|to|that)|(?:page|sheet|clear|reset|save|print|colou?r)s?(?: with(?: \pL+)?)? buttons?`,
-		`browser|html5?|javascript|web ?(?:page|site|app)s?|apps?|(?:on|for|in|auf|für|sur|pour|en|para|su|sul|per) (?:(?:an?|the|my|our|his|her|their|dem|das|ein|une?|la|el|il) )?(?:ipads?|tablet\pL*|phones?|computers?|laptops?|screens?|bildschirm)`,
-		`(?:code|program) (?:me |us )?(?:an?|some) (?:[\pL-]+ )?`+coloringPages, `(?:the|this|that|my|die|das|dieses?|meine?|la|cette|ma|esta|mi|questa) `+coloringPages)
+	coloredThere = gameWords(`(?:an)?(?:cli(?:ck|qu|c)|klick)\pL*|(?:can|could|by|where(?: \pL+){0,4}) (?:tap|touch)\pL*|where(?: \pL+){1,4} (?:pick|choose|select)s? (?:\pL+ )?colou?rs?|colou?r(?:ed)?(?: it)? online`,
+		`(?:colou?r|fill)s?(?: \pL+){0,2} with (?:an?|the|my|his|her|their|your) (?:mouse|finger|stylus)|intera[ck]ti\pL*|interattiv\pL*|online colou?ring|undo|colou?r (?:palette|picker)|`+coloringPages+` with [^,.:;]*\b(?:eraser|paint bucket)s?`,
+		`buttons? (?:for (?:\pL+ )?colou?rs?|(?:to|that) (?:pick|choose|select|change|fill|clear|undo|save|print|reset))|(?:page|sheet|clear|reset|save|print|colou?r)s?(?: with(?: \pL+)?)? buttons?`,
+		`browser|html5?|javascript|web ?(?:page|site|app)s?|apps?`,
+		`(?:for|(?:colou?r\pL*|fill|do|use|play|works?|runs?)(?: \pL+){0,2} (?:on|in)|für|auf|pour|sur|para|en|per|sul?) (?:(?:an?|the|my|our|his|her|their|dem|das|ein|une?|la|el|il) )?(?:ipads?|tablet\pL*|phones?|computers?|laptops?|screens?|bildschirm)`,
+		`(?:code|program) (?:me |us )?(?:an?|some) (?:[\pL-]+ )?`+coloringPages, `(?:the|this|that|my|die|das|dieses?|meine?|la|cette|ma|esta|mi|questa) `+coloringPages+`(?:$|[.,!?;)]| \pL+)`) // (not "make this coloring page: a fox")
 	solidOfRe = regexp.MustCompile(`\b(3-?d)-(\pL)`) // "3D-Modell"
 )
 
