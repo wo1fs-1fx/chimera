@@ -16,6 +16,7 @@ import (
 //
 //	hydra_table_plan.go   what's in it: a model says which things its rows are and what each column holds, a program checks
 //	hydra_table_compare.go where the message sets things against each other: the same tests for every row, both sides as rows
+//	hydra_table_reason.go why a reason for turning a thing away is none
 //	hydra_table_own.go    the things a message lists itself, and a long message made short
 //	hydra_table_find.go   what there is: names from the models, from lists on Wikipedia and the web, put together
 //	hydra_table_repos.go  and from Hugging Face and GitHub, where the rows are AI models or software

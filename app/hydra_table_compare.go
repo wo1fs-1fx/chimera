@@ -13,7 +13,8 @@ import (
 // turned away.
 //
 // So each test is a column of its own, the same for every row, and what's compared stands in rows of one table. A program sends a plan back
-// that has it otherwise, and takes out a condition that's only the wish to compare.
+// that has it otherwise, and takes out a condition that's only the wish to compare. Whoever turns a thing away for that all the same is told
+// (hydra_table_reason.go).
 
 var (
 	// setAgainstWishRe is a message that wants things held against each other.
