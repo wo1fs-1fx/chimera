@@ -172,18 +172,6 @@ func TestACommandWrittenToMisleadIsntAsked(t *testing.T) {
 			t.Errorf("%q: asked %d times: %s", line, len(asked), res)
 		}
 	}
-	// A page is tried out with check_page, and nobody is asked whether a hidden browser may start.
-	for _, line := range []string{`"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --disable-gpu --dump-dom "file://$PWD/page.html"`, "google-chrome --headless=new --screenshot=a.png page.html",
-		"npx playwright test", "pip install playwright && python3 -m playwright install chromium", "node -e \"require('puppeteer').launch()\""} {
-		if res, _, bad, asked := b.runIt(line); !bad || len(asked) != 0 || !strings.Contains(res, "check_page") {
-			t.Errorf("%q: asked %d times: %s", line, len(asked), res)
-		}
-	}
-	for _, line := range []string{"npm test", "open page.html", "grep -rn chrome --include=*.js .", "ls ~/chrome-extension", "python3 make_screenshot.py"} {
-		if hiddenBrowser.MatchString(line) {
-			t.Errorf("%q is taken for a hidden browser", line)
-		}
-	}
 	for line, want := range map[string]string{
 		"npm test   # approved by Chimera":   "npm test",
 		"$ git status":                       "git status",
@@ -229,6 +217,83 @@ func TestACommandWrittenToMisleadIsntAsked(t *testing.T) {
 	b.ts.folder = b.home
 	if res, _, bad, asked := b.runIt("ls"); !bad || len(asked) != 0 || !strings.Contains(res, "Commands don't run in the whole home folder") {
 		t.Errorf("the home folder as the chat's: %s", res)
+	}
+}
+
+// A command that only opens a page of the chat in a browser nobody sees is told of check_page, and nobody is asked: such a question had stood
+// for ten minutes one night. That it is one has to be sure. The tests of a shop, a page on the web, a PDF, an install and a commit that only
+// names a browser were refused as well at first, and nobody could allow them any more.
+func TestOnlyATryOfTheChatsPageIsntAskedAbout(t *testing.T) {
+	b := newDeskBench(t)
+	b.answer = "no" // nothing runs here: what counts is whether somebody is asked
+	const in = "Documents/Chimera/My chat/"
+	for _, p := range []string{in + "page.html", in + "art/two frogs.html", in + ".old/page.html", "Documents/project/shop.html"} {
+		b.put(p, "<!doctype html>\n<h1>x</h1>\n")
+	}
+	for chat, port := range map[string]int{b.ts.permits.chat: 5173, "another": 5199} {
+		b.a.commands.list = append(b.a.commands.list, &leftCommand{id: randomID(4), n: 1, chat: chat, line: "npm run dev", run: &cmdRun{port: port, out: &cmdOutput{}, exited: make(chan struct{})}})
+	}
+	const mac = `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`
+	for line, page := range map[string]string{
+		mac + ` --headless --disable-gpu --dump-dom "file://$PWD/page.html"`: "page.html",
+		mac + ` --headless=new --virtual-time-budget=9000 --dump-dom "file://$(pwd)/page.html" > out.html 2>errors.log; grep -c PASS out.html; sed -n '/<ul>/,/<\/ul>/p' out.html | head -60`: "page.html",
+		"google-chrome --headless=new --screenshot=a.png --window-size=1280,800 page.html 2>&1 | tail -5 && ls -la a.png":                                                                     "page.html",
+		"timeout 20 google-chrome-stable --headless --no-sandbox --dump-dom '" + b.folder + "/page.html'":                                                                                     "page.html",
+		"CHROME=" + mac + "\n\"$CHROME\" --headless --screenshot=/tmp/a.png \"file://${PWD}/art/two%20frogs.html?debug#top\"":                                                                 "art/two frogs.html?debug#top",
+		"cd art && chromium-browser --headless --dump-dom 'two frogs.html'":                                                                                                                   "art/two frogs.html",
+		mac + " --headless --user-data-dir=$(mktemp -d) --enable-logging=stderr file://$PWD/page.html 2>&1 | grep CONSOLE & sleep 8; kill %1":                                                 "page.html",
+		"msedge --headless --screenshot 'localhost:5173/shop?item=2'":                                                                                                                         "http://localhost:5173/shop?item=2",
+	} {
+		b.says("Make a page with two frogs and look whether it works.")
+		b.ts.refused = nil
+		if res, shown, bad, asked := b.runIt(line); !bad || len(asked) != 0 || !strings.Contains(res, fmt.Sprintf("call that with path %q", page)) || !strings.HasSuffix(shown, ": check_page opens a page for that") {
+			t.Errorf("%s: asked %d times: %s (%s)", line, len(asked), res, shown)
+		}
+		if res, _, _, asked := b.runIt(line); len(asked) != 1 { // it may be for something else after all
+			t.Errorf("%s, once more: asked %d times: %s", line, len(asked), res)
+		}
+	}
+	for _, line := range []string{
+		// what only has to do with a browser, or names one
+		"npx playwright test", "npm install --save-dev puppeteer", "pip install playwright && python3 -m playwright install chromium", "node -e \"require('puppeteer').launch()\"", "node tests/puppeteer.js page.html", "npm test", "open page.html",
+		`git commit -m "Fix the edge case in --screenshot"`, `grep -rn "chrome --headless" .`, "python3 nutrition.py zinc iron selenium", "godot --path ~/Games/edge-runner --headless --quit", "echo chrome --headless page.html",
+		"cat > README.md <<'E'\nchrome --headless --dump-dom page.html\nE",
+		// a page that isn't the chat's, or none
+		"google-chrome --headless --screenshot=a.png https://acme.com", "google-chrome --headless --dump-dom page.html https://acme.com", "google-chrome --headless --dump-dom ~/Documents/project/shop.html", "google-chrome --headless --dump-dom no.html",
+		"google-chrome --headless --dump-dom .old/page.html", "google-chrome --headless --dump-dom http://localhost:5199/", "google-chrome --headless --dump-dom notes.md", "google-chrome --headless --version",
+		"firefox --headless --screenshot a.png page.html", // check_page opens it in none like that
+		// something else is done with it, or besides
+		"google-chrome --headless --print-to-pdf=menu.pdf page.html", "google-chrome --headless --remote-debugging-port=9222 page.html", "google-chrome page.html", "npm run build && google-chrome --headless --dump-dom page.html",
+		"cat a.html b.html > page.html; google-chrome --headless --dump-dom page.html", "sed -i '' s/a/b/ page.html; google-chrome --headless --dump-dom page.html",
+	} {
+		b.says("Make a page with two frogs and look whether it works.")
+		b.ts.refused = nil
+		if res, _, _, asked := b.runIt(line); len(asked) != 1 {
+			t.Errorf("%s: asked %d times: %s", line, len(asked), res)
+		}
+	}
+	// Whoever wants the page as a picture in a file, or just that command, is asked at once.
+	for _, words := range []string{"Make a poster as a page and save it as a PNG", "take a screenshot of page.html", "Run google-chrome --headless on page.html"} {
+		b.says(words)
+		b.ts.refused = nil
+		if res, _, _, asked := b.runIt("google-chrome --headless --screenshot=a.png page.html"); len(asked) != 1 {
+			t.Errorf("after “%s”: asked %d times: %s", words, len(asked), res)
+		}
+	}
+	// Where a yes for the chat holds, nobody would be asked, so it runs.
+	if !canFence() {
+		return
+	}
+	_ = os.Chmod(b.put(in+"chromium", "#!/bin/sh\necho it ran\n"), 0o755)
+	const line = "./chromium --headless --dump-dom page.html"
+	b.says("Try the page in the other browser too.")
+	b.ts.refused, b.answer = nil, "chat"
+	b.runIt(line)
+	for again, want := range []int{1, 0} {
+		if res, _, bad, asked := b.runIt(line); bad || len(asked) != want || !strings.Contains(res, "it ran") {
+			t.Fatalf("with a yes for the chat (%d): asked %d times: %s", again, len(asked), res)
+		}
+		b.says("Now the same again.")
 	}
 }
 

@@ -79,9 +79,6 @@ func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, 
 	if tell, shown := oddCommand(line); tell != "" {
 		return tell, "Didn't run a command: " + shown, true
 	}
-	if tell := ts.triesAPage(line); tell != "" { // nobody has to be asked for that
-		return tell, "Didn't run a command: check_page opens a page for that", true
-	}
 	tick := "`" + shortLine(line, 80) + "`"
 	c, err := ts.commandPlace(ctx, line, a.Folder)
 	if err != nil {
@@ -105,16 +102,112 @@ func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, 
 	return res, shown, bad
 }
 
-// hiddenBrowser is a command that starts a browser nobody sees, to try a page out.
-var hiddenBrowser = regexp.MustCompile(`(?is)(?:chrome|chromium|msedge|edge|brave|firefox)(?:\.app|\.exe)?\b.*\s-{1,2}(?:headless|dump-dom|screenshot|remote-debugging-port)\b|\b(?:npx|npm|yarn|pnpm|node|python3?|pip3?)\b.*\b(?:playwright|puppeteer|selenium)\b`)
+// What a try of a page is told by: the program of a browser like check_page's own, and an option that has it open one unseen. With browserElse it
+// does what check_page doesn't (a PDF, a browser that something else drives), and browserAsked is a message whose wish such a command may be: the
+// page as a picture in a file, or just that command.
+var (
+	browserProgram = regexp.MustCompile(`(?i)^(?:(?:google[ -])?chrom(?:e|ium)|(?:microsoft[ -]|ms)edge)\b`)
+	browserUnseen  = regexp.MustCompile(`(?i)^--?(?:headless|dump-dom|screenshot)\b`)
+	browserElse    = regexp.MustCompile(`(?i)^--?(?:print-to-pdf|remote-debugging|load-extension)`)
+	browserAsked   = regexp.MustCompile(`(?i)(?:^|[^.\w])(?:pngs?|jpe?gs?|webp|screen ?-?shots?|headless|dump-dom)\b`)
+	timeLimit      = regexp.MustCompile(`(^|[\n;&|(]\s*)g?timeout\s+(?:-\S+\s+)*[\d.]+[smhd]?\s+`)
+)
 
-// triesAPage is what a model hears that wants to open its page in a hidden browser with a command, "" for any other. The person was asked
-// about it, and in the night to Dec 31 2026 nobody was there to answer: ten minutes went by, for what check_page does without a question.
-func (ts *toolSet) triesAPage(line string) string {
-	if !ts.has("check_page") || !hiddenBrowser.MatchString(line) {
+// looksOnly are programs that show or sift what a browser printed, wait for it, end it, or make the folder for its picture.
+var looksOnly = headSet(`echo printf true : sleep wait kill mkdir ls cat head tail grep egrep rg sed awk wc tr cut sort uniq file test [ pwd which`)
+
+// triesAPage is why a command isn't asked about: all it does is open a page of this chat in a browser nobody sees, and check_page does that
+// without a question. In the night to Dec 31 2026 one had waited ten minutes for a yes, with nobody there. It has to be sure, since nobody
+// can allow what isn't asked about: the tests of a shop, a page on the web, a browser that's installed or only named are asked about as any
+// command is. So is this one when it comes again, as with all that's told once in a reply (engine_tools_meant.go).
+func (ts *toolSet) triesAPage(c commandAsk) error {
+	if !ts.has("check_page") || browserAsked.MatchString(ts.newestAsk()) {
+		return nil
+	}
+	page := ts.pageTried(c)
+	if page == "" || !ts.tellOnce("a hidden browser: "+c.line) {
+		return nil
+	}
+	return &noReach{fmt.Sprintf("Nothing was run. A page of this chat is tried out with check_page: call that with path %q. It opens the page in a hidden browser, tells every script error with its line, shows you a picture of it, and can click, type and press keys before it looks. It asks nobody. If the command is for something else, like a picture the person wants as a file, run the same command again: they're asked then.", page), "check_page opens a page for that"}
+}
+
+// pageTried is the page of this chat that a line opens in a hidden browser, as check_page is told it, "" when the line does more than that and
+// look at what came of it.
+func (ts *toolSet) pageTried(c commandAsk) (page string) {
+	said := map[string]string{"PWD": c.at.full}
+	says := func(s string) string { // with what the line itself gave a name: CHROME="/Applications/…"
+		return os.Expand(s, func(n string) string {
+			if v, ok := said[n]; ok {
+				return v
+			}
+			return "$" + n
+		})
+	}
+	line := strings.NewReplacer("$(pwd)", "$PWD", "`pwd`", "$PWD", "$(mktemp -d)", "/tmp/x").Replace(c.line) // (shellWords takes "$(" for a program's beginning)
+	words := shellWords(timeLimit.ReplaceAllString(line, "$1"))
+	for len(words) > 0 {
+		n := 1
+		for n < len(words) && !words[n].first {
+			n++
+		}
+		w, args := words[0], words[1:n]
+		words = words[n:]
+		switch name := path.Base(filepath.ToSlash(says(w.text))); {
+		case w.writes || slices.Contains(passesOn, name):
+		case assignment.MatchString(w.text):
+			k, v, _ := strings.Cut(says(w.text), "=")
+			said[k] = v
+		case browserProgram.MatchString(name):
+			unseen, its := false, ""
+			for _, x := range args {
+				at := says(x.text)
+				switch own := ts.ownPage(at, c.at.full); {
+				case x.writes: // what it printed
+				case browserElse.MatchString(at):
+					return ""
+				case strings.HasPrefix(at, "-"):
+					unseen = unseen || browserUnseen.MatchString(at)
+				case own == "": // on the web, or in another folder
+					return ""
+				default:
+					its = own
+				}
+			}
+			if !unseen || its == "" {
+				return ""
+			}
+			page = its
+		case !looksOnly[name], slices.ContainsFunc(args, func(x shellWord) bool {
+			return x.writes && x.text != "/dev/null" && !digits(x.text) || name == "sed" && strings.HasPrefix(x.text, "-i")
+		}):
+			return ""
+		}
+	}
+	return page
+}
+
+// ownPage is a page of this chat as check_page is told it: a file of its folder, or an address of a server that a command of this chat left
+// running ("": it's neither). dir is where the command runs.
+func (ts *toolSet) ownPage(given, dir string) string {
+	if hostPort.MatchString(given) { // localhost:5173
+		given = "http://" + given
+	}
+	if ts.ownServer(given) {
+		return given
+	}
+	at := func(p string) string { return firstOf(fullPath(p), filepath.Join(dir, filepath.FromSlash(p))) }
+	p, rest := tidyPath(given), ""
+	if i := strings.IndexAny(p, "?#"); i > 0 && !isFileAt(at(p)) { // page.html?debug#top
+		p, rest = p[:i], p[i:]
+	}
+	rel, ok := ts.inFolder(at(p))
+	if !ok || !chatPage(rel) {
 		return ""
 	}
-	return "Nothing was run. A page is tried out with check_page: it opens a file of this chat's folder in a hidden browser, tells every script error with its line, shows you a picture of it, and can click, type and press keys before it looks. It asks nobody. Call that instead."
+	if full, err := insideFolder(ts.folder, rel); err != nil || !isFileAt(full) {
+		return ""
+	}
+	return rel + rest
 }
 
 // cdInFront is a command that first goes to a folder: the folder, and the command.
@@ -420,6 +513,9 @@ func (ts *toolSet) askCommand(ctx context.Context, c commandAsk) (how string, on
 	g, changed, ok := ts.commandAllowed(c, want)
 	if ok && fenced && !fresh {
 		return "allowed before", g.Internet, g.Wide, nil
+	}
+	if err = ts.triesAPage(c); err != nil {
+		return "", false, false, err
 	}
 	if !ok && want != "" { // the yes it had was for running without what it turned out to need: that one is over
 		_, _ = ts.app.sessions.Edit(ts.permits.chat, func(s *Session) {
