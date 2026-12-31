@@ -21,8 +21,8 @@ package main
 //   - A question goes out as a job of start_jobs does: with as little thinking as its model can (job_think.go), with room for a
 //     whole answer, and it ends when its window is full.
 //   - A computer that says nothing for minutes, breaks off or answers with nothing loses the question to another one, and so does one
-//     that stands still for its own person for longer than it had been writing. When nobody gives a whole answer, the longest there is
-//     of one is the answer. Nobody else waits for it meanwhile.
+//     that stands still for its own person for longer than it had been writing. When only a small model is free, that one has it after
+//     two minutes. When nobody gives a whole answer, the longest there is of one is the answer. Nobody else waits for it meanwhile.
 
 import (
 	"cmp"
@@ -592,11 +592,12 @@ func mayMove(tries int, first time.Time) bool {
 	return tries < askTries && time.Since(first) < askTime/2
 }
 
-// elsewhere is whether another computer could begin a question right now, and not one of the last to be asked (askLast): a small
-// model doesn't take over because a big one pauses for half a minute, nor does a computer that has given nothing in this reply.
-func (r *askRound) elsewhere(q *askOne) bool {
+// elsewhere is whether another computer could begin a question right now that has been held up for so long where it is. One of the last
+// to be asked (askLast) counts only after two minutes: a small model doesn't take over because a big one pauses for half a minute, nor
+// does a computer that has given nothing in this reply. But better one of those than nobody, till the question's time is up.
+func (r *askRound) elsewhere(q *askOne, held time.Duration) bool {
 	s, ok := r.free(q)
-	return ok && s.held < askLast
+	return ok && (s.held < askLast || held > askTime/5)
 }
 
 // free is the computer that could begin a question right now, other than the one that has it. One that the step's next question gets
@@ -849,9 +850,9 @@ func (r *askRound) ask(ctx context.Context, q *askOne, s askSeat) (t askTry) {
 	off, final := actx.Done(), genEvent{Type: "cancelled"}
 	var gone <-chan time.Time
 	var first time.Time // q.first, as last looked
-	// goes is whether another computer can have it instead. One that thinks or stands still is called off only for that: with the
-	// question on its last computer, or half of its time gone, what it's at would be thrown away for nobody.
-	moves, goes := false, func() bool { return mayMove(len(q.tries)+1, first) && r.elsewhere(q) }
+	// goes is whether another computer can have it instead, held up here for so long. One that thinks or stands still is called off only
+	// for that: with the question on its last computer, or half of its time gone, what it's at would be thrown away for nobody.
+	moves, goes := false, func(held time.Duration) bool { return mayMove(len(q.tries)+1, first) && r.elsewhere(q, held) }
 	stood := "" // what it stood still for, when that ended it
 wait:
 	for {
@@ -867,11 +868,11 @@ wait:
 			first = q.first
 			r.mu.Unlock()
 			h.mu.Lock()
-			had, quiet, stands, still := h.had, h.word.IsZero(), "", askStands
+			had, quiet, stands, still, paused := h.had, h.word.IsZero(), "", askStands, time.Since(h.stands)
 			if !quiet { // what it has written is worth waiting for, and for as long as it took: another one has to begin anew
 				still = max(still, h.stands.Sub(h.word))
 			}
-			if !h.stands.IsZero() && time.Since(h.stands) > still {
+			if !h.stands.IsZero() && paused > still {
 				stands = h.standsFor
 			}
 			mulls := !quiet && h.answer.Len() == 0 && time.Since(h.word) > askMulls
@@ -880,19 +881,17 @@ wait:
 			case off == nil:
 			case time.Since(first) >= askTime:
 				call(errAskLate)
-			case had.IsZero(): // in line: nobody is at it, so any that's free may have it, and one of the last to be asked after two minutes
-				if in := time.Since(began); in > askStands {
-					if s, ok := r.free(q); ok && (s.held < askLast || in > askTime/5) {
-						moves = true
-						call(errAskLine)
-					}
+			case had.IsZero(): // in line: nobody is at it, so any that's free may have it
+				if in := time.Since(began); in > askStands && r.elsewhere(q, in) {
+					moves = true
+					call(errAskLine)
 				}
-			case been > 2*silent && quiet, been > silent && quiet && r.elsewhere(q): // it's most likely dead: that's soon enough known
+			case been > 2*silent && quiet, been > silent && quiet && r.elsewhere(q, been): // it's most likely dead: that's soon enough known
 				call(errAskSilent)
-			case stands != "" && goes():
+			case stands != "" && goes(paused):
 				moves, stood = true, stands
 				call(errAskStands)
-			case mulls && goes():
+			case mulls && goes(askMulls):
 				moves = true
 				call(errAskMulled)
 			}

@@ -279,11 +279,11 @@ func (ts *toolSet) askNothing(q *askOne, r *askRound) string {
 	}
 	said := "No answer. " + triesSay(q.tries, r.me)
 	switch {
-	case q.named() && r.elsewhere(q.anybody()):
+	case q.named() && r.elsewhere(q.anybody(), 0):
 		return said + " The person asked for it by name, so tell them it didn't answer. Another computer can still do this part: ask again and leave the name out."
 	case q.named():
 		return said + " The person asked for it by name, so tell them it didn't answer, and do this part yourself."
-	case r.elsewhere(q):
+	case r.elsewhere(q, 0):
 		return said + " Ask again, for less at a time: another computer is free. Or do this part yourself."
 	}
 	return said + " No other computer is free to try it. Do this part yourself, and tell the person that you did."

@@ -651,6 +651,44 @@ func pausesFor(writes, stands time.Duration) func(context.Context, submitReq, fu
 	}
 }
 
+// With nobody else free a small model has the question in the end, before it comes to nothing: when a big one has been held up for two
+// minutes, and as soon as one that never says a word counts as dead. So has a computer that gave nothing earlier in the reply.
+func TestWhoeverIsFreeTakesOverInTheEnd(t *testing.T) {
+	a := newBenchAsker(t)
+	big := readyModel("river4:35b", 35, 50)
+	cold := big
+	cold.Loaded, cold.StartSecs = false, .6 // it has nine tenths of a second more for its first word
+	const forGood = time.Minute
+	for name, c := range map[string]struct {
+		m     ModelInfo
+		does  func(context.Context, submitReq, func(genEvent)) genEvent
+		why   string
+		least float64 // seconds the big one has it
+	}{
+		"it stands still":            {big, pausesFor(time.Millisecond, forGood), "stood still: other programs on Attic need its graphics chip", 1.2},
+		"it only thinks":             {big, thinksFor(forGood), "only thought, and wrote no answer", 2.4},
+		"it loads, and says no word": {cold, saysNothing, "didn't say a word", 1.9},
+	} {
+		b := newAskBench(t, a.App, pc("a", "Attic", c.m), pc("l", "Loft", readyModel("pebble:4b", 4, 90)))
+		b.does["a"] = c.does
+		if got := a.asks("", askTask("the rules"))[0]; !strings.HasPrefix(noSecs(got.Result), "[Chimera: river4:35b on Attic "+c.why+" (N s). So it went to the one below.]\nThe answer from pebble:4b on Loft") || got.Secs < c.least {
+			t.Errorf("%s: asked %v, and after %.1f s the model gets: %s", name, b.asked(), got.Secs, shortLine(got.Result, 400))
+		}
+	}
+
+	b := newAskBench(t, a.App, pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)))
+	b.does["a"] = func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+		say(genEvent{Type: "status", Reason: stepWaits + "a reply on Attic comes first"})
+		return saysNothing(ctx, r, say)
+	}
+	ts := &toolSet{app: a.App, engine: "x", set: toolSetVersion, short: true}
+	runStep(ts, stepCalls("ask_computer", askTask("the rules"))) // after twenty seconds Loft has it
+	b.does["a"], b.does["l"] = nil, pausesFor(time.Millisecond, forGood)
+	if c := runStep(ts, stepCalls("ask_computer", askTask("the story")))[0]; !strings.Contains(c.Result, "The answer from m:30b on Attic") || c.Secs < 1.2 {
+		t.Errorf("Attic is free again: asked %v, and after %.1f s the model gets: %s", b.asked(), c.Secs, shortLine(c.Result, 400))
+	}
+}
+
 // A computer whose person's own program needs its graphics chip keeps a question for as long as it has been at the answer. Then
 // another one has it, and what's written by then counts when that one gives nothing.
 func TestHalfAnAnswerIsWaitedForAndKept(t *testing.T) {
@@ -742,15 +780,15 @@ func TestAComputerThatsTakenNextIsntFree(t *testing.T) {
 	r.began = time.Now()
 	at := &askOne{n: 1, task: "the rules", est: 100, runs: true, since: time.Now(), at: askSeat{d: attic, m: attic.Models[0]}}
 	r.asks = []*askOne{at}
-	if !r.elsewhere(at) {
+	if !r.elsewhere(at, 0) {
 		t.Error("with nobody waiting, Loft isn't free")
 	}
 	r.asks = append(r.asks, &askOne{n: 2, task: "the story", est: 100, waits: true})
-	if r.elsewhere(at) {
+	if r.elsewhere(at, 0) {
 		t.Error("with one that waits, Loft is free for another")
 	}
 	b.ds = append(b.ds, tower)
-	if !r.elsewhere(at) {
+	if !r.elsewhere(at, 0) {
 		t.Error("with one that waits and two free, none is")
 	}
 	// Of two that are in line somewhere only the first leaves it for one that comes free, and none that's at work is called off for that.
@@ -760,10 +798,10 @@ func TestAComputerThatsTakenNextIsntFree(t *testing.T) {
 	second := &askOne{n: 4, task: "the rest", est: 100, runs: true, since: time.Now(), at: askSeat{d: tower, m: tower.Models[0]}}
 	at.whom = "Attic"
 	r.asks = []*askOne{first, second}
-	if !r.elsewhere(first) || r.elsewhere(second) {
-		t.Errorf("two in line: the first may leave it %v, the second %v", r.elsewhere(first), r.elsewhere(second))
+	if !r.elsewhere(first, 0) || r.elsewhere(second, 0) {
+		t.Errorf("two in line: the first may leave it %v, the second %v", r.elsewhere(first, 0), r.elsewhere(second, 0))
 	}
-	if r.asks = []*askOne{at, first}; r.elsewhere(at) {
+	if r.asks = []*askOne{at, first}; r.elsewhere(at, 0) {
 		t.Error("one that's at work is called off for a computer that one in line gets")
 	}
 }
