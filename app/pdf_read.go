@@ -509,12 +509,16 @@ type pdfLine struct {
 // pageLines is a page's lines: Chimera's line saying which page it is (and that its words were
 // read from its picture, or that it has none), then its words.
 func pageLines(p pdfPage) []pdfLine {
-	head := fmt.Sprintf("--- page %d of %d ---", p.Page, p.Pages)
+	chart := ""
+	if chartLike(p.Text) { // pdf_chart.go
+		chart = chartHead
+	}
+	head := fmt.Sprintf("--- page %d of %d%s ---", p.Page, p.Pages, chart)
 	switch {
 	case strings.TrimSpace(p.Text) == "":
 		return []pdfLine{{fmt.Sprintf("--- page %d of %d: no words on it ---", p.Page, p.Pages), p.Page}}
 	case p.From == "picture":
-		head = fmt.Sprintf("--- page %d of %d, its words read from its picture ---", p.Page, p.Pages)
+		head = fmt.Sprintf("--- page %d of %d, its words read from its picture%s ---", p.Page, p.Pages, chart)
 	}
 	out := []pdfLine{{head, p.Page}}
 	for _, l := range strings.Split(p.Text, "\n") {
@@ -648,7 +652,7 @@ func (ts *toolSet) readPDF(ctx context.Context, full, rel string, start, want in
 	}
 	var body strings.Builder
 	last, stoppedAt := 0, 0
-	var picPages []int
+	var picPages, charts []int
 	firstPage, lastPage := 0, 0
 	for i := start - 1; i < total && i < start-1+want; i++ {
 		l := lines[i]
@@ -669,8 +673,12 @@ func (ts *toolSet) readPDF(ctx context.Context, full, rel string, start, want in
 		}
 		if l.page != lastPage {
 			lastPage = l.page
-			if p := w.Read[l.page-1]; p.From == "picture" {
+			p := w.Read[l.page-1]
+			if p.From == "picture" {
 				picPages = append(picPages, l.page)
+			}
+			if chartLike(p.Text) {
+				charts = append(charts, l.page)
 			}
 		}
 	}
@@ -716,6 +724,7 @@ func (ts *toolSet) readPDF(ctx context.Context, full, rel string, start, want in
 		}
 		out += note + "]"
 	}
+	out += ts.chartWords(charts)
 	shown := fmt.Sprintf("Read `%s` (%s, %s)", rel, countOf(w.Pages, "page", "pages"), countOf(total, "line", "lines"))
 	if !(start == 1 && last == total && w.complete()) {
 		shown = fmt.Sprintf("Read `%s`, lines %s to %s (%s)", rel, fmtNum(start), fmtNum(last), pagesWords(pageRange(firstPage, lastPage)))
