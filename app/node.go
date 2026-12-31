@@ -919,10 +919,11 @@ func stepOptions(a *Assignment, window int) map[string]any {
 }
 
 // stepTurn is what a chat step wants of the Ollama here (ollamaQueue.turn). Only a chat of this computer's own person goes
-// there whatever is being used: whoever else asks waits outside, and hears so.
+// there whatever is being used: whoever else asks waits outside, and hears so. For as long as it takes only what says that
+// somebody waits for it (submitReq.Person): a finished reply that Remus is to read here mustn't wait for him without an end.
 func (n *Node) stepTurn(a *Assignment, out *relay) queueTurn {
 	here := n.app.config().DeviceName
-	t := queueTurn{model: a.Model, window: a.NumCtx, step: a.TaskWork || a.RequesterDevice != here, person: !a.TaskWork, says: func(waits bool) {
+	t := queueTurn{model: a.Model, window: a.NumCtx, step: a.TaskWork || a.RequesterDevice != here, person: a.Person, says: func(waits bool) {
 		if waits {
 			out.waits(yoursWaits, queueWaits(here))
 		} else {

@@ -172,7 +172,8 @@ func (g *GenManager) pickUp(ctx context.Context, gen *generation, sreq submitReq
 			target = meta.Device
 		}
 		gen.emit(genEvent{Type: "status", Reason: "It filled its window while still thinking: having it sum up what it had worked out, to go on from there…"})
-		sum := submitReq{Model: meta.Model, Target: target, Private: sreq.Private, NeedCtx: sreq.NeedCtx, NoShift: true,
+		// (It's the message's own still: given back by a computer that's busy by now, all the reply had thought would be lost.)
+		sum := submitReq{Model: meta.Model, Target: target, Private: sreq.Private, NeedCtx: sreq.NeedCtx, NoShift: true, Person: sreq.Person,
 			Messages: withLastUser(sreq.Messages, line, pickUpAsk(thinkingExcerpt(thinking, read))),
 			Think:    g.app.chatThink(chatReq{Model: meta.Model, Here: local, Target: target, Thinking: "off"}),
 			Options:  map[string]any{"num_predict": pickUpSum}}

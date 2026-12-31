@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -345,9 +346,60 @@ func (o *lineOllama) written(t *testing.T, words string) string {
 	return o.got(words)
 }
 
+// lineNet puts Studio (newLineOllama) into a network with Laptop, which only asks. drops is a word that their host doesn't know, as
+// one with an older Chimera doesn't, and so doesn't hand on ("": it knows them all).
+func lineNet(t *testing.T, studio *App, drops string) (h *Hub, laptop *App) {
+	t.Helper()
+	h = helperTestHub(t)
+	routes := h.routes()
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/steps" && drops != "" {
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			delete(req, drops)
+			r.Body = io.NopCloser(strings.NewReader(mustJSON(req)))
+		}
+		routes.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() })
+	laptop = NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	for name, a := range map[string]*App{"Studio": studio, "Laptop": laptop} {
+		id := strings.ToLower(name)
+		h.mu.Lock()
+		h.st.Devices[id], h.tokens["tok-"+id] = &hubDevice{ID: id, Name: name, Owner: "Alex", Token: "tok-" + id, lastSeen: time.Now()}, id
+		h.mu.Unlock()
+		a.updateConfig(func(c *Config) {
+			c.HubAddress, c.Token, c.DeviceID, c.DeviceName, c.Owner, c.AutoHelp, c.MaxSlots = hub.URL, "tok-"+id, id, name, "Alex", false, 4
+		})
+		go a.node.membershipLoop()
+	}
+	t.Cleanup(func() { laptop.quitOnce.Do(func() { close(laptop.quit) }) })
+	if err := studio.node.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { studio.node.Disconnect("now") })
+	hereUntil(t, "Studio lends, and Laptop knows", func() bool {
+		signal1(studio.node.beatNow)
+		signal1(laptop.node.beatNow)
+		return hereLends(h, "studio") && len(laptop.node.othersModels()) == len(studio.node.lentModels())
+	})
+	return h, laptop
+}
+
 func queueStep(id, model string, window int, words string) *Assignment {
 	msgs := []ChatMessage{{Role: "user", Content: words}}
 	return &Assignment{StepID: id, Model: model, Messages: msgs, NumCtx: window, Answer: 1000, TaskWork: true, Requester: "Alex", RequesterDevice: "Laptop"}
+}
+
+// outsideOf is the models that messages from other computers wait for outside of a computer's Ollama.
+func outsideOf(a *App) (models []string) {
+	q := a.ollama.queue
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, x := range q.outside {
+		models = append(models, x.model)
+	}
+	return models
 }
 
 func stepsOver(t *testing.T, a *App) {
@@ -608,15 +660,21 @@ func TestStepsForOneModelGoTogether(t *testing.T) {
 }
 
 // A chat of this computer's own person goes to Ollama whatever is being used, also when the network's host gave it to this
-// computer. One of somebody else's waits like any step.
+// computer. One of somebody else's waits like any step, but until its turn comes when it says that they wait for it.
 func TestWhoWaitsOutside(t *testing.T) {
 	_, a := newLineOllama(t)
 	for _, x := range []struct {
-		step Assignment
-		want bool
-	}{{Assignment{RequesterDevice: "Studio"}, false}, {Assignment{RequesterDevice: "Studio", TaskWork: true}, true}, {Assignment{RequesterDevice: "Laptop"}, true}} {
-		if got := a.node.stepTurn(&x.step, &relay{}).step; got != x.want {
-			t.Errorf("%+v: %v", x.step, got)
+		step          Assignment
+		waits, person bool
+	}{
+		{Assignment{RequesterDevice: "Studio", Person: true}, false, true},
+		{Assignment{RequesterDevice: "Studio"}, false, false}, // an older host has dropped the word
+		{Assignment{RequesterDevice: "Studio", TaskWork: true}, true, false},
+		{Assignment{RequesterDevice: "Laptop", Person: true}, true, true},
+		{Assignment{RequesterDevice: "Laptop"}, true, false},
+	} {
+		if got := a.node.stepTurn(&x.step, &relay{}); got.step != x.waits || got.person != x.person {
+			t.Errorf("%+v: waits %v, somebody for it %v", x.step, got.step, got.person)
 		}
 	}
 }
@@ -624,7 +682,7 @@ func TestWhoWaitsOutside(t *testing.T) {
 // fromElsewhere is a message that somebody sent from another computer to a model picked on this one.
 func fromElsewhere(id, model string, window int, words string) *Assignment {
 	s := queueStep(id, model, window, words)
-	s.TaskWork, s.NoShift = false, true
+	s.TaskWork, s.NoShift, s.Person = false, true, true
 	return s
 }
 
@@ -697,6 +755,86 @@ func TestAMessageFromElsewhereWaitsForAsLongAsItTakes(t *testing.T) {
 	if f, back := h.fails["message"]; back {
 		t.Errorf("the message came back: %+v", f)
 	}
+}
+
+// Whoever sends something says that somebody waits for it, and the network's host hands that on. The computer they sit at may have an
+// older Chimera, or the host, and then the word doesn't come: all is as it was before, their message comes back after a while and no
+// step stands back for it. And what Studio's own person sends round by such a host goes straight to its Ollama all the same.
+func TestAMessageByWayOfAnOlderChimera(t *testing.T) {
+	most := queueMost
+	t.Cleanup(func() { queueMost = most })
+	for _, older := range []bool{false, true} {
+		t.Run(fmt.Sprint("older: ", older), func(t *testing.T) {
+			o, studio := newLineOllama(t)
+			queueMost = 15 * queueLook
+			_, laptop := lineNet(t, studio, map[bool]string{true: "person"}[older])
+			ends := o.hold("Tell me a story.")
+			o.chats(t, studio, "big:q4", "Tell me a story.")
+			o.written(t, "Tell me a story.")
+			gen, err := laptop.gens.Start(chatReq{Message: "What about mine?", Model: "big:q8", Target: "studio", NoNotes: true, NoWeb: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitWithin(t, "it says that it waits", 5*time.Second, func() bool {
+				gen.mu.Lock()
+				defer gen.mu.Unlock()
+				return gen.statusMsg == "Waits: a reply on Studio comes first"
+			})
+			if kept := len(outsideOf(studio)) == 1; kept == older {
+				t.Errorf("no step goes in ahead of it: %v", kept)
+			}
+			if older {
+				if _, m := whenKept(t, laptop, gen); m.Error != "Studio has been busy with replies of its own for too long." {
+					t.Errorf("after a while: %q, %q", m.Content, m.Error)
+				}
+				own, err := studio.gens.Start(chatReq{Message: "And mine?", Model: "big:q8", NoNotes: true, NoWeb: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				waitWithin(t, "Studio's own is in Ollama's line at once", 5*time.Second, func() bool { return studio.ollama.queue.uses("big:q8") })
+				ends()
+				if _, m := whenKept(t, studio, own); m.Content != "So be it." {
+					t.Errorf("Studio's own: %q, %q", m.Content, m.Error)
+				}
+				return
+			}
+			time.Sleep(3 * queueMost)
+			ends()
+			if _, m := whenKept(t, laptop, gen); m.Content != "So be it." || m.Device != "Studio" {
+				t.Errorf("it waited for three times as long as a step does: %q on %s, %q", m.Content, m.Device, m.Error)
+			}
+		})
+	}
+}
+
+// The network's library has its entries checked when a computer has nothing to do. Nobody waits for that: a check that finds the model
+// it wants in nobody's memory comes back after a while, and no step stands back for it.
+func TestALibraryCheckIsNobodysMessage(t *testing.T) {
+	most := queueMost
+	t.Cleanup(func() { queueMost = most })
+	o, studio := newLineOllama(t)
+	queueMost = 15 * queueLook
+	studio.updateConfig(func(c *Config) { c.Unshared = []string{"big:q4", "small:4b"} })
+	h, _ := lineNet(t, studio, "")
+	defer o.hold("Tell me a story.")()
+	o.chats(t, studio, "big:q4", "Tell me a story.")
+	o.written(t, "Tell me a story.")
+	check := &hubStep{Prefer: "largest", HostOnly: true, Purpose: "Library: checking “A rule”", NeedCtx: 2000, Messages: []ChatMessage{{Role: "user", Content: "Is this one right?"}}}
+	h.mu.Lock()
+	h.st.Devices["studio"].Local = true // it's the one that hosts the network
+	took := h.submitInternalLocked(check)
+	h.mu.Unlock()
+	if !took {
+		t.Fatal("nobody can do the check")
+	}
+	is := func(what func() bool) func() bool {
+		return func() bool { h.mu.Lock(); defer h.mu.Unlock(); return what() }
+	}
+	waitWithin(t, "it waits outside", 5*time.Second, is(func() bool { return !check.stillAt.IsZero() }))
+	if ev := studio.runLocalPrompt(context.Background(), submitReq{Model: "big:q4", Messages: []ChatMessage{{Role: "user", Content: "One piece."}}, NeedCtx: 9000, TaskWork: true}, "", func(genEvent) {}); ev.Type != "done" {
+		t.Errorf("a run's step stands back for it: %+v", ev)
+	}
+	waitWithin(t, "it comes back", 5*time.Second, is(func() bool { return check.gaveUp == "Studio has been busy with replies of its own for too long." }))
 }
 
 // Two that wait for different models don't wait for each other as well, and one that's called off holds nobody up.
