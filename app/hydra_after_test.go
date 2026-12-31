@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -141,27 +142,36 @@ func TestAThoughtThatWasEndedIsNoWorkOnFiles(t *testing.T) {
 
 // Whoever was silent rests, but never for so long that a run would end without it meanwhile.
 func TestNobodyRestsLongerThanARunWaits(t *testing.T) {
-	was, second := hydraNobody, hydraSecond
-	hydraNobody, hydraSecond = 600*time.Millisecond, time.Minute
-	t.Cleanup(func() { hydraNobody, hydraSecond = was, second })
+	was := hydraNobody
+	hydraNobody = 600 * time.Millisecond
+	t.Cleanup(func() { hydraNobody = was })
 	silentSoon(t, 5*time.Second, 5*time.Second) // a rest would be that long
-	l := shareLead(t, hydraLane{device: "a", loaded: true}, hydraLane{device: "b", loaded: true})
+	l := shareLead(t, hydraLane{device: "used", loaded: true}, hydraLane{device: "free", loaded: true})
+	hydraSecond = time.Minute // nothing is done over for being slow
 	var out sharedOut
-	got := hydraShare(l, hydraPool{Tries: 1}, []hydraJob[string]{out.job("x", func(ctx context.Context, on hydraLane, n int) (string, error) {
-		switch {
-		case on.device == "a" && n < 3:
-			tell(ctx, hydraWaits) // its person uses it
-			time.Sleep(60 * time.Millisecond)
-			return "", errors.New("it had to wait")
-		case on.device == "b":
-			time.Sleep(90 * time.Millisecond)
-			return "", errors.New("it broke")
+	var waits, done atomic.Bool
+	first := out.job("first", func(ctx context.Context, on hydraLane, _ int) (string, error) {
+		if on.device == "used" { // by its person: it waits, until somebody else has done it
+			waits.Store(true)
+			tell(ctx, hydraWaits)
+			return "", takes(ctx, 4*time.Second)
 		}
 		tell(ctx, hydraSpoke)
+		err := takes(ctx, 80*time.Millisecond)
+		done.Store(true)
+		return on.device, err
+	})
+	last := out.job("last", func(ctx context.Context, on hydraLane, _ int) (string, error) { // and only the one that rests by now can do it
+		tell(ctx, hydraSpoke)
+		if on.device == "free" {
+			return "", errors.New("it broke")
+		}
 		return on.device, nil
-	})})
-	if got["x"] != "a" {
-		t.Errorf("%v, tried by %v", got, out.by["x"])
+	})
+	first.Fit = func(on hydraLane) bool { return on.device == "used" || waits.Load() }
+	last.Fit = func(hydraLane) bool { return done.Load() }
+	if got := hydraShare(l, hydraPool{}, []hydraJob[string]{first, last}); got["first"] != "free" || got["last"] != "used" {
+		t.Errorf("%v, tried by %v", got, out.by)
 	}
 }
 
