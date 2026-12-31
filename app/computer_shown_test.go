@@ -68,10 +68,15 @@ func TestAPageIsOpenedForWhoAsksForIt(t *testing.T) {
 	if bad || len(asked) != 1 || asked[0].Title != "Let Fake Flash open films.html?" || !strings.HasPrefix(res, "Opened `films.html` on the person's screen") || len(calls()) != 1 {
 		t.Errorf("asked %d times, %s", len(asked), res)
 	}
+	// A picture is on the reply as well, also after a no: it had been only a file in the folder then.
 	b.says("Now draw a fox and open the picture")
-	if res, _, bad, asked = b.comp("open", "fox.png"); bad || len(asked) != 1 || len(calls()) != 1 {
-		t.Errorf("the picture: asked %d times, %s", len(asked), res)
+	for answer, opened := range map[string]int{"once": 1, "no": 0} {
+		b.answer, b.ts.made, b.ts.refused = answer, nil, nil
+		if res, _, _, asked = b.comp("open", "fox.png"); len(asked) != 1 || len(calls()) != opened || !slices.Contains(b.ts.made, filepath.Join(b.folder, "fox.png")) {
+			t.Errorf("the picture, answered %q: asked %d times, on the reply: %v, %s", answer, len(asked), b.ts.made, res)
+		}
 	}
+	b.answer, b.ts.refused = "once", nil
 	// The newest message counts, and one of Chimera's own asks for nothing.
 	for _, m := range []SessionMessage{{Role: "user", Content: "Make the title bigger"}, {Role: "user", Content: "Open it in my browser", By: "chimera"}} {
 		b.says("Open it in my browser", SessionMessage{Role: "user", Content: "x"})

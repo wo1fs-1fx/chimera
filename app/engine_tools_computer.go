@@ -306,7 +306,7 @@ func mayFetch(full string, st os.FileInfo) bool {
 // stood still for minutes with the question whether it may open that page, which nobody had seen. Who asked for it to be opened
 // is there to answer, or will be: they get the question.
 func (ts *toolSet) inTheChat(pl place, full string, st os.FileInfo) string {
-	if pl.outside || pl.rel == "" || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > madeBytes || asksToOpen(ts.newestAsk(), pl.rel) {
+	if pl.outside || pl.rel == "" || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > madeBytes {
 		return ""
 	}
 	switch {
@@ -316,6 +316,9 @@ func (ts *toolSet) inTheChat(pl place, full string, st os.FileInfo) string {
 			ts.forThem(full)
 		}
 	default:
+		return ""
+	}
+	if asksToOpen(ts.newestAsk(), pl.rel) { // (a picture stands on the reply all the same, whatever they answer)
 		return ""
 	}
 	return fmt.Sprintf("It needn't be opened: the person has `%s` in the chat, which shows it by itself, and one click there opens it. Go on, or finish your answer.", pl.name)
