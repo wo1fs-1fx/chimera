@@ -212,7 +212,9 @@ func (l *ollamaLoop) did(c ToolCall) {
 	if !c.Error {
 		l.good = true
 		if changesThings(c.Name, c.Args) {
-			l.changes++ // what it read before may read otherwise now
+			if !slices.Contains(goBeside, c.Name) { // (those only ask somebody: engine_tools_together.go)
+				l.changes++ // what it read before may read otherwise now
+			}
 			if c.Name == "run_script" {
 				l.ran++
 			} else {

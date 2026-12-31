@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -135,7 +136,10 @@ func TestAskComputerSaysWhomItAsksAndWhatItDoes(t *testing.T) {
 		if ev.Type != "asking" {
 			t.Fatalf("told the page %+v", ev)
 		}
-		if ev.Asking == nil {
+		if ev.Asking.ID != 1 {
+			t.Fatalf("its number: %+v", ev.Asking)
+		}
+		if ev.Asking.Over {
 			said = append(said, "over")
 			continue
 		}
@@ -148,10 +152,34 @@ func TestAskComputerSaysWhomItAsksAndWhatItDoes(t *testing.T) {
 		t.Fatalf("said %v", said)
 	}
 	gen := &generation{id: "g1", sessionID: "s1", status: "running", subs: map[chan genEvent]struct{}{}}
+	// Three at once, one of them over and one that nobody ever had: a window that opens the chat then sees the three, till their
+	// step has come back.
+	three := func(ask askNow) string {
+		gen.emit(genEvent{Type: "asking", Asking: &ask})
+		replay, _ := gen.Subscribe()
+		var out []string
+		for _, ev := range replay {
+			if ev.Type == "asking" {
+				out = append(out, fmt.Sprintf("%d %s %s %v", ev.Asking.ID, ev.Asking.On, ev.Asking.Doing, ev.Asking.Over))
+			}
+		}
+		return strings.Join(out, ", ")
+	}
+	three(askNow{ID: 7, On: "Attic", Doing: nowReading})
+	three(askNow{ID: 8, On: "Loft", Doing: nowReading})
+	three(askNow{ID: 9, On: "Tower", Doing: nowThinking})
+	three(askNow{ID: 5, Over: true})
+	if got := three(askNow{ID: 8, Over: true}); got != "7 Attic reading false, 8 Loft  true, 9 Tower thinking false" {
+		t.Errorf("three at once: %s", got)
+	}
+	gen.emit(genEvent{Type: "round", Round: &ToolRound{}})
+	if replay, _ := gen.Subscribe(); slices.ContainsFunc(replay, func(e genEvent) bool { return e.Type == "asking" }) {
+		t.Error("they're still there after their step")
+	}
 	for i, ev := range got { // a window that opens the chat meanwhile sees the question while it's open
 		gen.emit(ev)
 		replay, _ := gen.Subscribe()
-		if has := slices.ContainsFunc(replay, func(e genEvent) bool { return e.Type == "asking" && e.Asking != nil }); has != (i < len(got)-1) {
+		if has := slices.ContainsFunc(replay, func(e genEvent) bool { return e.Type == "asking" && !e.Asking.Over }); has != (i < len(got)-1) {
 			t.Fatalf("after event %d the question is there: %v", i, has)
 		}
 	}

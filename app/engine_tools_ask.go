@@ -5,21 +5,21 @@ package main
 // gets its answer back, so this computer's memory stays free for the engine. The step
 // is never run here (not_here, as the Head gate's): the network or nothing. Only words
 // travel (a hub step carries no pictures), and the engine is told so. Any model the
-// hub would give a chat may take it, never the helper (hydra:*) or an engine (those
-// are never lent).
+// hub would give a chat may take it, never the helper (hydra:*).
+//
+// Several questions in one step go at the same time (engine_tools_together.go), and who
+// answers each is worked out in engine_tools_ask_who.go. This file reads a question and
+// says what came of it.
 
 import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
-	"time"
 )
 
-const (
-	askTime    = 10 * time.Minute
-	askTaskMax = 200_000 // characters of task
-)
+const askTaskMax = 200_000 // characters of task
 
 // askSystem is what the other computer's model is told before the job.
 const askSystem = "You're helping another AI model, which handed you this job through Chimera, an app on this person's computers. " +
@@ -58,158 +58,242 @@ func (ts *toolSet) askComputer(ctx context.Context, a toolArgs) (string, string,
 		return fmt.Sprintf("That task is %s, over the %s one may be: give the other model less (it can't read the chat's files anyway).",
 			countOf(len(task), "character", "characters"), countOf(askTaskMax, "character", "characters")), "Didn't ask another computer: too long a task", true
 	}
-	short := shortLine(task, 70)
 	app := ts.app
 	if app == nil || app.node == nil || !app.config().Joined() {
 		return "There's no other computer to ask: this computer isn't in a Chimera network. (The person's other computers join one from Chimera's Network page, and lend from it.)",
 			"Couldn't ask another computer: not in a network", true
 	}
-	cfg := app.config()
-	model := strings.TrimSpace(a.Model)
-	if model != "" && (isHelperModel(model) || strings.HasPrefix(model, enginePrefix)) {
-		return fmt.Sprintf("%s can't take jobs: ask for another model, or leave model out.", model), "Couldn't ask another computer", true
+	alone := ts.side == nil
+	var r *askRound
+	if alone {
+		r = ts.newAskRound(ts.status)
+	} else { // with the step's other questions
+		r = ts.side.asks
 	}
-	// Who's lending, from the network as this computer last saw it.
-	var others []DeviceView
-	if _, _, _, snap := app.node.view(app.ollama != nil && app.ollama.Running()); snap != nil {
-		for _, d := range snap.Devices {
-			if d.ID != cfg.DeviceID && d.Online && d.Lending && d.runsModels() && (!ts.private || sameOwner(d.Owner, cfg.Owner)) {
-				others = append(others, d)
-			}
-		}
+	q, res, shown := ts.askNames(a, task, r.lenders())
+	if q == nil {
+		return res, shown, true
 	}
-	lendingWords := func() string {
-		if len(others) == 0 {
-			return "No other computer is lending right now: the person's other computers have to be Connected in Chimera (the switch on its Network page) for ask_computer to reach them."
+	r.add(q)
+	ts.aside(func() {
+		if alone {
+			r.begin()
+			defer r.end()
 		}
-		var ws []string
-		for _, d := range others {
-			var ms []string
-			for _, m := range d.Models {
-				if m.ForChat() && m.Remote == "" {
-					ms = append(ms, m.Name)
-				}
-			}
-			w := d.Name
-			if len(ms) > 0 {
-				w += " (" + strings.Join(ms, ", ") + ")"
-			}
-			ws = append(ws, w)
-		}
-		return "Lending now: " + strings.Join(ws, "; ") + "."
-	}
-	target, where := "", "another computer"
-	if c := strings.TrimSpace(a.Computer); c != "" {
-		for _, d := range others {
-			if strings.EqualFold(d.Name, c) || d.ID == c {
-				target, where = d.ID, d.Name
-			}
-		}
-		if target == "" {
-			if strings.EqualFold(c, cfg.DeviceName) {
-				return "That's this computer: ask_computer hands jobs to the person's other computers. " + lendingWords(), "Couldn't ask " + c, true
-			}
-			return fmt.Sprintf("%s isn't lending in this network right now. %s", c, lendingWords()), "Couldn't ask " + c, true
-		}
-	}
-	if model != "" {
-		has := false
-		for _, d := range others {
-			if target != "" && d.ID != target {
-				continue
-			}
-			for _, m := range d.Models {
-				if normModel(m.Name) == normModel(model) {
-					has = true
-				}
-			}
-		}
-		if !has && len(others) > 0 {
-			return fmt.Sprintf("No computer lending now has %s. %s", model, lendingWords()), "Couldn't ask for " + model, true
-		}
-	}
-	note := ""
-	if askPicture.MatchString(task) {
-		note = "It can't see pictures (only words go through the network), so it got your words, not any picture they name.\n"
-	}
-	req := submitReq{
-		Model: model, Target: target, NotHere: true, Private: ts.private,
-		Messages: []ChatMessage{{Role: "system", Content: askSystem}, {Role: "user", Content: task}},
-		NeedCtx:  estimateTokens(askSystem+task) + 4096,
-		Purpose:  "A job " + ts.engine + " handed over",
-	}
-	actx, cancel := context.WithTimeout(ctx, askTime)
-	defer cancel()
-	ts.say("Handing the job to " + where + "…")
-	var answer strings.Builder
-	device, owner, ran := "", "", ""
-	now := nowDoing{say: func(doing string) { // the Helpers panel shows whom it asked while it answers (helper_now.go)
-		ts.tell(genEvent{Type: "asking", Asking: &askNow{On: deviceOf(device, owner, cfg.Owner), Model: ran, Task: task, Doing: doing}})
-	}}
-	defer ts.tell(genEvent{Type: "asking"})
-	final := askRunPrompt(app, actx, req, func(ev genEvent) {
-		switch ev.Type {
-		case "assigned":
-			device, owner, ran = ev.DeviceName, ev.Owner, ev.Model
-			now.set(nowReading)
-			ts.say(fmt.Sprintf("Waiting for %s's %s to answer…", deviceOf(device, owner, cfg.Owner), ran))
-		case "delta":
-			answer.WriteString(ev.Content)
-			now.heard(ev.Content, ev.Thinking)
-		case "replay":
-			answer.Reset()
-			answer.WriteString(ev.Content)
-			now.heard(ev.Content, ev.Thinking)
-		case "requeued": // its computer lost it: it's answered from its start again
-			answer.Reset()
-			now.is = "" // whoever takes it next reads it first
-		}
+		r.answer(ctx, q)
 	})
-	who := ran
-	if device != "" {
-		who = fmt.Sprintf("%s on %s", ran, deviceOf(device, owner, cfg.Owner))
-	}
-	switch final.Type {
-	case "cancelled":
-		if ctx.Err() != nil {
-			return "Stopped: the person stopped the reply while " + whoOr(who, where) + " worked on the job.", "Stopped asking " + whoOr(who, where), true
+	return ts.askSays(ctx, q, r)
+}
+
+// askNames reads whom a question is for: the model and the computer it names, and which of them the person has asked for. When it
+// can't be asked there's no question, and what the model and the page are told.
+func (ts *toolSet) askNames(a toolArgs, task string, others []DeviceView) (q *askOne, res, shown string) {
+	model, computer := strings.TrimSpace(a.Model), strings.TrimSpace(a.Computer)
+	for _, name := range []*string{&model, &computer} {
+		if slices.Contains([]string{"any", "auto", "best", "another", "another computer", "any computer", "another model", "any model", "none"}, strings.ToLower(*name)) {
+			*name = "" // some models fill in every blank
 		}
-		return fmt.Sprintf("No answer came from %s in %s, so the job was stopped.", whoOr(who, where), durWords(askTime)), "Asked " + whoOr(who, where) + ": no answer in time", true
-	case "error":
-		msg := strings.TrimSpace(final.Error)
-		if strings.HasPrefix(msg, "No ") || strings.Contains(msg, "lending") {
-			msg += " " + lendingWords()
-		}
-		return "The job didn't get done: " + msg, "Couldn't ask another computer", true
 	}
-	text := strings.TrimSpace(answer.String())
-	if text == "" {
-		return fmt.Sprintf("No answer came from %s: it finished without writing one (it may have only thought).", whoOr(who, where)), "Asked " + whoOr(who, where) + ": no answer", true
+	if model != "" && (isHelperModel(model) || strings.HasPrefix(model, enginePrefix)) {
+		return nil, fmt.Sprintf("%s can't take jobs: ask for another model, or leave model out.", model), "Couldn't ask another computer"
+	}
+	ts.others.n++
+	q = &askOne{n: ts.others.n, task: task, est: estimateTokens(askSystem + task), model: model}
+	words := ""
+	if model != "" || computer != "" {
+		words = ts.personAsks()
+	}
+	where := ""
+	if computer != "" {
+		for _, d := range others {
+			if strings.EqualFold(d.Name, computer) || d.ID == computer {
+				q.computer, where = d.ID, d.Name
+			}
+		}
+		if q.computer == "" {
+			if cfg := ts.app.config(); strings.EqualFold(computer, cfg.DeviceName) {
+				return nil, "That's this computer: ask_computer hands jobs to the person's other computers. " + lendingWords(others), "Couldn't ask " + computer
+			}
+			return nil, fmt.Sprintf("%s isn't lending in this network right now. %s", computer, lendingWords(others)), "Couldn't ask " + computer
+		}
+		q.sureComputer = saysName(words, where)
+	}
+	if model == "" || len(others) == 0 {
+		return q, "", ""
+	}
+	q.names = func(name string) bool { return normModel(name) == normModel(model) }
+	has := func(id string) bool {
+		return slices.ContainsFunc(others, func(d DeviceView) bool {
+			return (id == "" || d.ID == id) && slices.ContainsFunc(d.Models, func(m ModelInfo) bool { return q.names(m.Name) })
+		})
+	}
+	if base := modelBase(model); !has("") && len(base) > 3 { // written shorter: "gemma4" for gemma4:26b
+		q.names = func(name string) bool { return strings.HasPrefix(modelBase(name), base) }
+	}
+	switch {
+	case !has(""):
+		return nil, fmt.Sprintf("No computer lending now has %s. %s", model, lendingWords(others)), "Couldn't ask for " + model
+	case has(q.computer):
+	case q.sureComputer: // the job is what counts: another model there takes it
+		q.said, q.names, q.model = fmt.Sprintf("[Chimera: %s doesn't have %s, so another model there was asked.]\n", where, model), nil, ""
+		return q, "", ""
+	default:
+		q.said, q.computer = fmt.Sprintf("[Chimera: %s doesn't have %s, so a computer that has it was asked.]\n", where, model), ""
+	}
+	if q.sureModel = saidModel(words, model); q.sureModel == nil && askWantsModels.MatchString(words) && !notThose.MatchString(words) {
+		q.sureModel = q.names
+	}
+	return q, "", ""
+}
+
+// lendingWords says who can be asked now, with which models.
+func lendingWords(others []DeviceView) string {
+	if len(others) == 0 {
+		return "No other computer is lending right now: the person's other computers have to be Connected in Chimera (the switch on its Network page) for ask_computer to reach them."
+	}
+	var ws []string
+	for _, d := range others {
+		var ms []string
+		for _, m := range d.Models {
+			if m.ForChat() && m.Remote == "" {
+				ms = append(ms, m.Name)
+			}
+		}
+		w := d.Name
+		if len(ms) > 0 {
+			w += " (" + strings.Join(ms, ", ") + ")"
+		}
+		ws = append(ws, w)
+	}
+	return "Lending now: " + strings.Join(ws, "; ") + "."
+}
+
+// askSays is what the model and the page are told of what came of a question.
+func (ts *toolSet) askSays(ctx context.Context, q *askOne, r *askRound) (string, string, bool) {
+	var t askTry // the last one that was asked
+	if n := len(q.tries); n > 0 {
+		t = q.tries[n-1]
+	}
+	who, short := t.who(r.me), t.short(r.me)
+	if ctx.Err() != nil {
+		who = firstOf(who, "another computer")
+		return "Stopped: the person stopped the reply while " + who + " worked on the job.", "Stopped asking " + who, true
+	}
+	if t.text == "" {
+		return ts.askNothing(q, r), askNothingShown(q, t, r.me), true
+	}
+	note := q.said
+	if askPicture.MatchString(q.task) {
+		note += "It can't see pictures (only words go through the network), so it got your words, not any picture they name.\n"
+	}
+	if n := len(q.tries); n > 1 {
+		note += "[Chimera: " + triesSay(q.tries[:n-1], r.me) + " So it went to the one below.]\n"
 	}
 	stats := ""
-	if final.Tokens > 0 {
-		stats = " (" + countOf(final.Tokens, "token", "tokens")
-		if final.TokPerSec > 0 {
-			stats += fmt.Sprintf(" at %.1f a second", final.TokPerSec)
+	if t.final.Tokens > 0 {
+		stats = " (" + countOf(t.final.Tokens, "token", "tokens")
+		if t.final.TokPerSec > 0 {
+			stats += fmt.Sprintf(" at %.1f a second", t.final.TokPerSec)
 		}
 		stats += ")"
 	}
-	if final.DoneReason == "length" {
-		stats += ", cut off at its length limit"
+	if t.cut != "" {
+		stats += ", " + t.cut
 	}
-	tail := ""
-	if ts.assets != nil && askMakes.MatchString(task) {
-		tail = askMakesNote
+	head := fmt.Sprintf("%sThe answer from %s%s:\n", note, firstOf(who, "another computer"), stats)
+	tail := askedSays
+	if ts.assets != nil && askMakes.MatchString(q.task) {
+		tail += askMakesNote
 	}
-	return capResult(fmt.Sprintf("%sThe answer from %s%s:\n%s", note, whoOr(who, where), stats, withoutTurnCodes(text))) + askedSays + tail,
-		fmt.Sprintf("Asked %s: %s", whoOr(deviceShort(device, ran), where), short), false
+	return ts.capWith(head, withoutTurnCodes(t.text), tail), fmt.Sprintf("Asked %s: %s", firstOf(short, "another computer"), shortLine(q.task, 70)), false
 }
 
-func whoOr(who, or string) string {
-	if who != "" {
-		return who
+// capWith is what a call gives back with some words before and after it, which stay whole: only what's between is cut to the
+// room there is (resultMax).
+func (ts *toolSet) capWith(head, s, tail string) string {
+	most := ts.resultMax()
+	if room := most - len(head) - len(tail); len(s) > room {
+		s = cutSaying(s, max(room-120, most/2), map[bool]string{true: cutShort, false: cutFull}[most == toolResultMax])
 	}
-	return or
+	return head + s + tail
+}
+
+// who is who had a question, with the computer after its model: "qwen3:14b on Attic".
+func (t askTry) who(me string) string {
+	on := deviceOf(t.device, t.owner, me)
+	switch {
+	case t.device == "":
+		return t.model
+	case t.model == "":
+		return on
+	}
+	return t.model + " on " + on
+}
+
+// short is that for the page's line, "Attic's qwen3:14b" (askWho in web/app.js reads it).
+func (t askTry) short(me string) string { return deviceShort(deviceOf(t.device, t.owner, me), t.model) }
+
+// triesSay is what became of the computers a question came to nothing on.
+func triesSay(tries []askTry, me string) string {
+	var said []string
+	for _, t := range tries {
+		said = append(said, fmt.Sprintf("%s %s (%s).", firstOf(t.who(me), "another computer"), t.why, fmtDurShort(t.took)))
+	}
+	return strings.Join(said, " ")
+}
+
+// askNothing is what the model is told when nobody answered: who didn't, after how long, and what to do now.
+func (ts *toolSet) askNothing(q *askOne, r *askRound) string {
+	if len(q.tries) == 0 { // nobody was asked
+		switch others := r.lenders(); {
+		case q.nobody && len(others) > 0:
+			return fmt.Sprintf("Nobody was asked: no model on the other computers can take this now. With its answer it takes %s of its window at least. %s Ask for less at a time, or do this part yourself.",
+				countOf(q.est+jobRoomLeast, "token", "tokens"), lendingWords(others))
+		case q.named():
+			return fmt.Sprintf("Nobody was asked: whom the person asked for by name was at something else for %s. Tell them so. Ask again and leave the name out, or do this part yourself.", durWords(askTime))
+		}
+		return fmt.Sprintf("Nobody was asked: no other computer came free in %s. Do this part yourself, and tell the person that you did.", durWords(askTime))
+	}
+	t := q.tries[len(q.tries)-1]
+	if !t.reached && t.final.Type == "error" && len(q.tries) == 1 { // the network didn't take it
+		msg := strings.TrimSpace(t.final.Error)
+		if strings.HasPrefix(msg, "No ") || strings.Contains(msg, "lending") {
+			msg += " " + lendingWords(r.lenders())
+		}
+		return "The job didn't get done: " + msg
+	}
+	said := "No answer. " + triesSay(q.tries, r.me)
+	switch {
+	case q.named() && r.elsewhere(q.anybody()):
+		return said + " The person asked for it by name, so tell them it didn't answer. Another computer can still do this part: ask again and leave the name out."
+	case q.named():
+		return said + " The person asked for it by name, so tell them it didn't answer, and do this part yourself."
+	case r.elsewhere(q):
+		return said + " Ask again, for less at a time: another computer is free. Or do this part yourself."
+	}
+	return said + " No other computer is free to try it. Do this part yourself, and tell the person that you did."
+}
+
+// anybody is a question without its names.
+func (q *askOne) anybody() *askOne {
+	o := *q
+	o.names, o.computer, o.sureModel, o.sureComputer = nil, "", nil, false
+	return &o
+}
+
+// askNothingShown is the page's line for that.
+func askNothingShown(q *askOne, t askTry, me string) string {
+	switch {
+	case len(q.tries) == 0:
+		return "Couldn't ask another computer: none was free"
+	case !t.reached && t.final.Type == "error" && len(q.tries) == 1:
+		return "Couldn't ask another computer"
+	}
+	more := ""
+	if n := len(q.tries); n > 1 {
+		more = ", nor from " + countOf(n-1, "other", "others") + " before it"
+	}
+	return fmt.Sprintf("Asked %s: no answer in %s", firstOf(t.short(me), "another computer"), fmtDurShort(t.took)) + more
 }
 
 // deviceOf is a computer's name, with its owner's when that isn't the person's own, or the same as the computer's.

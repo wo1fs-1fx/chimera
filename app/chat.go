@@ -81,7 +81,7 @@ type genEvent struct {
 	// What the helpers do right now, for their small screens in the page's Helpers panel (helper_now.go):
 	// Doing, with a "jobs" event, by job, and Began, when each at work began (in milliseconds since 1970, for its clock
 	// there); Makers, the other computers making things for a game ("makers");
-	// Asking, the question one is answering ("asking"; none: it's answered).
+	// Asking, a question one is answering, or that's answered now ("asking").
 	Doing  map[string]string `json:"doing,omitempty"`
 	Began  map[string]int64  `json:"began,omitempty"`
 	Makers []makerNow        `json:"makers,omitempty"`
@@ -144,8 +144,9 @@ type generation struct {
 	assetsMsg  string         // how the assets an engine asked for are going (engine_tools_assets.go)
 	assetsFrac float64
 	helpers    struct { // what its helpers do now (helper_now.go), for a window that opens the chat meanwhile
-		jobs, asking genEvent
-		makers       []makerNow
+		jobs   genEvent
+		asking []genEvent // the questions of the step that's going on, each by its number (askNow.ID)
+		makers []makerNow
 	}
 	pics       *attachPrep    // pictures attached for an Ollama model, readied as the reply starts (ollama_pictures.go)
 	tools      *toolJob       // it goes to a model in Ollama with its tools (ollama_tools_chat.go)
@@ -1615,6 +1616,7 @@ func (gen *generation) emit(ev genEvent) {
 		gen.content.Reset()
 		gen.thinking.Reset()
 		gen.thinkAt, gen.thought = time.Time{}, 0
+		gen.helpers.asking = nil // its calls say what came of them
 	case "room":
 		gen.roomLine = ev.Reason
 	case "page_check":
@@ -1642,7 +1644,7 @@ func (gen *generation) emit(ev genEvent) {
 	case "jobs":
 		gen.helpers.jobs = ev
 	case "asking":
-		gen.helpers.asking = ev
+		gen.helpers.asking = withAsking(gen.helpers.asking, ev)
 	case "makers":
 		gen.helpers.makers = ev.Makers
 	case "file":
@@ -1701,8 +1703,8 @@ func (gen *generation) Subscribe() ([]genEvent, chan genEvent) {
 	if gen.helpers.jobs.Reason != "" && gen.final == nil {
 		replay = append(replay, gen.helpers.jobs)
 	}
-	if gen.helpers.asking.Asking != nil && gen.final == nil {
-		replay = append(replay, gen.helpers.asking)
+	if gen.final == nil {
+		replay = append(replay, gen.helpers.asking...)
 	}
 	if len(gen.helpers.makers) > 0 {
 		replay = append(replay, genEvent{Type: "makers", GenID: gen.id, Makers: gen.helpers.makers})

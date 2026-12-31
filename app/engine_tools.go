@@ -509,6 +509,10 @@ type toolSet struct {
 	// lastSaved the files they saved since the call before (RunWith keeps them on the call).
 	jobs      *engineJobs
 	lastSaved map[string]string
+	// side is the step's calls that go at the same time as this one (engine_tools_together.go; nil: it goes by itself), and
+	// others what the reply keeps of its questions to other computers (engine_tools_ask_who.go).
+	side      *sideWork
+	others    *askedOthers
 	planned   *plannedJob    // what an orchestrator adds to the job it hands over now (nil: nothing)
 	whole     *gaveWhole     // for a check of Chimera's own: what the call gives before it's cut to a model's size (nil: it's a model's)
 	lastUndo  string         // how the call just run is undone (ToolCall.Undo)
@@ -827,8 +831,8 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 		result = ts.cap(result)
 	}
 	result += fromMemory
-	if ts.calls == toolCallsMax-toolCallsNear {
-		result += fmt.Sprintf("\n[Chimera: this reply can make %d more tool calls. Keep them for what matters most, a last look at what you made among them.]", toolCallsNear)
+	if left := toolCallsMax - ts.calls; left <= toolCallsNear && left > 0 && ts.tellOnce("few calls left") {
+		result += fmt.Sprintf("\n[Chimera: this reply can make %d more tool calls. Keep them for what matters most, a last look at what you made among them.]", left)
 	}
 	if ts.set >= toolSetSite && ts.calls <= toolCallsMax {
 		back, readers := ts.jobs.back()
@@ -1569,11 +1573,22 @@ func capResult(s string) string {
 	if len(s) <= toolResultMax {
 		return s
 	}
-	cut := s[:toolResultMax]
-	if i := strings.LastIndex(cut, "\n"); i > toolResultMax/2 {
+	return cutSaying(s, toolResultMax, cutShort)
+}
+
+// Why a result is cut, after the words for where.
+const (
+	cutShort = ", to keep it short."
+	cutFull  = ": your window is filling up. Ask for less at a time."
+)
+
+// cutSaying is the first most characters of a result, up to a whole line, and that it was cut there.
+func cutSaying(s string, most int, why string) string {
+	cut := s[:min(most, len(s))]
+	if i := strings.LastIndex(cut, "\n"); i > most/2 {
 		cut = cut[:i]
 	}
-	return strings.ToValidUTF8(cut, "") + fmt.Sprintf("\n[Chimera: cut here, at about %s characters, to keep it short.]", fmtNum(len(cut)))
+	return strings.ToValidUTF8(cut, "") + fmt.Sprintf("\n[Chimera: cut here, at about %s characters%s]", fmtNum(len(cut)), why)
 }
 
 // ---------- read_file ----------

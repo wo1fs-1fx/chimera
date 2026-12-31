@@ -452,11 +452,7 @@ func (ts *toolSet) resultMax() int {
 	if ts.set < toolSetDesk || ts.room <= 0 {
 		return toolResultMax
 	}
-	most := ts.room / 4
-	if ts.top >= bigWindow {
-		most = max(most, ts.room-workRoom(ts.top))
-	}
-	return min(toolResultMax, max(most*3, 3000)) // about 3 characters a token (estimateTokens)
+	return min(toolResultMax, max(ts.shareNow()*3, 3000)) // about 3 characters a token (estimateTokens); engine_tools_together.go
 }
 
 const bigWindow = 65_536
@@ -467,11 +463,7 @@ func (ts *toolSet) cap(s string) string {
 	if most == toolResultMax || len(s) <= most {
 		return capResult(s)
 	}
-	cut := s[:most]
-	if i := strings.LastIndex(cut, "\n"); i > most/2 {
-		cut = cut[:i]
-	}
-	return strings.ToValidUTF8(cut, "") + fmt.Sprintf("\n[Chimera: cut here, at about %s characters: your window is filling up. Ask for less at a time.]", fmtNum(len(cut)))
+	return cutSaying(s, most, cutFull)
 }
 
 // notBuilt is what a tool that isn't built yet says. A chat isn't given one (deskCan).

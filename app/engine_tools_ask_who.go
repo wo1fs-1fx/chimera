@@ -1,0 +1,889 @@
+package main
+
+// Who answers what ask_computer asks (engine_tools_ask.go), since 1.6.3 (Dec 31 2026).
+//
+// Until then a question went where its model said, and one that named nobody where the network's host sent it. Left to choose, a
+// model goes by the names: of four questions one evening two went to the slowest computer there was, for models it had to load
+// first, with three quick ones idle that had theirs loaded. And both came to nothing. That computer's log wasn't at hand, but how
+// they were asked explains it: with room for 4,096 tokens, their thinking in them. Most models think unless they're told not to.
+// That fills a window of 8K, the question itself goes out of it, and they think on: one till it stopped without an answer after
+// five minutes, the other till its ten minutes were up.
+//
+// So:
+//
+//   - The questions of one step are looked at together. Each goes where its answer is likely to be there first, by what's loaded,
+//     how fast it writes and what's going on there. That's a computer for each as long as the free ones aren't far slower than the
+//     others, and as many side by side as a computer answers at once; the rest wait for whoever is done first.
+//   - A name that the person asked for is kept. One the model has chosen is a wish: another computer that would be done in less
+//     than half the time is asked instead, and the model is told so.
+//   - A question goes out as a job of start_jobs does: with as little thinking as its model can (job_think.go), with room for a
+//     whole answer, and it ends when its window is full.
+//   - A computer that says nothing for minutes, breaks off or answers with nothing loses the question to another one. When its time
+//     is up, what there is of an answer is the answer. Nobody else waits for it meanwhile.
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	askTries   = 3      // computers a question is tried on
+	askUsual   = 2000.0 // tokens of a usual answer, for who would be done first
+	askUnknown = 15.0   // tokens a second, for a model nobody has timed
+	askOthers  = 120.0  // seconds that a step of somebody else's is taken for
+	askWish    = 30.0   // seconds that a computer the model named may take longer, besides twice as long as the best one
+	// What's held against a computer or a model, in seconds, when it's weighed against others: a model smaller than the biggest is
+	// asked if it's sooner done by its share of askSize (one of half the size: by a minute); whoever comes free only later, by
+	// askQueue, since that's a guess; and askLast is for whoever is asked when there's nobody else: a small model beside a real one,
+	// one that has given nothing in this reply before, a computer whose person's own programs need it now.
+	askSize  = 120.0
+	askQueue = 20.0
+	askLast  = 900.0
+)
+
+// Tests shorten these.
+var (
+	askTime   = 10 * time.Minute // for one question, from when it's first asked
+	askTicks  = time.Second      // how often it's looked how they get on
+	askNet    = 3 * time.Second  // and how the network stands, while one of them waits for a computer
+	askStands = 20 * time.Second // how long a question may stand still for its computer's own person, with another computer free
+	askMulls  = 4 * time.Minute  // and how long a model may only think about it, with one free
+	askLetsGo = 5 * time.Second  // how long one that was called off is waited for
+	askHears  = 2 * time.Second  // and how long the network's word on who is free
+)
+
+// Why a computer lost a question.
+var (
+	errAskLate   = errors.New("its time was up")
+	errAskSilent = errors.New("it hadn't said a word")
+	errAskMulled = errors.New("it had only thought")
+)
+
+// askedOthers is what a reply keeps of its questions to other computers.
+type askedOthers struct {
+	n    int             // how many there were: the page knows each by its number
+	mute map[string]bool // the computers, and models of theirs (muteKey), that gave nothing
+}
+
+// askOne is one question.
+type askOne struct {
+	n    int
+	task string
+	est  int // tokens of it, with what's said before it
+	// Whom the call names: a model, by a test for its name (nil: none), and a computer's id. What the person has asked for
+	// themselves holds: a model of that name (sureModel), that computer.
+	model        string
+	names        func(string) bool
+	computer     string
+	sureModel    func(string) bool
+	sureComputer bool
+	said         string // what the model is told before the answer: that somebody else was asked, say
+
+	waits, runs bool
+	at          askSeat   // who has it, while it runs
+	whom        string    // that computer's name, and its model's, as the host gave it out ("": not yet)
+	ran         string    //
+	since       time.Time // when that one was asked, and when the first one was
+	first       time.Time
+	not         map[string]bool // computers where nothing came of it
+	nobody      bool            // there's none that could have it
+	tries       []askTry
+}
+
+// askSeat is a computer with the model that would answer there. The zero one is whoever the network's host picks.
+type askSeat struct {
+	d      DeviceView
+	m      ModelInfo
+	starts float64 // in how many seconds it could begin (0: now),
+	takes  float64 // how long it's at it then, its model's loading with it,
+	held   float64 // and what's held against it
+}
+
+func (s askSeat) score() float64 { return s.starts + s.takes + s.held }
+
+// askTry is what came of asking one computer.
+type askTry struct {
+	device, owner, model string
+	took                 time.Duration
+	text                 string // its answer ("": none)
+	cut                  string // why that isn't whole ("": it is)
+	why                  string // and why there's none, in words that go after its name
+	part                 string // what there was of one when it broke off: better than nothing, once nobody else can have the question
+	final                genEvent
+	reached              bool // a computer had it
+	silent               bool // and never said a word
+	lost                 bool // its network lost it, so that computer may be asked again
+}
+
+// askRound is the questions of one step, and who has them.
+type askRound struct {
+	app     *App
+	me      string // whose computers' owner goes unsaid
+	private bool   // only that owner's are asked
+	purpose string
+	say     func(string) // the reply's status line
+	tell    func(genEvent)
+	mute    map[string]bool // askedOthers.mute
+
+	mu    sync.Mutex
+	open  bool // all of the step's questions are in
+	asks  []*askOne
+	news  chan struct{} // closed when something has changed
+	came  time.Time     // when a computer was last done with one
+	began time.Time
+	line  string // what the status line says
+	stop  chan struct{}
+	over  chan struct{}
+}
+
+func (ts *toolSet) newAskRound(say func(string)) *askRound {
+	if ts.others == nil {
+		ts.others = &askedOthers{mute: map[string]bool{}}
+	}
+	r := &askRound{app: ts.app, private: ts.private, purpose: "A job " + ts.engine + " handed over", say: say, tell: ts.tell, mute: ts.others.mute, news: make(chan struct{})}
+	if ts.app != nil {
+		r.me = ts.app.config().Owner
+	}
+	return r
+}
+
+// ---------- who can be asked ----------
+
+// lenders is the computers that can be asked now, as this one last saw the network.
+func (r *askRound) lenders() []DeviceView {
+	return slices.DeleteFunc(slices.Clone(jobLenders(r.app)), func(d DeviceView) bool { return r.private && !sameOwner(d.Owner, r.me) || d.holdsLayers() })
+}
+
+// look asks the network how it stands now. When it doesn't say so soon, it's as last heard: Stop mustn't wait for it.
+func (r *askRound) look() {
+	if r.app == nil || r.app.node == nil || !r.app.askHub(false) {
+		return
+	}
+	heard := make(chan struct{})
+	go func() {
+		defer close(heard)
+		r.app.node.heartbeat()
+	}()
+	select {
+	case <-heard:
+	case <-time.After(askHears):
+	}
+}
+
+// askable is whether a computer's model can be asked anything.
+func askable(d DeviceView, m ModelInfo) bool {
+	return m.ForChat() && m.Remote == "" && m.Fault == "" && m.Fits != "too_big" && (d.OllamaOK || m.Engine)
+}
+
+// askSecs is about how long a computer's model is at a question of est tokens, beside so many others there. Two at once are
+// hardly sooner done than one after the other, so a free computer goes first unless it takes twice as long.
+func askSecs(d DeviceView, m ModelInfo, est, beside int, pace *JobPaceStore) float64 {
+	secs := askUsual/askSpeed(d, m, pace)*float64(1+beside) + loadSecs(m)
+	if m.ReadS > 0 {
+		secs += float64(est) / m.ReadS
+	}
+	if m.Fits == "tight" {
+		secs += workerTightCost
+	}
+	return slowedBy(secs, d.Elsewhere)
+}
+
+func askSpeed(d DeviceView, m ModelInfo, pace *JobPaceStore) float64 {
+	speed := pace.speed(d, m)
+	if was, slow := pace.slowNow(d, m); slow {
+		speed = cmp.Or(was.SlowTokS, speed/4)
+	}
+	if speed <= 0 {
+		return askUnknown
+	}
+	return speed
+}
+
+// askTop is the size of the biggest model that writes fast enough to be waited for: beside that one others are small.
+func askTop(ds []DeviceView, pace *JobPaceStore) (top float64) {
+	for _, slow := range []bool{false, true} {
+		for _, d := range ds {
+			for _, m := range d.Models {
+				if askable(d, m) && autoPick(m) && (slow || askSpeed(d, m, pace) >= askSlow) {
+					top = max(top, m.ParamsB)
+				}
+			}
+		}
+		if top > 0 {
+			break
+		}
+	}
+	return top
+}
+
+// askPlaces is when a computer's places come free, in seconds from now and the soonest first, and which models this step's
+// questions have at work there.
+type askPlaces struct {
+	in     []float64
+	models []string
+}
+
+func (r *askRound) placesLocked(d DeviceView) *askPlaces {
+	p := &askPlaces{in: make([]float64, max(d.Slots, 1))}
+	taken := 0
+	for _, q := range r.asks {
+		if !q.runs || q.at.d.ID != d.ID {
+			continue
+		}
+		p.models = append(p.models, q.at.m.Name)
+		if taken < len(p.in) {
+			been := time.Since(q.since).Seconds()
+			p.in[taken] = max(q.at.takes-been, q.at.takes/4, been/2) // the longer it takes, the longer it may take still
+		}
+		taken++
+	}
+	for ; taken < min(d.Busy, len(p.in)); taken++ {
+		p.in[taken] = askOthers
+	}
+	slices.Sort(p.in)
+	return p
+}
+
+// begins is in how many seconds model m could begin there, and beside how many others it would write. One that has to be loaded
+// waits for all that's going on there: seldom do two models have room beside each other.
+func (p *askPlaces) begins(m ModelInfo) (secs float64, beside int) {
+	at, same := len(p.in)-1, !slices.ContainsFunc(p.models, func(n string) bool { return normModel(n) != normModel(m.Name) })
+	if same && (m.Loaded || len(p.models) > 0) {
+		if at = 0; m.Places > 0 {
+			at = max(len(p.in)-m.Places, 0)
+		}
+	}
+	secs = p.in[at]
+	for _, t := range p.in {
+		if t > secs {
+			beside++
+		}
+	}
+	return secs, beside
+}
+
+// take has a question at one of the places.
+func (p *askPlaces) take(s askSeat) {
+	p.in[0] = s.starts + s.takes
+	slices.Sort(p.in)
+	p.models = append(p.models, s.m.Name)
+}
+
+// pick is who should have a question, now or as soon as it can begin there, and whom it named when that's somebody else.
+func (q *askOne) pick(ds []DeviceView, places map[string]*askPlaces, pace *JobPaceStore, mute map[string]bool) (best askSeat, passed *askSeat, ok bool) {
+	top := askTop(ds, pace)
+	var wish askSeat
+	wished := false
+	for _, d := range ds {
+		if q.not[d.ID] || q.sureComputer && d.ID != q.computer {
+			continue
+		}
+		for _, m := range d.Models {
+			byName := q.names != nil && q.names(m.Name)
+			if !askable(d, m) || q.sureModel != nil && !q.sureModel(m.Name) || m.ByNameOnly && !byName || m.CtxMax > 0 && m.CtxMax < q.est+jobRoomLeast {
+				continue
+			}
+			s := askSeat{d: d, m: m}
+			beside := 0
+			s.starts, beside = places[d.ID].begins(m)
+			s.takes = askSecs(d, m, q.est, beside, pace)
+			if s.starts > 0 {
+				s.held += askQueue
+			}
+			if !byName && m.ParamsB > 0 && m.ParamsB < top {
+				s.held += askSize * (1 - m.ParamsB/top)
+			}
+			for _, last := range []bool{smallModel(m, top) && !byName, mute[d.ID] || mute[muteKey(d, m)], d.GivesWay} {
+				if last {
+					s.held += askLast
+				}
+			}
+			if !ok || s.score() < best.score() {
+				best, ok = s, true
+			}
+			if (q.names != nil || q.computer != "") && (q.names == nil || byName) && (q.computer == "" || q.computer == d.ID) && (!wished || s.score() < wish.score()) {
+				wish, wished = s, true
+			}
+		}
+	}
+	switch {
+	case !wished:
+		return best, nil, ok
+	case wish.score() <= best.score() || wish.starts <= 0 && wish.score() <= 2*best.score()+askWish:
+		return wish, nil, true
+	}
+	return best, &wish, true
+}
+
+// against is what speaks against a computer and its model, in words that go after the model's name.
+func (s askSeat) against(pace *JobPaceStore, mute map[string]bool) string {
+	var why []string
+	if mute[s.d.ID] || mute[muteKey(s.d, s.m)] {
+		why = append(why, "gave no answer earlier in this reply")
+	}
+	if s.starts > 0 || s.d.GivesWay || s.d.Elsewhere > 0 {
+		why = append(why, "is at something else now")
+	}
+	if loadSecs(s.m) >= 5 {
+		why = append(why, "has to be loaded first")
+	}
+	if askSpeed(s.d, s.m, pace) < askSlow {
+		why = append(why, "writes slowly")
+	}
+	if len(why) == 0 {
+		return "would have taken much longer"
+	}
+	return andList(why)
+}
+
+// ---------- handing them out ----------
+
+func (r *askRound) add(q *askOne) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	q.waits, q.not = true, map[string]bool{}
+	r.asks = append(r.asks, q)
+}
+
+// begin is told that all of the step's questions are in: from now on they're handed out.
+func (r *askRound) begin() {
+	r.mu.Lock()
+	none := len(r.asks) == 0
+	r.began = time.Now()
+	r.mu.Unlock()
+	if none {
+		return
+	}
+	r.look()
+	r.mu.Lock()
+	r.open = true
+	r.handOutLocked()
+	r.mu.Unlock()
+	r.stop, r.over = make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(r.over)
+		tick, looked := time.NewTicker(askTicks), time.Now()
+		defer tick.Stop()
+		for {
+			select {
+			case <-r.stop:
+				return
+			case <-tick.C:
+			}
+			r.mu.Lock()
+			waits := slices.ContainsFunc(r.asks, func(q *askOne) bool { return q.waits })
+			r.sayLocked()
+			r.mu.Unlock()
+			if waits && time.Since(looked) >= askNet {
+				r.look()
+				looked = time.Now()
+				r.mu.Lock()
+				r.handOutLocked()
+				r.mu.Unlock()
+			}
+		}
+	}()
+}
+
+// end is told that all of them are over.
+func (r *askRound) end() {
+	if r.stop != nil {
+		close(r.stop)
+		<-r.over
+	}
+}
+
+func (r *askRound) changedLocked() {
+	close(r.news)
+	r.news = make(chan struct{})
+}
+
+// handOutLocked gives out the questions that wait, each to whoever would be done with it first: those with a name that the person
+// asked for go before the others, then those whose own wish can be had right now. One that would be done sooner behind another
+// question than on a computer that's free now waits for that.
+func (r *askRound) handOutLocked() {
+	if !r.open {
+		return
+	}
+	var waiting []*askOne
+	for _, q := range r.asks {
+		if q.waits {
+			waiting = append(waiting, q)
+		}
+	}
+	if len(waiting) > 0 {
+		ds, pace := r.lenders(), r.app.jobPaceOf()
+		places := map[string]*askPlaces{}
+		for _, d := range ds {
+			places[d.ID] = r.placesLocked(d)
+		}
+		for turn := range 3 {
+			waiting = slices.DeleteFunc(waiting, func(q *askOne) bool {
+				if len(ds) == 0 { // nobody that this computer knows of: the network's host says who can, or why nobody can
+					r.giveLocked(q, askSeat{})
+					return true
+				}
+				if turn == 0 && !q.named() {
+					return false
+				}
+				s, passed, ok := q.pick(ds, places, pace, r.mute)
+				if turn == 1 && (passed != nil || s.starts > 0 || !ok || q.names == nil && q.computer == "") {
+					return false
+				}
+				if q.nobody = !ok; !ok {
+					return true
+				}
+				if places[s.d.ID].take(s); s.starts > 0 {
+					return true // it waits for that one
+				}
+				if passed != nil {
+					q.said = fmt.Sprintf("[Chimera: you named %s %s, so the quickest computer that's free was asked. If you say who wrote this, name the one below.]\n",
+						q.wish(passed), passed.against(pace, r.mute))
+				}
+				r.giveLocked(q, s)
+				return true
+			})
+		}
+	}
+	r.sayLocked()
+	r.changedLocked()
+}
+
+// named is whether the person has asked for whom a question names.
+func (q *askOne) named() bool { return q.sureModel != nil || q.sureComputer }
+
+// wish is whom a question names, as its model wrote it, and the beginning of what's to be said of that.
+func (q *askOne) wish(s *askSeat) string {
+	switch {
+	case q.names == nil:
+		return s.d.Name + ". Its " + s.m.Name
+	case q.computer == "":
+		return s.m.Name + ". It"
+	}
+	return s.m.Name + " on " + s.d.Name + ". It"
+}
+
+func (r *askRound) giveLocked(q *askOne, s askSeat) {
+	q.waits, q.runs, q.nobody, q.at, q.since = false, true, false, s, time.Now()
+	q.whom, q.ran = "", ""
+	if q.first.IsZero() {
+		q.first = q.since
+	}
+}
+
+// elsewhere is whether another computer could begin a question right now.
+func (r *askRound) elsewhere(q *askOne) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ds := r.lenders()
+	places := map[string]*askPlaces{}
+	for _, d := range ds {
+		places[d.ID] = r.placesLocked(d)
+	}
+	o := *q
+	o.not = map[string]bool{q.at.d.ID: true}
+	for id := range q.not {
+		o.not[id] = true
+	}
+	s, _, ok := o.pick(ds, places, r.app.jobPaceOf(), r.mute)
+	return ok && s.starts <= 0
+}
+
+// answer has a question answered, and comes back when it is, when nobody can, or when the reply was stopped (ctx): what came of
+// it is in its tries.
+func (r *askRound) answer(ctx context.Context, q *askOne) {
+	defer func() {
+		r.mu.Lock()
+		q.runs, q.waits = false, false // also when this breaks off
+		r.mu.Unlock()
+		q.takePart()
+		r.tell(genEvent{Type: "asking", Asking: &askNow{ID: q.n, Over: true}})
+	}()
+	for {
+		s, ok := r.turn(ctx, q)
+		if !ok {
+			r.freed(ctx, q, false)
+			return
+		}
+		t := r.ask(ctx, q, s)
+		r.mu.Lock()
+		q.tries = append(q.tries, t)
+		again := ctx.Err() == nil && t.text == "" && r.againLocked(q, s, t)
+		r.mu.Unlock()
+		if r.freed(ctx, q, again); !again {
+			return
+		}
+	}
+}
+
+// takePart makes an answer of what there was of one, when nobody has given a whole one.
+func (q *askOne) takePart() {
+	n := len(q.tries)
+	if n == 0 || q.tries[n-1].text != "" {
+		return
+	}
+	for i := n - 1; i >= 0; i-- {
+		if t := q.tries[i]; t.part != "" {
+			t.text, t.cut = t.part, "cut off there: "+strings.TrimPrefix(t.why, askCouldnt)
+			q.tries = append(slices.Delete(q.tries, i, i+1), t)
+			return
+		}
+	}
+}
+
+// freed is told that nobody is at a question any more, and whether it waits for another computer now. The one that had it may
+// have the next.
+func (r *askRound) freed(ctx context.Context, q *askOne, again bool) {
+	r.mu.Lock()
+	q.runs, q.waits, r.came = false, again, time.Now()
+	waits := slices.ContainsFunc(r.asks, func(o *askOne) bool { return o.waits })
+	r.mu.Unlock()
+	if waits && ctx.Err() == nil {
+		r.look() // until it's asked, the network still counts it as busy
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if ctx.Err() == nil {
+		r.handOutLocked()
+	}
+}
+
+// againLocked is whether another computer is to have a question that nothing came of. The one that had it is out of it, unless its
+// network lost it.
+func (r *askRound) againLocked(q *askOne, s askSeat, t askTry) bool {
+	if s.d.ID != "" && !t.lost {
+		q.not[s.d.ID] = true
+		if t.silent {
+			r.mute[s.d.ID] = true
+		} else if t.reached { // another model of its may do
+			r.mute[muteKey(s.d, s.m)] = true
+		}
+	}
+	said := t.final.Error
+	its := s.d.ID != "" && (t.reached || strings.Contains(said, s.d.Name) || strings.HasPrefix(said, "That device")) // else it's the way there that's broken
+	return (its || t.lost) && len(q.tries) < askTries && time.Since(q.first) < askTime/2
+}
+
+// turn waits until a computer has been found for a question. false: the reply was stopped, or there's none.
+func (r *askRound) turn(ctx context.Context, q *askOne) (askSeat, bool) {
+	since := time.Now()
+	for {
+		r.mu.Lock()
+		s, has, nobody, news := q.at, q.runs, q.nobody, r.news
+		if since.Before(r.came) { // whoever is done with one of them may have the next: that's not waiting in vain
+			since = r.came
+		}
+		left := askTime - time.Since(since)
+		if len(q.tries) > 0 { // it has been somewhere already
+			left = askTime/2 - time.Since(q.first)
+		}
+		r.mu.Unlock()
+		switch {
+		case ctx.Err() != nil, nobody:
+			return s, false
+		case has:
+			return s, true
+		case left <= 0:
+			return s, false
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(left):
+		case <-news:
+		}
+	}
+}
+
+// ---------- asking one ----------
+
+// askHeard is what comes back from a computer that was asked.
+type askHeard struct {
+	mu                   sync.Mutex
+	off                  bool // nobody listens any more
+	device, owner, model string
+	answer               strings.Builder
+	thought              int       // characters of its thinking
+	word                 time.Time // when its first word came
+	stands               time.Time // since when it stands still for that computer's own person,
+	standsFor            string    // and what it says of that
+	now                  nowDoing  // what it does, for the Helpers panel (helper_now.go)
+}
+
+// event takes what comes back, and says whether somebody still listens.
+func (h *askHeard) event(ev genEvent) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.off {
+		return false
+	}
+	switch ev.Type {
+	case "assigned":
+		h.device, h.owner, h.model = ev.DeviceName, ev.Owner, ev.Model
+		h.now.set(nowReading)
+	case "status":
+		why, stands := strings.CutPrefix(ev.Reason, stepWaits)
+		if !stands {
+			h.stands, h.standsFor = time.Time{}, ""
+		} else if h.standsFor = why; h.stands.IsZero() {
+			h.stands = time.Now()
+		}
+	case "requeued": // its computer lost it: it's answered from its start again
+		h.answer.Reset()
+		h.word, h.thought = time.Time{}, 0
+		h.now.is = "" // whoever takes it next reads it first
+	case "delta", "replay":
+		if ev.Type == "replay" {
+			h.answer.Reset()
+			h.thought = 0
+		}
+		h.answer.WriteString(ev.Content)
+		h.thought += len(ev.Thinking)
+		if ev.Content+ev.Thinking != "" {
+			h.stands, h.standsFor = time.Time{}, ""
+			if h.word.IsZero() {
+				h.word = time.Now()
+			}
+		}
+		h.now.heard(ev.Content, ev.Thinking)
+	}
+	return true
+}
+
+const askCouldnt = "couldn't do it: " // and what the computer says
+
+// ask puts a question to one computer and waits for what comes of it, for as long as that computer may take.
+func (r *askRound) ask(ctx context.Context, q *askOne, s askSeat) (t askTry) {
+	req := submitReq{Model: q.model, NotHere: true, NoShift: true, Private: r.private, Think: "off", NeedCtx: q.est + jobRoomLeast, Purpose: r.purpose,
+		Messages: []ChatMessage{{Role: "system", Content: askSystem}, {Role: "user", Content: q.task}}}
+	room, silent := jobRoom, silentFor(s.m, q.est) // for its answer, and how long it may say nothing
+	if s.d.ID != "" {
+		req.Model, req.Target, req.Think = s.m.Name, s.d.ID, jobThinkFor(s.m, "off")
+		room = jobRoomFor(s.m, req.Think)
+		if s.m.CtxMax > 0 {
+			room = max(min(room, s.m.CtxMax-q.est), jobRoomLeast)
+		}
+		req.NeedCtx, req.Answer = q.est+room, room
+		silent += min(time.Duration(1.5*loadSecs(s.m)*float64(time.Second)), 3*time.Minute)
+	}
+	req.Options = map[string]any{"num_predict": room} // longer, and it wouldn't fit into what a call gives back
+	actx, call := context.WithCancelCause(ctx)
+	defer call(nil)
+	h := &askHeard{}
+	h.now.say = func(doing string) {
+		r.tell(genEvent{Type: "asking", Asking: &askNow{ID: q.n, On: deviceOf(h.device, h.owner, r.me), Model: h.model, Task: q.task, Doing: doing}})
+	}
+	began := time.Now()
+	done := make(chan genEvent, 1)
+	go func() {
+		final := genEvent{Type: "error", Error: "it broke off inside Chimera"}
+		_ = hydraGuarded("a question to another computer", func() {
+			final = askRunPrompt(r.app, actx, req, func(ev genEvent) {
+				if h.event(ev) && ev.Type == "assigned" {
+					r.mu.Lock()
+					q.whom, q.ran = deviceOf(ev.DeviceName, ev.Owner, r.me), ev.Model
+					r.sayLocked()
+					r.mu.Unlock()
+				}
+			})
+		})
+		done <- final
+	}()
+	tick := time.NewTicker(askTicks)
+	defer tick.Stop()
+	off, final := actx.Done(), genEvent{Type: "cancelled"}
+	var gone <-chan time.Time
+wait:
+	for {
+		select {
+		case final = <-done:
+			break wait
+		case <-off: // it was called off, here or by Stop: it isn't waited for if it doesn't end
+			off, gone = nil, time.After(askLetsGo)
+		case <-gone:
+			break wait
+		case <-tick.C:
+			h.mu.Lock()
+			quiet, stands := h.word.IsZero(), !h.stands.IsZero() && time.Since(h.stands) > askStands
+			mulls := !quiet && h.answer.Len() == 0 && time.Since(h.word) > askMulls
+			h.mu.Unlock()
+			switch been := time.Since(began); {
+			case off == nil:
+			case time.Since(q.first) >= askTime:
+				call(errAskLate)
+			case been > 2*silent && quiet, (stands || been > silent && quiet) && r.elsewhere(q):
+				call(errAskSilent)
+			case mulls && r.elsewhere(q):
+				call(errAskMulled)
+			}
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.off = true
+	t = askTry{device: firstOf(h.device, s.d.Name), owner: firstOf(h.owner, s.d.Owner), model: firstOf(h.model, req.Model), took: time.Since(began), final: final,
+		reached: h.device != "" || h.model != "", lost: final.Error == stepLost}
+	text, why := strings.TrimSpace(h.answer.String()), context.Cause(actx)
+	switch {
+	case ctx.Err() != nil:
+	case final.Type == "done" && text != "":
+		t.text = text
+		switch {
+		case final.Circles:
+			t.cut = "stopped where it began to say the same things over again"
+		case final.DoneReason == "length":
+			t.cut = "cut off at its length limit"
+		}
+	case errors.Is(why, errAskLate) && enoughWords(wholeLines(text)) != "":
+		t.text, t.cut = wholeLines(text), "cut off, since its "+durWords(askTime)+" were up"
+	case errors.Is(why, errAskSilent) && h.standsFor != "":
+		t.why, t.silent = "couldn't begin: "+h.standsFor, true
+	case errors.Is(why, errAskSilent) || errors.Is(why, errAskLate) && text == "" && h.thought == 0:
+		t.why, t.silent = "didn't say a word", true
+	case errors.Is(why, errAskMulled), errors.Is(why, errAskLate) && text == "", final.Type == "done" && h.thought > 0:
+		t.why = "only thought, and wrote no answer"
+	case errors.Is(why, errAskLate):
+		t.why = "had hardly begun to answer"
+	case final.Type == "done":
+		t.why = "ended without writing anything"
+	case final.Type == "cancelled":
+		t.why, t.part = "was stopped there", enoughWords(wholeLines(text))
+	default:
+		t.why, t.part = askCouldnt+strings.TrimSuffix(firstOf(final.Error, "it doesn't say why"), "."), enoughWords(wholeLines(text))
+	}
+	return t
+}
+
+// ---------- what the status line says ----------
+
+// sayLocked puts up who is at work and for how long, when that's something new.
+func (r *askRound) sayLocked() {
+	if r.say == nil || !r.open {
+		return
+	}
+	if line := r.lineLocked(); line != "" && line != r.line {
+		r.line = line
+		r.say(line)
+	}
+}
+
+func (r *askRound) lineLocked() string {
+	var at []string // the computers at work, each once
+	var one *askOne
+	runs, waits := 0, 0
+	for _, q := range r.asks {
+		if q.waits {
+			waits++
+		}
+		if !q.runs {
+			continue
+		}
+		runs++
+		one = q
+		if name := firstOf(q.whom, deviceOf(q.at.d.Name, q.at.d.Owner, r.me), "another computer"); !slices.Contains(at, name) {
+			at = append(at, name)
+		}
+	}
+	line := ""
+	switch {
+	case runs == 0 && waits == 0:
+		return ""
+	case runs == 0:
+		line = "Waiting for a computer that's free…"
+	case runs == 1 && one.ran != "":
+		line = "Waiting for " + at[0] + "'s " + one.ran + " to answer…"
+	case runs == 1:
+		line = "Handing the job to " + at[0] + "…"
+	case len(at) == 1:
+		line = "Waiting for " + at[0] + " to answer " + numberWord(runs) + " questions…"
+	default:
+		line = "Waiting for " + numberWord(len(at)) + " computers: " + andList(at) + "…"
+	}
+	if runs > 0 && waits > 0 {
+		line = strings.TrimSuffix(line, "…") + ", with " + numberWord(waits) + " more to ask…"
+	}
+	switch been := time.Since(r.began); {
+	case been >= time.Minute:
+		line += fmt.Sprintf(" %d min", int(been/time.Minute))
+	case been >= 5*time.Second:
+		line += fmt.Sprintf(" %d s", int(been/(5*time.Second))*5)
+	}
+	return line
+}
+
+// ---------- whom the person asked for ----------
+
+// askWantsModels is somebody who wants the work of several models, or of another one, whichever those are: then each stays the one
+// its question names. notThose are the models that are things.
+var (
+	askWantsModels = regexp.MustCompile(`\b(?:different|other|another|separate|several|various|multiple|each|every|all|both|two|three|four|five|six|\d+|verschieden\w*|ander\w*|mehrere\w*|zwei|drei|vier|autres?|différents?|plusieurs|deux|trois|quatre|otr[oa]s?|distint[oa]s?|vari[oae]s?|dos|tres|cuatro|altr[oiae]|divers[ie]|due|tre)` +
+		`(?:\s+(?:of|the|my|your|our|these|those|other|different|separate|local|language|ai|open|big|bigger|small|free|lokale\w*|meine[rn]?|der|die|locaux|des|mes|locales|los|mis|locali|dei|miei)){0,3}\s+(?:models?|llms?|ais?|modelle?n?|modèles?|modelos?|modell[oi])\b`)
+	notThose = regexp.MustCompile(`\b(?:3-?d|mesh(?:es)?|glb|blender|sculpt\w*|figurines?|statues?)\b`)
+)
+
+// askFamily is what a model is called for short, and its number: "gemma" and "4" for gemma4:26b.
+var askFamily = regexp.MustCompile(`^([a-z]{3,})[-_. ]?(\d+(?:\.\d+)?)?`)
+
+// modelBase is a model's name without who made it and without its tag.
+func modelBase(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	name = name[strings.LastIndex(name, "/")+1:]
+	base, _, _ := strings.Cut(name, ":")
+	return base
+}
+
+// saidModel is which models the person's own words mean when a question names this one (nil: they don't speak of it): that one by
+// its whole name, or, as people say it, all that are called so, "gemma" or "qwen 4".
+func saidModel(words, model string) func(string) bool {
+	words = strings.ToLower(words)
+	base := modelBase(model)
+	for _, n := range []string{strings.ToLower(strings.TrimSpace(model)), base} {
+		if len(n) > 3 && saysName(words, n) {
+			return func(name string) bool { return normModel(name) == normModel(model) }
+		}
+	}
+	f := askFamily.FindStringSubmatch(base)
+	if f == nil {
+		return nil
+	}
+	called := regexp.MustCompile(`(?:^|[^\p{L}\d])` + f[1] + `(?:[-_ ]?(\d+(?:\.\d+)?))?(?:$|[^\p{L}])`)
+	number, said := "", false
+	for _, m := range called.FindAllStringSubmatch(words, -1) {
+		if m[1] == "" || m[1] == f[2] {
+			number, said = m[1], true
+			break
+		}
+	}
+	if !said {
+		return nil
+	}
+	return func(name string) bool {
+		o := askFamily.FindStringSubmatch(modelBase(name))
+		return o != nil && o[1] == f[1] && (number == "" || o[2] == number)
+	}
+}
+
+// saysName is whether words (in small letters) have a name in them, as a word of its own.
+func saysName(words, name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	return name != "" && regexp.MustCompile(`(?:^|[^\p{L}\d])`+regexp.QuoteMeta(name)+`(?:$|[^\p{L}\d])`).MatchString(words)
+}
+
+// personAsks is what the person has asked for in this chat, each message as the rules read it (askText).
+func (ts *toolSet) personAsks() string {
+	said := []string{askText(firstOf(ts.newest, ts.asked))}
+	if s := ts.chatNow(); s != nil {
+		for _, m := range s.Messages {
+			if m.Role == "user" && m.By == "" {
+				said = append(said, askText(m.Content))
+			}
+		}
+	}
+	return strings.Join(said, "\n")
+}
