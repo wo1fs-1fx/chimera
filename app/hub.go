@@ -239,6 +239,7 @@ type hubStep struct {
 	HostOnly       bool    // only the hosting computer may run it (library review)
 	TaskWork       bool    // part of a Hydra long task (for owner auto-help)
 	Person         bool    // somebody sent it and waits for it (submitReq.Person)
+	Led            bool    // or it's a step of a run (submitReq.Led)
 	TaskID         string  // which long task, to spread its steps
 	likely         float64 // how many tokens a step takes, as far as the hub knew when it was first weighed (stepTokensLocked)
 	onDone         func(h *Hub, st *hubStep)
@@ -1488,6 +1489,7 @@ type Assignment struct {
 	// sized for its answer; a chat on Thinking "on" names none either.
 	TaskWork        bool   `json:"task_work,omitempty"`
 	Person          bool   `json:"person,omitempty"` // somebody waits for it there (submitReq.Person)
+	Led             bool   `json:"led,omitempty"`    // or it's a step of a run (submitReq.Led)
 	Requester       string `json:"requester"`
 	RequesterDevice string `json:"requester_device"`
 }
@@ -1513,7 +1515,7 @@ func ctxBucket(need, max int) int {
 func (h *Hub) assignmentFor(st *hubStep, d *hubDevice) Assignment {
 	a := Assignment{StepID: st.ID, Kind: st.Kind, Model: st.RunModel, Messages: st.Messages, Options: st.Options,
 		Format: st.Format, KeepAlive: st.KeepAlive, Script: st.Script, Plugin: st.Plugin, Input: st.Input, Purpose: st.Purpose,
-		TaskWork: st.TaskWork, Person: st.Person, Requester: st.RequesterOwner, RequesterDevice: st.RequesterName}
+		TaskWork: st.TaskWork, Person: st.Person, Led: st.Led, Requester: st.RequesterOwner, RequesterDevice: st.RequesterName}
 	if st.Internal {
 		a.Requester, a.RequesterDevice = "the network", "library"
 	}
@@ -1838,6 +1840,9 @@ type submitReq struct {
 	// questions, a model's to another one, the library's checks) and a script's steps go without it, and come back after a while.
 	// So does everything from an older Chimera, which doesn't know the word, or through a host with one, which drops it.
 	Person bool `json:"person,omitempty"`
+	// Led: it's a step of a run (generation.led), whose next one is ready as soon as there's a place. On its own computer it goes
+	// ahead of others as a chat here does, but not of a message that somebody waits for.
+	Led bool `json:"led,omitempty"`
 
 	// PreferModel: run on a computer that has this model when there is one (the
 	// helper, for its three jobs); otherwise route as Prefer says. Older hubs
@@ -1946,7 +1951,7 @@ func (h *Hub) handleSubmit(w http.ResponseWriter, r *http.Request, d *hubDevice)
 		ID: randomID(8), RequesterID: d.ID, RequesterOwner: d.Owner, RequesterName: d.Name,
 		Model: model, Target: req.Target, Private: req.Private,
 		Messages: req.Messages, Options: req.Options, Prefer: req.Prefer, PreferModel: strings.TrimSpace(req.PreferModel), NeedCaps: req.NeedCaps,
-		NeedCtx: req.NeedCtx, Answer: req.Answer, Format: req.Format, Purpose: req.Purpose, TaskWork: req.TaskWork, TaskID: req.TaskID, Person: req.Person,
+		NeedCtx: req.NeedCtx, Answer: req.Answer, Format: req.Format, Purpose: req.Purpose, TaskWork: req.TaskWork, TaskID: req.TaskID, Person: req.Person, Led: req.Led,
 		Kind: req.Kind, Plugin: req.Plugin, Input: req.Input, Think: req.Think, NoShift: req.NoShift, KeepAlive: keepAliveOK(req.KeepAlive),
 		Status: "queued", Created: time.Now(), Exclude: map[string]bool{},
 		subs: map[chan hubEvent]struct{}{},

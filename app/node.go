@@ -923,7 +923,8 @@ func stepOptions(a *Assignment, window int) map[string]any {
 // somebody waits for it (submitReq.Person): a finished reply that Remus is to read here mustn't wait for him without an end.
 func (n *Node) stepTurn(a *Assignment, out *relay) queueTurn {
 	here := n.app.config().DeviceName
-	t := queueTurn{model: a.Model, window: a.NumCtx, step: a.TaskWork || a.RequesterDevice != here, person: a.Person, says: func(waits bool) {
+	own := a.RequesterDevice == here
+	t := queueTurn{model: a.Model, window: a.NumCtx, step: a.TaskWork || !own, person: a.Person, led: own && a.Led, says: func(waits bool) {
 		if waits {
 			out.waits(yoursWaits, queueWaits(here))
 		} else {

@@ -2262,6 +2262,7 @@ func (g *GenManager) prompt(ctx context.Context, gen *generation, req chatReq, s
 // promptOn is prompt with where it runs given (local: here, else through the network) and the
 // emit its events go to (a reply's pictures watcher, web_pictures.go; a pick-up's own, pickup.go).
 func (g *GenManager) promptOn(ctx context.Context, gen *generation, sreq submitReq, local bool, emit func(genEvent)) genEvent {
+	sreq.Led = gen.led // and so is whatever is asked about its reply afterwards
 	if local {
 		return g.app.runLocalPrompt(ctx, sreq, "", emit)
 	}

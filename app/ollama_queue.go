@@ -23,7 +23,8 @@ import (
 //   - has a step take the window its model is loaded with, when that's big enough: another one would load it anew,
 //   - has a step wait outside of Ollama while what it needs would push out a model that's being used here, or somebody stands in
 //     the line already (turn). The line stays open for whatever fits beside. What somebody sent here from another computer waits
-//     there too, but for as long as it takes, and no step goes in ahead of it that it would then have to wait for,
+//     there too, but for as long as it takes, and no step goes in ahead of it that it would then have to wait for, a script's
+//     neither,
 //   - and lets go of a loaded model by itself once nothing here uses it any more and somebody stands in the line for its room, or
 //     stood there and was called off (move).
 //
@@ -42,6 +43,7 @@ type queuedAsk struct {
 	model  string
 	window int       // the one it asks for; 0: Ollama's usual one
 	reply  bool      // it's for a reply that's written here for this computer's person
+	person bool      // it's a message that somebody sent from another computer (queueTurn)
 	far    bool      // its model runs elsewhere, so nothing is loaded for it
 	sent   time.Time // zero while it's still on its way there
 	got    bool      // Ollama has answered: its model is there
@@ -291,15 +293,17 @@ type queueTurn struct {
 	enough int              // and the smallest that will do when it's there already; 0: that one
 	step   bool             // it can wait outside: nobody here sits in front of it,
 	person bool             // but somebody does at another computer, and waits for it (ollamaQueue.outside)
+	led    bool             // it's a step of a run that a script here leads: it goes there as a reply does, but not ahead of those
 	reply  bool             // it's for a reply that's written here (queuedAsk)
 	says   func(waits bool) // told that it does, and that it goes on
 }
 
 // turn waits until a question can go to Ollama, and keeps its place there, which says the window to ask for. nil for a step that
 // couldn't for queueMost: somebody else may be able to do it. Not so for what somebody sent here from another computer: they may
-// have picked a model of this one, and would get an error for their patience.
+// have picked a model of this one, and would get an error for their patience. Nor for a script's step on its own computer, which
+// only ever waits for one of those.
 func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
-	place := &queuedAsk{model: t.model, window: t.window, reply: t.reply}
+	place := &queuedAsk{model: t.model, window: t.window, reply: t.reply, person: t.step && t.person}
 	if !q.here() {
 		return place
 	}
@@ -314,7 +318,8 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 		at := q.replies(loaded)
 		q.mu.Lock()
 		place.window = window
-		if !t.step || err != nil || ctx.Err() != nil || !q.shutLocked(loaded, at, place) && (t.person || !q.passesLocked(loaded, place)) {
+		stays := t.step && q.shutLocked(loaded, at, place) || (t.led || t.step && !t.person) && q.passesLocked(loaded, place)
+		if !stays || err != nil || ctx.Err() != nil {
 			q.addLocked(place)
 			q.mu.Unlock()
 			if told {
@@ -323,11 +328,11 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 			}
 			return place
 		}
-		if t.person && !slices.Contains(q.outside, place) {
+		if place.person && !slices.Contains(q.outside, place) {
 			q.outside = append(q.outside, place)
 		}
 		q.mu.Unlock()
-		if !t.person && time.Since(began) > queueMost {
+		if t.step && !t.person && time.Since(began) > queueMost {
 			return nil
 		}
 		if !told {
@@ -383,10 +388,11 @@ func (q *ollamaQueue) shutLocked(loaded []ollamaPS, at map[string]int, place *qu
 	return stands || q.pushes(used, place.model, place.window)
 }
 
-// passesLocked is whether a step that went to Ollama now would have a message from another computer wait for longer that waits
-// outside already. There would always be one more: a run has its next step at once.
+// passesLocked is whether a step that went to Ollama now would have a message from another computer wait for longer: one that waits
+// outside already, or has just gone there and still has no model. There would always be one more: a run has its next step at once,
+// Hydra's and a script's.
 func (q *ollamaQueue) passesLocked(loaded []ollamaPS, place *queuedAsk) bool {
-	return slices.ContainsFunc(q.outside, func(o *queuedAsk) bool { return q.apart(loaded, place, o) })
+	return slices.ContainsFunc(slices.Concat(q.outside, q.asks), func(o *queuedAsk) bool { return o.person && !o.got && q.apart(loaded, place, o) })
 }
 
 // ---------- the line itself ----------

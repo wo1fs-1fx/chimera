@@ -1006,3 +1006,99 @@ func TestAStepOfARunSaysThatItWaits(t *testing.T) {
 		t.Errorf("told %v, want %v and at the end %d", told, want, hydraBack)
 	}
 }
+
+// A script's run (POST /api/runs) has the next step ready as well, and more than one under way, so the model they use was never
+// free: a message for another one waited until the whole run was over. A step of one comes as a chat does, on its own computer
+// straight to the Ollama there or round by the network's host, and it came as somebody's message from any other.
+func TestNoStepOfAScriptsRunPassesAMessage(t *testing.T) {
+	most := queueMost
+	t.Cleanup(func() { queueMost = most })
+	for _, way := range []string{"on this computer", "round by the host", "from another computer"} {
+		t.Run(way, func(t *testing.T) {
+			o, studio := newLineOllama(t)
+			_, laptop := lineNet(t, studio, "")
+			theirs := laptop
+			if queueMost = most; way != "from another computer" { // its own steps are never given back, however long they wait
+				theirs, queueMost = studio, 10*queueLook
+			}
+			run, err := theirs.newRun(runReq{Title: "A night's run", Phases: []RunPhase{{ID: "pieces", Name: "Pieces"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			step := func(i int) (words string, ends func()) {
+				words = fmt.Sprintf("Step %d.", i)
+				ends = o.hold(words)
+				if _, err := theirs.gens.Start(chatReq{Message: words, Model: "big:q4", Here: way == "on this computer", NoNotes: true, NoWeb: true, Step: &runStepReq{Run: run.ID, Phase: "pieces", Title: words}}); err != nil {
+					t.Fatal(err)
+				}
+				return words, ends
+			}
+			words, ends := step(0)
+			o.written(t, words)
+			gen, err := laptop.gens.Start(chatReq{Message: "What about mine?", Model: "big:q8", Target: "studio", NoNotes: true, NoWeb: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitWithin(t, "the message waits outside", 5*time.Second, func() bool { return len(outsideOf(studio)) == 1 })
+			passed := 0
+			for i := 1; i <= 4 && o.got("What about mine?") == ""; i++ { // two at a time: the next one begins before the one before it is done
+				words, next := step(i)
+				time.Sleep(15 * queueLook)
+				if o.got(words) != "" {
+					passed++
+				}
+				ends()
+				ends = next
+				time.Sleep(15 * queueLook)
+			}
+			if passed > 0 {
+				t.Errorf("%d steps of the run went in ahead of the message", passed)
+			}
+			o.free()
+			waitSaved(t, laptop, gen)
+			waitFor(t, "the run's steps", func() bool { return len(theirs.gens.ofRun(run.ID)) == 0 })
+			s, err := theirs.sessions.Get(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, st := range longRunOf(s).Steps { // they waited, and that's all
+				if st.Status != "done" {
+					t.Errorf("%s is %s: %s", st.Title, st.Status, st.Error)
+				}
+			}
+		})
+	}
+}
+
+// Nor does one slip in as the message goes to Ollama, where it still has to get its model: that one would stand in the line for as long
+// as steps go straight into the model that's there.
+func TestNoStepSlipsInAsAMessageGoesToOllama(t *testing.T) {
+	o, a := newLineOllama(t)
+	waitSaved(t, a, o.chats(t, a, "big:q4", "Tell me a story.")) // it's loaded, and nobody is at it any more
+	q, ctx := a.ollama.queue, context.Background()
+	message := q.begin(ctx, q.turn(ctx, queueTurn{model: "big:q8", window: 32768, step: true, person: true}), "big:q8", nil)
+	for _, x := range []queueTurn{{led: true}, {step: true}} {
+		x.model, x.window = "big:q4", 131072
+		said, in := make(chan bool, 9), make(chan *queuedAsk, 1)
+		x.says = func(waits bool) { said <- waits }
+		go func() { in <- q.turn(ctx, x) }()
+		select {
+		case <-in:
+			t.Errorf("one went in ahead of it (a script's: %v)", x.led)
+			continue
+		case <-said:
+		}
+		q.answers(message) // it has its model
+		select {
+		case step := <-in:
+			q.over(ctx, step, 0)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("one waits on (a script's: %v)", x.led)
+		}
+		q.mu.Lock()
+		message.got = false
+		q.mu.Unlock()
+	}
+	q.answers(message)
+	q.over(ctx, message, 0)
+}
