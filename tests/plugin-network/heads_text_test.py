@@ -1,6 +1,6 @@
 """Words-only Heads, end to end: a host/asker (A) and a worker (B) with the demo-poster Head, two real
 Chimera processes and the fake Ollama (which answers the Head gate). Checks that a request to MAKE
-something routes to the Head and a picture comes back, that a QUESTION stays a normal chat, that a
+something routes to the Head and a picture comes back, that a QUESTION stays a normal chat (as does what's only told), that a
 hand-picked model is respected, that a "network": "localhost" Head reaches a local server from inside
 its sandbox, that the asker's own Ollama stays idle for the Head job even while the asker lends (the gate and
 the options run on other computers), and that the Head's owner earns the run bonus and the star bonus.
@@ -80,10 +80,14 @@ def main():
     gen_id = evs[-1].get("gen_id")
     step = next((e.get("step_id") for e in evs if e.get("step_id")), None)
 
-    # 2. a QUESTION about posters stays an ordinary chat (the gate says no)
+    # 2. a QUESTION about posters stays an ordinary chat (a program knows one: the gate isn't even asked)
     evs = chat(A_UI, {"message": "what is a poster?", "model": ""})
     check("2. a question is answered by a model, not the Head", not any(e["type"] == "plugin" for e in evs)
           and "Hello from the fake model" in "".join(e.get("content", "") for e in evs if e["type"] == "delta"), json.dumps([e["type"] for e in evs]))
+
+    # 2. and so does something that's only told (the gate is asked, and says no)
+    evs = chat(A_UI, {"message": "I saw a red poster in a shop window today", "model": ""})
+    check("2. what somebody only tells is answered by a model too", not any(e["type"] == "plugin" for e in evs), json.dumps([e["type"] for e in evs]))
 
     # 3. a hand-picked model is respected even for a 'make' request
     evs = chat(A_UI, {"message": "make me a blue poster", "model": "fake-llm:8b"})
@@ -92,7 +96,8 @@ def main():
     # 4. the gate really was asked (a structured call mentioning the tool decision)
     log = [json.loads(l) for l in open(os.path.join(WORK, "ollama_chats.jsonl"))]
     gate_calls = [l for l in log if l["format"] and "should this tool handle" in l["last"].lower()]
-    check("4. the fastest model was asked whether the Head should handle it", len(gate_calls) >= 2, "%d gate calls" % len(gate_calls))
+    check("4. the fastest model was asked whether the Head should handle it, but not about the question", len(gate_calls) == 2 and not any("what is a poster" in l["last"] for l in gate_calls),
+          "%d gate calls: %s" % (len(gate_calls), [l["last"][-90:] for l in gate_calls]))
 
     # 5. credits: whatever Alice paid Bob for model steps (the gate, the options) moved between them; on top
     #    of that the network minted Bob the Head's run bonus (0.1 for a run too quick to charge by time)

@@ -121,9 +121,10 @@ type generation struct {
 
 	plugin     string // the plugin making this reply, if any
 	pluginName string
-	statusMsg  string // what the plugin is doing now
-	statusPh   string // and whether that's making room (genEvent.Phase)
-	statusCan  bool   // or thinking that Answer now would end (genEvent.CanAnswer)
+	gates      *time.Duration // how long its message may still wait to hear whether a Head should take it (gateTime)
+	statusMsg  string         // what the plugin is doing now
+	statusPh   string         // and whether that's making room (genEvent.Phase)
+	statusCan  bool           // or thinking that Answer now would end (genEvent.CanAnswer)
 	fraction   float64
 	files      []SessionFile  // what it made
 	thinkAt    time.Time      // its first thinking
@@ -220,6 +221,9 @@ type chatReq struct {
 	// replaces the message at that index, and everything after it, with Message.
 	Regenerate bool `json:"regenerate,omitempty"`
 	EditAt     *int `json:"edit_at,omitempty"`
+	// ByModel: the chat's last message, at that index, went to a tool (a Head), and is to be done by a model instead: it's
+	// sent once more, with its files, and no Head is asked. What the tool made stays in the chat (SessionMessage.Again).
+	ByModel *int `json:"by_model,omitempty"`
 	// For a new chat: the group it goes in, the folder its pages load files from, and
 	// no_notes to start it without your notes (chat_notes.go).
 	Group   string   `json:"group,omitempty"`
@@ -304,7 +308,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	text := strings.TrimSpace(req.Message)
 	engine, isEngine := engineID(req.Model)
-	if req.Regenerate {
+	if req.Regenerate || req.ByModel != nil {
 		req.Images, req.Attachments, text = nil, nil, ""
 	} else if text == "" && len(req.Images) == 0 && len(req.Attachments) == 0 {
 		return nil, errors.New("type a message first")
@@ -373,7 +377,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		folderRead = sess.Folder
 	}
 	if sess == nil {
-		if req.Regenerate || req.EditAt != nil {
+		if req.Regenerate || req.EditAt != nil || req.ByModel != nil {
 			return nil, errors.New("can't find that chat")
 		}
 		sess = store.New()
@@ -459,6 +463,17 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 		kept = sess.Messages[k]
 		cut = k
+	case req.ByModel != nil:
+		k := *req.ByModel
+		if k < 0 || k != len(sess.Messages)-2 || sess.Messages[k].Role != "user" || sess.Messages[k+1].Plugin == "" {
+			return nil, errors.New("that isn't the chat's last message, or no tool answered it")
+		}
+		was := sess.Messages[k]
+		if len(was.Files) > 0 {
+			return nil, errors.New("that message has a picture of its own: send it again, for a model")
+		}
+		text = was.Content
+		kept = SessionMessage{Attached: was.Attached, AttachedIn: was.AttachedIn, FilesNote: was.FilesNote, FileCut: was.FileCut, NoPics: was.NoPics} // a message of its own otherwise
 	}
 	var steps []string // of a run that nothing came of: their chats go with it
 	for i := range sess.Messages[cut:] {
@@ -480,6 +495,13 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if sess.Compact != nil && len(sess.Messages) < sess.Compact.Upto {
 		sess.Compact = nil // what it summed up changed: the chat goes whole again
 	}
+	// A message that a tool took and a model is to do (or to do again): what the tool made of it stays in the chat, and
+	// no model is sent it, now or later (withoutTaken). To one it's as if the message had come straight to it.
+	byModel := req.ByModel != nil || req.Regenerate && kept.Again
+	var aside []SessionMessage
+	if n := len(sess.Messages); byModel && takenByTool(sess.Messages) {
+		aside, sess.Messages = slices.Clone(sess.Messages[n-2:]), sess.Messages[:n-2]
+	}
 	// What the message calls by name (/signal, /kanban-board: skills_command.go).
 	var called []Skill
 	if g.app.skills != nil && kept.By != byChimera && !req.plain {
@@ -498,7 +520,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	gen := &generation{id: randomID(6), sessionID: sess.ID, status: "running", subs: map[chan genEvent]struct{}{},
 		elsewhere: req.Target != "" && !req.Here && !req.Offline, undos: undos}
-	if !sess.Named && (len(sess.Messages) == 0 || sess.Title == "New chat") {
+	if !sess.Named && (len(sess.Messages)+len(aside) == 0 || sess.Title == "New chat") {
 		sess.Title = titleFrom(text)
 		if rest := withoutCalls(text, called); len(called) > 0 && rest != "" {
 			sess.Title = titleFrom(rest)
@@ -539,7 +561,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		filesFor = ollamaEngine + toolModel.Name
 		g.app.startOlder(sess, now)
 	}
-	user := SessionMessage{Role: "user", Content: text, At: userAt,
+	user := SessionMessage{Role: "user", Content: text, At: userAt, Again: byModel,
 		Attached: kept.Attached, AttachedIn: kept.AttachedIn, FilesNote: kept.FilesNote, FileCut: kept.FileCut, NoPics: kept.NoPics}
 	if req.Regenerate {
 		user.By = kept.By // Chimera's message stays Chimera's
@@ -862,6 +884,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	if start.stopped() { // stopped while it waited for the visual memory: never sent
 		return nil, errBriefStopped
 	}
+	sess.Messages = append(sess.Messages, aside...)
 	keptN := len(sess.Messages)
 	sess.Messages = append(sess.Messages, user, reply)
 	if gen.run = sess.StepOf; req.Step != nil {
@@ -984,7 +1007,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 	}
 	// Words that ask for a model of the chat to be of another material, where the reply would come from a model without
 	// tools (model_above.go).
-	covers := gen.tools == nil && user.By == "" && len(called) == 0 && len(req.Attachments) == 0 && !req.Edits && !pageChange
+	covers := gen.tools == nil && !byModel && user.By == "" && len(called) == 0 && len(req.Attachments) == 0 && !req.Edits && !pageChange
 	var write func()
 	switch {
 	case img != nil:
@@ -993,13 +1016,13 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		write = func() { g.runEngine(gen, engine, history, prep, run) }
 	case len(programs) > 0 && gen.tools != nil: // it's to be done in the open program: no Head takes it
 		write = func() { giveWay(); g.run(gen, req, history) }
-	case onePicture && req.Model == "" && len(called) == 0:
+	case onePicture && req.Model == "" && len(called) == 0 && !byModel:
 		write = func() {
 			giveWay()
 			compactFirst()
 			g.runPicturesOrHead(gen, req, text, history, user.Attached[0], user.AttachedIn)
 		}
-	case req.Model == "" && len(called) == 0 && gen.pics == nil && !textFile: // "Best available": a Head may be the best available, but not with a file, whose words it isn't given
+	case req.Model == "" && len(called) == 0 && gen.pics == nil && !textFile && !byModel: // "Best available": a Head may be the best available, but not with a file, whose words it isn't given
 		write = func() {
 			giveWay()
 			if covers && g.coverFirst(gen, req, text) {
@@ -2213,6 +2236,7 @@ func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, h
 		cancel()
 	}
 	gen.mu.Unlock()
+	ctx = gen.gateTime(ctx)
 	if lastPic != nil {
 		if data, err := os.ReadFile(g.app.sessions.FilePath(gen.sessionID, lastPic.ID)); err == nil {
 			if choice := g.app.headForEdit(ctx, text, lastPic.MIME, req.pluginScope(), lastWords != ""); choice != nil {

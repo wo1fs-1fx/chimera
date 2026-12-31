@@ -108,6 +108,48 @@ async function setWorkIn(id, on) {
   refreshPickers(); // the files button, the window line and Session go by it
 }
 
+// ---------- offering it ----------
+// A message that asks for something in Blender, in a chat that doesn't work there though it could, has a chip under the message
+// box, as one that needs something on this computer has (tools.js). The server says which messages (POST /api/tools/suggest).
+// It switches that on for this chat and nothing else, and only when it's clicked.
+const programHint = { id: "", for: "", no: new Set(), timer: 0, seq: 0 };
+// Whether the model the next message goes to could work in it now.
+function programCan(p) {
+  if (!p || !p.server || chatWorkIn().some((x) => wayOf(x) === p.id) || wayIn(p.id) === p.id && !p.open) return false;
+  const eng = engineFor($("#sel-model").value), t = eng ? null : toolsModel();
+  return eng ? !!eng.tools : !!t && !t.why;
+}
+function suggestProgramSoon() {
+  clearTimeout(programHint.timer);
+  const text = $("#prompt").value.trim(), my = ++programHint.seq;
+  const show = (id) => { if (programHint.id !== id) { programHint.id = id; renderCalls(); } };
+  if (!/blender/i.test(text) || programHint.no.has(chat.current || "new")) { programHint.for = ""; show(""); return; }
+  if (text === programHint.for) return;
+  programHint.timer = setTimeout(async () => {
+    try {
+      if (Date.now() - programs.at > 60000) await loadPrograms();
+      const r = await api("POST", "/api/tools/suggest", { text });
+      if (my !== programHint.seq || $("#prompt").value.trim() !== text) return; // typed on meanwhile
+      programHint.for = text;
+      show(r.program || "");
+    } catch { /* no suggestion */ }
+  }, 600);
+}
+function programHintHTML() {
+  const p = (programs.list || []).find((x) => x.id === programHint.id);
+  if (!p || !$("#prompt").value.trim() || !programCan(p) || programHint.no.has(chat.current || "new")) return "";
+  const own = wayIn(p.id) !== p.id, why = own ? `It then builds in a ${p.name} of this chat's own, held to the chat's folder, and you get the scene and pictures of it.`
+    : `It then builds in the scene you have open there, and asks you before it changes anything.`;
+  return `<button type="button" class="task-badge cmd-chip cmd-hint" data-work-hint="${esc(p.id)}" title="${esc(`This asks for something in ${p.name}, and this chat doesn't work there yet. Click to switch that on for this chat. ${why}`)}">${chi("model")}<span>Work in ${esc(p.name)}?</span><span class="x" data-work-nohint title="Not in this chat" aria-label="Not in this chat">×</span></button>`;
+}
+$("#prompt").addEventListener("input", suggestProgramSoon);
+$("#cmd-chips").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-work-hint]");
+  if (!chip) return;
+  if (e.target.closest("[data-work-nohint]")) { programHint.no.add(chat.current || "new"); programHint.id = ""; renderCalls(); } else setWorkIn(wayIn(chip.dataset.workHint), true).then(renderCalls);
+  $("#prompt").focus();
+});
+
 // ---------- Settings, Advanced ----------
 const programsHTML = (list) => `<h2 class="section-title">Programs your chats can work in</h2>
     <p class="fine">A chat works in one once you switch that on in it (Session → Connectors). Chimera reaches the program through its MCP add-on, on the port the add-on listens on: change it here only if you've changed it in the program's own preferences.</p>
