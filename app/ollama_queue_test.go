@@ -1227,6 +1227,40 @@ func TestAScriptsStepThatStandsBackIsntLost(t *testing.T) {
 	}
 }
 
+// The 15 minutes of a run's step are those in which something else than a message shuts it out. What it waited before that isn't
+// among them.
+func TestHowLongAStepMayBeShutOut(t *testing.T) {
+	most := queueMost
+	t.Cleanup(func() { queueMost = most })
+	o, a := newLineOllama(t)
+	queueMost = 40 * queueLook
+	waitSaved(t, a, o.chats(t, a, "big:q4", "Tell me a story.")) // it's loaded, and nobody is at it any more
+	q, ctx := a.ollama.queue, context.Background()
+	q.mu.Lock()
+	q.outside = append(q.outside, &queuedAsk{model: "big:q8", window: 32768, person: true})
+	q.mu.Unlock()
+	back := make(chan *queuedAsk, 1)
+	go func() {
+		back <- q.turn(ctx, queueTurn{model: "big:q4", window: 131072, step: true, led: true, says: func(bool) {}})
+	}()
+	time.Sleep(queueMost + 10*queueLook)
+	own := q.begin(ctx, &queuedAsk{model: "big:q8", window: 32768, reply: true}, "big:q8", nil) // somebody here asks for the other one, and stands in the line
+	select {
+	case <-back:
+		t.Error("it's back as soon as somebody else shuts it out")
+	case <-time.After(5 * queueLook):
+		select {
+		case place := <-back:
+			if place != nil {
+				t.Error("it went in ahead of somebody who stands in the line")
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("it's never given back")
+		}
+	}
+	q.over(ctx, own, 0)
+}
+
 // Nor does one slip in as the message goes to Ollama, where it still has to get its model: that one would stand in the line for as long
 // as steps go straight into the model that's there.
 func TestNoStepSlipsInAsAMessageGoesToOllama(t *testing.T) {
