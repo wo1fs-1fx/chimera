@@ -55,6 +55,7 @@ type SessionMessage struct {
 	Makers []makerNow    `json:"makers,omitempty"` // the other computers that made things for its game (helper_now.go)
 	Plugin string        `json:"plugin,omitempty"` // the plugin that made this reply (its rating goes there)
 	Drawn  string        `json:"drawn,omitempty"`  // the words a Head that can only draw got for the picture above (picture_above.go)
+	Again  bool          `json:"again,omitempty"`  // on your message: the one before it once more, for a model, since a Head had taken it (chatReq.ByModel)
 	// Surface: on a reply that changed what a 3D model is made of (model_above.go), what it did, so it can be put back.
 	Surface *SurfaceChange `json:"surface,omitempty"`
 	StepID  string         `json:"step_id,omitempty"` // the network step that ran it (rated once, by its asker)

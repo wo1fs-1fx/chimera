@@ -3415,10 +3415,25 @@ function messageEl(m, idx) {
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
 <div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="writer" hidden><canvas class="mk" data-mk="writer" aria-hidden="true"></canvas></span><span class="room-anim" hidden></span><div class="meta"></div></div>
-<div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="plan" hidden title="Drag the plan's steps about: the model is told what you changed">Change it as a drawing</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
+<div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="bymodel" hidden title="Send this message once more, to a model this time and to no tool. What the tool made stays here.">Have a model do it</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="plan" hidden title="Drag the plan's steps about: the model is told what you changed">Change it as a drawing</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
   return el;
+}
+
+// toolMade says at the top of a reply that a tool made it and no model, which tool, and on which computer ("" for a model's
+// reply, and for what Chimera did itself). m.plugin is the tool's id, and m.model what it's called.
+const TOOL_KINDS = [[/texture/i, "", "a texture tool"], [/3d|mesh|trellis|hunyuan|model/i, "model/", "a 3D tool"], [/video|animat/i, "video/", "a video tool"],
+  [/song|music|audio/i, "audio/", "a music tool"], [/image|picture|photo|draw|paint|svg/i, "image/", "a picture tool"]];
+function toolMade(m) {
+  if (!m.plugin || m.plugin === "chimera-surfaces" || !m.model) return "";
+  const made = (type) => type && (m.files || []).some((f) => (f.mime || "").startsWith(type)), called = `${m.plugin} ${m.model}`;
+  const kind = (/texture/i.test(called) ? TOOL_KINDS[0] : TOOL_KINDS.find((k) => made(k[1])) || TOOL_KINDS.find((k) => k[0].test(called)) || [])[2] || "a tool";
+  const on = m.local ? "this computer" : m.device ? deviceLabel(m.device, m.owner) : "", name = /\s[a-z]/.test(m.model) ? `“${m.model}”` : m.model; // some are called what they do
+  const who = `${name}, ${kind}${on ? ` on ${on}` : ""},`;
+  if (m.status === "pending") return `${who} is making this, not a model.`;
+  if (m.status === "error" || m.status === "cancelled") return `This went to ${who} not to a model.`;
+  return `Made by ${who} not by a model.`;
 }
 
 const allLines = (n) => (n > 1 ? `Show all ${fmtNum(n)} lines` : "Show all"); // a long message's button; one paragraph is one line
@@ -3997,7 +4012,7 @@ function fillAssistant(el, m) {
   if (m.long_run) { fillLongRun(el, m); return; } // a long run's card (long-run.js)
   const body = $(".body", el), meta = $(".meta", el), tools = $(".msg-tools", el);
   fillRun(el, m); // what it thought and did on its way, first: it looks at where you are in the chat
-  setNote(el, m.note);
+  setNote(el, [toolMade(m), m.note].filter(Boolean).join(" "));
   $(".note", el).classList.toggle("room", !!(m.left_out || m.compacted)); // it made room (engine_compact.go)
   setWho(el, m);
   fillHelpers(el, m); // what its other computers did for it
@@ -4022,6 +4037,7 @@ function fillAssistant(el, m) {
     tools.hidden = false;
     $('[data-msg-act="copy"]', tools).hidden = !m.content;
     regen.hidden = !(lastAssistant(el) && !m.plugin && (chat.current || liveUnsaved(el)));
+    $('[data-msg-act="bymodel"]', tools).hidden = !(lastAssistant(el) && canBeModels(el));
     syncChange(); // a reply that broke holds no page: Change it stays under the one before
     setSaveFiles(tools, m.content);
     fillRate(el, m);
@@ -4052,6 +4068,7 @@ function fillAssistant(el, m) {
   tools.hidden = live;
   $('[data-msg-act="copy"]', tools).hidden = !m.content;
   regen.hidden = live || !(lastAssistant(el) && !m.plugin && chat.current);
+  $('[data-msg-act="bymodel"]', tools).hidden = !(lastAssistant(el) && canBeModels(el));
   syncChange();
   setSaveFiles(tools, live ? "" : m.content);
   planButton(el, m); // plans.js
@@ -4284,6 +4301,8 @@ function syncRegen() {
   all.forEach((el, i) => {
     const r = $('[data-msg-act="regen"]', el), m = el._m;
     if (r && m) r.hidden = !(i === all.length - 1 && m.status !== "pending" && !m.plugin && !m.task && (!m.long_run || lrNothing(m)) && (chat.current || liveUnsaved(el)));
+    const b = $('[data-msg-act="bymodel"]', el);
+    if (b && m) setProp(b, "hidden", !(i === all.length - 1 && canBeModels(el)));
   });
   // A message with a run after it stays as it's written: the run and its steps would go with it (GenManager.Start). One whose
   // box was open by then keeps the box, with what's typed in it, and says why it can't be sent any more.
@@ -6020,7 +6039,7 @@ async function postReply(url, body, reply, base) {
 
 // opts.text is a message typed elsewhere than the message box (Change it), which stays as it
 // is, its files too; opts.form, the box it was typed in, goes once it's sent. opts.edits asks
-// for edits to the page (page_edit.go).
+// for edits to the page (page_edit.go); opts.again is the message to send once more, to a model (byModel).
 async function send(opts = {}) {
   const ta = $("#prompt");
   const own = opts.text === undefined; // the message box's
@@ -6030,12 +6049,12 @@ async function send(opts = {}) {
     if (await rememberFromChat(text)) { ta.value = ""; autosize(); composeCalls(); }
     return;
   }
-  if ((!text && !files.length) || chat.busy) return;
+  if ((!text && !files.length && !opts.again) || chat.busy) return;
   const eng = attachEngine();
   const up = files.length > 0; // an engine's files, or pictures for any model: copied in first
   if (!attachFits(files)) { toast(attachHint(), true); return; } // the files it goes with: none from the message box for Change it
   if (!(files.length && !eng && !textGoes(files)) && needsModel()) return; // pictures with Best available may go to a Head
-  const body = chatBody(opts.edits ? { message: text, edits: true } : { message: text });
+  const body = chatBody(opts.again ? { by_model: Number(opts.again.dataset.index) } : opts.edits ? { message: text, edits: true } : { message: text });
   const switches = { turnOff: chat.turnOff, describeOff: chat.describeOff, glbOff: chat.glbOff };
   if (eng && files.length) {
     if (switches.turnOff) body.turntables = false;
@@ -6055,6 +6074,7 @@ async function send(opts = {}) {
   if (wasEmpty) { box.innerHTML = ""; chat.count = 0; }
   const base = chat.count;
   const mine = { role: "user", content: text, edit_ask: !!opts.edits };
+  if (opts.again) { const { attached, attached_in, files_note, _session } = opts.again._m; Object.assign(mine, { attached, attached_in, files_note, _session }); }
   if (up) mine._files = files;
   if (up) mine._attaching = files.map((x) => ({ path: x.path, bytes: x.file.size, kind: isPicFile(x.file) || isPictureFile(x) ? "picture" : "", url: x.url }));
   const userEl = messageEl(mine, base);
@@ -6123,6 +6143,18 @@ async function regenerate(el) {
   syncRegen();
   toast(fresh._m.error, true);
   liveMark("open");
+}
+
+// A tool made this reply, and a model may do it instead: the message it answered goes once more, with its files, and no tool is
+// asked about it (by_model, GenManager.Start). What the tool made stays above it. (Not a message from before Dec 2 2026 that
+// holds its picture itself.)
+function canBeModels(el) {
+  const m = el._m, asked = el.previousElementSibling, a = asked && asked._m;
+  return !!(chat.current && m && m.plugin && m.plugin !== "chimera-surfaces" && m.status !== "pending" && a && a.role === "user" && !(a.files || []).length && !liveUnsaved(el) && !liveUnsaved(asked));
+}
+function byModel(el) {
+  if (chat.busy) { toast("A reply is being written here. Send it once that's done.", true); return; }
+  if (canBeModels(el)) send({ text: el.previousElementSibling._m.content || "", again: el.previousElementSibling });
 }
 
 // A message that never got into the chat (another window's came first, or the connection was gone) goes as a new one:
@@ -7418,6 +7450,7 @@ async function msgAction(t) {
   switch (t.dataset.msgAct) {
     case "copy": copyText(el._m.content || "", "Copied"); break;
     case "regen": regenerate(el); break;
+    case "bymodel": byModel(el); break;
     case "edit": editMessage(el); break;
     case "save-files": openSaveFiles(el); break;
     case "change": changePage(el); break;

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -64,7 +65,7 @@ func (c *Compaction) text() string {
 func compactedMessages(sess *Session) []SessionMessage {
 	c := sess.Compact
 	if c == nil || c.Upto < 2 || c.Upto > len(sess.Messages) {
-		return sess.Messages
+		return withoutTaken(sess.Messages)
 	}
 	out := make([]SessionMessage, 0, len(sess.Messages)-c.Upto+2)
 	out = append(out, sess.Messages[0], SessionMessage{Role: "assistant", Content: c.text(), At: c.At})
@@ -73,7 +74,30 @@ func compactedMessages(sess *Session) []SessionMessage {
 		out[i] = briefAfter(c, out[i])
 	}
 	out[0].OrchLine = "" // what pieces gave for its answer is in the summary, with the answer (compactTranscript)
+	return withoutTaken(out)
+}
+
+// withoutTaken is a chat without what a tool took and a model then did (chatReq.ByModel): the message as it went to the tool, and
+// the tool's reply. The model is told of any other such reply that it can't make that itself (chatHeadsNote), and with it here
+// it would have said so of the very thing it was asked to do.
+func withoutTaken(msgs []SessionMessage) []SessionMessage {
+	if !slices.ContainsFunc(msgs, func(m SessionMessage) bool { return m.Again }) {
+		return msgs
+	}
+	out := make([]SessionMessage, 0, len(msgs))
+	for _, m := range msgs {
+		if m.Again && takenByTool(out) {
+			out = out[:len(out)-2]
+		}
+		out = append(out, m)
+	}
 	return out
+}
+
+// takenByTool says whether a chat's last message went to a tool (a Head).
+func takenByTool(msgs []SessionMessage) bool {
+	n := len(msgs)
+	return n >= 2 && msgs[n-1].Role == "assistant" && msgs[n-1].Plugin != "" && msgs[n-2].Role == "user"
 }
 
 const compactPrompt = `You summarize the middle of a chat between a person and an AI model, so the chat can go on with less text. The chat's first message and its newest messages are kept as they are; you get what lies between.
