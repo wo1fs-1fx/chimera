@@ -495,6 +495,7 @@ func TestWhoIsAsked(t *testing.T) {
 		want            want
 		why             string // what the model hears of another one than it named
 	}{
+		"nobody, in so many words":           {[]DeviceView{attic, loft, cellar}, "any", "Another computer", "", want{"a", "river4:35b"}, ""},
 		"nobody named":                       {[]DeviceView{attic, loft, cellar}, "", "", "", want{"a", "river4:35b"}, ""},
 		"the quickest is busy":               {[]DeviceView{busy, loft, cellar}, "", "", "", want{"l", "river4:35b"}, ""},
 		"its person is at work there":        {[]DeviceView{theirs, loft, cellar}, "", "", "", want{"l", "river4:35b"}, ""},

@@ -89,8 +89,10 @@ func (ts *toolSet) askComputer(ctx context.Context, a toolArgs) (string, string,
 // can't be asked there's no question, and what the model and the page are told.
 func (ts *toolSet) askNames(a toolArgs, task string, others []DeviceView) (q *askOne, res, shown string) {
 	model, computer := strings.TrimSpace(a.Model), strings.TrimSpace(a.Computer)
-	if slices.Contains([]string{"auto", "any", "best"}, strings.ToLower(model)) {
-		model = ""
+	for _, name := range []*string{&model, &computer} {
+		if slices.Contains([]string{"any", "auto", "best", "another", "another computer", "any computer", "another model", "any model", "none"}, strings.ToLower(*name)) {
+			*name = "" // some models fill in every blank
+		}
 	}
 	if model != "" && (isHelperModel(model) || strings.HasPrefix(model, enginePrefix)) {
 		return nil, fmt.Sprintf("%s can't take jobs: ask for another model, or leave model out.", model), "Couldn't ask another computer"

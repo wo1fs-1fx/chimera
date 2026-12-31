@@ -4,9 +4,10 @@ package main
 //
 // Until then a question went where its model said, and one that named nobody where the network's host sent it. Left to choose, a
 // model goes by the names: of four questions one evening two went to the slowest computer there was, for models it had to load
-// first, with three quick ones idle that had theirs loaded. And both came to nothing. A question had room for 4,096 tokens, its
-// model's thinking with them, and most models think unless they're told not to: that filled the window, the question itself went
-// out of it, and the model thought on until it stopped without an answer or its ten minutes were up.
+// first, with three quick ones idle that had theirs loaded. And both came to nothing. That computer's log wasn't at hand, but how
+// they were asked explains it: with room for 4,096 tokens, their thinking in them. Most models think unless they're told not to.
+// That fills a window of 8K, the question itself goes out of it, and they think on: one till it stopped without an answer after
+// five minutes, the other till its ten minutes were up.
 //
 // So:
 //
