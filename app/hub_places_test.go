@@ -274,6 +274,42 @@ func TestAMessageForAHeadIsntGivenUpBehindOneThatWaits(t *testing.T) {
 	<-came
 }
 
+// A message waits at a computer for as long as it takes. When it comes back from there after 25 minutes, since that computer has gone,
+// say, it has its time in the hub's line anew. It was given up two seconds later, unless somebody else was free in that very moment.
+func TestAMessageThatComesBackIsntGivenUpAtOnce(t *testing.T) {
+	h := helperTestHub(t)
+	h.stop = make(chan struct{})
+	later, long, over := time.Now().Add(time.Hour), time.Now().Add(-queueTimeout-5*time.Minute), make(chan struct{})
+	for _, name := range []string{"Studio", "Attic"} {
+		d := lender(strings.ToLower(name), name, "Alex", midM)
+		d.lastSeen, h.st.Devices[d.ID] = later, d
+	}
+	step := func(id, status, at string) *hubStep {
+		st := &hubStep{ID: id, Status: status, Assigned: at, RunModel: midM.Name, Person: true, RequesterID: "a", RequesterOwner: "Alex", Attempts: 1, Created: long, LastProgress: later, Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
+		h.steps[id] = st
+		return st
+	}
+	step("theirs", "running", "attic") // Attic is at work, and does one thing at a time
+	message, never := step("message", "running", "studio"), step("never", "queued", "")
+	h.queue = append(h.queue, never)
+	r := httptest.NewRequest("POST", "/v1/steps/message/fail", strings.NewReader(`{"error":"Studio disconnected","retryable":true}`))
+	r.SetPathValue("id", "message")
+	h.handleFail(httptest.NewRecorder(), r, h.st.Devices["studio"])
+	go func() { defer close(over); h.monitor() }()
+	t.Cleanup(func() { close(h.stop); <-over })
+	waitWithin(t, "one that nobody ever took is given up", 10*time.Second, func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if never.Err != "Waited too long for a free device." {
+			return false
+		}
+		if message.Status != "queued" { // (it was looked at in the same round)
+			t.Errorf("as soon as it's back it's %s: %s", message.Status, message.Err)
+		}
+		return true
+	})
+}
+
 // A picture is still made on a computer whose Ollama has no place left, and what else is at work there takes no model's place.
 func TestAHeadStillRunsBesideAFullOllama(t *testing.T) {
 	h, asker := testHubWithPlugins(t, shadowPlugin)

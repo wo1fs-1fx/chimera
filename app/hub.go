@@ -254,7 +254,7 @@ type hubStep struct {
 	Finished     time.Time
 	unrunnable   time.Time
 	stillAt      time.Time // since when it stands still for its computer's own person (movesOnLocked), zero while it works
-	placeAt      time.Time // when it last waited for a place, and not for a computer (waitsForPlaceLocked)
+	placeAt      time.Time // when it last waited for a place, and not for a computer (waitsForPlaceLocked), or came back from one
 	gaveUp       string    // why the computer that had it last hasn't any more (requeueLocked)
 	Text         strings.Builder
 	Thinking     strings.Builder
@@ -2270,6 +2270,7 @@ func (h *Hub) requeueLocked(st *hubStep, reason string, exclude bool) {
 	st.Thinking.Reset()
 	st.StatusMsg, st.Fraction, st.Files, st.Note = "", 0, nil, ""
 	st.unrunnable, st.stillAt = time.Time{}, time.Time{}
+	st.placeAt = time.Now() // only from here on it waits for a computer: a message may have been at that one for longer than queueTimeout
 	h.queue = append(h.queue, st)
 	st.emit(hubEvent{Type: "requeued", Reason: reason})
 	h.dispatchLocked()
