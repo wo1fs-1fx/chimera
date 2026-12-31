@@ -361,12 +361,6 @@ func (ts *toolSet) deskOpenFile(ctx context.Context, d desk, given string) (stri
 	if why := d.runsWhenOpened(full, st); why != "" {
 		return fmt.Sprintf("Not opened: `%s` %s, and opening it would run it. Nothing a tool opens runs a program: tell the person it's there, and that they open it themselves if they trust it.", pl.name, why), "Didn't open " + shownPath(pl.name, false) + ": it would run", true
 	}
-	if said := ts.inTheChat(pl, full, st); said != "" {
-		return strings.TrimSpace(instead + " " + said), "Didn't open " + shownPath(pl.name, false) + ": the chat shows it", false
-	}
-	if instead != "" { // the person is asked about it once it's called by its own name
-		return instead + " Call this again with that.", "Couldn't open " + shownPath(shortLine(pl.name, 80), false) + ": it was called by another path", true
-	}
 	need, lines := mayOpen, []string{tellPath(full)}
 	if ts.holdsPages() && mayFetch(full, st) {
 		need.Kind = ""
@@ -375,6 +369,14 @@ func (ts *toolSet) deskOpenFile(ctx context.Context, d desk, given string) (stri
 			does = "in your browser this page can send what's in it anywhere: the chat shows it too, held to its folder."
 		}
 		lines = append(lines, "This chat has read "+ts.hasRead("pages from the web")+", and "+does)
+	}
+	if need.Kind == "" || !ts.permits.allowed(need) { // with a yes for the chat it opens, and nobody waits
+		if said := ts.inTheChat(pl, full, st); said != "" {
+			return strings.TrimSpace(instead + " " + said), "Didn't open " + shownPath(pl.name, false) + ": the chat shows it", false
+		}
+	}
+	if instead != "" { // the person is asked about it once it's called by its own name
+		return instead + " Call this again with that.", "Couldn't open " + shownPath(shortLine(pl.name, 80), false) + ": it was called by another path", true
 	}
 	title := askName(base)
 	if st.IsDir() {

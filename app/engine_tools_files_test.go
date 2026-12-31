@@ -402,7 +402,7 @@ func TestWhereAChangeGoes(t *testing.T) {
 	if res := do(`[{"do": "copy", "path": "~/Downloads/one.jpg", "to": "Pictures"}, {"do": "copy", "path": "~/Downloads/one.jpg", "to": "from downloads/"}, {"do": "copy", "path": "c.jpg", "to": "Pictures/"}]`); b.read("Pictures/one.jpg") != "1" || b.read(chat+"from downloads/one.jpg") != "1" || b.read(chat+"Pictures/c.jpg") != "c" {
 		t.Errorf("the person's Pictures, a new folder in the chat's, and the chat's own Pictures: %s", res)
 	}
-	if res := do(`[{"do": "move", "path": "~/Downloads/*.{jpg,jpeg}", "to": "Pics/"}]`); b.read("Downloads/Pics/one.jpg") != "1" || b.read("Downloads/Pics/two.JPEG") != "2" || b.read("Downloads/three.png") != "3" || !strings.Contains(res, " They were: moved ~/Downloads/one.jpg to ~/Downloads/Pics/one.jpg; moved ") {
+	if res := do(`[{"do": "move", "path": "~/Downloads/*.{jpg,jpeg}", "to": "Pics/"}]`); b.read("Downloads/Pics/one.jpg") != "1" || b.read("Downloads/Pics/two.JPEG") != "2" || b.read("Downloads/three.png") != "3" || !strings.Contains(res, " They were: moved `~/Downloads/one.jpg` to `~/Downloads/Pics/one.jpg`; moved ") {
 		t.Errorf("a pattern: %s", res)
 	}
 	do(`[{"do": "move", "path": "~/Downloads/*", "to": "~/Downloads/Pics/"}]`) // the folder itself matches too, and stays

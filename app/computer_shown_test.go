@@ -43,6 +43,15 @@ func TestWhatTheChatShowsIsntOpened(t *testing.T) {
 	if got := calls(); len(got) != 0 {
 		t.Errorf("opened: %v", got)
 	}
+	// Somebody who has said yes for the whole chat isn't asked, so it opens.
+	b.ts.refused, b.answer = nil, "chat"
+	if _, _, bad, asked := b.comp("open", "plan.txt"); bad || len(asked) != 1 {
+		t.Fatalf("a yes for the chat: asked %d times", len(asked))
+	}
+	calls()
+	if res, _, bad, asked := b.comp("open", "art/five pages.html"); bad || len(asked) != 0 || !strings.HasPrefix(res, "Opened `art/five pages.html`") || len(calls()) != 1 {
+		t.Errorf("after a yes for the chat: asked %d times, %s", len(asked), res)
+	}
 }
 
 // A full path that leads nowhere, to a file that's in the chat's folder, is answered with the right one, without a question
