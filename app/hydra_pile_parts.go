@@ -970,7 +970,6 @@ func (r *pileRun) endGo(g *pileGo, got map[int]pileAnswer, ev genEvent) {
 	default:
 		part.began++
 		part.over, part.after = part.began >= pileGoes && came == 0, time.Now().Add(pileAgainIn) // with some of them each time it gets there
-		part.over = part.over || !r.anew.IsZero() && ev.Type != "done"
 		part.still = part.still || len(got) == 0 && ev.Type == "done"
 		if g.device != "" && !slices.Contains(part.not, g.device) {
 			part.not = append(part.not, g.device)

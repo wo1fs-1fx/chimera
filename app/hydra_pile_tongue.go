@@ -25,7 +25,7 @@ var itsTongueRe = regexp.MustCompile(`\bin (?:the |their |its |his |her |each |e
 var tongueWords = func() map[string][]string {
 	out := map[string][]string{}
 	for tongue, words := range map[string]string{
-		"English":    `the and you your is are was were have has had this that these with for not but can could will would what when how my we our it they them there from please thanks thank of to be been do does did i me if just still an or so which who why about because should don a any also some there as at by on in out up s no`,
+		"English":    `the and you your is are was were have has had this that these with for not but can could will would what when how my we our it they them there from please thanks thank of to be been do does did i me if just still an or so which who why about because should don a any also some there as at by on in out up s no d ll m re ve t come`,
 		"German":     `der die das und ist nicht ich sie wir ein eine einen einem einer mit für auf den dem des von zu zum zur es haben habe hat sind wird werden wurde kann können noch aber auch bei im am uns unser ihre ihr ihnen ihren bitte danke vielen dank schon nach seit wenn oder wie mein meine meinen gerne gern hallo guten mich mir dass sich als nur kein keine was diese dieser da du in um an er so also war will man wo`,
 		"French":     `de en à son sa ses leur le la les des une un est et je vous nous ne pas que qui dans pour avec sur mon ma mes votre vos notre nos ce cette ces il elle ils sont mais du au aux été merci bonjour plus très j c d l qu n s ai avez avons peut puis être fait bien si ou où comme par a y se mis ci non me te cet leurs tout tous toute toutes chaque autre autres déjà sans sous entre après avant aussi dont lors afin ici peu soit sera serait doit tu toi ton on`,
 		"Spanish":    `el la los las un una es y que de en no mi mis por para con se lo le su sus pero está están estoy hola gracias muy más al del puedo puede pueden ha he hay como cuando nos me qué si sí usted ustedes son fue tiene tengo este esta nuestro nuestra buenos días a o te e bien u has estos estas ese esa eso donde porque también solo sólo entre desde hasta sin sobre todo todos toda todas cada otro otra ya sea ser quiere quieres tu tus aquí ahora así nada algo tan hace hacer tener dos ni`,
@@ -115,7 +115,7 @@ func tongueIn(text string, most bool) string {
 		switch {
 		case mine < its+2 && !(its == 0 && alone && 4*hits[best] >= len(words)), 2*mine < 3*its:
 			return ""
-		case len(kinds) > 1 && 30*its >= len(words) && !(most && mine >= 4*its), its > 0 && len(words) < 12: // "Coq au vin de la maison, with rice"
+		case len(kinds) > 1 && 30*its >= len(words) && !(most && mine >= 4*its), its > 0 && most && len(words) < 12: // "Coq au vin de la maison, with rice"
 			return ""
 		}
 	}
@@ -134,13 +134,25 @@ var noItsTongueRe = regexp.MustCompile(`(?:^|[^\p{L}])(?:(?:all|all of them|ever
 // ofPeople is whether that wish is about what people speak, and the things are notes on them: "a card for each guest in their own
 // language". Where the things are mails it's what those are written in, "in the customer's language" as well.
 func (p *pile) ofPeople() bool {
-	return ofPeopleRe.MatchString(alikeText(p.asked)) && !writtenRe.MatchString(p.one)
+	if !ofPeopleRe.MatchString(alikeText(p.asked)) || writtenRe.MatchString(p.one) {
+		return false
+	}
+	own := 0
+	for _, th := range p.things {
+		if speaksOfItselfRe.MatchString(th.text) {
+			own++
+		}
+	}
+	return 4*own < len(p.things)
 }
+
+// speaksOfItselfRe is whoever writes of themselves: "my order", "ich warte". Such customers' complaints are no notes on them.
+var speaksOfItselfRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:i|my|we|our|ich|meine?[mnrs]?|wir|unsere?[mnrs]?|je|j['’]\p{L}+|mon|mes|nous|notre|quiero|quisiera|tengo|mis?|vorrei|ho|mio|meu|minha|quero|ik|mijn|onze)(?:$|[^\p{L}])`)
 
 var ofPeopleRe = regexp.MustCompile(`\bin (?:their|his|her|your) (?:own )?language\b|\bin (?:the |each |every )?\p{L}+['’]s (?:own )?language\b|\bin (?:ihrer|seiner|deren) (?:eigenen )?sprache\b|\bdans (?:leur|sa) langue\b|\ben su (?:propio )?idioma\b|\bnella (?:loro|sua) lingua\b|\bin (?:hun|zijn|haar) eigen taal\b`)
 
 // writtenRe is what things are called that the people themselves have written.
-var writtenRe = regexp.MustCompile(`(?i)mail|message|ticket|review|comment|letter|question|[ei]nquir|feedback|\b(?:post|text)s?\b|nachricht|bewertung|rezension|kommentar|\bbriefe?\b|frage|avis|lettre|courriel|correo|mensaje|reseña|carta|pregunta|consulta|recension|messagg|domand|mensagem|avaliaç|pergunta|recensie|vraag`)
+var writtenRe = regexp.MustCompile(`(?i)mail|message|ticket|review|comment|letter|question|[ei]nquir|complaint|feedback|\b(?:post|text)s?\b|nachricht|bewertung|rezension|kommentar|\bbriefe?\b|frage|beschwerde|reklamation|avis|plainte|lettre|courriel|correo|mensaje|reseña|carta|pregunta|consulta|recension|messagg|domand|mensagem|avaliaç|pergunta|recensie|vraag`)
 
 // tongueRules is that rule, where the request itself has it: for the text of an answer that it's said of, else for any of them. Each
 // thing then knows its language. One that the request names besides will do as well: "but the French ones in English". Notes on people
@@ -565,6 +577,30 @@ func (r pileRule) tongueOf(p *pile, a pileAnswer) (what, is string, wrong bool) 
 	return what, is, wrong
 }
 
+// partTongue is the language near by that whole sentences of a text are in, ten words of it or more and a quarter of all, beside another
+// one: 3 of 770 answers to English mails began in German and ended in English (Dec 30 2026).
+func (p *pile) partTongue(text, but string) string {
+	in, all := map[string]int{}, 0
+	for _, s := range tongueSentenceRe.Split(text, -1) {
+		n := len(tongueSplit(s))
+		all += n
+		if t := tongueIn(s, true); t != but && p.near[t] {
+			in[t] += n
+		}
+	}
+	for _, t := range slices.Sorted(maps.Keys(in)) {
+		if in[t] >= 10 && 4*in[t] >= all {
+			return t
+		}
+	}
+	return ""
+}
+
+var tongueSentenceRe = regexp.MustCompile(`[.!?;:]+\s+|\n+|\s+[—–-]+\s+`)
+
+// inPart stands before what a text is called when only a part of it is in a language: "a part of it is in German".
+const inPart = "a part of "
+
 // strayWords is how long an answer has to be for its language to be asked about: names for a menu and slogans may well be Italian.
 const strayWords = 12
 
@@ -580,6 +616,8 @@ func (r pileRule) tonguesIn(p *pile, a pileAnswer) (out [][2]string) {
 		}
 		if in := tongueIn(text, true); in != "" {
 			out = append(out, [2]string{what, in})
+		} else if in = p.partTongue(text, a.tongue); in != "" && r.Stray {
+			out = append(out, [2]string{inPart + what, in})
 		}
 	}
 	if len(p.fields) == 0 {
@@ -614,9 +652,9 @@ func (r *pileRun) unaskedLocked() string {
 	case 0:
 		return ""
 	case 1:
-		return "The answer to " + r.p.one + " " + r.p.here(at[0]) + " is in " + langs + ", and nobody asked for that."
+		return "The answer to " + r.p.one + " " + r.p.here(at[0]) + " is in " + langs + ", and the request doesn't mention that."
 	}
-	return fmt.Sprintf("The answers to %s %s are in %s, and nobody asked for that: %s.", fmtNum(len(at)), r.p.many, langs, r.p.which(at))
+	return fmt.Sprintf("The answers to %s %s are in %s, and the request doesn't mention that: %s.", fmtNum(len(at)), r.p.many, langs, r.p.which(at))
 }
 
 // withoutQuotes is an answer without the lines that stand in its thing. A German one with the mail's own question above it would be in

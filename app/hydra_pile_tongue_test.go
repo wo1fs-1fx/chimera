@@ -257,7 +257,9 @@ func TestTheLanguageOfAThingsOwnWords(t *testing.T) {
 		"1042;noch nicht erledigt;Wann kommt meine Kanne, und kann ich sie noch umtauschen, wenn sie da ist?;open and not yet done":                                          "German",
 		"T-201 | Jana | Kommt die Kanne auch in Grün, und wann ist sie da? | She has called twice as well, so please be kind to her and give her a date if you can":          "", // hers, and a colleague's
 		`{"message": "Kommt die Kanne auch in Grün, und wann ist sie da?", "note": "She has called twice as well, so please be kind to her and give her a date if you can"}`: "",
-		"Coq au vin de la maison, with rice":           "",
+		"I'd like to return my lamp, please.":          "English",
+		"Can you come and pick it up?":                 "English",
+		"We'll be away until May, so what can I do?":   "English",
 		"Moules à la crème et aux herbes de la maison": "French",
 	} {
 		if got := thingTongue(text); got != want {
@@ -528,6 +530,19 @@ func TestTheOddOneInALanguageFromNowhere(t *testing.T) {
 	if bad, said := p.faults([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, got, w); fmt.Sprint(bad) != "[3]" {
 		t.Errorf("%v are wrong: %q", bad, said)
 	}
+	// 16 texts in German and two in English, for "our shop in Germany": there's a reason, and the reply only mentions it.
+	shop := madePile(t, potAsk+potMany(18), potSays)
+	shop.chatTongues([]SessionMessage{{Role: "assistant", Content: potGerman}}, ChatNotes{})
+	things := []int{}
+	got, w = map[int]pileAnswer{}, &ruleWatch{}
+	for i := range 18 {
+		got[i], things = pileAnswer{text: map[bool]string{true: potGerman, false: potEnglish}[i > 1], tongue: "English"}, append(things, i)
+	}
+	w.saw(shop, got)
+	run := &pileRun{p: shop, got: got, watch: *w}
+	if bad, said := shop.faults(things, got, w); len(bad) != 0 || !strings.HasPrefix(run.unaskedLocked(), "The answers to 16 mails are in German, and the request doesn't mention that: 3 to 18.") {
+		t.Errorf("%v go back: %q, and it says %q", bad, said, run.unaskedLocked())
+	}
 	// Four of 21 were too many to be odd ones. Three of them have come back right, and the last one is.
 	got, w = map[int]pileAnswer{}, &ruleWatch{}
 	for i := range 21 {
@@ -589,6 +604,8 @@ func TestAnAnswerThatItsModelCorrects(t *testing.T) {
 		{mails, mark(4, potGerman) + mark(4, "In German, since Lena is a German name."), potGerman}, // a remark: the German one goes back
 		{mails, mark(4, potEnglish) + mark(4, lena), potEnglish},
 		{mails, mark(4, "Sure, from March on.") + mark(4, lena), "Sure, from March on."},
+		{mails, mark(4, "Ja, die Nr. 7 gibt es ab März auch in Grün, liebe Lena.") + mark(4, lena), "Ja, die Nr. 7 gibt es ab März auch in Grün, liebe Lena."},
+		{mails, mark(4, potGerman) + mark(4, "I wrote that one in German since the mail before it was, tell me if you want it in English."), potGerman},
 		// No sign of a mistake.
 		{mails, mark(4, potEnglish) + mark(4, "Note: the mail doesn't say which size she would like to have, so I've left that open for now, as you see."), potEnglish},
 		{mails, mark(4, "Sorry for the wait, it's on its way.") + mark(4, "Let me know if you'd like any of them shorter."), "Sorry for the wait, it's on its way."},
@@ -639,9 +656,16 @@ func TestAnAnswerThatItsModelCorrects(t *testing.T) {
 }
 
 // "In the customer's language" is the mail's, where it's mails that are answered: also where all of them are in English, and whatever
-// stands near. An answer in Spanish, since the customer is called García, goes back.
+// stands near. An answer in Spanish, since the customer is called García, goes back. They may be called anything: whoever says "my order"
+// has written it.
 func TestInTheCustomersLanguage(t *testing.T) {
 	const spanish = "¡Hola! Claro que sí, le enviamos una tapa nueva sin ningún coste, y no tiene que devolver la que está rota."
+	for _, one := range []string{"complaint", "customer", "request", "case"} {
+		p := madePile(t, "Answer each of these in the customer's own language.\n\n"+strings.ReplaceAll(potMany(12), "where is it?", "where is my order?"), strings.Replace(potSays, `"one": "mail"`, `"one": "`+one+`"`, 1))
+		if p.one != one || len(p.rules) != 1 || !p.rules[0].Tongue {
+			t.Errorf("%s: %+v", one, p.rules)
+		}
+	}
 	for _, ask := range []string{"in the customer's language", "in their language", "in the mail's own language", "in the language of the mail"} {
 		p := madePile(t, "Answer each mail "+ask+".\n\n"+potMails, potSays)
 		p.chatTongues(nil, ChatNotes{})
@@ -703,7 +727,7 @@ func TestAllAnswersInALanguageNobodyUsed(t *testing.T) {
 	for _, o := range by {
 		backs += len(o.was("back"))
 	}
-	if n := strings.Count(s.Messages[1].Content, potGerman); n != 11 || backs != 0 || r.Says != "The answers to 8 mails are in German, and nobody asked for that: 1 to 8." {
+	if n := strings.Count(s.Messages[1].Content, potGerman); n != 11 || backs != 0 || r.Says != "The answers to 8 mails are in German, and the request doesn't mention that: 1 to 8." {
 		t.Errorf("%d in German, %d went back, and it says %q", n, backs, r.Says)
 	}
 }
@@ -1109,6 +1133,16 @@ func TestAnotherTryHasToBeAnAnswer(t *testing.T) {
 	p := madePile(t, potAsk+potBoth, potSays)
 	p.chatTongues(nil, ChatNotes{})
 	p.rules = append(p.rules, pileRule{Most: 20})
+	german120 := pileAnswer{text: potGerman, tongue: "English", of: p.things[3].text}
+	question := "Can I get teapot no. 7 in green too, and when is it here? I would like to have it for my mother, who has the blue one."
+	for said, takes := range map[string]bool{
+		potEnglish: true, question: false, "It is on its way to you, and we hope that you like it.": false,
+		"Acme Teapots, Mill Lane 5, Springfield: green, blue, red, white, black, yellow, orders 1042, 1043, 1044": false,
+	} {
+		if got := p.speaksRight(pileAnswer{text: said, tongue: "English", of: question}, german120); got != takes {
+			t.Errorf("%q takes its place: %v", said, got)
+		}
+	}
 	long, german := pileAnswer{text: potEnglish, tongue: "English"}, pileAnswer{text: "Ja, die Nr. 7 gibt es ab März auch in Grün, und der Versand kostet nur 9 Euro.", tongue: "English"}
 	if better(german, long, true, p) || !better(long, german, true, p) {
 		t.Error("a short German one is better than an English one that's too long")
@@ -1150,6 +1184,47 @@ func TestOnesPutRightDontCountAgainstTheRest(t *testing.T) {
 	s, r := hydraDone(t, a, alikeSends(t, a, chatReq{Message: potAsk + potMany(24)}).sessionID)
 	if r == nil || r.Says != "All 24 mails are done, 5 of them after a program had sent them back." || strings.Contains(s.Messages[1].Content, spanish) {
 		t.Errorf("it says %q, steps %q", r.Says, alikeSteps(r, "parts"))
+	}
+}
+
+// An answer that begins in German and ends in English is in neither, and still nothing for somebody who wrote in English.
+func TestAnAnswerInTwoLanguages(t *testing.T) {
+	const half = "Hallo Greta, gute Frage — die Nr. 7 gibt es tatsächlich auch in Grün, allerdings erst ab März, deshalb steht sie nicht immer sofort im Shop. Wenn Sie schon jetzt möchten, bestellen wir sie für Sie; shipping is a flat 9 euros to all of Europe and you can return it free within 30 days."
+	const third = "Hi Hugo, danke fürs Melden — ich kann die doppelte Buchung auf Order 1060 sehen und habe sie schon storniert. Banks show refunds within three to five working days usually, and if it hasn't landed by then, just write to me and I'll follow up on it for you."
+	p := madePile(t, potAsk+potBoth, potSays)
+	p.chatTongues(nil, ChatNotes{})
+	r := pileRule{Stray: true}
+	for said, want := range map[string]string{
+		half: "a part of it is in German, and the mail is in English: nobody asked for German", third: "a part of it is in German, and the mail is in English: nobody asked for German",
+		potGerman: "it is in German, and the mail is in English: nobody asked for German",
+		potEnglish + " Mit freundlichen Grüßen, Ihr Team von Acme": "", // that's how they sign
+		potEnglish + " Hallo und bis bald!":                        "",
+	} {
+		if got := r.breaks(p, pileAnswer{text: said, tongue: "English"}); got != want {
+			t.Errorf("%q: %q", said, got)
+		}
+	}
+	_, a, by := pileNet(t, "Studio", "Laptop")
+	for _, o := range by {
+		potOnly(o, "", func(q pileAsked, n int, _ bool) string {
+			if n == 4 && q.kind == "part" {
+				return half
+			}
+			return map[int]string{11: potGerman, 12: potFrench}[n]
+		})
+	}
+	s, run := hydraDone(t, a, alikeSends(t, a, chatReq{Message: potAsk + potBoth}).sessionID)
+	if run == nil || run.Says != "All 12 mails are done, 1 of them after a program had sent them back." || strings.Contains(s.Messages[1].Content, half) {
+		t.Errorf("it says %q", run.Says)
+	}
+	told := ""
+	for _, o := range by {
+		for _, q := range o.was("back") {
+			told += q.msgs[len(q.msgs)-1].Content
+		}
+	}
+	if !strings.Contains(told, `Mail 4: a part of it is in German, and the mail is in English: nobody asked for German. Write it in English, as the mail is: "Can I get teapot no. 7 in green too? Lena".`) {
+		t.Errorf("it's told %q", told)
 	}
 }
 
