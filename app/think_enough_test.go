@@ -413,11 +413,11 @@ func TestTheSecondHalfOfAMessageIsntBoundToABusyComputer(t *testing.T) {
 	queueLook, queueMost, yoursMovesOn = 20*time.Millisecond, 300*time.Millisecond, 100*time.Millisecond
 	for _, other := range []bool{true, false} {
 		t.Run(fmt.Sprint("another computer: ", other), func(t *testing.T) {
-			hub := helperTestHub(t)
+			hub, over := helperTestHub(t), make(chan struct{})
 			hub.stop = make(chan struct{})
 			srv := httptest.NewServer(hub.routes())
-			t.Cleanup(func() { close(hub.stop); srv.CloseClientConnections(); srv.Close() })
-			go hub.monitor()
+			go func() { defer close(over); hub.monitor() }()
+			t.Cleanup(func() { close(hub.stop); <-over; srv.CloseClientConnections(); srv.Close() })
 			joins := func(name string, a *App) *App {
 				id := strings.ToLower(name)
 				a.updateConfig(func(c *Config) {

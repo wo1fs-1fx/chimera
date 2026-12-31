@@ -195,27 +195,25 @@ func TestNothingIsGivenUpBehindAMessageThatWaits(t *testing.T) {
 	h.mu.Lock()
 	second.Created = time.Now().Add(-queueTimeout - time.Minute)
 	h.mu.Unlock()
-	// goesOn looks a little later whether that's still there, and that another one, as old as it, isn't.
-	goesOn := func(when string, person bool, what string) {
+	// looks waits for the hub's next look at them: that one is still there then, and another one of its age isn't.
+	looks := func(when string, person bool, what string) {
 		t.Helper()
 		h.mu.Lock()
 		x := &hubStep{ID: what, Status: "queued", Model: "big:q4", Target: "studio", Person: person, RequesterID: "laptop", RequesterOwner: "Alex", Created: second.Created, Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
 		h.steps[what], h.queue = x, append(h.queue, x)
 		h.mu.Unlock()
-		time.Sleep(monitorEvery + 500*time.Millisecond)
+		waitWithin(t, when+" "+what+" is given up", 10*time.Second, is(func() bool { return x.Err == "Waited too long for a free device." }))
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if second.Status != "queued" {
 			t.Errorf("%s it's %s: %s", when, second.Status, second.Err)
 		}
-		if x.Err != "Waited too long for a free device." {
-			t.Errorf("%s %s is %s: %s", when, what, x.Status, x.Err)
-		}
 	}
-	goesOn("21 minutes after it was sent", false, "a question that nobody sits in front of")
+	looks("21 minutes after it was sent", false, "a question that nobody sits in front of")
 	story()
 	o.written(t, "What about mine?")
-	goesOn("while the first one is written", true, "a message that waited for this computer at work")
+	waitWithin(t, "the hub hears that it goes on", 5*time.Second, is(func() bool { return first.stillAt.IsZero() }))
+	looks("while the first one is written", true, "a message that waited for this computer at work")
 	mine()
 	if _, m := whenKept(t, laptop, gen); m.Content != "So be it." {
 		t.Errorf("then: %q, %q", m.Content, m.Error)

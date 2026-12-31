@@ -497,11 +497,27 @@ func TestStopWhileAMessageWaitsForTheGame(t *testing.T) {
 	p.eval(`(() => { const s = $("#sel-model"); s.value = "here:eyes:12b"; s.dispatchEvent(new Event("change", { bubbles: true })); })(); 1`)
 	p.opens(s.ID)
 	p.untilTrue(`run().state === "stopped" && face() === "Send" && !chat.busy && !live.opening`, "at the stopped game")
+	stops := func(what string) {
+		t.Helper()
+		p.untilTrue(`last()._m.status === "pending" && last()._m._runner === HYDRA_ENDING && face() === "Stop"`, "waiting with "+what+", and a Stop")
+		waitFor(t, "Chimera to have "+what, func() bool { return l.next.Load() == nextWaits })
+		p.press("#btn-send")
+	}
+	// The message before it, written again or changed, waits as well: stopped, all is as it was.
+	for _, x := range [][2]string{
+		{"it written again", `regenerate(last()); 1`},
+		{"it changed", `editMessage($("#messages > .msg.user")); $(".edit-form textarea").value = "Another game"; $(".edit-form").requestSubmit(); 1`},
+	} {
+		p.eval(x[1])
+		stops(x[0])
+		p.untilTrue(`run().state === "stopped" && $$("#messages > .msg").length === 2 && face() === "Send" && !chat.busy`, "as before "+x[0])
+		p.until("#toast", regexp.MustCompile(`^stopped before it was sent: `))
+	}
+	p.untilTrue(`$(".edit-form textarea").value === "Another game"`, "with what was typed there still")
+	p.press("[data-edit-cancel]")
 	p.says("Make the hero red.")
-	p.untilTrue(`last()._m.status === "pending" && last()._m._runner === HYDRA_ENDING && face() === "Stop"`, "waiting, with a Stop")
-	waitFor(t, "the message to be there", func() bool { return l.next.Load() == nextWaits })
 	pressed := time.Now()
-	p.press("#btn-send")
+	stops("a new one")
 	p.untilTrue(`$("#prompt").value === "Make the hero red." && $$("#messages > .msg").length === 2 && face() === "Send" && !chat.busy`, "as before it was sent")
 	p.until("#toast", regexp.MustCompile(`^Stopped: that message wasn't sent\.$`))
 	if waited := time.Since(pressed); waited > hydraEnds/2 {

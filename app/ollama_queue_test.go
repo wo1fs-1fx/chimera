@@ -780,7 +780,7 @@ func TestAMessageByWayOfAnOlderChimera(t *testing.T) {
 			waitWithin(t, "it says that it waits", 5*time.Second, func() bool {
 				gen.mu.Lock()
 				defer gen.mu.Unlock()
-				return gen.statusMsg == "Waits: a reply on Studio comes first"
+				return gen.statusMsg == "Waits: a reply on Studio comes first" || older && gen.final != nil // (it's back already)
 			})
 			if kept := len(outsideOf(studio)) == 1; kept == older {
 				t.Errorf("no step goes in ahead of it: %v", kept)
@@ -832,7 +832,7 @@ func TestALibraryCheckIsNobodysMessage(t *testing.T) {
 	is := func(what func() bool) func() bool {
 		return func() bool { h.mu.Lock(); defer h.mu.Unlock(); return what() }
 	}
-	waitWithin(t, "it waits outside", 5*time.Second, is(func() bool { return !check.stillAt.IsZero() }))
+	waitWithin(t, "it waits outside", 5*time.Second, is(func() bool { return !check.stillAt.IsZero() || check.gaveUp != "" }))
 	if ev := studio.runLocalPrompt(context.Background(), submitReq{Model: "big:q4", Messages: []ChatMessage{{Role: "user", Content: "One piece."}}, NeedCtx: 9000, TaskWork: true}, "", func(genEvent) {}); ev.Type != "done" {
 		t.Errorf("a run's step stands back for it: %+v", ev)
 	}
