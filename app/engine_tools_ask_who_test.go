@@ -196,6 +196,34 @@ func TestQuestionsOfOneStepGoAtTheSameTime(t *testing.T) {
 	}
 }
 
+// The same question twice in a step, or once more in the next one, isn't asked again: what came of it is there. With another
+// wording it is, and so is one that the person wants asked several times.
+func TestTheSameQuestionIsAskedOnce(t *testing.T) {
+	o := newToolsOllama(t)
+	a, send := reachApp(t, o, nil)
+	b := newAskBench(t, a, pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)))
+	o.next(askStep(askTask("the rules"), askTask("the rules"), askTask("the story")), askStep(askTask("the rules"), askTask("the rules, shorter")), toolsSay("Done."))
+	_, m := send(chatReq{Message: "Have a team do it.", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true})
+	asked := b.asked()
+	for i := range asked {
+		asked[i], _, _ = strings.Cut(asked[i], " →")
+	}
+	if slices.Sort(asked); !slices.Equal(asked, []string{"the rules", "the rules, shorter", "the story"}) {
+		t.Errorf("asked %v", asked)
+	}
+	for _, c := range []ToolCall{m.Rounds[0].Calls[1], m.Rounds[1].Calls[0]} {
+		if !c.Error || !strings.HasPrefix(c.Result, "Not run: you made this very call before in this reply, and it's done: what it gave is above.") {
+			t.Errorf("the same once more: %s", c.Result)
+		}
+	}
+	b.got = nil
+	o.next(askStep(askTask("the rules")), askStep(askTask("the rules")), toolsSay("Done."))
+	send(chatReq{Message: "Ask for the rules two times and compare what comes back.", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true})
+	if len(b.got) != 2 {
+		t.Errorf("two times wanted: asked %v", b.asked())
+	}
+}
+
 // How long it has been stands behind that line, and whoever is done isn't in it any more.
 func TestWhatTheLineSaysOfThoseAtWork(t *testing.T) {
 	r := &askRound{me: "Sam", open: true, began: time.Now().Add(-43 * time.Second)}
