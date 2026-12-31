@@ -4,18 +4,19 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.6.2** | not yet | Hydra makes its pixel game only when that's what you asked for, no computer stands still behind another, a game grows while you watch, 3D tools leave scenes and Blender to your model, and thinking ends in writing |
-| **1.6.1** | with 1.6.2 | An answer in the wrong language comes back in the right one, and a small model picked for a chat no longer keeps computers out of big jobs |
-| **1.6.0** | with 1.6.2 | One switch, **Hydra**: Chimera looks at each message first, and what's better shared out goes to all your computers: a set of texts, a pile of mails, a big table from the web, a pixel game that grows. Everything else comes from one computer, as before |
-| **1.5.6** | with 1.6.2 | A painting in layers comes without boxes around its things, also when the picture tool painted a whole scene |
-| **1.5.5** | with 1.6.2 | A computer writes several replies at once where it can hold them, on a Mac a model can build in Blender, in one of its own behind a fence or in the one you have open (there on Windows too), and `/parallax` makes a painting in layers that a slow camera moves through |
-| **1.5.4** | with 1.6.2 | The files of long runs' steps are all in one folder, not in hundreds beside your chats' |
-| **1.5.3** | with 1.6.2 | Bringing its result to a run from before 1.5.2 no longer holds up every chat, and a finished run's small marks are always there |
-| **1.5.2** | with 1.6.2 | What a long run made shows under its block: a finished scene plays right there; and how many 3D models and pictures a model may have made goes by your computers, with nothing to set |
-| **1.5.1** | with 1.6.2 | A long run is one block: numbered steps, their prompts, and each prompt's whole log; every computer has its own 8-bit mark that turns into what it's doing; and a single picture is painted by another of your computers where one can |
-| **1.5.0** | with 1.6.2 | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
-| **1.4.9** | with 1.6.2 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
-| **1.4.8** | with 1.6.2 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
+| **1.6.3** | not yet | A model that asks your other computers asks them all at the same time and has its answers in a minute or two, a picture that's stopped no longer keeps a graphics card from the next model, and a message to a busy computer waits for its turn there |
+| **1.6.2** | with 1.6.3 | Hydra makes its pixel game only when that's what you asked for, no computer stands still behind another, a game grows while you watch, 3D tools leave scenes and Blender to your model, and thinking ends in writing |
+| **1.6.1** | with 1.6.3 | An answer in the wrong language comes back in the right one, and a small model picked for a chat no longer keeps computers out of big jobs |
+| **1.6.0** | with 1.6.3 | One switch, **Hydra**: Chimera looks at each message first, and what's better shared out goes to all your computers: a set of texts, a pile of mails, a big table from the web, a pixel game that grows. Everything else comes from one computer, as before |
+| **1.5.6** | with 1.6.3 | A painting in layers comes without boxes around its things, also when the picture tool painted a whole scene |
+| **1.5.5** | with 1.6.3 | A computer writes several replies at once where it can hold them, on a Mac a model can build in Blender, in one of its own behind a fence or in the one you have open (there on Windows too), and `/parallax` makes a painting in layers that a slow camera moves through |
+| **1.5.4** | with 1.6.3 | The files of long runs' steps are all in one folder, not in hundreds beside your chats' |
+| **1.5.3** | with 1.6.3 | Bringing its result to a run from before 1.5.2 no longer holds up every chat, and a finished run's small marks are always there |
+| **1.5.2** | with 1.6.3 | What a long run made shows under its block: a finished scene plays right there; and how many 3D models and pictures a model may have made goes by your computers, with nothing to set |
+| **1.5.1** | with 1.6.3 | A long run is one block: numbered steps, their prompts, and each prompt's whole log; every computer has its own 8-bit mark that turns into what it's doing; and a single picture is painted by another of your computers where one can |
+| **1.5.0** | with 1.6.3 | A model in Ollama has pictures and 3D models made by your other computers and asks their models; a pile of things to make up, like 30 customers as a table, is shared out every time; and under a painted 3D model Chimera says how it gets the real material |
+| **1.4.9** | with 1.6.3 | A 3D model can be real stone, metal or wood: "a statue of white marble" comes in marble, and "make the statue oak" changes one that's there |
+| **1.4.8** | with 1.6.3 | A long run of many steps over several computers is one chat that shows its phases, how far it is and about how long is left; and a long task that's a pile of equal things, like 96 mails, is shared out over all your computers in small parts, checked by a program and put together by one |
 | **1.4.7** | Dec 27, 2026 | Every chat has a folder of its own, also when several begin with the same words at the same moment |
 | **1.4.6** | with 1.4.7 | Your own programs go first between many short jobs too, and on Windows |
 | **1.4.5** | with 1.4.7 | Drawing the desktop counts as nobody's work, and Chimera's window on Linux takes far less of the graphics card while a step runs |
@@ -49,6 +50,23 @@ Newest first. Dates are given where the project's history records them. Every re
 **Coming from 1.3.7?** Everything from 1.4.0 on is new to you. The numbers from 1.4.0 to 1.4.6 ran only on our own computers, and what's in them came out with 1.4.7. Most of it is in [1.4.0](#140-diagrams-looks-and-scenes-full-of-things), [1.4.2](#142-two-tabs-over-a-page) and [1.4.3](#143-your-own-programs-go-first).
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
+
+### 1.6.3: several computers asked at once
+
+- **Questions to several computers go side by side.** Say "have one agent do the research, another the rules, another the story", and the model asks your other computers. Until now it asked one after the other, and each could think for as long as it liked: two big requests of that kind came to nothing in 40 minutes. Now all of them are asked at the same time, one for each computer or as many as it answers at once, and they answer without long thinking first. The line under the reply says who is at it and for how long: "Waiting for three computers: Attic, Loft and Tower… 40 s". **Stop** ends them all, and what has come back by then stays.
+  - Each question goes to the computer that's likely to answer first. A computer or a model that you name yourself is the one that's asked, and a short name is enough: "ask gemma4" finds gemma4:26b. "Ask each of my computers" asks each of them, the slow ones too.
+  - A computer that says nothing for two minutes, breaks off or only thinks loses its question to another one that's free. If you start using a computer while it's answering, what it has written by then isn't lost.
+  - When nobody answers, the model hears who didn't and after how long, so it can tell you.
+- **Web pages, searches and look-ups** that a model asks for in one step go side by side too, up to four pages at a time.
+- **A picture that's stopped no longer keeps the graphics card.** On a PC, a picture you stopped halfway, or one that another computer had finished first, left its models on the card. The big model there didn't start any more until the next picture or 3D model was done.
+- **A message you send to a model on another computer has its turn there.** While it waited for a reply on that computer, the steps of a big job kept going in ahead of it, and after 15 minutes it came back as an error. Now none goes ahead that it would have to wait for, and it waits for as long as it takes. If you left the choice to Chimera, another computer that's free takes it over.
+- **Ask for a page to be opened, and you're asked again.** "Make a page with … and open it in my browser" was answered with "it needn't be opened". What a page does by itself, like "open each photo in a new tab", brings up no question.
+- **A model tries out its page without asking you.** One that only wants to open the chat's page in a hidden browser of its own is sent to Chimera's page check. It used to ask you, and wait ten minutes when nobody was there. Every other command is asked about as before.
+- **Write on right after Stop on a pixel game.** What's finished goes into the game first, which takes a few seconds. Your message waits for that and says so, where it used to come back.
+- **A question nobody answers holds up no other model.** After half a minute the computer may load another one meanwhile.
+- **More messages go the right way** with **Best available**. A contract, a will, a receipt or a job ad that you have "drawn up" is written, not painted. A coloring page to print is painted, and one to color in on a screen is made as a page. "My daughter with Maya at the beach" isn't taken for the program Maya.
+- **After Answer now,** a reply with a **Longest reply** set could end without an answer when the thinking had used it up. Now the answer still comes.
+- **"Not in this chat"** on the small offers under the message box holds for that chat, also when you say it before your first message, and for no other.
 
 ### 1.6.2: the right way for each message, and nobody stands still
 
