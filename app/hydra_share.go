@@ -426,7 +426,8 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 	j.goes = slices.DeleteFunc(j.goes, func(o *hydraGo) bool { return o == g })
 	won := false
 	key := g.on.computer()
-	if p.mute[key] && !p.worksLocked(key) { // nobody waits for its word any more: it may try one after a rest
+	others := slices.ContainsFunc(p.lanes, func(o hydraLane) bool { return o.computer() != key })
+	if others && p.mute[key] && !p.worksLocked(key) { // nobody waits for its word any more: it may try one after a rest (alone it goes on)
 		r := p.rests[key]
 		p.rests[key] = hydraRest{until: time.Now().Add(p.silent << min(r.times, 3)), times: r.times + 1}
 	}
