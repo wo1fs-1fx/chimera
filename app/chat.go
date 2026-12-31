@@ -119,8 +119,9 @@ type generation struct {
 
 	plugin     string // the plugin making this reply, if any
 	pluginName string
-	statusMsg  string // what the plugin is doing now
-	statusPh   string // and whether that's making room (genEvent.Phase)
+	gates      *time.Duration // how long its message may still wait to hear whether a Head should take it (gateTime)
+	statusMsg  string         // what the plugin is doing now
+	statusPh   string         // and whether that's making room (genEvent.Phase)
 	fraction   float64
 	files      []SessionFile  // what it made
 	thinkAt    time.Time      // its first thinking
@@ -2207,6 +2208,7 @@ func (g *GenManager) runWordsOrHead(gen *generation, req chatReq, text string, h
 		cancel()
 	}
 	gen.mu.Unlock()
+	ctx = gen.gateTime(ctx)
 	if lastPic != nil {
 		if data, err := os.ReadFile(g.app.sessions.FilePath(gen.sessionID, lastPic.ID)); err == nil {
 			if choice := g.app.headForEdit(ctx, text, lastPic.MIME, req.pluginScope(), lastWords != ""); choice != nil {

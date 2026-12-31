@@ -231,7 +231,7 @@ func (g *GenManager) runPicturesOrHead(gen *generation, req chatReq, text string
 	data, mime, ok := pictureForHead(folder, pic.Path)
 	var choice *pluginChoice
 	if ok {
-		choice = g.app.headForPicture(ctx, text, mime, req.pluginScope())
+		choice = g.app.headForPicture(gen.gateTime(ctx), text, mime, req.pluginScope())
 	}
 	stopped := ctx.Err() != nil
 	cancel()

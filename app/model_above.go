@@ -491,7 +491,7 @@ func (g *GenManager) coverFirst(gen *generation, req chatReq, text string) bool 
 		cancel()
 	}
 	gen.mu.Unlock()
-	job := g.coverAsked(ctx, sess, req, text)
+	job := g.coverAsked(gen.gateTime(ctx), sess, req, text)
 	if job == nil || ctx.Err() != nil {
 		return false
 	}

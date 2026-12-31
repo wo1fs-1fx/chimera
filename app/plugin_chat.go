@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"path"
 	"regexp"
@@ -306,9 +307,10 @@ func (a *App) choosePlugin(ctx context.Context, text, mime string, scope pluginS
 // model, with the Head's own description in front of it, so Heads don't take
 // over ordinary conversation ("how does image generation work?" stays a chat).
 // On a no, the next Head is asked about, up to headGateHeads. With no model to
-// ask, only a very strong word match counts, or a message that names what's to be
-// made, for the first Head. What the words rule out for sure is never asked about
-// (head_words.go). Returns the Head when one should run.
+// ask, or none that answers in time (gateMost), only a very strong word match
+// counts, or a message that names what's to be made, for the first Head. What the
+// words rule out for sure is never asked about (head_words.go). Returns the
+// Head when one should run.
 func (a *App) headForText(ctx context.Context, text string, scope pluginScope) *pluginChoice {
 	if strings.TrimSpace(text) == "" {
 		return nil
@@ -326,7 +328,8 @@ func (a *App) headForPicture(ctx context.Context, text, mime string, scope plugi
 }
 
 func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope) *pluginChoice {
-	asks := readHeadAsk(text) // what the words say for sure comes before anybody is asked (head_words.go)
+	ctx = (*generation)(nil).gateTime(ctx) // its questions share their time, if they don't yet
+	asks := readHeadAsk(text)              // what the words say for sure comes before anybody is asked (head_words.go)
 	var cands []PluginCandidate
 	local := false
 	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
@@ -359,9 +362,9 @@ func (a *App) headFor(ctx context.Context, text, mime string, scope pluginScope)
 	for i, p := range cands[:min(len(cands), headGateHeads)] {
 		mine := local || a.headRunsHere(p.ID)
 		use, asked := a.headGate(ctx, p, text, !mine, scope.Offline)
-		if !asked { // no model around to ask: only a request that plainly names the Head's job
+		if !asked { // no model around to ask, or none that answered in time: only a request that plainly names the Head's job
 			if i == 0 {
-				use = best.Relevance >= headWordsSure || mime == "" && asks.names(best)
+				use = ctx.Err() == nil && (best.Relevance >= headWordsSure || mime == "" && asks.names(best))
 			}
 			if !use {
 				return nil // and no other Head is asked about
@@ -538,6 +541,7 @@ func (a *App) headForEdit(ctx context.Context, text, mime string, scope pluginSc
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
+	ctx = (*generation)(nil).gateTime(ctx)
 	var cands []PluginCandidate
 	local := false
 	if a.askHub(scope.Offline) { // not while the hub is out of reach (hub_reach.go)
@@ -633,15 +637,37 @@ Say yes only when the person is asking for the thing the tool makes or does — 
 
 var headGateSchema = json.RawMessage(`{"type":"object","properties":{"use":{"type":"boolean"}},"required":["use"]}`)
 
-// gateWaitElsewhere is how long the "should a Head do this?" question waits for
-// another computer to take it before the words alone decide.
-const gateWaitElsewhere = 8 * time.Second
+// gateMost is how long a message waits for all of its "should a Head do this?" questions together, before the words alone
+// decide: for a computer to take one, for its model to be loaded and for the answer. On Dec 30 2026 each could take 45
+// seconds, and with Ollama's queue at a standstill every message with Best available did (a variable, for tests).
+var gateMost = 8 * time.Second
+
+type gateLeft struct{}
+
+// gateTime has all the questions that are asked with this context share gateMost, and with it those of a reply, whoever asks
+// them (gen nil: none's written yet).
+func (gen *generation) gateTime(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(gateLeft{}).(*time.Duration); ok {
+		return ctx
+	}
+	left := gateMost
+	if gen == nil {
+		return context.WithValue(ctx, gateLeft{}, &left)
+	}
+	gen.mu.Lock()
+	defer gen.mu.Unlock()
+	if gen.gates == nil {
+		gen.gates = &left
+	}
+	return context.WithValue(ctx, gateLeft{}, gen.gates)
+}
 
 // headGate asks the helper model (Hydra 1.0), or else the fastest model,
 // whether the Head should handle the request, on another computer when notHere
-// is set. Those may all be busy (a Head job takes minutes), so if none takes
-// the question within a few seconds it isn't asked. asked is false when no
-// model could be reached.
+// is set. Those may all be busy (a Head job takes minutes), or have to load the
+// model first, so nobody waits longer than gateMost for it. asked is false when
+// no model answered by then. The questions of one message are asked one after the
+// other, never side by side.
 func (a *App) headGate(ctx context.Context, p PluginCandidate, text string, notHere, offline bool) (use, asked bool) {
 	desc := p.Name + ": " + p.Summary
 	if p.WhenToUse != "" {
@@ -654,41 +680,55 @@ func (a *App) headGate(ctx context.Context, p PluginCandidate, text string, notH
 	req := submitReq{Messages: msgs, Format: headGateSchema, Prefer: "fastest", NeedCtx: historyTokens(msgs) + 256,
 		Options: map[string]any{"temperature": 0}, Purpose: "Deciding whether " + p.Name + " should handle a request", NotHere: notHere}
 	req.PreferModel = helperFor(req.NeedCtx) // Hydra 1.0 was trained for this check
-	gctx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
-	var unassigned *time.Timer
-	if notHere {
-		unassigned = time.AfterFunc(gateWaitElsewhere, cancel)
-		defer unassigned.Stop()
+	left := gateMost
+	if shared, ok := ctx.Value(gateLeft{}).(*time.Duration); ok {
+		if left = *shared; left <= 0 {
+			return false, false
+		}
+		defer func(from time.Time) { *shared -= time.Since(from) }(time.Now())
 	}
-	var reply strings.Builder
+	gctx, cancel := context.WithTimeout(ctx, left)
+	defer cancel()
 	ask := func(emit func(genEvent)) genEvent { return a.runPrompt(gctx, req, emit, nil) }
 	if offline {
 		ask = func(emit func(genEvent)) genEvent { return a.runLocalPrompt(gctx, req, "", emit) }
 	}
-	final := ask(func(ev genEvent) {
-		switch ev.Type {
-		case "assigned":
-			if unassigned != nil {
-				unassigned.Stop()
+	type answer struct {
+		said string
+		ok   bool
+	}
+	got := make(chan answer, 1)
+	go func() { // on its own: calling a step off may take as long again where the network's host doesn't answer
+		var reply strings.Builder
+		final := ask(func(ev genEvent) {
+			switch ev.Type {
+			case "delta":
+				reply.WriteString(ev.Content)
+			case "replay", "requeued":
+				reply.Reset()
+				reply.WriteString(ev.Content)
 			}
-		case "delta":
-			reply.WriteString(ev.Content)
-		case "replay", "requeued":
-			reply.Reset()
-			reply.WriteString(ev.Content)
+		})
+		got <- answer{reply.String(), final.Type == "done"}
+	}()
+	var ans answer
+	select {
+	case ans = <-got:
+	case <-gctx.Done():
+	}
+	if !ans.ok {
+		if gctx.Err() != nil && ctx.Err() == nil { // (never the message's words: they're the person's)
+			log.Printf("heads: nobody said within %s whether %s should take a message, so its words decide", gateMost, p.Name)
 		}
-	})
-	if final.Type != "done" {
 		return false, false
 	}
-	var ans struct {
+	var says struct {
 		Use bool `json:"use"`
 	}
-	if !extractJSON(reply.String(), &ans) {
+	if !extractJSON(ans.said, &says) {
 		return false, true
 	}
-	return ans.Use, true
+	return says.Use, true
 }
 
 // localPluginCandidates are the Heads installed here that could run a request,
