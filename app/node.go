@@ -922,7 +922,7 @@ func stepOptions(a *Assignment, window int) map[string]any {
 // there whatever is being used: whoever else asks waits outside, and hears so.
 func (n *Node) stepTurn(a *Assignment, out *relay) queueTurn {
 	here := n.app.config().DeviceName
-	t := queueTurn{model: a.Model, window: a.NumCtx, step: a.TaskWork || a.RequesterDevice != here, says: func(waits bool) {
+	t := queueTurn{model: a.Model, window: a.NumCtx, step: a.TaskWork || a.RequesterDevice != here, person: !a.TaskWork, says: func(waits bool) {
 		if waits {
 			out.waits(yoursWaits, queueWaits(here))
 		} else {

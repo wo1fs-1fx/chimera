@@ -621,6 +621,114 @@ func TestWhoWaitsOutside(t *testing.T) {
 	}
 }
 
+// fromElsewhere is a message that somebody sent from another computer to a model picked on this one.
+func fromElsewhere(id, model string, window int, words string) *Assignment {
+	s := queueStep(id, model, window, words)
+	s.TaskWork, s.NoShift = false, true
+	return s
+}
+
+// What somebody sends from another computer waits outside as a step does, and a run has the next step for the loaded model at
+// once, each time: so it would never have its turn. While it waits no step goes in that it would have to wait for, neither
+// from the network nor one of this computer's own. What fits beside it does.
+func TestNoStepPassesAMessageThatWaitsOutside(t *testing.T) {
+	o, a := newLineOllama(t)
+	h := newHandedBack(t)
+	ends, answer := o.hold("Tell me a story."), o.hold("What about mine?")
+	o.chats(t, a, "big:q4", "Tell me a story.")
+	o.written(t, "Tell me a story.")
+	a.node.runStep(h.c, fromElsewhere("message", "big:q8", 32768, "What about mine?"))
+	waitWithin(t, "it says that it waits", 5*time.Second, func() bool { return slices.Contains(h.said(), "Waits: a reply on Studio comes first") })
+
+	a.node.runStep(h.c, queueStep("one", "big:q4", 32768, "One piece."))
+	own := make(chan genEvent, 1)
+	go func() {
+		own <- a.runLocalPrompt(context.Background(), submitReq{Model: "big:q4", Messages: []ChatMessage{{Role: "user", Content: "One of its own."}}, NeedCtx: 9000, TaskWork: true}, "", func(genEvent) {})
+	}()
+	a.node.runStep(h.c, queueStep("small", "small:4b", 8192, "A small piece."))
+	o.written(t, "A small piece.")
+	time.Sleep(5 * queueLook)
+	none := func(when string) {
+		t.Helper()
+		for _, words := range []string{"One piece.", "One of its own."} {
+			if got := o.got(words); got != "" {
+				t.Errorf("%s: “%s” went in ahead of the message, with %s", when, words, got)
+			}
+		}
+	}
+	none("while the chat is written")
+	ends()
+	if got := o.written(t, "What about mine?"); got != "big:q8 32768" {
+		t.Errorf("the message has %s", got)
+	}
+	none("as the message got its turn")
+	answer()
+	o.written(t, "One piece.")
+	if ev := <-own; ev.Type != "done" {
+		t.Errorf("its own step: %+v", ev)
+	}
+	stepsOver(t, a)
+}
+
+// Nobody else can answer what was sent to a model picked here, so it isn't given back after a while either, as a step is: that
+// was an error for whoever had waited longest. It has its answer as soon as the model is free.
+func TestAMessageFromElsewhereWaitsForAsLongAsItTakes(t *testing.T) {
+	o, a := newLineOllama(t)
+	most := queueMost
+	queueMost = 5 * queueLook
+	t.Cleanup(func() { queueMost = most })
+	h := newHandedBack(t)
+	ends := o.hold("Tell me a story.")
+	o.chats(t, a, "big:q4", "Tell me a story.")
+	o.written(t, "Tell me a story.")
+	a.node.runStep(h.c, fromElsewhere("message", "big:q8", 131072, "What about mine?"))
+	if f := h.run(t, a, queueStep("one", "big:q8", 32768, "One piece.")); !f.Retryable || f.Error != "Studio has been busy with replies of its own for too long" {
+		t.Errorf("a step that nothing came of for so long: %+v", f)
+	}
+	time.Sleep(2 * queueMost)
+	if a.node.ollamaSteps() != 1 || o.got("What about mine?") != "" {
+		t.Error("the message doesn't wait any more")
+	}
+	ends()
+	o.written(t, "What about mine?")
+	stepsOver(t, a)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if f, back := h.fails["message"]; back {
+		t.Errorf("the message came back: %+v", f)
+	}
+}
+
+// Two that wait for different models don't wait for each other as well, and one that's called off holds nobody up.
+func TestMessagesFromElsewhereDontHoldEachOtherUp(t *testing.T) {
+	o, a := newLineOllama(t)
+	h := newHandedBack(t)
+	ends := o.hold("Tell me a story.")
+	o.chats(t, a, "small:4b", "Tell me a story.")
+	o.written(t, "Tell me a story.")
+	first := o.hold("One piece.")
+	a.node.runStep(h.c, queueStep("one", "big:q4", 32768, "One piece."))
+	o.written(t, "One piece.")
+	a.node.runStep(h.c, fromElsewhere("wider", "big:q4", 131072, "What about mine?"))
+	a.node.runStep(h.c, fromElsewhere("other", "big:q8", 32768, "And mine?"))
+	a.node.runStep(h.c, fromElsewhere("never mind", "big:q8", 131072, "Never mind."))
+	waiting := func() int { q := a.ollama.queue; q.mu.Lock(); defer q.mu.Unlock(); return len(q.outside) }
+	waitWithin(t, "all three wait", 5*time.Second, func() bool { return waiting() == 3 })
+	a.node.mu.Lock()
+	a.node.running["never mind"].stopReason = "requester"
+	a.node.running["never mind"].cancel()
+	a.node.mu.Unlock()
+	waitWithin(t, "one is called off", 5*time.Second, func() bool { return waiting() == 2 })
+	first()
+	o.written(t, "What about mine?")
+	o.written(t, "And mine?")
+	ends()
+	stepsOver(t, a)
+	if n := waiting(); n != 0 || o.got("Never mind.") != "" {
+		t.Errorf("%d still wait, and the one that was called off has %q", n, o.got("Never mind."))
+	}
+}
+
 // How fast a model writes counts only when nothing else was written there: not beside a step, a chat, or a question of
 // Chimera's own. A slower figure had the version of a model that's loaded lose against the other one (hydraModel).
 func TestASpeedBesideOthersIsntTheModelsOwn(t *testing.T) {
