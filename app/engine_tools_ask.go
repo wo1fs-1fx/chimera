@@ -12,6 +12,7 @@ package main
 // says what came of it.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -203,7 +204,7 @@ func (ts *toolSet) askSays(ctx context.Context, q *askOne, r *askRound) (string,
 	if t.text == "" {
 		return ts.askNothing(q, r), askNothingShown(q, t, r.me), true
 	}
-	note := q.said
+	note := cmp.Or(q.over, q.said)
 	if askPicture.MatchString(q.task) {
 		note += "It can't see pictures (only words go through the network), so it got your words, not any picture they name.\n"
 	}

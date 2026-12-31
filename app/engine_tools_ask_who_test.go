@@ -1016,6 +1016,33 @@ func TestWhoIsAsked(t *testing.T) {
 	}
 }
 
+// That somebody else was asked than whom it named, a model hears only when that's so in the end: not when that one came free while the
+// question was in line elsewhere, nor when the other one gave nothing. When the one it named has gone, it still hears so.
+func TestTheOneItNamedAfterAll(t *testing.T) {
+	a := newBenchAsker(t)
+	const other = "[Chimera: you named Cellar. Its stone3:30b is at something else now and writes slowly, so the quickest computer was asked. If you say who wrote this, name the one below.]\n"
+	attic, loft, cellar := pc("a", "Attic", readyModel("river4:35b", 35, 55)), pc("l", "Loft", readyModel("river4:35b", 35, 45)), pc("c", "Cellar", readyModel("stone3:30b", 30, 9))
+	b := newAskBench(t, a.App, attic, cellar)
+	b.does["a"] = func(context.Context, submitReq, func(genEvent)) genEvent {
+		return genEvent{Type: "error", Error: "out of memory"}
+	}
+	if c := a.asks("", askTask("the rules", `"computer":"Cellar"`))[0]; !strings.HasPrefix(noSecs(c.Result), "[Chimera: river4:35b on Attic couldn't do it: out of memory (N s). So it went to the one below.]\nThe answer from stone3:30b on Cellar") {
+		t.Errorf("the quick one breaks off: asked %v, and the model gets: %s", b.asked(), c.Result)
+	}
+	attic.Busy, loft.Busy, cellar.Busy = 1, 1, 1
+	for want, then := range map[string]func(*askBench){ // while it's in line at Attic
+		"The answer from stone3:30b on Cellar":       func(b *askBench) { b.ds[2].Busy = 0 },
+		other + "The answer from river4:35b on Loft": func(b *askBench) { b.ds = b.ds[:2]; b.ds[1].Busy = 0 },
+	} {
+		b := newAskBench(t, a.App, attic, loft, cellar)
+		askTime = 2 * time.Second // as ten minutes: two of them are 400 ms
+		time.AfterFunc(700*time.Millisecond, func() { b.mu.Lock(); then(b); b.mu.Unlock() })
+		if c := a.asks("", askTask("the rules", `"computer":"Cellar"`))[0]; !strings.HasPrefix(c.Result, want) || len(b.got) != 2 || b.got[0].Target != "a" {
+			t.Errorf("asked %v, and the model gets: %s\nnot: %s", b.asked(), c.Result, want)
+		}
+	}
+}
+
 // When nobody has the model whose name the person wrote out in full, the model is told so, and who can be asked. Its little sister
 // doesn't answer in its place.
 func TestAWholeNameThatNobodyHas(t *testing.T) {

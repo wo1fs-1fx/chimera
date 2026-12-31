@@ -90,7 +90,8 @@ type askOne struct {
 	computer     string
 	sureModel    func(string) bool
 	sureComputer bool
-	said         string // what the model is told before the answer: that somebody else was asked, say
+	said         string // what the model is told before the answer: that the computer it named doesn't have the model, say
+	over         string // or that somebody else was asked than whom it named ("": they were)
 
 	waits, runs bool
 	at          askSeat   // who has it, while it runs
@@ -556,7 +557,7 @@ func (q *askOne) wish(s *askSeat) string {
 
 // passes notes, for its model, that somebody else is asked than whom a question named, and why.
 func (q *askOne) passes(why string, wish *askSeat, who string) {
-	q.said = fmt.Sprintf("[Chimera: you named %s %s, so %s was asked. If you say who wrote this, name the one below.]\n", q.wish(wish), why, who)
+	q.over = fmt.Sprintf("[Chimera: you named %s %s, so %s was asked. If you say who wrote this, name the one below.]\n", q.wish(wish), why, who)
 }
 
 // lineUpLocked is for the questions that still wait after two minutes, since nobody is free: they go to a computer that's at somebody
@@ -593,6 +594,9 @@ func (r *askRound) giveLocked(q *askOne, s askSeat) {
 	q.whom, q.ran = "", ""
 	if q.first.IsZero() {
 		q.first = q.since
+	}
+	if q.wishes(s.d, s.m) { // whom it named after all: that one came free, or the other one gave nothing
+		q.over = ""
 	}
 }
 
