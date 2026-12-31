@@ -104,12 +104,13 @@ func (ts *toolSet) runCommand(ctx context.Context, a toolArgs) (string, string, 
 
 // What a try of a page is told by: the program of a browser like check_page's own, and an option that has it open one unseen. With browserElse it
 // does what check_page doesn't (a PDF, a browser that something else drives), and browserAsked is a message whose wish such a command may be: the
-// page as a picture in a file, or just that command.
+// page as a picture in a file, or just that command. Most who name a screenshot or a PNG have one to go by, or to put on the page. A wish that
+// this doesn't see is asked about when the line comes again.
 var (
 	browserProgram = regexp.MustCompile(`(?i)^(?:(?:google[ -])?chrom(?:e|ium)|(?:microsoft[ -]|ms)edge)\b`)
 	browserUnseen  = regexp.MustCompile(`(?i)^--?(?:headless|dump-dom|screenshot)\b`)
 	browserElse    = regexp.MustCompile(`(?i)^--?(?:print-to-pdf|remote-debugging|load-extension)`)
-	browserAsked   = regexp.MustCompile(`(?i)(?:^|[^.\w])(?:pngs?|jpe?gs?|webp|screen ?-?shots?|headless|dump-dom)\b`)
+	browserAsked   = regexp.MustCompile(`(?i)\b(?:as|to|into) (?:an? (?:[\w-]+ )?)?(?:pngs?|jpe?gs?|webp)\b|\b(?:take|save|export|send|give|want|need)(?: me| us)? (?:an?|some) (?:[\w-]+ )?(?:screen ?-?shots?|pngs?|jpe?gs?|webp)\b|\bheadless (?:chrome|browser|mode)\b|--(?:headless|dump-dom|screenshot)\b`)
 	timeLimit      = regexp.MustCompile(`(^|[\n;&|(]\s*)g?timeout\s+(?:-\S+\s+)*[\d.]+[smhd]?\s+`)
 )
 

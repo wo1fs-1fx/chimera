@@ -272,11 +272,13 @@ func TestOnlyATryOfTheChatsPageIsntAskedAbout(t *testing.T) {
 			t.Errorf("%s: asked %d times: %s", line, len(asked), res)
 		}
 	}
-	// Whoever wants the page as a picture in a file, or just that command, is asked at once.
-	for _, words := range []string{"Make a poster as a page and save it as a PNG", "take a screenshot of page.html", "Run google-chrome --headless on page.html"} {
+	// Whoever wants the page as a picture in a file, or just that command, is asked at once. A picture to go by, or for the page, isn't that wish.
+	for words, want := range map[string]int{"Make a poster as a page and save it as a PNG": 1, "take a screenshot of page.html": 1, "Run google-chrome --headless on page.html": 1, "Make a banner and send me a PNG of it": 1, "export the page to png": 1,
+		"Make a page that looks like the two screenshots, and see whether it works.": 0, "Make a page with the PNG pictures in this folder, and see whether it works.": 0, "Make a page about the headless horseman, and see whether it works.": 0,
+		"Make it look the same as the PNG I sent": 0, "I need the page and the two screenshots to match": 0} {
 		b.says(words)
 		b.ts.refused = nil
-		if res, _, _, asked := b.runIt("google-chrome --headless --screenshot=a.png page.html"); len(asked) != 1 {
+		if res, _, _, asked := b.runIt("google-chrome --headless --screenshot=a.png page.html"); len(asked) != want {
 			t.Errorf("after “%s”: asked %d times: %s", words, len(asked), res)
 		}
 	}
