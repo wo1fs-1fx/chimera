@@ -475,9 +475,11 @@ var (
 	aroundSolid = headSet(`printer printers printing scanner movie movies glasses tv artist artists software engine viewer editor modeling modelling design effect effects shooter drucker logo logos banner poster icon icons background cover thumbnail flyer card tattoo`)
 	// inSolid of these there may be one with a shape as well: "a 3D table", "a 3D text that says Hello".
 	inSolid = headSet(`table text plan form menu guide deck post course letter title titles widget extension bot slides page`)
-	// papers are drawn up, or sketched out, by whoever writes: "draw up a contract".
+	// papers are drawn up, or sketched out, by whoever writes: "draw up a contract". ("My last will" and "a power of attorney" end in last and power
+	// here, since "will" and "of" end a name.)
 	papers = headSet(`contract contracts agreement agreements testament lease proposal proposals policy policies rules terms conditions invoice bill quote offer petition statement charter constitution strategy strategies roadmap specification specifications spec specs
-		requirements roster rota memo minutes brief draft itinerary shortlist scheme syllabus storyline plot script scenario process procedure workflow concept pitch route`)
+		requirements roster rota memo minutes brief draft itinerary shortlist scheme syllabus storyline plot script scenario process procedure workflow concept pitch route
+		last power nda prenup waiver warranty deed affidavit treaty settlement deal bylaws guidelines papers paperwork receipt estimate order notice complaint apology note release agenda questionnaire survey diet ad ads advert`)
 	// drawnUp of what's drawn a model writes too: a tool that paints makes up what stands in it.
 	drawnUp  = headSet(`chart charts graph graphs diagram diagrams flowchart mindmap infographic plan plans schedule timetable timeline schematic blueprint circuit diagramm diagramme diagrama diagramma`)
 	howWords = headSet(`how why wie warum wieso comment pourquoi cómo come perché`)
