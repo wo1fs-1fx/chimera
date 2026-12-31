@@ -360,8 +360,7 @@ type ollamaLine struct {
 
 // askOllama is ask for a model in Ollama: one request, its thinking and words told as they come, and its calls. Ollama
 // not taking a chat because it's longer than the window is told apart (tooLong): RunWith then sends less.
-func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map[string]any, status func(string), emit func(genEvent)) (enginePart, *genEvent) {
-	var part enginePart
+func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map[string]any, status func(string), emit func(genEvent)) (part enginePart, failed *genEvent) {
 	if err := m.app.ollama.wakeFor(ctx, status); err != nil { // it may have been started again since the round before
 		if ctx.Err() != nil {
 			return part, &genEvent{Type: "cancelled", Local: true}
@@ -374,6 +373,8 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 		status("Loading " + spec.Name + "…")
 	}
 	start := time.Now()
+	ask, load := client.queue.begin(ctx, &queuedAsk{model: spec.Ollama.Model, window: spec.context(), reply: true}, spec.Ollama.Model, nil), int64(0)
+	defer func() { part.shared = client.queue.over(ctx, ask, load) }()
 	res, err := client.chatLines(ctx, req)
 	if err != nil {
 		switch {
@@ -388,6 +389,7 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 		}
 		return part, &genEvent{Type: "error", Error: ollamaSays(spec, err)}
 	}
+	client.queue.answers(ask)
 	defer res.Body.Close()
 	var (
 		firstAt, thinkEnd time.Time
@@ -458,7 +460,7 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 			calls = append(calls, call)
 		}
 		if l.Done {
-			done = true
+			done, load = true, l.LoadDuration
 			part.finish, part.prompt, part.completion, part.predN, part.tokPerSec = l.DoneReason, l.PromptEvalCount, l.EvalCount, l.EvalCount, l.TokPerSec()
 		}
 	}

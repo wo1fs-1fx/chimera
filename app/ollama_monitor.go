@@ -272,6 +272,7 @@ type OllamaMonitor struct {
 
 	builtin *builtinOllama // Chimera's own Ollama, started when none answers (ollama_builtin.go)
 	places  *ollamaPlaces  // how many answers at once the one here gives (ollama_places.go)
+	queue   *ollamaQueue   // what this Chimera has going in it (ollama_queue.go)
 	looking sync.Mutex     // one look at a time, so an older one never has the last word
 	opening sync.Mutex     // one installed Ollama opened at a time
 
@@ -304,7 +305,8 @@ func NewOllamaMonitor(app *App, url string) *OllamaMonitor {
 		kick:   make(chan struct{}, 1),
 	}
 	m.builtin, m.places = newBuiltinOllama(app, m), &ollamaPlaces{app: app, mon: m}
-	c.window = m.lookIn
+	m.queue = &ollamaQueue{app: app}
+	c.window, c.queue = m.lookIn, m.queue
 	m.loadKnown()
 	return m
 }
@@ -493,7 +495,7 @@ func errorLine(s string, max int) string {
 func (m *OllamaMonitor) SetURL(u string) {
 	m.mu.Lock()
 	m.client = NewOllamaClient(u)
-	m.client.window = m.lookIn
+	m.client.window, m.client.queue = m.lookIn, m.queue
 	m.state.URL = m.client.Base
 	m.lastTags = time.Time{}
 	m.mu.Unlock()

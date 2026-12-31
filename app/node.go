@@ -31,7 +31,6 @@ type runningStep struct {
 	stopReason string // "disconnect" or "requester"
 	engine     string // the lent engine it runs on (engines.go), or ""
 	ollama     bool   // a chat on one of Ollama's models
-	beside     bool   // and another one was at work there at the same time
 }
 
 type Node struct {
@@ -899,21 +898,41 @@ func (n *Node) setPaused(reason string) {
 	}
 }
 
-// stepOptions is what a chat step's Ollama gets as options: the step's own, its window,
-// and for a chat that stops at its window a cap at it (replyCap), which a hub from before
-// replyCap doesn't send.
-func stepOptions(a *Assignment) map[string]any {
+// stepOptions is what a chat step's Ollama gets as options: the step's own, its window (the
+// one its model is loaded with, perhaps: stepTurn), and for a chat that stops at its window a
+// cap at it (replyCap), which a hub from before replyCap doesn't send.
+func stepOptions(a *Assignment, window int) map[string]any {
 	opts := map[string]any{}
 	for k, v := range a.Options {
 		opts[k] = v
 	}
-	if a.NumCtx > 0 {
-		opts["num_ctx"] = a.NumCtx
+	if window > 0 {
+		opts["num_ctx"] = window
 	}
 	if a.NoShift {
-		opts = withReplyCap(opts, a.NumCtx, a.Messages)
+		opts = withReplyCap(opts, min(window, a.NumCtx), a.Messages)
+		if n, ok := optNumber(opts["num_predict"]); ok && window < a.NumCtx { // the hub's cap is for the window it gave
+			opts["num_predict"] = min(int(n), replyCap(window, a.Messages))
+		}
 	}
 	return opts
+}
+
+// stepTurn is what a chat step wants of the Ollama here (ollamaQueue.turn). Only a chat of this computer's own person goes
+// there whatever is being used: whoever else asks waits outside, and hears so.
+func (n *Node) stepTurn(a *Assignment, out *relay) queueTurn {
+	here := n.app.config().DeviceName
+	t := queueTurn{model: a.Model, window: a.NumCtx, step: a.TaskWork || a.RequesterDevice != here, says: func(waits bool) {
+		if waits {
+			out.waits(yoursWaits, queueWaits(here))
+		} else {
+			out.waits("", "Goes on")
+		}
+	}}
+	if a.TaskWork && a.Answer > 0 {
+		t.enough = enoughWindow(a.NumCtx, historyTokens(a.Messages)+a.Answer)
+	}
+	return t
 }
 
 func (n *Node) runStep(c *HubClient, a *Assignment) {
@@ -939,11 +958,6 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 	n.running[a.StepID] = rs
 	if a.Model != "" && rs.ollama {
 		n.usedModels[normModel(a.Model)] = true
-	}
-	for _, o := range n.running {
-		if o != rs && o.ollama && rs.ollama {
-			o.beside, rs.beside = true, true
-		}
 	}
 	n.mu.Unlock()
 	log.Printf("Running a step for %s (%s) on %s", a.Requester, a.RequesterDevice, label)
@@ -1040,8 +1054,17 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			handBack(why)
 			return
 		}
-		opts := stepOptions(a)
-		turn := chatTurn{Options: opts, Format: a.Format, KeepAlive: n.stepKeep(a), Think: a.Think, NoShift: a.NoShift}
+		came := time.Now()
+		place := n.app.ollama.queue.turn(ctx, n.stepTurn(a, out))
+		outside := time.Since(came)
+		if place == nil {
+			stood()
+			close(stopRelay)
+			<-relayDone
+			handBack(n.app.config().DeviceName + " has been busy with replies of its own for too long")
+			return
+		}
+		turn := chatTurn{Options: stepOptions(a, place.window), Format: a.Format, KeepAlive: n.stepKeep(a), Think: a.Think, NoShift: a.NoShift, place: place}
 		stats, err := n.app.ollama.Client().ChatStreamTurn(ctx, a.Model, a.Messages, turn, func(cs, ts string) {
 			out.add(cs, ts)
 			n.mu.Lock()
@@ -1049,17 +1072,17 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			n.mu.Unlock()
 		})
 		held := stood()
-		stats.HeldMS = held.Milliseconds()
+		stats.HeldMS = (held + outside).Milliseconds()
 		close(stopRelay)
 		<-relayDone
 
 		n.mu.Lock()
-		reason, toks, beside := rs.stopReason, rs.Tokens, rs.beside
+		reason, toks := rs.stopReason, rs.Tokens
 		n.mu.Unlock()
 		fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
 		defer fc()
 		if err == nil {
-			if hardlyHeld(held, time.Since(began)) && !beside { // else it was slower than the model is
+			if hardlyHeld(held, time.Since(began)-outside) { // else it was slower than the model is
 				n.app.perf.Record(a.Model, stats)
 			}
 			if cerr := c.handIn(a.StepID, stats, nil, out); cerr != nil {

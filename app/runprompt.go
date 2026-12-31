@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -321,21 +322,35 @@ func (a *App) localPrompt(ctx context.Context, req submitReq, note string, emit 
 	if req.NoShift && m.CtxRoomy > numCtx { // a chat gets room to spare (roomyCtx), as the hub gives one
 		numCtx = m.CtxRoomy
 	}
-	opts := map[string]any{"num_ctx": numCtx}
-	for k, v := range req.Options {
-		opts[k] = v
-	}
-	if req.NoShift { // a chat: it stops at its window even where Ollama doesn't (replyCap)
-		opts = withReplyCap(opts, numCtx, req.Messages)
-	}
-	turn := chatTurn{Options: opts, Format: req.Format, KeepAlive: "15m", Think: req.Think,
-		NoShift: req.NoShift && req.NeedCtx <= numCtx} // as the hub does (assignmentFor)
-	if !m.HasCap("thinking") {
-		turn.Think = ""
-	}
 	if !m.Loaded {
 		a.comfy.GiveWay(ctx, roomFor(m.SizeBytes), nil) // Chimera's own ComfyUI, idle since its last model, may hold the memory (comfy.go)
 		a.engines.roomForOllama(ctx, m.Name, func(s string) { emit(genEvent{Type: "status", Reason: s}) })
+	}
+	// It goes in the window its model is loaded with when that's big enough, and a step waits while another model is being used here.
+	want := queueTurn{model: m.Name, window: numCtx, step: req.TaskWork, reply: !req.TaskWork, says: func(waits bool) {
+		emit(genEvent{Type: "status", Reason: map[bool]string{true: queueWaits(cfg.DeviceName), false: "Goes on"}[waits]})
+	}}
+	if n, ok := optNumber(req.Options["num_ctx"]); ok { // Hydra's question before a reply names the window that will have
+		want.window = int(n)
+	} else if req.TaskWork {
+		want.enough = enoughWindow(numCtx, req.NeedCtx)
+	}
+	place := a.ollama.queue.turn(ctx, want)
+	if place == nil {
+		return genEvent{Type: "error", Error: "This computer has been busy with other replies for too long."}
+	}
+	opts := maps.Clone(req.Options)
+	if opts == nil {
+		opts = map[string]any{}
+	}
+	opts["num_ctx"] = place.window
+	if req.NoShift { // a chat: it stops at its window even where Ollama doesn't (replyCap)
+		opts = withReplyCap(opts, min(numCtx, place.window), req.Messages)
+	}
+	turn := chatTurn{Options: opts, Format: req.Format, KeepAlive: "15m", Think: req.Think,
+		NoShift: req.NoShift && req.NeedCtx <= place.window, place: place} // as the hub does (assignmentFor)
+	if !m.HasCap("thinking") {
+		turn.Think = ""
 	}
 	stats, err := a.ollama.Client().ChatStreamTurn(ctx, m.Name, req.Messages, turn, func(c, t string) {
 		emit(genEvent{Type: "delta", Content: c, Thinking: t})
