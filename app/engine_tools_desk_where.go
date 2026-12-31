@@ -636,6 +636,9 @@ func (ts *toolSet) reach(ctx context.Context, given string, w wants) (place, err
 	}
 	rel, out := ts.leads(given)
 	if out != "" {
+		if rel := ts.meantHere(ctx, out, w); rel != "" {
+			return place{full: out, name: tellPath(out), outside: true, missing: true}, &noReach{notThereButHere(out, rel) + " Call this again with that.", "it's in the chat's folder, under another path"}
+		}
 		return ts.past(ctx, out, w)
 	}
 	if ts.folder == "" {
@@ -677,7 +680,7 @@ func (ts *toolSet) reach(ctx context.Context, given string, w wants) (place, err
 		}
 		return pl, &noReach{msg, "it's hidden"}
 	case errors.Is(err, fs.ErrNotExist) && (rel == "" || !fileOrDir(ts.folder)):
-		return pl, &noReach{fmt.Sprintf("This chat's folder (%s) isn't there any more. The person can pick another in Session, Folder.", tellPath(ts.folder)), "the chat's folder isn't there any more"}
+		return pl, &noReach{fmt.Sprintf("This chat's folder (`%s`) isn't there any more. The person can pick another in Session, Folder.", tellPath(ts.folder)), "the chat's folder isn't there any more"}
 	case errors.Is(err, fs.ErrNotExist) && ts.deadLink(rel):
 		return pl, &noReach{fmt.Sprintf("`%s` is a link to something that isn't there.", rel), "what it links to isn't there"}
 	case errors.Is(err, fs.ErrNotExist):
@@ -1365,6 +1368,46 @@ func (ts *toolSet) nearHere(ctx context.Context, root, base string, tell func(st
 		return " Close to it: " + strings.Join(like, ", ") + "."
 	}
 	return ""
+}
+
+// meantHere is the file of the chat's folder that a full path stands for which leads nowhere: the one with that name, when
+// there's just one ("": there isn't, or the path is right). Nobody has to be asked for that. A model that had misread where
+// its folder is looked through the whole home folder for the page it had just written there (Dec 30 2026).
+func (ts *toolSet) meantHere(ctx context.Context, full string, w wants) string {
+	base := filepath.Base(full)
+	if ts.folder == "" || w.make || w.into || filepath.Ext(base) == "" || strings.HasPrefix(base, ".") {
+		return ""
+	}
+	if _, err := os.Lstat(full); !errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	root := ts.own()
+	if root == "" {
+		return ""
+	}
+	if rel, ok := ts.sameInside(base); ok {
+		base = rel
+	}
+	if st, err := os.Lstat(filepath.Join(root, base)); err == nil && st.Mode().IsRegular() {
+		return base
+	}
+	var same []string
+	fold := foldName(base)
+	more := ts.walkNames(ctx, root, nearTime, func(p string, d fs.DirEntry) bool {
+		if d.Type().IsRegular() && foldName(d.Name()) == fold {
+			same = append(same, relIn(root, p))
+		}
+		return len(same) < 2
+	})
+	if len(same) != 1 || more {
+		return ""
+	}
+	return same[0]
+}
+
+// notThereButHere says so.
+func notThereButHere(full, rel string) string {
+	return fmt.Sprintf("There's no `%s`. The file of that name is in this chat's folder, as `%s`.", tellPath(full), rel)
 }
 
 // nearHome is the person's own folder a full path was likely meant for, when its first folder isn't there:

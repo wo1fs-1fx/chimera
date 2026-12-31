@@ -301,7 +301,43 @@ func mayFetch(full string, st os.FileInfo) bool {
 	return true
 }
 
+// inTheChat is how a page or a picture of the chat's folder is answered: the chat shows it, so nothing has to open for the
+// person to have it, and nobody has to be asked ("": it's something else). On Dec 30 2026 a reply that was done with its page
+// stood still for minutes with the question whether it may open that page, which nobody had seen.
+func (ts *toolSet) inTheChat(pl place, full string, st os.FileInfo) string {
+	if pl.outside || pl.rel == "" || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > madeBytes {
+		return ""
+	}
+	switch {
+	case chatPage(pl.rel) && ts.wrote[strings.ToLower(pl.rel)] != "": // it stands under the reply that wrote it
+	case strings.HasPrefix(madeMIME(pl.rel), "image/") && quickFacts(full, pl.rel, st.Size()).Kind == "picture":
+		if !ts.onReply(pl.rel) {
+			ts.forThem(full)
+		}
+	default:
+		return ""
+	}
+	return fmt.Sprintf("It needn't be opened: the person has `%s` in the chat, which shows it by itself, and one click there opens it. Go on, or finish your answer.", pl.name)
+}
+
+// onReply says whether a picture that was made for this reply stands on it already.
+func (ts *toolSet) onReply(rel string) bool {
+	if ts.permits == nil || ts.permits.gen == nil {
+		return false
+	}
+	gen := ts.permits.gen
+	gen.mu.Lock()
+	defer gen.mu.Unlock()
+	return slices.ContainsFunc(gen.files, func(f SessionFile) bool { return strings.EqualFold(f.Path, rel) })
+}
+
 func (ts *toolSet) deskOpenFile(ctx context.Context, d desk, given string) (string, string, bool) {
+	instead := ""
+	if _, out := ts.leads(given); out != "" { // a wrong path to a file of the chat's folder: that one is meant
+		if rel := ts.meantHere(ctx, out, wants{}); rel != "" {
+			instead, given = notThereButHere(out, rel), rel
+		}
+	}
 	pl, err := ts.reach(ctx, given, wants{kind: "read", does: "open it", dir: true, names: true, ask: func(Grant, Ask) (string, error) { return "", nil }}) // asked below, as opening it
 	if err != nil {
 		tell := err.Error()
@@ -333,6 +369,14 @@ func (ts *toolSet) deskOpenFile(ctx context.Context, d desk, given string) (stri
 			does = "in your browser this page can send what's in it anywhere: the chat shows it too, held to its folder."
 		}
 		lines = append(lines, "This chat has read "+ts.hasRead("pages from the web")+", and "+does)
+	}
+	if need.Kind == "" || !ts.permits.allowed(need) { // with a yes for the chat it opens, and nobody waits
+		if said := ts.inTheChat(pl, full, st); said != "" {
+			return strings.TrimSpace(instead + " " + said), "Didn't open " + shownPath(pl.name, false) + ": the chat shows it", false
+		}
+	}
+	if instead != "" { // the person is asked about it once it's called by its own name
+		return instead + " Call this again with that.", "Couldn't open " + shownPath(shortLine(pl.name, 80), false) + ": it was called by another path", true
 	}
 	title := askName(base)
 	if st.IsDir() {

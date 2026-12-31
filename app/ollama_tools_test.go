@@ -286,7 +286,7 @@ func TestAModelInOllamaUsesItsTools(t *testing.T) {
 		t.Error("a model that can't think was told about thinking")
 	}
 	kit := kitOf(sess.Start)
-	if want := mustJSON(kit.defs()); !strings.Contains(bodies[0], want) || !strings.Contains(bodies[1], want) || !kit.short || kit.set != toolSetReach {
+	if want := mustJSON(kit.defs()); !strings.Contains(bodies[0], want) || !strings.Contains(bodies[1], want) || !kit.short || kit.set != toolSetVersion {
 		t.Errorf("its tools aren't the chat's, set %d short %v", kit.set, kit.short)
 	}
 	for _, n := range []string{"ask_computer", "start_jobs", "job_results"} {

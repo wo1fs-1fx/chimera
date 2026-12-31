@@ -98,7 +98,7 @@ func TestChangeSurface(t *testing.T) {
 
 	res, shown, bad := toolCall(t, ts, "change_surface", `{"path": "assets/statue.glb", "material": "Rusty iron"}`)
 	if bad || !strings.Contains(res, "`assets/statue.glb` is rusty iron now. Its shape, size and place are as they were, and so are its bones and movements.") || !strings.Contains(res, "`garden.html` loads it by that path: nothing to change there.") ||
-		!strings.Contains(res, "Its old version is kept at ") || shown != "Made `assets/statue.glb` of rusty iron" {
+		!strings.Contains(res, "Its old version is kept for the person, at `") || shown != "Made `assets/statue.glb` of rusty iron" {
 		t.Fatalf("%q, %q", res, shown)
 	}
 	iron := lies()

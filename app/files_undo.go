@@ -188,6 +188,18 @@ type undone struct {
 	Back    int      // things put back
 	Not     []string // what wasn't, and why
 	Stopped bool     // before all of it was tried
+	names   []string // of what's in Not, the files alone
+}
+
+// told is words as a model gets them, each file's name in backticks.
+func (u undone) told() string {
+	u.Not = slices.Clone(u.Not)
+	for i, n := range u.names {
+		if i < len(u.Not) {
+			u.Not[i] = ticked(u.Not[i], n)
+		}
+	}
+	return u.words()
 }
 
 func (u undone) words() string {
@@ -268,11 +280,13 @@ func (s *undoStore) undo(ctx context.Context, id string) (undone, error) {
 			later = append(later, k)
 		}
 		if ctx.Err() == nil {
+			out.names = append(out.names, tellPath(firstNonEmpty(steps[k].From, steps[k].To)))
 			out.Not = append(out.Not, fmt.Sprintf("%s (%s)", tellPath(firstNonEmpty(steps[k].From, steps[k].To)), err))
 		}
 	}
 	out.Stopped = ctx.Err() != nil && len(later) > 0
 	slices.Reverse(out.Not)
+	slices.Reverse(out.names)
 	slices.Reverse(later)
 
 	undoMu.Lock()
@@ -451,7 +465,7 @@ func undoStep(ctx context.Context, dataDir string, d doneStep, look bool) (back 
 	}
 	if too != nil {
 		stayed := map[bool]string{true: "some of it", false: "a copy"}[too.some]
-		return true, forGood{fmt.Errorf("it's back, and %s stayed in %s: %s", stayed, tellPath(filepath.Dir(d.To)), too.why)}
+		return true, forGood{fmt.Errorf("it's back, and %s stayed in `%s`: %s", stayed, tellPath(filepath.Dir(d.To)), too.why)}
 	}
 	return back, plainly(err)
 }

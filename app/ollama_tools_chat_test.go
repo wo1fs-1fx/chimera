@@ -528,7 +528,7 @@ func TestTheShortWordingNamesOnlyItsTools(t *testing.T) {
 	if !strings.HasSuffix(c[0].Result, "Nothing in this chat can look at pictures, so say that you couldn't see it.") || !strings.HasSuffix(c[1].Result, "read it with read_file.") {
 		t.Errorf("a picture: %q, %q", c[0].Result, c[1].Result)
 	}
-	if !strings.Contains(c[2].Result, noModelsLine) || !strings.Contains(c[3].Result, "write the whole page once, in your reply, in one ```html block.") {
+	if !strings.Contains(c[2].Result, noModelsLine) || !strings.Contains(c[3].Result, "write the whole page once, into one .html file with write_file.") {
 		t.Errorf("the skills: %s\n%s", c[2].Result[max(len(c[2].Result)-700, 0):], c[3].Result[:400])
 	}
 	for _, x := range c {

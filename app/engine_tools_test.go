@@ -75,7 +75,7 @@ func TestToolsReadOnlyInsideTheChatsFolder(t *testing.T) {
 
 	// list_files: what's there, a numbered run as one line, hidden files and links out left out.
 	res, shown, bad := toolCall(t, ts, "list_files", `{}`)
-	for _, want := range []string{"This chat's folder (" + folder + ") holds", "- `notes.txt`: text, plain text,", "3 lines",
+	for _, want := range []string{"This chat's folder (`" + folder + "`) holds", "- `notes.txt`: text, plain text,", "3 lines",
 		"- `src/` (folder): 3 files", "- `spin/` (folder): 6 files", "- `logo.png`: picture, PNG, 40 × 20, transparent background",
 		"- `about.docx`: document, Word", "- `model.obj`: 3D model, OBJ", "- `inner.js`"} {
 		if !strings.Contains(res, want) {
@@ -732,7 +732,7 @@ func TestAnEngineUsesItsToolsInRounds(t *testing.T) {
 	sess, _ = a.sessions.Get(sess.ID)
 	r3 := sess.Messages[len(sess.Messages)-1]
 	if len(r3.Rounds) != 2 || r3.Rounds[0].Calls[0].Shown != "Read `notes.txt`, lines 2 to 3 of 3" || r3.Rounds[1].Calls[0].Name != "list_files" ||
-		!strings.HasPrefix(r3.Content, "Tool said: [`notes.txt` (plain text, 3 lines), lines 2 to 3:] [This chat's folder (") {
+		!strings.HasPrefix(r3.Content, "Tool said: [`notes.txt` (plain text, 3 lines), lines 2 to 3:] [This chat's folder (`") {
 		t.Fatalf("two rounds: %+v", r3)
 	}
 

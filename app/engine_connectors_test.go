@@ -90,7 +90,7 @@ func TestToolSetOneStaysAsItWent(t *testing.T) {
 	if !strings.HasPrefix(string(engineToolDefsEdit), strings.TrimSuffix(string(engineToolDefsSkills), "\n]")) {
 		t.Fatal("set 4 doesn't start with set 3's nine, as they were")
 	}
-	if toolSetVersion != toolSetReach || toolDefTokens != toolDefTokensFor(toolSetReach) || toolDefTokensFor(toolSetReach) != toolDefTokensFor(toolSetSurface) || toolDefTokensFor(toolSetSurface) <= toolDefTokensFor(toolSetHands) || toolDefTokensFor(toolSetHands) <= toolDefTokensFor(toolSetPart) || toolDefTokensFor(toolSetPart) <= toolDefTokensFor(toolSetDesk) || toolDefTokensFor(toolSetDesk) <= toolDefTokensFor(toolSetSite) || toolDefTokensFor(toolSetSite) <= toolDefTokensFor(toolSetSteps) || toolDefTokensFor(toolSetSteps) <= toolDefTokensFor(toolSetThink) || toolDefTokensFor(toolSetThink) <= toolDefTokensFor(toolSetJobs) || toolDefTokensFor(toolSetJobs) <= toolDefTokensFor(toolSetPDF) || toolDefTokensFor(toolSetPDF) <= toolDefTokensFor(toolSetScroll) || toolDefTokensFor(toolSetScroll) <= toolDefTokensFor(toolSetWeb) ||
+	if toolSetVersion != toolSetFacts || toolDefTokens != toolDefTokensFor(toolSetFacts) || toolDefTokensFor(toolSetReach) != toolDefTokensFor(toolSetSurface) || toolDefTokensFor(toolSetSurface) <= toolDefTokensFor(toolSetHands) || toolDefTokensFor(toolSetHands) <= toolDefTokensFor(toolSetPart) || toolDefTokensFor(toolSetPart) <= toolDefTokensFor(toolSetDesk) || toolDefTokensFor(toolSetDesk) <= toolDefTokensFor(toolSetSite) || toolDefTokensFor(toolSetSite) <= toolDefTokensFor(toolSetSteps) || toolDefTokensFor(toolSetSteps) <= toolDefTokensFor(toolSetThink) || toolDefTokensFor(toolSetThink) <= toolDefTokensFor(toolSetJobs) || toolDefTokensFor(toolSetJobs) <= toolDefTokensFor(toolSetPDF) || toolDefTokensFor(toolSetPDF) <= toolDefTokensFor(toolSetScroll) || toolDefTokensFor(toolSetScroll) <= toolDefTokensFor(toolSetWeb) ||
 		toolDefTokensFor(toolSetWeb) <= toolDefTokensFor(toolSetAssets) || toolDefTokensFor(toolSetAssets) <= toolDefTokensFor(toolSetEdit) || toolDefTokensFor(toolSetEdit) <= toolDefTokensFor(toolSetSkills) ||
 		toolDefTokensFor(toolSetSkills) <= toolDefTokensFor(toolSetMake) || toolDefTokensFor(toolSetMake) <= toolDefTokensFor(toolSetRead) {
 		t.Fatalf("new chats: set %d, %d tokens", toolSetVersion, toolDefTokens)
@@ -227,7 +227,7 @@ func TestWriteFileWritesOnlyInsideTheFolderAndKeepsWhatItReplaces(t *testing.T) 
 	}
 	res, shown, bad = toolCall(t, ts, "write_file", `{"path": "site/js/app.js", "content": "let a = 3;\n", "mode": "replace"}`)
 	hist := filepath.Join(data, "write-history")
-	if bad || !strings.HasPrefix(res, "Replaced `site/js/app.js`: it was 2 lines, it's 1 line now (11 bytes). Its old version is kept at "+hist) || shown != "Replaced `site/js/app.js` (1 line)" {
+	if bad || !strings.HasPrefix(res, "Replaced `site/js/app.js`: it was 2 lines, it's 1 line now (11 bytes). Its old version is kept for the person outside the chat's folder, at `"+hist) || shown != "Replaced `site/js/app.js` (1 line)" {
 		t.Fatalf("replaced: %q (%s)", res, shown)
 	}
 	kept, _ := filepath.Glob(filepath.Join(hist, "*", "0001-*-site__js__app.js"))
@@ -530,7 +530,7 @@ func TestCheckPageOpensAPageInAHiddenChrome(t *testing.T) {
 		"Acme Rentals Boom lifts and loaders.", "1 canvas (64 × 32, 2d)", "2 pictures", "Pictures that didn't show: `missing.png`",
 		"Script errors (1):", "undefinedFunction is not defined", "`app.js`, line 3", "Console errors (1):", "boom 42 (`app.js`, line 2)",
 		"Didn't load (1):", "`missing.png`: not in the chat's folder (404)", "Nothing looked at the screenshot: there's no vision model on this computer",
-		"The screenshot is kept outside the chat's folder, at " + filepath.Join(data, "page-checks")} {
+		"The screenshot is kept outside the chat's folder, at `" + filepath.Join(data, "page-checks")} {
 		if !strings.Contains(res, want) {
 			t.Errorf("the check lacks %q:\n%s", want, res)
 		}

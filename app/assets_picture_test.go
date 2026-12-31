@@ -129,7 +129,7 @@ func TestAnEngineHasPicturesMadeForItsPage(t *testing.T) {
 		t.Fatalf("%v %q: %s", bad, shown, res)
 	}
 	for _, want := range []string{"Chimera is making 2 pictures on this computer. Each is saved into this chat's folder as soon as it's ready, at these paths, which your page loads them by.\n",
-		`- assets/red.jpg (picture "red"): about 832 × 1216 pixels.`, `- assets/blue.jpg (picture "blue"): about 1344 × 768 pixels.`,
+		"- `assets/red.jpg`" + ` (picture "red"): about 832 × 1216 pixels.`, "- `assets/blue.jpg`" + ` (picture "blue"): about 1344 × 768 pixels.`,
 		"Go on with the page meanwhile, against these paths.", "it shows you all of them at once"} {
 		if !strings.Contains(res, want) {
 			t.Errorf("make_assets lacks %q:\n%s", want, res)
@@ -141,7 +141,7 @@ func TestAnEngineHasPicturesMadeForItsPage(t *testing.T) {
 		}
 	}
 	res, _, bad = toolCall(t, ts, "asset_status", `{"wait_seconds": 30}`)
-	if bad || !strings.Contains(res, "2 of 2 assets ready:") || !strings.Contains(res, `assets/red.jpg (picture "red"): 832 × 1216 pixels, `) ||
+	if bad || !strings.Contains(res, "2 of 2 assets ready:") || !strings.Contains(res, "`assets/red.jpg`"+` (picture "red"): 832 × 1216 pixels, `) ||
 		!strings.Contains(res, "\nAbove are the new pictures on one sheet, numbered: 1 `assets/red.jpg`, 2 `assets/blue.jpg`. Look closely") {
 		t.Fatalf("asset_status: %s", res)
 	}
@@ -225,7 +225,7 @@ func TestAnEngineHasPicturesMadeForItsPage(t *testing.T) {
 		t.Fatal("the blue one is red")
 	}
 	res, _, _ = toolCall(t, ts, "make_assets", `{"assets": [{"name": "blue", "kind": "picture", "look": "a red gate"}, {"name": "c", "kind": "picture", "look": "c"}, {"name": "d", "kind": "picture", "look": "d"}, {"name": "e", "kind": "picture", "look": "e"}, {"name": "f", "kind": "picture", "look": "f"}, {"name": "g", "kind": "picture", "look": "g"}]}`)
-	if !strings.Contains(res, `- assets/blue.jpg (picture "blue"): about 1344 × 768 pixels. It takes the place of the one there.`) ||
+	if !strings.Contains(res, "- `assets/blue.jpg`"+` (picture "blue"): about 1344 × 768 pixels. It takes the place of the one there.`) ||
 		!strings.Contains(res, "Left out g: more than a message may have made here (4 pictures), after what this reply's earlier make_assets took.") {
 		t.Errorf("a second call: %s", res)
 	}
@@ -245,10 +245,10 @@ func TestAnEngineHasPicturesMadeForItsPage(t *testing.T) {
 	mu.Unlock()
 	// One the page's writer has changed since isn't written over, and after three of them they count again.
 	os.WriteFile(filepath.Join(folder, "assets", "c.jpg"), []byte("mine"), 0o644)
-	if res, _, _ = toolCall(t, ts, "make_assets", `{"assets": [{"name": "c", "kind": "picture", "look": "a red c"}, {"name": "d", "kind": "picture", "look": "a red d"}, {"name": "e", "kind": "picture", "look": "a red e"}]}`); !strings.Contains(res, "- assets/c.jpg (") || !strings.Contains(res, "Left out e: ") {
+	if res, _, _ = toolCall(t, ts, "make_assets", `{"assets": [{"name": "c", "kind": "picture", "look": "a red c"}, {"name": "d", "kind": "picture", "look": "a red d"}, {"name": "e", "kind": "picture", "look": "a red e"}]}`); !strings.Contains(res, "- `assets/c.jpg` (") || !strings.Contains(res, "Left out e: ") {
 		t.Errorf("a third call: %s", res)
 	}
-	if res, _, _ = toolCall(t, ts, "asset_status", `{"wait_seconds": 30}`); !strings.Contains(res, `assets/c-2.jpg (picture "c")`) || !reds("d.jpg") || reds("e.jpg") {
+	if res, _, _ = toolCall(t, ts, "asset_status", `{"wait_seconds": 30}`); !strings.Contains(res, "`assets/c-2.jpg` (picture \"c\")") || !reds("d.jpg") || reds("e.jpg") {
 		t.Errorf("over a changed one: %s", res)
 	}
 	if b, _ := os.ReadFile(filepath.Join(folder, "assets", "c.jpg")); string(b) != "mine" {

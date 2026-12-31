@@ -217,6 +217,9 @@ func (ts *toolSet) edit(ctx context.Context, a toolArgs) (string, string, bool) 
 func (ts *toolSet) editTarget(ctx context.Context, p, outside string) (to writeTo, tell, shown string, bad bool) {
 	shownP := "`" + p + "`"
 	if outside != "" {
+		if rel := ts.meantHere(ctx, outside, wants{}); rel != "" {
+			return to, notThereButHere(outside, rel) + " Call this again with that.", "Couldn't change `" + tellPath(outside) + "`: it's in the chat's folder, under another path", true
+		}
 		pl, err := ts.past(ctx, outside, wants{kind: "change", does: "change " + thisFile})
 		if err != nil {
 			return to, err.Error(), "Couldn't change `" + pl.name + "`" + whyShown(err), true
@@ -242,13 +245,13 @@ func (ts *toolSet) editTarget(ctx context.Context, p, outside string) (to writeT
 		if ts.set >= toolSetDesk {
 			return to, fmt.Sprintf("`%s` can't be changed: %s.", p, err), "Couldn't change " + shownP, true
 		}
-		return to, fmt.Sprintf("`%s` can't be changed: %s. edit_file changes files only inside this chat's folder (%s), by a path like `src/main.js`.", p, err, ts.folder),
+		return to, fmt.Sprintf("`%s` can't be changed: %s. edit_file changes files only inside this chat's folder (`%s`), by a path like `src/main.js`.", p, err, ts.folder),
 			"Couldn't change " + shownP, true
 	}
 	shownP = "`" + rel + "`"
 	root, err := filepath.EvalSymlinks(ts.folder)
 	if err != nil {
-		return to, fmt.Sprintf("This chat's folder (%s) isn't there any more, so nothing was changed.", ts.folder), "Couldn't change " + shownP + ": the chat's folder isn't there any more", true
+		return to, fmt.Sprintf("This chat's folder (`%s`) isn't there any more, so nothing was changed.", ts.folder), "Couldn't change " + shownP + ": the chat's folder isn't there any more", true
 	}
 	dst, err := saveTarget(root, rel, false)
 	if err == nil && ts.set >= toolSetDesk {

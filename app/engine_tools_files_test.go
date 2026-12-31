@@ -83,7 +83,7 @@ func TestSortingFilesInTheChatsFolder(t *testing.T) {
 	// A taken name gets a number; a pattern takes several; a name with other capitals is only a rename.
 	b.put(chat+"/a.jpg", "another")
 	res, _, bad, _ = b.organize(`[{"do": "move", "path": "a.jpg", "to": "Photos"}, {"do": "move", "path": "*.png", "to": "Photos"}, {"do": "rename", "path": "Photos/b.JPG", "to": "b.jpg"}]`)
-	if bad || !strings.HasPrefix(res, "Moved 2 and renamed 1. `Photos/a.jpg` was taken, so it's `a 2.jpg`. They were: moved a.jpg to Photos/a.jpg;") && !strings.Contains(res, "`Photos/a.jpg` was taken, so it's `a 2.jpg`.") {
+	if bad || !strings.HasPrefix(res, "Moved 2 and renamed 1. `Photos/a.jpg` was taken, so it's `a 2.jpg`. They were: moved `a.jpg` to `Photos/a 2.jpg`;") && !strings.Contains(res, "`Photos/a.jpg` was taken, so it's `a 2.jpg`.") {
 		t.Fatalf("%s", res)
 	}
 	b.have(chat, "Photos/a.jpg", "Photos/a 2.jpg", "Photos/b.jpg", "Photos/c.png", "Lease 2026.pdf", "notes.md", "notes copy.md", "Empty/In it/", "old/x.txt")
@@ -402,7 +402,7 @@ func TestWhereAChangeGoes(t *testing.T) {
 	if res := do(`[{"do": "copy", "path": "~/Downloads/one.jpg", "to": "Pictures"}, {"do": "copy", "path": "~/Downloads/one.jpg", "to": "from downloads/"}, {"do": "copy", "path": "c.jpg", "to": "Pictures/"}]`); b.read("Pictures/one.jpg") != "1" || b.read(chat+"from downloads/one.jpg") != "1" || b.read(chat+"Pictures/c.jpg") != "c" {
 		t.Errorf("the person's Pictures, a new folder in the chat's, and the chat's own Pictures: %s", res)
 	}
-	if res := do(`[{"do": "move", "path": "~/Downloads/*.{jpg,jpeg}", "to": "Pics/"}]`); b.read("Downloads/Pics/one.jpg") != "1" || b.read("Downloads/Pics/two.JPEG") != "2" || b.read("Downloads/three.png") != "3" || !strings.Contains(res, " They were: moved ~/Downloads/one.jpg to ~/Downloads/Pics/one.jpg; moved ") {
+	if res := do(`[{"do": "move", "path": "~/Downloads/*.{jpg,jpeg}", "to": "Pics/"}]`); b.read("Downloads/Pics/one.jpg") != "1" || b.read("Downloads/Pics/two.JPEG") != "2" || b.read("Downloads/three.png") != "3" || !strings.Contains(res, " They were: moved `~/Downloads/one.jpg` to `~/Downloads/Pics/one.jpg`; moved ") {
 		t.Errorf("a pattern: %s", res)
 	}
 	do(`[{"do": "move", "path": "~/Downloads/*", "to": "~/Downloads/Pics/"}]`) // the folder itself matches too, and stays

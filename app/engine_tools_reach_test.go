@@ -21,9 +21,6 @@ import (
 // Set 17's full wording is set 16's, and its short one has two tools more at its end. Chats begin with these very bytes
 // from the version on that has it.
 func TestToolSetSeventeen(t *testing.T) {
-	if toolSetVersion != toolSetReach || newChatSet != toolSetReach {
-		t.Fatal("new chats don't get set 17")
-	}
 	for which, k := range map[string]toolKit{"full": {}, "seeing": {sees: true}} {
 		was, is := k, k
 		was.set, is.set = toolSetSurface, toolSetReach
@@ -153,7 +150,7 @@ func TestAModelInOllamaHasAPictureMade(t *testing.T) {
 		t.Fatalf("%d requests, %d replies left", len(reqs), left)
 	}
 	res := lastOf(reqs[1])
-	for _, want := range []string{`1 of 1 asset ready:`, `- assets/fox.jpg (picture "fox"): 1344 × 768 pixels`, "Ready, made on Attic.", "What's ready is in this chat's folder, and the person sees it under your reply."} {
+	for _, want := range []string{`1 of 1 asset ready:`, "- `assets/fox.jpg` (picture \"fox\"): 1344 × 768 pixels", "Ready, made on Attic.", "What's ready is in this chat's folder, and the person sees it under your reply."} {
 		if !strings.Contains(res, want) {
 			t.Errorf("it hears nothing of %q:\n%s", want, res)
 		}

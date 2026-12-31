@@ -879,7 +879,7 @@ func (ts *toolSet) commandHint(c commandAsk, run *cmdRun, out string, fenced, on
 	if saidShut.MatchString(out) {
 		what := "a command changes files only in the folder it runs in and reads only that, what the command names, and installed languages; it can't install programs on the computer, open apps or sign in anywhere"
 		if c.git.top != "" && c.git.top != c.at.full && strings.Contains(c.line, "git") {
-			what += fmt.Sprintf(". The git project is in %s: give that as folder to commit or change it", tellPath(c.git.top))
+			what += fmt.Sprintf(". To commit or change the git project, give its own folder as folder: `%s`", tellPath(c.git.top))
 		}
 		hints = append(hints, "Something was refused by the fence Chimera runs commands in: "+what+".")
 	}

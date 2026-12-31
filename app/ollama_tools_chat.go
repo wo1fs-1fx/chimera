@@ -229,9 +229,12 @@ func (a *App) kitSkills(k toolKit) []string {
 // noModelsLine goes with a skill that needs models made, in a chat on the short wording.
 const noModelsLine = "[Chimera: the models this skill asks for can't be made in this chat, so build them in code, in the page itself.]"
 
-// planLine is what a skill is read with about writing it: with the short wording a page goes in the reply, as the
-// chat's note says (check_page isn't there to check one in the folder).
+// planLine is what a skill is read with about writing it: with the short wording a page goes where the chat's note has
+// it, in the reply until set 17 and into a file since.
 func (ts *toolSet) planLine() string {
+	if ts.short && ts.set >= toolSetFacts {
+		return "Plan in a few lines; don't write the code out while you think. Then write the whole page once, into one .html file with write_file."
+	}
 	if ts.short {
 		return "Plan in a few lines; don't write the code out while you think. Then write the whole page once, in your reply, in one ```html block."
 	}

@@ -235,7 +235,7 @@ func TestASmallWindowGetsTheShortWording(t *testing.T) {
 	s, _ := a.sessions.Get(gen.sessionID)
 	req := lastRequest(t, logPath)
 	_, note := msgText(req["messages"].([]any)[0])
-	if !s.Start.Short || s.Start.Tools != toolSetReach || slices.Contains(toolNamesIn(req), "start_jobs") || slices.Contains(toolNamesIn(req), "check_page") != (chromePath() != "") || !strings.Contains(note, "You can work on this computer with your tools: its files") {
+	if !s.Start.Short || s.Start.Tools != toolSetVersion || slices.Contains(toolNamesIn(req), "start_jobs") || slices.Contains(toolNamesIn(req), "check_page") != (chromePath() != "") || !strings.Contains(note, "You can work on this computer with your tools: its files") {
 		t.Fatalf("its start: %+v", s.Start)
 	}
 	v := a.sessionView(s)
@@ -1193,7 +1193,7 @@ func TestWritingOverAFileItHasRead(t *testing.T) {
 	}
 	b.call("read_file", `{"path": "list.md"}`)
 	res, _, bad, _ := b.call("write_file", `{"path": "list.md", "content": "- [ ] milk\n- [x] eggs\n- [ ] bread\n"}`)
-	if bad || !strings.Contains(res, " What changed (- was, + is now):\n```\n@@ line 2 @@\n- - [ ] eggs\n+ - [x] eggs\n``` Its old version is kept at ") {
+	if bad || !strings.Contains(res, " What changed (- was, + is now):\n```\n@@ line 2 @@\n- - [ ] eggs\n+ - [x] eggs\n``` Its old version is kept for the person, at `") {
 		t.Fatalf("one it has read: %s", res)
 	}
 	// Changed by someone since it was read: it isn't written over.

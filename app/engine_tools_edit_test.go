@@ -74,7 +74,7 @@ func TestEditFile(t *testing.T) {
 	os.WriteFile(game, []byte("let speed = 1;\nfunction step() {\n  x += speed;\n}\nlet lives = 3;\n"), 0o755)
 
 	res, shown, bad := toolCall(t, ts, "edit_file", `{"path": "game.js", "old_string": "  x += speed;\n", "new_string": "  x += speed;\n  if (x > 10) x = 0;\n"}`)
-	if bad || !strings.HasPrefix(res, "Changed `game.js` in 1 place: it's lines 3 to 4 now, and the file is 6 lines (") || !strings.Contains(res, "Its old version is kept at "+filepath.Join(data, "write-history")) ||
+	if bad || !strings.HasPrefix(res, "Changed `game.js` in 1 place: it's lines 3 to 4 now, and the file is 6 lines (") || !strings.Contains(res, "Its old version is kept for the person outside the chat's folder, at `"+filepath.Join(data, "write-history")) ||
 		shown != "Changed `game.js` (1 place)" {
 		t.Fatalf("one place: %q (%s)", res, shown)
 	}
@@ -177,7 +177,7 @@ func TestWriteFileWritesOverItsOwnFile(t *testing.T) {
 		t.Fatal("the first write")
 	}
 	res, shown, bad := toolCall(t, ts, "write_file", `{"path": "index.html", "content": "<p>two</p>\n"}`)
-	if bad || !strings.HasPrefix(res, "Replaced `index.html`, which you wrote in this chat and nobody has changed since: it was 1 line, it's 1 line now (11 bytes). Its old version is kept at ") ||
+	if bad || !strings.HasPrefix(res, "Replaced `index.html`, which you wrote in this chat and nobody has changed since: it was 1 line, it's 1 line now (11 bytes). Its old version is kept for the person outside the chat's folder, at `") ||
 		shown != "Replaced `index.html` (1 line)" {
 		t.Fatalf("its own file: %q (%s)", res, shown)
 	}
@@ -242,7 +242,7 @@ func TestWriteFileMakesTheChatAFolder(t *testing.T) {
 		t.Fatalf("game.html: %q %v", b, err)
 	}
 	c := sess.Messages[1].Rounds[0].Calls[0]
-	if c.Error || !strings.HasPrefix(c.Result, "This chat had no folder, so Chimera made one for it, "+sess.Folder+", where its pages run from. Wrote `game.html`") ||
+	if c.Error || !strings.HasPrefix(c.Result, "Wrote `game.html` in this chat's folder: a new file, ") || !strings.HasSuffix(c.Result, " This chat had no folder, so Chimera made one, and everything you write by its name alone goes there: `"+tellPath(sess.Folder)+"`.") ||
 		c.Shown != "Wrote `game.html` (new, 1 line), in the chat's new folder" || c.File != "game.html" || c.Sum != bytesSum([]byte("<p>one</p>\n")) {
 		t.Fatalf("the write: %+v", c)
 	}
