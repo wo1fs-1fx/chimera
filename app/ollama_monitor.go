@@ -381,6 +381,9 @@ func (m *OllamaMonitor) maybeCheckRun(client *OllamaClient, ver string, models [
 	// Ollama can't load then proves nothing about Ollama (on a graphics card of its
 	// own, lending pauses Ollama's models anyway, node.go).
 	engineUp := m.app != nil && m.app.engines != nil && len(m.app.engines.Holding()) > 0
+	// A chat whose model is just being loaded: the try has a window of its own, and Ollama would load the model once more for it as
+	// soon as the chat is done, with everybody else standing in line until then.
+	asked := client.queue.busy()
 	key := client.Base + " " + ver
 	m.mu.Lock()
 	if key != m.runKey {
@@ -397,7 +400,7 @@ func (m *OllamaMonitor) maybeCheckRun(client *OllamaClient, ver string, models [
 		return
 	}
 	model := smallestChatModel(models)
-	if !lending || engineUp || m.runBusy || model == "" || (m.runDone && m.runErr == "") || time.Now().Before(m.runNext) {
+	if !lending || engineUp || asked || m.runBusy || model == "" || (m.runDone && m.runErr == "") || time.Now().Before(m.runNext) {
 		m.mu.Unlock()
 		return
 	}

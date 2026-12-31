@@ -215,7 +215,8 @@ class Side:
             if not line.startswith('data: '): continue
             ev = json.loads(line[6:])
             chat = chat or ev.get('session_id') or ev.get('session') or ''
-            if ev['type'] != 'room' and (not kinds or kinds[-1] != ev['type']): kinds.append(ev['type'])  # (that one may come before anybody listens)
+            # Not counted: a reply's room, which may come before anybody listens, and the line on a model that thinks, new in 1.6.2 (Answer now).
+            if ev['type'] != 'room' and not (ev['type'] == 'status' and ev.get('can_answer')) and (not kinds or kinds[-1] != ev['type']): kinds.append(ev['type'])
             if stop and ev['type'] in ('delta', 'token', 'text', 'content') or stop and ev.get('content'):
                 n += 1
                 if n == 3: self.post(f"/api/chat/{ev.get('gen_id') or gen}/cancel")

@@ -216,6 +216,27 @@ func TestRunCheckTrustsALoadedModelAndIgnoresNonAnswers(t *testing.T) {
 	}
 }
 
+// A chat that begins right after Chimera has its model loaded for seconds, and meanwhile nothing is loaded yet. The try stood in Ollama's
+// line behind it then, with a window of its own, and the next chat behind the try, until the first one was done (Dec 31 2026).
+func TestTheRunCheckWaitsWhileAChatLoadsItsModel(t *testing.T) {
+	fastRunChecks(t)
+	o := newRunCheckOllama(t)
+	a, _ := engineApp(t, nil)
+	a.ollama = NewOllamaMonitor(a, o.srv.URL)
+	lend(a)
+	q := a.ollama.Client().queue
+	ask := q.begin(context.Background(), nil, "tiny:1b", map[string]any{"num_ctx": 32768})
+	for i := 0; i < 10; i++ {
+		a.ollama.check()
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := o.tries(); len(got) != 0 {
+		t.Fatalf("tried beside a chat that was loading its model: %v", got)
+	}
+	q.over(context.Background(), ask, 0)
+	pollUntil(t, a, "it's tried once the chat is over", func() bool { return len(o.tries()) > 0 })
+}
+
 func TestErrorLine(t *testing.T) {
 	if got := errorLine("a\n  b\tc", 10); got != "a b c" {
 		t.Fatalf("got %q", got)

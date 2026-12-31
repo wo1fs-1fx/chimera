@@ -150,6 +150,16 @@ func (q *ollamaQueue) over(ctx context.Context, a *queuedAsk, load int64) (besid
 // queueLoaded is how long a load takes at least: with everything there Ollama still says a tenth of a second.
 const queueLoaded = 500 * time.Millisecond
 
+// busy is whether something here asks Ollama for anything now, also for a model that's still being loaded.
+func (q *ollamaQueue) busy() bool {
+	if q == nil {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.asks) > 0
+}
+
 // uses is whether something here asks for a model now.
 func (q *ollamaQueue) uses(model string) bool {
 	if q == nil {
