@@ -113,6 +113,10 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 			json.NewDecoder(r.Body).Decode(&raw)
 			var req map[string]any
 			json.Unmarshal(raw, &req)
+			if req == nil { // whoever asks was stopped before all of it was sent
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			if req["stream"] == false {
 				o.mu.Lock()
 				o.quick = append(o.quick, req)
