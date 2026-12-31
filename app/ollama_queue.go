@@ -35,7 +35,7 @@ import (
 var (
 	queueLook   = 2 * time.Second  // how often it's looked whether the way is free
 	queueStands = 5 * time.Second  // whoever has had no answer for this long, with the model not loaded as asked, stands in the line
-	queueMost   = 15 * time.Minute // a step that has waited outside for this long is given back, but no message of somebody's
+	queueMost   = 15 * time.Minute // a step that was shut out for this long is given back (turn), but no message of somebody's
 )
 
 // queuedAsk is one question that this Chimera has for the Ollama here.
@@ -299,9 +299,9 @@ type queueTurn struct {
 }
 
 // turn waits until a question can go to Ollama, and keeps its place there, which says the window to ask for. nil for a step that
-// couldn't for queueMost: somebody else may be able to do it. Not so for what somebody sent here from another computer: they may
-// have picked a model of this one, and would get an error for their patience. Nor for a script's step on its own computer, which
-// only ever waits for one of those.
+// was shut out for queueMost: somebody else may be able to do it. Not so for what somebody sent here from another computer: they may
+// have picked a model of this one, and would get an error for their patience. And while a run's step only lets one of those go first,
+// its time doesn't count: a script sends each to one computer, and would have lost it.
 func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 	place := &queuedAsk{model: t.model, window: t.window, reply: t.reply, person: t.step && t.person}
 	if !q.here() {
@@ -310,7 +310,7 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 	if t.enough <= 0 {
 		t.enough = t.window
 	}
-	began, told := time.Now(), false
+	began, since, told := time.Now(), time.Now(), false
 	for {
 		change := q.waits()
 		loaded, err := q.loaded(ctx)
@@ -318,7 +318,8 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 		at := q.replies(loaded)
 		q.mu.Lock()
 		place.window = window
-		stays := t.step && q.shutLocked(loaded, at, place) || t.led && q.passesLocked(loaded, place)
+		shut := t.step && q.shutLocked(loaded, at, place)
+		stays := shut || t.led && q.passesLocked(loaded, place)
 		if !stays || err != nil || ctx.Err() != nil {
 			q.addLocked(place)
 			q.mu.Unlock()
@@ -332,7 +333,9 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 			q.outside = append(q.outside, place)
 		}
 		q.mu.Unlock()
-		if t.step && !t.person && time.Since(began) > queueMost {
+		if !shut {
+			since = time.Now()
+		} else if !t.person && time.Since(since) > queueMost {
 			return nil
 		}
 		if !told {

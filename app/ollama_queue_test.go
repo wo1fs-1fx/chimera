@@ -1173,6 +1173,48 @@ func TestNoStepOfAScriptsRunPassesAMessage(t *testing.T) {
 	}
 }
 
+// A script's step that lets a message go first isn't given back for that, however long the one before it takes. It was sent to that
+// computer alone, so nobody else got it, and the run had lost it after 15 minutes.
+func TestAScriptsStepThatStandsBackIsntLost(t *testing.T) {
+	most := queueMost
+	t.Cleanup(func() { queueMost = most })
+	o, studio := newLineOllama(t)
+	queueMost = 50 * queueLook // (longer than the message takes once it has its turn: for that long the step is shut out)
+	_, laptop := lineNet(t, studio, "")
+	run, err := laptop.newRun(runReq{Title: "A night's run", Phases: []RunPhase{{ID: "pieces", Name: "Pieces"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func(words string) *generation {
+		gen, err := laptop.gens.Start(chatReq{Message: words, Model: "big:q4", Target: "studio", NoNotes: true, NoWeb: true, Step: &runStepReq{Run: run.ID, Phase: "pieces", Title: words}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gen
+	}
+	ends := o.hold("Step 1.")
+	step("Step 1.")
+	o.written(t, "Step 1.")
+	message, err := laptop.gens.Start(chatReq{Message: "What about mine?", Model: "big:q8", Target: "studio", NoNotes: true, NoWeb: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitWithin(t, "the message waits outside", 5*time.Second, func() bool { return len(outsideOf(studio)) == 1 })
+	second := step("Step 2.") // two at a time
+	waitWithin(t, "the second step lets it go first", 5*time.Second, func() bool {
+		second.mu.Lock()
+		defer second.mu.Unlock()
+		return second.statusMsg == "Waits: a reply on Studio comes first"
+	})
+	time.Sleep(queueMost + 10*queueLook)
+	ends()
+	for what, gen := range map[string]*generation{"the message": message, "the second step": second} {
+		if _, m := whenKept(t, laptop, gen); m.Content != "So be it." {
+			t.Errorf("%s: %q, %q", what, m.Content, m.Error)
+		}
+	}
+}
+
 // Nor does one slip in as the message goes to Ollama, where it still has to get its model: that one would stand in the line for as long
 // as steps go straight into the model that's there.
 func TestNoStepSlipsInAsAMessageGoesToOllama(t *testing.T) {
