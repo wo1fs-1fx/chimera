@@ -51,12 +51,18 @@ same(/setNote\(el, \[toolMade\(m\), m\.note\]\.filter\(Boolean\)\.join\(" "\)\)/
   const bodies = [], added = [], chat = { current: "c", busy: null, count: 2, files: [] };
   const box = { querySelector: () => null, appendChild: (x) => added.push(x), scrollHeight: 0 };
   const env = { chat, $: () => box, chatBody: (b) => b, needsModel: () => false, attachEngine: () => null, attachFits: () => true, textGoes: () => false, messageEl: (m, i) => ({ _m: m, i }), liveMessage: () => ({ on() {} }), syncRegen() {}, refreshAttached() {}, vmcAwaited: () => false,
-    programsAwaited: () => [], postReply: async (url, body) => { bodies.push([url, body]); } };
+    programsAwaited: () => [], postReply: async (url, body) => { bodies.push([url, body]); }, hydraEnding: () => ending, HYDRA_ENDING: "first the game", waitLine: (live, el, words) => waits.push([el.i, words]) }, waits = [];
+  let ending = false; // a game that was stopped is still being put together (hydra.js)
   const send = new Function(...Object.keys(env), `${fn("send")}; return send;`)(...Object.values(env));
   const again = { dataset: { index: "0" }, _m: { role: "user", content: "", attached: [{ path: "chair.png" }], attached_in: "/x", files_note: "n" } };
   send({ text: "", again }).then(() => {
     same(bodies, [["/api/chat", { by_model: 0 }]], "it's the message at its place, and its words aren't sent again");
     same(added.map((x) => [x.i, x._m.role, (x._m.attached || []).length]), [[2, "user", 1], [3, "assistant", 0]], "it shows as a new message with its files, and the tool's reply stays");
+    same(waits, [], "and waits for nothing");
+    ending = true;
+    return send({ text: "make the hero red" });
+  }).then(() => {
+    same([bodies.length, waits], [2, [[5, "first the game"]]], "one that's sent while a stopped game is put together goes at once, and its reply says what's first");
     console.log(`${checks - fails} of ${checks} checks passed`);
     process.exit(fails ? 1 : 0);
   });
