@@ -79,6 +79,30 @@ func newAskBench(t *testing.T, a *App, ds ...DeviceView) *askBench {
 	return b
 }
 
+// benchAsker is an app in a network whose other computers a bench makes up.
+type benchAsker struct {
+	*App
+	t *testing.T
+}
+
+func newBenchAsker(t *testing.T) benchAsker {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.updateConfig(func(c *Config) {
+		c.HubAddress, c.Token, c.DeviceName, c.Owner = "http://127.0.0.1:1", "tok", "Studio", "Sam"
+	})
+	return benchAsker{a, t}
+}
+
+// asks has a model put questions to the others in one step, each as askTask gives it, after the person said this.
+func (a benchAsker) asks(said string, tasks ...string) []ToolCall {
+	a.t.Helper()
+	var calls []string
+	for _, task := range tasks {
+		calls = append(calls, "ask_computer", task)
+	}
+	return runStep(&toolSet{app: a.App, engine: "x", set: toolSetVersion, short: true, asked: said}, stepCalls(calls...))
+}
+
 // answersAfter is a computer that answers after so long: what it was asked, and that it's done.
 func answersAfter(d time.Duration) func(context.Context, submitReq, func(genEvent)) genEvent {
 	return func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
@@ -400,6 +424,30 @@ func TestAQuestionGoesOnToAnotherComputer(t *testing.T) {
 	b.got, b.does["a"] = nil, nil
 	if res, shown, bad := toolCall(t, &toolSet{app: a, engine: "x", set: toolSetVersion, short: true}, "ask_computer", askTask("the rules")); !bad || res != "The job didn't get done: Nothing is answering at the hub." || shown != "Couldn't ask another computer" || len(b.got) != 1 {
 		t.Errorf("with the network away: asked %v: %q, %q", b.asked(), res, shown)
+	}
+}
+
+// A question isn't taken from a big model that pauses for half a minute and given to a small one. That one gets it when the big one
+// never says a word.
+func TestASmallModelDoesntTakeOverForAPause(t *testing.T) {
+	a := newBenchAsker(t)
+	b := newAskBench(t, a.App, pc("a", "Attic", readyModel("river4:35b", 35, 50)), pc("l", "Loft", readyModel("pebble:4b", 4, 90)))
+	b.does["a"] = func(ctx context.Context, r submitReq, say func(genEvent)) genEvent {
+		say(genEvent{Type: "status", Reason: stepWaits + "a reply on Attic comes first"})
+		select {
+		case <-ctx.Done():
+			return genEvent{Type: "cancelled"}
+		case <-time.After(500 * time.Millisecond): // as fifty seconds
+		}
+		say(genEvent{Type: "status", Reason: "Goes on"})
+		return answersAfter(0)(ctx, r, say)
+	}
+	if c := a.asks("", askTask("the proof"))[0]; !strings.HasPrefix(c.Result, "The answer from river4:35b on Attic") {
+		t.Errorf("asked %v, and the model gets: %s", b.asked(), c.Result)
+	}
+	b.does["a"] = saysNothing
+	if c := a.asks("", askTask("the proof"))[0]; !strings.Contains(c.Result, "didn't say a word") || !strings.Contains(c.Result, "The answer from pebble:4b on Loft") {
+		t.Errorf("the big one says nothing: asked %v, and the model gets: %s", b.asked(), c.Result)
 	}
 }
 

@@ -478,7 +478,8 @@ func (r *askRound) giveLocked(q *askOne, s askSeat) {
 	}
 }
 
-// elsewhere is whether another computer could begin a question right now.
+// elsewhere is whether another computer could begin a question right now, and not one of the last to be asked (askLast): a small
+// model doesn't take over because a big one pauses for half a minute, nor does a computer that has given nothing in this reply.
 func (r *askRound) elsewhere(q *askOne) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -493,7 +494,7 @@ func (r *askRound) elsewhere(q *askOne) bool {
 		o.not[id] = true
 	}
 	s, _, ok := o.pick(ds, places, r.app.jobPaceOf(), r.mute)
-	return ok && s.starts <= 0
+	return ok && s.starts <= 0 && s.held < askLast
 }
 
 // answer has a question answered, and comes back when it is, when nobody can, or when the reply was stopped (ctx): what came of
