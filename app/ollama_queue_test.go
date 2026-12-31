@@ -1182,13 +1182,13 @@ func TestNoStepOfAScriptsRunPassesAMessage(t *testing.T) {
 	}
 }
 
-// A script's step that lets a message go first isn't given back for that, however long the one before it takes. It was sent to that
-// computer alone, so nobody else got it, and the run had lost it after 15 minutes.
+// A script's step that lets a message go first isn't given back for that, however long the one before it takes, or the message's answer.
+// It was sent to that computer alone, so nobody else got it, and the run had lost it after 15 minutes.
 func TestAScriptsStepThatStandsBackIsntLost(t *testing.T) {
 	most := queueMost
 	t.Cleanup(func() { queueMost = most })
 	o, studio := newLineOllama(t)
-	queueMost = 50 * queueLook // (longer than the message takes once it has its turn: for that long the step is shut out)
+	queueMost = 15 * queueLook
 	_, laptop := lineNet(t, studio, "")
 	run, err := laptop.newRun(runReq{Title: "A night's run", Phases: []RunPhase{{ID: "pieces", Name: "Pieces"}}})
 	if err != nil {
@@ -1201,7 +1201,7 @@ func TestAScriptsStepThatStandsBackIsntLost(t *testing.T) {
 		}
 		return gen
 	}
-	ends := o.hold("Step 1.")
+	ends, answer := o.hold("Step 1."), o.hold("What about mine?")
 	step("Step 1.")
 	o.written(t, "Step 1.")
 	message, err := laptop.gens.Start(chatReq{Message: "What about mine?", Model: "big:q8", Target: "studio", NoNotes: true, NoWeb: true})
@@ -1215,8 +1215,11 @@ func TestAScriptsStepThatStandsBackIsntLost(t *testing.T) {
 		defer second.mu.Unlock()
 		return second.statusMsg == "Waits: a reply on Studio comes first"
 	})
-	time.Sleep(queueMost + 10*queueLook)
+	time.Sleep(2 * queueMost)
 	ends()
+	o.written(t, "What about mine?")
+	time.Sleep(2 * queueMost)
+	answer()
 	for what, gen := range map[string]*generation{"the message": message, "the second step": second} {
 		if _, m := whenKept(t, laptop, gen); m.Content != "So be it." {
 			t.Errorf("%s: %q, %q", what, m.Content, m.Error)

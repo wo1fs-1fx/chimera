@@ -300,8 +300,8 @@ type queueTurn struct {
 
 // turn waits until a question can go to Ollama, and keeps its place there, which says the window to ask for. nil for a step that
 // was shut out for queueMost: somebody else may be able to do it. Not so for what somebody sent here from another computer: they may
-// have picked a model of this one, and would get an error for their patience. And while a run's step only lets one of those go first,
-// its time doesn't count: a script sends each to one computer, and would have lost it.
+// have picked a model of this one, and would get an error for their patience. And while a run's step lets one of those go first, and
+// that is answered, its time doesn't count: a script sends each to one computer, and would have lost it.
 func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 	place := &queuedAsk{model: t.model, window: t.window, reply: t.reply, person: t.step && t.person}
 	if !q.here() {
@@ -332,9 +332,10 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 		if place.person && !slices.Contains(q.outside, place) {
 			q.outside = append(q.outside, place)
 		}
+		lets := !shut || t.led && slices.ContainsFunc(q.asks, func(a *queuedAsk) bool { return a.person })
 		q.mu.Unlock()
-		if !shut {
-			since = time.Now()
+		if lets {
+			since = time.Now() // a message goes first, or is being answered by now
 		} else if !t.person && time.Since(since) > queueMost {
 			return nil
 		}
