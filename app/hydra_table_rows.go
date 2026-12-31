@@ -48,6 +48,8 @@ type tableRun struct {
 
 	forms sync.Map // how each page writes its figures, by its address
 
+	results map[int][]tableResult // rows of tests' results on any page, by their column (hydra_table_compare.go)
+
 	fits map[*tableThing]*tableSuits // whether they're what the message asked for
 
 	shown tableShown // hydra_table_out.go
@@ -184,6 +186,7 @@ func (r *tableRun) fetch(ctx context.Context) {
 			r.mu.Lock()
 			t.pages, t.got, t.unread = pages, true, why
 			r.mu.Unlock()
+			r.noteResults(t, pages)
 		}()
 	}
 	wg.Wait()
@@ -280,6 +283,7 @@ func (r *tableRun) more(ctx context.Context, t *tableThing, cols []int) {
 		q += " " + r.p.Columns[k].Name
 	}
 	pages, _ := r.searched(ctx, t, q, have)
+	r.noteResults(t, pages)
 	r.mu.Lock()
 	t.pages, t.looking = append(have, pages...), false
 	r.mu.Unlock()
@@ -331,7 +335,7 @@ func (r *tableRun) linesFor(t *tableThing, cols []int, most int) (out []tableLin
 			most -= utf8.RuneCountInString(l)
 		}
 	}
-	return out
+	return append(out, r.elsewhere(t, cols, out)...)
 }
 
 // passage is the lines of a page that fit: its beginning, then those that have most to do with the columns, in their order.

@@ -176,6 +176,61 @@ func (c *tableColumn) ofTest(line, url string) bool {
 	})
 }
 
+// tableResult is a row of some page with the results of several things in one test.
+type tableResult struct {
+	tableLine
+	of *tableThing // whose page it is
+}
+
+// noteResults keeps such rows of a page that was fetched for a thing: whoever made one boat sets it beside five others, and what those got is
+// said on none of their own pages.
+func (r *tableRun) noteResults(t *tableThing, pages []*tablePage) {
+	for k, c := range r.p.Columns {
+		if len(c.tests) == 0 {
+			continue
+		}
+		var got []tableResult
+		for _, p := range pages {
+			for _, l := range p.lines {
+				if strings.Count(l, " | ") > 1 && c.ofTest(l, "") {
+					r.forms.Store(p.url, p.form)
+					got = append(got, tableResult{tableLine{l, p.url}, t})
+				}
+			}
+		}
+		if len(got) > 0 {
+			r.mu.Lock()
+			if r.results == nil {
+				r.results = map[int][]tableResult{}
+			}
+			r.results[k] = append(r.results[k], got...)
+			r.mu.Unlock()
+		}
+	}
+}
+
+// elsewhere is the rows on other things' pages that have a result of this one, for tests of which its own lines say nothing.
+func (r *tableRun) elsewhere(t *tableThing, cols []int, own []tableLine) (out []tableLine) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, k := range cols {
+		c := r.p.Columns[k]
+		if len(r.results[k]) == 0 || slices.ContainsFunc(own, func(l tableLine) bool {
+			return c.ofTest(l.text, l.url) && (t.headsRow(l.text) || len(t.ownCells(l.text)) > 0)
+		}) {
+			continue
+		}
+		n := 0
+		for _, x := range r.results[k] {
+			if x.of != t && n < 2 && len(out) < 8 && len(t.ownCells(x.text)) > 0 && !slices.Contains(out, x.tableLine) {
+				out, n = append(out, x.tableLine), n+1
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b tableLine) int { return strings.Compare(a.url, b.url) }) // each page under its name once
+	return out
+}
+
 // withoutShares is a test's figures as they count: one page writes 88.2% and the next 88.2, and both mean the same.
 func (c *tableColumn) withoutShares(all []tableAmount) []tableAmount {
 	if c.scored {
