@@ -151,7 +151,7 @@ func TestHydraLeavesOneThingToOneComputer(t *testing.T) {
 	// What takes all computers a good while is asked about twice, and only one answer begins it.
 	for _, x := range []string{"Board.", "Hm"} {
 		o.next(toolsSay(`{"way": "game", "why": "It's a game."}`), toolsSay(x), toolsSay("Chess it is."))
-		gen = hydraSends(t, a, chatReq{Message: "Make a chess game with three levels."})
+		gen = hydraSends(t, a, chatReq{Message: "Make a pixel art game with three levels."})
 		if s, _ = a.sessions.Get(gen.sessionID); s.Messages[1].Content != "Chess it is." || s.Messages[1].LongRun != nil {
 			t.Errorf("%s: %+v", x, s.Messages[1])
 		}

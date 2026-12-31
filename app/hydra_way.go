@@ -18,15 +18,16 @@ import (
 // pieces are cut up, and what comes is richer and there sooner; one coherent thing (a website, a report, a story) is made
 // by one computer, and cut into parts it took four times as long and came out poorer. So most messages stay with one.
 //
-// A program says what it can by itself (fromOneHand, mayBeMore). For the rest the chat's own model gets one short
-// question, with thinking off, and anything but a clear answer means one computer.
+// A program says what it can by itself (fromOneHand, mayBeMore, and which games in hydra_game_meant.go). For the rest the
+// chat's own model gets one short question, with thinking off, and anything but a clear answer means one computer.
 
 // hydraWay is a way your computers can do a message together.
 type hydraWay struct {
 	id, name string // its name is the run's title until there's a better one
 	when     string // what it's right for, for the question
 	sure     string // a second question, for what takes all computers a good while ("": none), and
-	saysSure string // the word its answer has to begin with
+	saysSure string // the word its answer has to begin with,
+	notSure  string // and why one computer does it when it doesn't ("": as when nobody is sure)
 	web      bool   // what comes of it stands on the web
 	phases   func(l *hydraLead) []RunPhase
 	work     func(l *hydraLead) hydraEnd
@@ -37,7 +38,10 @@ func (l *hydraLead) hydraWays(s *Session) []*hydraWay {
 	if worksOnFiles(s) { // only its own model can read them: but a game that Hydra made there may grow
 		return slices.DeleteFunc([]*hydraWay{hydraMoreGameWay(l.app, s), hydraChangeGameWay(s)}, func(w *hydraWay) bool { return w == nil })
 	}
-	ways := []*hydraWay{hydraPiecesWay(), hydraTableWay(), hydraGameWay()}
+	ways := []*hydraWay{hydraPiecesWay(), hydraTableWay()}
+	if sideGameAsked(l.goal) { // there's one kind of game it can make, and a model that sees a way for games picks it for any (Dec 30 2026)
+		ways = append(ways, hydraGameWay())
+	}
 	if l.req.NoWeb || s.NoWeb || !l.app.webOn() {
 		ways = slices.DeleteFunc(ways, func(w *hydraWay) bool { return w.id == "table" })
 	}
@@ -65,10 +69,18 @@ func (l *hydraLead) pick(ctx context.Context, gen *generation, s *Session, m hyd
 	if way, why := l.alike(ctx, gen, m); way != nil || why != "" || ctx.Err() != nil { // a why alone: one computer does it
 		return way, why
 	}
+	alone := gameAlone(l.goal)
+	if alone != "" && len(gamesOfChat(s)) == 0 { // a game of another kind is one thing, whatever a model would say. Beside a game that's here it may be about that one
+		return nil, alone
+	}
 	if !mayBeMore(l.goal) && longRunOf(s) == nil { // "now with Nevada as well" says little, but not where there's a table
 		return nil, "it's one thing, so one computer does it"
 	}
-	return l.askWay(ctx, gen, l.hydraWays(s), m)
+	way, why := l.askWay(ctx, gen, l.hydraWays(s), m)
+	if way == nil && alone != "" {
+		why = alone
+	}
+	return way, why
 }
 
 // sameRe is a message that wants the last table once more, for something else: "Now the same for Finland", "Und dasselbe für Schweden, aber
@@ -424,8 +436,10 @@ func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWa
 			continue
 		}
 		if w.sure != "" {
-			if said, ok := ask(truncate(l.goal, 4000)+"\n\n---\n"+w.sure, 20); !ok || !beginsWith(said, w.saysSure) {
+			if said, ok := ask(truncate(l.goal, 4000)+"\n\n---\n"+w.sure, 20); !ok {
 				return nil, unsure
+			} else if !beginsWith(said, w.saysSure) {
+				return nil, firstOf(w.notSure, unsure)
 			}
 		}
 		if !w.web && l.onEngine() && l.needsWeb(one) {
@@ -433,7 +447,13 @@ func (l *hydraLead) askWay(ctx context.Context, gen *generation, ways []*hydraWa
 		}
 		return w, firstOf(why, "It's many separate things, so all your computers take part.")
 	}
-	return nil, firstOf(why, unsure)
+	switch id {
+	case "one":
+		return nil, firstOf(why, unsure)
+	case "game": // it wasn't on offer, and its why speaks for all computers
+		return nil, gameAloneKind
+	}
+	return nil, unsure
 }
 
 // needsWeb is whether a message in an engine's chat wants something from the web, asked with the words any message is asked
@@ -464,7 +484,11 @@ func beginsWith(answer, word string) bool {
 
 func (l *hydraLead) wayQuestion(ways []*hydraWay) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "\"one\": %s.\n", hydraOneWhen)
+	one := hydraOneWhen
+	if !slices.ContainsFunc(ways, func(w *hydraWay) bool { return slices.Contains([]string{"game", "more", "change"}, w.id) }) {
+		one = strings.Replace(one, "a small game", "a game", 1) // no way is there for a big one
+	}
+	fmt.Fprintf(&b, "\"one\": %s.\n", one)
 	for _, w := range ways {
 		fmt.Fprintf(&b, "%q: %s.\n", w.id, w.when)
 	}
