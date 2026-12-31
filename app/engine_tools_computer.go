@@ -303,9 +303,10 @@ func mayFetch(full string, st os.FileInfo) bool {
 
 // inTheChat is how a page or a picture of the chat's folder is answered: the chat shows it, so nothing has to open for the
 // person to have it, and nobody has to be asked ("": it's something else). On Dec 30 2026 a reply that was done with its page
-// stood still for minutes with the question whether it may open that page, which nobody had seen.
+// stood still for minutes with the question whether it may open that page, which nobody had seen. Who asked for it to be opened
+// is there to answer, or will be: they get the question.
 func (ts *toolSet) inTheChat(pl place, full string, st os.FileInfo) string {
-	if pl.outside || pl.rel == "" || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > madeBytes {
+	if pl.outside || pl.rel == "" || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > madeBytes || asksToOpen(ts.newestAsk(), pl.rel) {
 		return ""
 	}
 	switch {
@@ -318,6 +319,55 @@ func (ts *toolSet) inTheChat(pl place, full string, st os.FileInfo) string {
 		return ""
 	}
 	return fmt.Sprintf("It needn't be opened: the person has `%s` in the chat, which shows it by itself, and one click there opens it. Go on, or finish your answer.", pl.name)
+}
+
+// What opening something that was made is called in a message: what's opened (openWhat), and what in (openIn).
+const (
+	openWhat = `(?:it|that|this|them|those|these|both|(?:the|that|this|those|these|my|your|each|every) (?:[\w'-]+ ){0,3}?(?:pages?|web ?pages?|web ?sites?|sites?|html|files?|games?|apps?|pictures?|images?|photos?|drawings?|versions?|results?|ones?))\b`
+	openIn   = `(?:my |the |a |your )?(?:(?:web |default |own |usual )*browser|safari|(?:google )?chrome|firefox|(?:microsoft )?edge|brave|opera|vivaldi|(?:computer |big )?screen)\b`
+	openBy   = `(?:i|we|they|people|users?|someone|somebody|anyone|visitors?|customers?|guests?|players?|readers?|the (?:user|visitor|customer|guest|player|reader|person)s?)\b`
+)
+
+var (
+	opensIt = regexp.MustCompile(`\b(?:(?:open|launch|pull|bring|fire)(?: up)? (?:` + openWhat + `(?: up)?|(?:(?:the|my|your|that|this) (?:[\w'-]+ ){1,4}?)?(?:in|with|on) ` + openIn + `)` +
+		`|(?:show|view|display|run|start|load|put|play|see|pop)(?: me| us)? (?:` + openWhat + `|(?:the|my|your) (?:[\w'-]+ ){1,4}?)(?: up| open| to (?:me|us)| for (?:me|us)| now| again)* ?(?:in|with|on) ` + openIn + `)`)
+	// opensNow is what stands before it when that's to be done, and not told of ("a page I can open in my browser").
+	opensNow = regexp.MustCompile(`(?:^|[,;:()&–—]|- |\b(?:and|then|also|please|pls|plz|just|now|finally|lastly|afterwards?|next|so|plus|ok|okay|yes|yeah|great|good|nice|perfect|cool|thanks|hey|hi|(?:can|could|would|will) (?:you|u)|(?:you|u) to|(?:be sure|remember) to|make sure (?:to|you)|let (?:me|us)` +
+		`|at the end|in the end|after (?:that|this)|(?:when|once|after|as soon as) (?:(?:you|u|it|that|everything|all|they|ur|its|thats|youre)(?:'s|'re|'ve| is| are| r| have)?(?: all)? )?(?:done|finish(?:ed)?|ready|there|built|made|works?|over|complete)))[\s"'*]*$`)
+	opensNot = regexp.MustCompile(`\b(?:don'?t|do not|never|not|no need)(?: (?:want|need|like|have|bother|for|you|to|go|and|just|please|then|even))*\s*$`)
+	// opensTold is a sentence that tells of somebody doing it, or asks how; opensThen of what they'd do on the page itself,
+	// which a browser named with it speaks against ("where visitors pick a present and open it").
+	opensTold = regexp.MustCompile(`\b(?:when(?:ever)?|if|each time|every time|how|why) (?:(?:do|does|can|could|should|would|did) )?` + openBy)
+	opensThen = regexp.MustCompile(`\b(?:where|so(?: that)?|lets?|letting|allows?|allowing|who|for|have|makes?) ` + openBy + `|\blets? (?:me|us|you|them) [a-z]+ (?:an?|one|the|any|which|what)\b`)
+	opensHere = regexp.MustCompile(openIn + `|\b(?:for|to) (?:me|us)\b|\b(?:done|finished|ready)\b`)
+	opensEnd  = regexp.MustCompile(`[.!?]+(?:\s+|$)|\n+`) // the end of a sentence, or of a line
+)
+
+// asksToOpen says whether a message asks for a file that was made to be opened on the screen: "Make a page with … and open it in
+// my browser", "Open that page in Safari". English only, as with everything a message is asked for in so many words
+// (ollama_asked.go).
+func asksToOpen(text, rel string) bool {
+	s := strings.NewReplacer("`", "", `"`, "", "don't forget to", "remember to").Replace(notQuoted(askText(text)))
+	for _, name := range []string{rel, filepath.Base(filepath.FromSlash(rel))} {
+		s = strings.ReplaceAll(s, strings.ToLower(name), "it")
+	}
+	for s != "" {
+		one := s
+		if at := opensEnd.FindStringIndex(s); at != nil {
+			one = s[:at[1]]
+		}
+		s = s[len(one):]
+		if howToAsk.MatchString(one) {
+			continue
+		}
+		for _, at := range opensIt.FindAllStringIndex(one, -1) {
+			before := one[:at[0]]
+			if opensNow.MatchString(before) && !opensNot.MatchString(before) && !opensTold.MatchString(before) && (!opensThen.MatchString(before) || opensHere.MatchString(one[at[0]:])) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // onReply says whether a picture that was made for this reply stands on it already.
