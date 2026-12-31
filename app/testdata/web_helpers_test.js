@@ -16,8 +16,8 @@ const di = app.indexOf("function deviceIcon(d) {"), diEnd = app.indexOf("\n}\n",
 if (pre.some((l) => !l) || from < 0 || to < from || tl < 0 || fd < 0 || di < 0) throw new Error("app.js has moved: the Helpers panel's parts aren't where this check looks");
 const pc = (name, id = name) => ({ id, name });
 const S = { device: pc("FX3"), network: { devices: [pc("FX4"), pc("FX3"), pc("FX1"), pc("FX2")] } }, chat = { current: "c1" };
-const { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue, splitBack, helperClock } = new Function("S", "chat", icons + pre.join("\n") + "\n" + app.slice(tl, tlEnd) + app.slice(fd, fdEnd) + app.slice(di, diEnd) + app.slice(from, to)
-  + "\nreturn { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue, splitBack, helperClock };")(S, chat);
+const { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue, splitBack, helperClock, withAsking } = new Function("S", "chat", icons + pre.join("\n") + "\n" + app.slice(tl, tlEnd) + app.slice(fd, fdEnd) + app.slice(di, diEnd) + app.slice(from, to)
+  + "\nreturn { helperRows, helpersHTML, jobLine, liveJobs, jobResultLines, helperHue, callHues, hueFrame, jobsLineHTML, HELPER_HUES, HERE_HUE, deviceIcon, jobDoes, mixHue, splitBack, helperClock, withAsking };")(S, chat);
 
 const chi = new Function(icons + "\nreturn chi;")();
 
@@ -240,6 +240,13 @@ const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)
   same([shows(t, "ask:0"), says(t, "ask:0"), shows(t, "ask:1"), says(t, "ask:1")], ["ask:0 done", "answered", "ask:1 thinking", "thinking"], "two questions, one answered");
   check(t.includes("2 questions on ") && t.includes("1 done, 1 working"), "counted: " + t.slice(0, 500));
   same(helperRows({ ...m, status: "done" }).asks, [], "a finished reply's are in its rounds");
+  // Several go at the same time (Dec 31 2026): each event says which one it's about, and what's over stays where it stands.
+  let asks;
+  for (const ev of [{ id: 1, on: "Attic", model: "qwen4", task: "The rules", doing: "reading" }, { id: 2, on: "Loft", model: "qwen4", task: "The story", doing: "reading" }, { id: 1, on: "Attic", model: "qwen4", task: "The rules", doing: "writing" },
+    { id: 3, over: true }, { id: 2, over: true }, null, { id: 4, on: "Tower", model: "tiny:2b", task: "The names", doing: "thinking" }, { id: 1, on: "Tower", model: "qwen4", task: "The rules", doing: "reading" }]) asks = withAsking(asks, ev);
+  const s = helpersHTML({ role: "assistant", status: "pending", _asks: asks });
+  same(asks.map((a) => [a.id, a.device, a.doing, !!a.over]), [[1, "Tower", "reading", false], [2, "Loft", "", true], [4, "Tower", "thinking", false]], "three questions at once, one answered and one that went to another computer");
+  same([0, 1, 2].map((i) => says(s, `ask:${i}`)), ["reading", "answered", "thinking"], "and their rows");
 }
 
 // The other computers at a game's pictures and models: a row each, with what it does and has made, kept after.

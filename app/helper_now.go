@@ -52,12 +52,37 @@ func (n *nowDoing) heard(content, thinking string) {
 	}
 }
 
-// askNow is the question ask_computer has another computer answering, while it does.
+// askNow is a question that ask_computer has another computer answering, while it does. Several may be open at once: ID is which
+// of its reply's this is. Over: it's answered, or nobody will.
 type askNow struct {
+	ID    int    `json:"id"`
+	Over  bool   `json:"over,omitempty"`
 	On    string `json:"on"` // the computer ("" while none has it)
 	Model string `json:"model,omitempty"`
 	Task  string `json:"task,omitempty"`
 	Doing string `json:"doing,omitempty"`
+}
+
+// withAsking is the questions of a step with what's new of one of them. One that's answered still says who had it.
+func withAsking(asks []genEvent, ev genEvent) []genEvent {
+	if ev.Asking == nil {
+		return asks
+	}
+	i := slices.IndexFunc(asks, func(o genEvent) bool { return o.Asking.ID == ev.Asking.ID })
+	switch {
+	case i < 0 && ev.Asking.Over: // nobody ever had it
+		return asks
+	case i < 0:
+		return append(asks, ev)
+	}
+	asks = slices.Clone(asks) // a window that has just opened may be reading them
+	if now := *asks[i].Asking; ev.Asking.Over {
+		now.Over, now.Doing = true, ""
+		asks[i].Asking = &now
+	} else {
+		asks[i] = ev
+	}
+	return asks
 }
 
 // makerNow is another computer making pictures and 3D shapes for a reply's game (assets_make.go): what it does

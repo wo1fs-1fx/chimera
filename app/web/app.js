@@ -3760,6 +3760,16 @@ function helperRows(m) {
   return { jobs: [...jobs.values()], asks, makers: (m && m.makers) || [] };
 }
 
+// withAsking is the questions a reply has open (_asks) with what's new of one of them: several go at the same time, each known by
+// its number. One that's over says no more than that (withAsking in helper_now.go).
+function withAsking(asks, a) {
+  if (!a) return asks || [];
+  const all = (asks || []).slice(), i = all.findIndex((x) => x.id === a.id);
+  if (a.over) { if (i >= 0) all[i] = { ...all[i], doing: "", over: true }; return all; }
+  all.splice(i < 0 ? all.length : i, 1, { id: a.id, device: a.on, model: a.model || "", task: a.task || "", doing: a.doing || "" });
+  return all;
+}
+
 // rowHue is the color of a job's or a question's row: its helper's, "" for one no computer has yet.
 const rowHue = (x) => (/^(a free computer|another computer)$/.test(x.device || "") ? "" : helperHue(x.device || x.asked, x.model || x.askedModel));
 const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks, ...rows.makers.map((k) => ({ device: k.on }))].map(rowHue).filter(Boolean))];
@@ -4754,12 +4764,7 @@ function liveMessage(el) {
         case "makers": m.makers = ev.makers || []; break; // your other computers at a game's pictures and models
         case "orchestra": m.orchestra = ev.orchestra || null; break; // the pieces it's having made first (orchestra_chat.go)
         case "ask": m._ask = ev.ask || null; break; // a tool asks you before it goes past the chat's folder (permit.go)
-        case "asking": { // whom ask_computer has answering, till its round says what came back
-          const asks = m._asks || (m._asks = []), last = asks[asks.length - 1];
-          if (ev.asking) asks.splice(last && !last.over ? asks.length - 1 : asks.length, 1, { device: ev.asking.on, model: ev.asking.model || "", task: ev.asking.task || "", doing: ev.asking.doing || "" });
-          else if (last) last.over = true;
-          break;
-        }
+        case "asking": m._asks = withAsking(m._asks, ev.asking); break; // whom ask_computer has answering, till its round says what came back
         case "folder": // its write_file made the chat a folder: the head and Session show it
           if (ev.reason && (m._session || chat.current) === chat.current) { chat.folder = ev.reason; renderChatHead(); }
           liveList();

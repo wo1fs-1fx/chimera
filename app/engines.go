@@ -4782,8 +4782,13 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				left = append(left, i)
 			}
 		}
-		for len(left) > 0 {
+		for len(left) > 0 && rctx.Err() == nil {
 			k := nextCall(part.calls, left, ts.takesOnlyWhatsThere)
+			if with := ts.goWith(part.calls, left[k:]); len(with) > 1 { // they only ask and wait (engine_tools_together.go)
+				left = slices.DeleteFunc(left, func(i int) bool { return slices.Contains(with, i) })
+				maps.Copy(ran, ts.atOnce(part.calls, with, func(c engineCall) (ToolCall, bool) { return runCall(rctx, c, false) }))
+				continue
+			}
 			i := left[k]
 			left = slices.Delete(left, k, k+1)
 			call, ok := runCall(rctx, part.calls[i], true)
