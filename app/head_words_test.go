@@ -33,6 +33,8 @@ var headMessages = []struct{ text, to string }{
 	{"animate a bouncing ball in Blender", ""},
 	{"make a blender scene of a kitchen", ""},
 	{"add a chair to my blender scene", ""},
+	{"make a low poly hand in unity", ""},
+	{"create a dance animation in unity", ""},
 	{"model a house in unreal engine 5", ""},
 	{"make a solar system in three.js", ""},
 	{"write a blender script that scatters rocks on a plane", ""},
@@ -210,6 +212,9 @@ func TestAProgramsNameMayMeanSomethingElse(t *testing.T) {
 	for text, want := range map[string]string{
 		"two hands in unity": "", "a poster with hands joined in unity": "", "a mural of people of all ages standing together in unity": "", "a picture of my daughter with Maya at the beach": "", "my dog with Maya on the beach, as a photo": "", "render a picture of my daughter with Maya": "",
 		"make a car in unity": "Unity", "build a house in Unity 6": "Unity", "a 3d car in unity": "Unity", "a game in unity where two hands catch apples": "Unity", "make a character controller in unity": "Unity", "two robots in unity": "Unity", "make an animation in unity": "Unity",
+		"make a moving platform in unity": "Unity", "make my character move in unity": "Unity", "make people walk around in unity": "Unity", "set up a scene with people in unity": "Unity", "make a low poly hand in unity": "Unity", "add hand tracking in unity": "Unity",
+		"make a working elevator in unity": "Unity", "create a dance animation in unity": "Unity", "make two hands clap in unity": "Unity", "I need a moving platform in unity": "Unity",
+		"make a poster with hands joined in unity": "", "design a logo of two hands in unity": "", "people of all colors standing in unity": "",
 		"build a castle with Maya": "Maya", "make a 3d model of a chair with maya": "Maya", "make a chair in maya": "Maya", "animate a ball with Maya": "Maya", "use maya to build a chair": "Maya", "baue eine Burg mit Maya": "Maya",
 	} {
 		if got := readHeadAsk(text).program; got != want {

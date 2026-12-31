@@ -306,9 +306,10 @@ func programIn(w []string) string {
 }
 
 var (
-	// oneTogether is who or what is in unity, and what they do.
+	// oneTogether is who or what is in unity, and what they do there that nothing in the program does. shownOn is what they'd be on.
 	oneTogether = headSet(`hands hand fists arms fingers hearts people men women children kids faces friends families family nations countries flags communities community neighbors workers nurses citizens cultures religions faiths generations
-		stand standing stands stood united joined joining join holding hold held together come coming living live work working sing singing dance dancing march marching raised bound linked rowing move moving acting act`)
+		stand standing stands stood united joined joining join holding hold held together sing singing dance dancing march marching`)
+	shownOn = headSet(`poster posters mural murals banner banners logo logos flyer flyers card cards cover sticker stickers mosaic plakat wandbild affiche fresque cartel locandina`)
 	// workThere is what somebody wants done who names such a program, and thingsThere what's made in it.
 	workThere   = headSet(`build rebuild recreate reconstruct model animate rig sculpt design render code program develop write baue bau modelliere gestalte construis modélise construye modela costruisci modella`)
 	thingsThere = headSet(`game games level levels scene scenes project script scripts prefab prefabs shader shaders asset assets character characters controller physics terrain animation simulation vr ar app plugin tool rig`)
@@ -322,12 +323,12 @@ func meansOther(name string, w []string, in int) bool {
 		return false
 	}
 	switch first := firstAsked(w); {
-	case name == "Unity" && slices.ContainsFunc(w[max(0, in-3):in], func(x string) bool { return oneTogether[x] }):
-		return true
 	case slices.ContainsFunc(w, func(x string) bool { return thingsThere[x] || solidRe.MatchString(x) }):
 		return false
 	case pictures[first.noun] || videos[first.noun] || songs[first.noun] || first.drawn: // the person's on it, or it shows them so
 		return true
+	case name == "Unity" && (shownOn[first.noun] || first.verb == "" && (first.made || howManyWords[w[0]] || oneTogether[w[0]])): // nothing is built there: "two hands in unity"
+		return slices.ContainsFunc(w[max(0, in-3):in], func(x string) bool { return oneTogether[x] })
 	default: // ("two cars in unity" are most likely in the program)
 		return name == "Maya" && !workThere[first.verb]
 	}
