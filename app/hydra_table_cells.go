@@ -88,14 +88,21 @@ var tableNothing = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|state
 // forms is how the lines' pages write their figures, by their addresses.
 func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all []*tableThing, forms ...map[string]tableForm) (cell tableCell, why, doubt string) {
 	value := strings.Trim(strings.TrimSpace(strings.ReplaceAll(said.value, "**", "")), "\"“”`' ")
-	if label, rest, ok := strings.Cut(value, ":"); ok && squashed(label) == squashed(c.Name) { // its own heading in front
-		value = strings.Trim(rest, "\"“”`' ")
+	for _, mark := range []string{":", " — ", " – ", " - "} { // its own heading in front
+		if label, rest, ok := strings.Cut(value, mark); ok && squashed(label) == squashed(c.Name) {
+			value = strings.Trim(rest, "\"“”`' ")
+		}
 	}
 	if c.Kind == tableWords {
 		value = c.ownPart(value, t)
 	}
-	if squashed(value) == "" || squashed(value) == squashed(c.Name) {
+	switch {
+	case squashed(value) == "" || squashed(value) == squashed(c.Name):
 		return cell, "that's no answer", ""
+	case c.echoes(value, lines):
+		return cell, "that only says again what the column is for", ""
+	case c.ofAnother() && t.isCalled(value):
+		return cell, "that's " + t.name + " itself, and this column is for another one", ""
 	}
 	form := func(url string) []tableForm {
 		for _, m := range forms {
@@ -185,6 +192,29 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 		return cell, fmt.Sprintf("there is no line %d", said.at[0]), ""
 	}
 	return cell, firstOf(was, why) + fmt.Sprintf(". Line %d says: %s", at[0], cutAtWord(lines[at[0]-1].text, 260)), ""
+}
+
+// echoes is whether an answer only says again what the reader was told of the column: "Rival: the name of the boat it is compared to" stood in a
+// table, since the column's own words needn't stand on the page. What does stand there may be the answer, whatever the column says.
+func (c *tableColumn) echoes(value string, lines []tableLine) bool {
+	is := squashed(value)
+	return c.Kind == tableWords && len(strings.Fields(value)) > 2 && strings.Contains(squashed(c.Counts), is) && !slices.ContainsFunc(lines, func(l tableLine) bool { return strings.Contains(squashed(l.text), is) })
+}
+
+// ofAnotherRe is a column for another thing of the row's kind: the one it's compared with, the one before it. A capital may be called like its
+// country, and a boat's full name like the boat.
+var ofAnotherRe = regexp.MustCompile(`(?i)\b(?:counterparts?|rivals?|competitors?|opponents?|equivalents?|alternatives?|predecessors?|successors?|compared (?:to|with|against)|held against|replaced(?: by)?|Vorgänger\w*|Nachfolger\w*|Gegenstück|prédécesseur|successeur|predecesor|sucesor|predecessore|successore)\b`)
+
+func (c *tableColumn) ofAnother() bool {
+	return c.Kind == tableWords && ofAnotherRe.MatchString(c.Name+" "+c.Counts)
+}
+
+// isCalled is whether some words are the thing's name, in one of its forms, and nothing else.
+func (t *tableThing) isCalled(words string) bool {
+	is := strings.Join(nameTokens(namesAsideRe.ReplaceAllString(words, " ")), " ")
+	return is != "" && slices.ContainsFunc(append([]string{t.name}, t.names...), func(n string) bool {
+		return strings.Join(nameTokens(namesAsideRe.ReplaceAllString(n, " ")), " ") == is
+	})
 }
 
 // aTitleRe is a column whose words begin with the thing's own name: "Sapling: A Brief History of the Woods".
