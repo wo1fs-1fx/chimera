@@ -23,8 +23,8 @@ import (
 //   - has a step take the window its model is loaded with, when that's big enough: another one would load it anew,
 //   - has a step wait outside of Ollama while what it needs would push out a model that's being used here, or somebody stands in
 //     the line already (turn). The line stays open for whatever fits beside. What somebody sent here from another computer waits
-//     there too, but for as long as it takes, and no step goes in ahead of it that it would then have to wait for, a script's
-//     neither,
+//     there too, but for as long as it takes, and no step of a run goes in ahead of it that it would then have to wait for, neither
+//     Hydra's nor a script's,
 //   - and lets go of a loaded model by itself once nothing here uses it any more and somebody stands in the line for its room, or
 //     stood there and was called off (move).
 //
@@ -293,7 +293,7 @@ type queueTurn struct {
 	enough int              // and the smallest that will do when it's there already; 0: that one
 	step   bool             // it can wait outside: nobody here sits in front of it,
 	person bool             // but somebody does at another computer, and waits for it (ollamaQueue.outside)
-	led    bool             // it's a step of a run that a script here leads: it goes there as a reply does, but not ahead of those
+	led    bool             // it's of a run, whose next one is ready at once: it lets such a message go first (passesLocked)
 	reply  bool             // it's for a reply that's written here (queuedAsk)
 	says   func(waits bool) // told that it does, and that it goes on
 }
@@ -318,7 +318,7 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 		at := q.replies(loaded)
 		q.mu.Lock()
 		place.window = window
-		stays := t.step && q.shutLocked(loaded, at, place) || (t.led || t.step && !t.person) && q.passesLocked(loaded, place)
+		stays := t.step && q.shutLocked(loaded, at, place) || t.led && q.passesLocked(loaded, place)
 		if !stays || err != nil || ctx.Err() != nil {
 			q.addLocked(place)
 			q.mu.Unlock()
@@ -389,8 +389,9 @@ func (q *ollamaQueue) shutLocked(loaded []ollamaPS, at map[string]int, place *qu
 }
 
 // passesLocked is whether a step that went to Ollama now would have a message from another computer wait for longer: one that waits
-// outside already, or has just gone there and still has no model. There would always be one more: a run has its next step at once,
-// Hydra's and a script's.
+// outside already, or has just gone there and still has no model. Only a run's steps are asked, Hydra's and a script's: there would
+// always be one more. Whatever else comes is over soon (the answer after a thought that was ended, Hydra's look at a message, a
+// question of Remus's), and standing back as well, it stood for up to 15 minutes beside a reply that kept its model loaded anyway.
 func (q *ollamaQueue) passesLocked(loaded []ollamaPS, place *queuedAsk) bool {
 	return slices.ContainsFunc(slices.Concat(q.outside, q.asks), func(o *queuedAsk) bool { return o.person && !o.got && q.apart(loaded, place, o) })
 }

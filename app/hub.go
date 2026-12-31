@@ -1853,9 +1853,9 @@ type submitReq struct {
 	Except   []string        `json:"except,omitempty"`    // nor on these: they're at it already, or it came to nothing there (hydra_pile_parts.go)
 
 	// Person: somebody has sent this and waits for it, so a computer that's busy with replies of its own keeps it until its turn
-	// comes, however long that takes, and lets no step go in ahead of it (ollamaQueue.turn). What Chimera asks by itself (Remus's
-	// questions, a model's to another one, the library's checks) and a script's steps go without it, and come back after a while.
-	// So does everything from an older Chimera, which doesn't know the word, or through a host with one, which drops it.
+	// comes, however long that takes, and lets no step of a run go in ahead of it (ollamaQueue.turn). What Chimera asks by itself
+	// (Remus's questions, a model's to another one, the library's checks) and a script's steps go without it, and come back after a
+	// while. So does everything from an older Chimera, which doesn't know the word, or through a host with one, which drops it.
 	Person bool `json:"person,omitempty"`
 	// Led: it's a step of a run (generation.led), whose next one is ready as soon as there's a place. On its own computer it goes
 	// ahead of others as a chat here does, but not of a message that somebody waits for.

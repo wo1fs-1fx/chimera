@@ -327,7 +327,7 @@ func (a *App) localPrompt(ctx context.Context, req submitReq, note string, emit 
 		a.engines.roomForOllama(ctx, m.Name, func(s string) { emit(genEvent{Type: "status", Reason: s}) })
 	}
 	// It goes in the window its model is loaded with when that's big enough, and a step waits while another model is being used here.
-	want := queueTurn{model: m.Name, window: numCtx, step: req.TaskWork, led: req.Led, reply: !req.TaskWork, says: func(waits bool) {
+	want := queueTurn{model: m.Name, window: numCtx, step: req.TaskWork, led: req.TaskWork || req.Led, reply: !req.TaskWork, says: func(waits bool) {
 		emit(genEvent{Type: "status", Reason: map[bool]string{true: queueWaits(cfg.DeviceName), false: "Goes on"}[waits]})
 	}}
 	if n, ok := optNumber(req.Options["num_ctx"]); ok { // Hydra's question before a reply names the window that will have

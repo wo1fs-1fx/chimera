@@ -30,6 +30,7 @@ type lineOllama struct {
 	asked  []string                 // and each question, as it got its model
 	holds  map[string]chan struct{} // a question with these words is written on until this is closed
 	speeds map[string]int           // how many tokens a second it says it wrote for a question with these words
+	mulls  string                   // its models think, about a question with these words on and on (thinks)
 }
 
 type lineRunner struct {
@@ -182,7 +183,12 @@ func (o *lineOllama) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write([]byte(`{"models":[` + strings.Join(all, ",") + `]}`))
 	case "/api/show":
-		w.Write([]byte(`{"capabilities":["completion"],"model_info":{"general.architecture":"q","q.context_length":262144,"q.block_count":10,"q.attention.head_count":8,"q.attention.head_count_kv":8,"q.attention.key_length":64}}`))
+		can := `"completion"]`
+		if o.mu.Lock(); o.mulls != "" {
+			can = `"completion","thinking"],"thinking":{"values":[false,"low","high"],"default":"low"}`
+		}
+		o.mu.Unlock()
+		w.Write([]byte(`{"capabilities":[` + can + `,"model_info":{"general.architecture":"q","q.context_length":262144,"q.block_count":10,"q.attention.head_count":8,"q.attention.head_count_kv":8,"q.attention.key_length":64}}`))
 	case "/api/ps":
 		o.mu.Lock()
 		defer o.mu.Unlock()
@@ -203,6 +209,7 @@ func (o *lineOllama) serve(w http.ResponseWriter, r *http.Request) {
 			Prompt   string        `json:"prompt"`
 			Messages []ChatMessage `json:"messages"`
 			Keep     any           `json:"keep_alive"`
+			Think    any           `json:"think"`
 			Options  struct {
 				NumCtx int `json:"num_ctx"`
 			} `json:"options"`
@@ -227,13 +234,13 @@ func (o *lineOllama) serve(w http.ResponseWriter, r *http.Request) {
 		if len(q.Messages) > 0 {
 			words, _, _ = strings.Cut(q.Messages[len(q.Messages)-1].Content, "\n") // (without Chimera's lines on the time and such)
 		}
-		o.answer(w, r, q.Model, q.Options.NumCtx, keep, words)
+		o.answer(w, r, q.Model, q.Options.NumCtx, keep, words, q.Think != false)
 	default:
 		w.Write([]byte(`{}`))
 	}
 }
 
-func (o *lineOllama) answer(w http.ResponseWriter, r *http.Request, name string, window int, keep time.Duration, words string) {
+func (o *lineOllama) answer(w http.ResponseWriter, r *http.Request, name string, window int, keep time.Duration, words string, thinks bool) {
 	o.mu.Lock()
 	x := o.runs[name]
 	loaded := int64(1e8)
@@ -262,7 +269,14 @@ func (o *lineOllama) answer(w http.ResponseWriter, r *http.Request, name string,
 	o.mu.Lock()
 	o.asked = append(o.asked, fmt.Sprintf("%s %d %s", name, window, words))
 	hold, speed := o.holds[words], max(o.speeds[words], 40)
+	thinks = thinks && words == o.mulls
 	o.mu.Unlock()
+	for i := 0; thinks && i < onAndOn && r.Context().Err() == nil; i++ {
+		fmt.Fprintf(w, `{"message":{"role":"assistant","content":"","thinking":%q}}`+"\n", mullsOver(i))
+		if w.(http.Flusher).Flush(); i%100 == 99 {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
 	fmt.Fprintf(w, `{"message":{"role":"assistant","content":"So "}}`+"\n")
 	w.(http.Flusher).Flush()
 	if hold != nil {
@@ -296,6 +310,16 @@ func (o *lineOllama) free() {
 		}
 		delete(o.holds, k)
 	}
+}
+
+// thinks has its models think, about a question with these words on and on unless they're told not to.
+func (o *lineOllama) thinks(a *App, words string) {
+	o.mu.Lock()
+	o.mulls = words
+	o.mu.Unlock()
+	clear(a.ollama.cache) // it has looked already what they can
+	a.ollama.lastTags = time.Time{}
+	a.ollama.check()
 }
 
 // got is whether a question with these words has its model, and in which window.
@@ -662,21 +686,25 @@ func TestStepsForOneModelGoTogether(t *testing.T) {
 }
 
 // A chat of this computer's own person goes to Ollama whatever is being used, also when the network's host gave it to this
-// computer. One of somebody else's waits like any step, but until its turn comes when it says that they wait for it.
+// computer. One of somebody else's waits like any step, but until its turn comes when it says that they wait for it. And a run's steps
+// let what waits like that go first, wherever they come from.
 func TestWhoWaitsOutside(t *testing.T) {
 	_, a := newLineOllama(t)
 	for _, x := range []struct {
-		step          Assignment
-		waits, person bool
+		step               Assignment
+		waits, person, led bool
 	}{
-		{Assignment{RequesterDevice: "Studio", Person: true}, false, true},
-		{Assignment{RequesterDevice: "Studio"}, false, false}, // an older host has dropped the word
-		{Assignment{RequesterDevice: "Studio", TaskWork: true}, true, false},
-		{Assignment{RequesterDevice: "Laptop", Person: true}, true, true},
-		{Assignment{RequesterDevice: "Laptop"}, true, false},
+		{Assignment{RequesterDevice: "Studio", Person: true}, false, true, false},
+		{Assignment{RequesterDevice: "Studio"}, false, false, false}, // an older host has dropped the word
+		{Assignment{RequesterDevice: "Studio", Led: true}, false, false, true},
+		{Assignment{RequesterDevice: "Studio", TaskWork: true}, true, false, true},
+		{Assignment{RequesterDevice: "Laptop", Person: true}, true, true, false},
+		{Assignment{RequesterDevice: "Laptop"}, true, false, false}, // a question of Remus's, or somebody's message from an older Chimera
+		{Assignment{RequesterDevice: "Laptop", Led: true}, true, false, true},
+		{Assignment{RequesterDevice: "Laptop", TaskWork: true}, true, false, true},
 	} {
-		if got := a.node.stepTurn(&x.step, &relay{}); got.step != x.waits || got.person != x.person {
-			t.Errorf("%+v: waits %v, somebody for it %v", x.step, got.step, got.person)
+		if got := a.node.stepTurn(&x.step, &relay{}); got.step != x.waits || got.person != x.person || got.led != x.led {
+			t.Errorf("%+v: waits %v, somebody for it %v, lets others go first %v", x.step, got.step, got.person, got.led)
 		}
 	}
 }
@@ -728,6 +756,52 @@ func TestNoStepPassesAMessageThatWaitsOutside(t *testing.T) {
 		t.Errorf("its own step: %+v", ev)
 	}
 	stepsOver(t, a)
+}
+
+// heldUp has a long reply of Studio's own person go on with one of the big models, and a message that somebody sent from Laptop wait
+// outside there for the other.
+func (o *lineOllama) heldUp(t *testing.T, studio, laptop *App) {
+	t.Helper()
+	o.hold("Tell me a story.")
+	o.chats(t, studio, "big:q4", "Tell me a story.")
+	o.written(t, "Tell me a story.")
+	if _, err := laptop.gens.Start(chatReq{Message: "What about mine?", Model: "big:q8", Target: "studio", NoNotes: true, NoWeb: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitWithin(t, "the message waits outside", 5*time.Second, func() bool { return len(outsideOf(studio)) == 1 })
+}
+
+// Only a run's steps stand back for a message that waits outside. What comes once goes into a model that's loaded there, and that a
+// long reply keeps loaded anyway: Hydra's look at another message, and that one's answer once its thinking was ended. They stood there
+// for up to 15 minutes, though the message they were for goes straight in itself.
+func TestWhatComesOnceDoesntStandBackForAMessage(t *testing.T) {
+	o, studio := newLineOllama(t)
+	o.thinks(studio, "Write about a fox")
+	_, laptop := lineNet(t, studio, "")
+	hereUntil(t, "Laptop knows that they think", func() bool {
+		signal1(laptop.node.beatNow)
+		return laptop.canStopThinking("big:q4", "studio", false)
+	})
+	o.heldUp(t, studio, laptop)
+	for what, req := range map[string]chatReq{
+		"a message that Hydra looks at":             {Message: seasons, Model: "big:q4", Target: "studio", Hydra: true},
+		"the answer after a thought that was ended": {Message: "Write about a fox"}, // with Best available
+	} {
+		t.Run(what, func(t *testing.T) {
+			req.NoNotes, req.NoWeb = true, true
+			gen, err := laptop.gens.Start(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitWithin(t, "it's written", 10*time.Second, func() bool { return !laptop.gens.writes(gen) })
+			if _, m := whenKept(t, laptop, gen); m.Content != "So be it." || m.Device != "Studio" || req.Hydra == (len(m.Rounds) > 0) {
+				t.Errorf("%q on %s after %d thoughts that were ended, %q", m.Content, m.Device, len(m.Rounds), m.Error)
+			}
+		})
+	}
+	if len(outsideOf(studio)) != 1 {
+		t.Error("the message doesn't wait any more, so nothing was tried")
+	}
 }
 
 // Nobody else can answer what was sent to a model picked here, so it isn't given back after a while either, as a step is: that
@@ -1106,14 +1180,14 @@ func TestNoStepSlipsInAsAMessageGoesToOllama(t *testing.T) {
 	waitSaved(t, a, o.chats(t, a, "big:q4", "Tell me a story.")) // it's loaded, and nobody is at it any more
 	q, ctx := a.ollama.queue, context.Background()
 	message := q.begin(ctx, q.turn(ctx, queueTurn{model: "big:q8", window: 32768, step: true, person: true}), "big:q8", nil)
-	for _, x := range []queueTurn{{led: true}, {step: true}} {
+	for _, x := range []queueTurn{{led: true}, {led: true, step: true}} {
 		x.model, x.window = "big:q4", 131072
 		said, in := make(chan bool, 9), make(chan *queuedAsk, 1)
 		x.says = func(waits bool) { said <- waits }
 		go func() { in <- q.turn(ctx, x) }()
 		select {
 		case <-in:
-			t.Errorf("one went in ahead of it (a script's: %v)", x.led)
+			t.Errorf("one went in ahead of it (a script's: %v)", !x.step)
 			continue
 		case <-said:
 		}
@@ -1122,7 +1196,7 @@ func TestNoStepSlipsInAsAMessageGoesToOllama(t *testing.T) {
 		case step := <-in:
 			q.over(ctx, step, 0)
 		case <-time.After(5 * time.Second):
-			t.Fatalf("one waits on (a script's: %v)", x.led)
+			t.Fatalf("one waits on (a script's: %v)", !x.step)
 		}
 		q.mu.Lock()
 		message.got = false
