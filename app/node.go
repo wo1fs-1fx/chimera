@@ -1054,9 +1054,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			handBack(why)
 			return
 		}
-		came := time.Now()
 		place := n.app.ollama.queue.turn(ctx, n.stepTurn(a, out))
-		outside := time.Since(came)
 		if place == nil {
 			stood()
 			close(stopRelay)
@@ -1072,7 +1070,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 			n.mu.Unlock()
 		})
 		held := stood()
-		stats.HeldMS = (held + outside).Milliseconds()
+		stats.HeldMS = (held + place.outside).Milliseconds()
 		close(stopRelay)
 		<-relayDone
 
@@ -1082,7 +1080,7 @@ func (n *Node) runStep(c *HubClient, a *Assignment) {
 		fctx, fc := context.WithTimeout(context.Background(), 10*time.Second)
 		defer fc()
 		if err == nil {
-			if hardlyHeld(held, time.Since(began)-outside) { // else it was slower than the model is
+			if hardlyHeld(held, time.Since(began)-place.outside) { // else it was slower than the model is
 				n.app.perf.Record(a.Model, stats)
 			}
 			if cerr := c.handIn(a.StepID, stats, nil, out); cerr != nil {

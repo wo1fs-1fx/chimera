@@ -452,6 +452,12 @@ func TestAStepForAnotherModelWaitsOutside(t *testing.T) {
 	if l := said(); l[len(l)-1] != "Goes on" {
 		t.Errorf("it said %q", l)
 	}
+	// How long it waited is time stood still for whoever weighs how long a step takes there, and none where it didn't wait.
+	if p := a.ollama.queue.turn(context.Background(), queueTurn{model: "big:q8", window: 32768, step: true}); p.outside != 0 {
+		t.Errorf("one that goes straight in has waited for %v", p.outside)
+	} else {
+		a.ollama.queue.over(context.Background(), p, 0)
+	}
 }
 
 // Called off while it waits outside, it leaves nothing behind.

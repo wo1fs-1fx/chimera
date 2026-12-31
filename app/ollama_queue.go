@@ -46,6 +46,8 @@ type queuedAsk struct {
 	got    bool      // Ollama has answered: its model is there
 	beside bool      // others were at it meanwhile
 	soon   *time.Timer
+
+	outside time.Duration // how long it had to wait before it went there (turn)
 }
 
 // ollamaQueue is what goes on in it.
@@ -281,6 +283,7 @@ func (q *ollamaQueue) turn(ctx context.Context, t queueTurn) *queuedAsk {
 			q.addLocked(place)
 			q.mu.Unlock()
 			if told {
+				place.outside = time.Since(began)
 				t.says(false)
 			}
 			return place
