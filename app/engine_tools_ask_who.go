@@ -22,9 +22,10 @@ package main
 //     whole answer, and it ends when its window is full.
 //   - A computer that says nothing for minutes, breaks off or answers with nothing loses the question to another one, and so does one
 //     that stands still for its own person for longer than it had been writing, or till the other one would hardly get it done any
-//     more. When only a small model is free, that one has it after two minutes. When nobody else can have it, it stays where it is:
-//     only a computer that says nothing at all, not even that its own person comes first, is given up before the question's time is.
-//     When nobody gives a whole answer, the longest there is of one is the answer. Nobody else waits for it meanwhile.
+//     more. When only a small model is free, that one has it after two minutes. Whoever a question is called off for is taken from that
+//     moment on. When nobody else can have it, it stays where it is: only a computer that says nothing at all, not even that its own
+//     person comes first, is given up before the question's time is. When nobody gives a whole answer, the longest there is of one is
+//     the answer. Nobody else waits for it meanwhile.
 
 import (
 	"cmp"
@@ -95,7 +96,8 @@ type askOne struct {
 	over         string // or that somebody else was asked than whom it named ("": they were)
 
 	waits, runs bool
-	at          askSeat   // who has it, while it runs
+	at          askSeat   // who has it, while it runs,
+	next        askSeat   // and whom it has been called off for, till it's let go there (leaves)
 	whom        string    // that computer's name, and its model's, as the host gave it out ("": not yet)
 	ran         string    //
 	since       time.Time // when that one was asked, or got it, and when the first one did
@@ -260,11 +262,17 @@ func (r *askRound) theirsNow() float64 {
 	return askOthers
 }
 
-// placesLocked is that for each of these computers, where a step of somebody else's is taken for so many seconds.
+// placesLocked is that for each of these computers, where a step of somebody else's is taken for so many seconds. A question that's on
+// its way to one has its place there already.
 func (r *askRound) placesLocked(ds []DeviceView, theirs float64) map[string]*askPlaces {
 	places := map[string]*askPlaces{}
 	for _, d := range ds {
 		places[d.ID] = r.placesOnLocked(d, theirs)
+	}
+	for _, q := range r.asks {
+		if p := places[q.next.d.ID]; p != nil {
+			p.take(q.next)
+		}
 	}
 	return places
 }
@@ -607,19 +615,29 @@ func mayMove(tries int, first time.Time) bool {
 	return tries < askTries && time.Since(first) < askTime/2
 }
 
-// elsewhere is whether another computer could begin a question right now that has been held up for so long where it is. One of the last
-// to be asked (askLast) counts only after two minutes: a small model doesn't take over because a big one pauses for half a minute, nor
-// does a computer that has given nothing in this reply. After that either is better than waiting till the question's time is up.
+// elsewhere is whether another computer could begin a question right now that has been held up for so long where it is.
 func (r *askRound) elsewhere(q *askOne, held time.Duration) bool {
-	s, ok := r.free(q)
-	return ok && (s.held < askLast || held > askTime/5)
-}
-
-// free is the computer that could begin a question right now, other than the one that has it. One that the step's next question gets
-// in a moment isn't free: whoever waits for a computer goes first, then those in line, in their order.
-func (r *askRound) free(q *askOne) (s askSeat, ok bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	_, ok := r.freeLocked(q, held)
+	return ok
+}
+
+// leaves is that too, for a question that's called off then: the computer is its own from this very moment on. Two questions that stood
+// still at one computer were both called off for the only one that was free, and the second had lost its place for nothing.
+func (r *askRound) leaves(q *askOne, held time.Duration) (ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	q.next, ok = r.freeLocked(q, held)
+	return ok
+}
+
+// freeLocked is the computer that could begin a question right now, other than the one that has it. One that the step's next question
+// gets in a moment isn't free: whoever is on its way to a computer goes first, then who waits for one, then those in line, in their
+// order. One of the last to be asked (askLast) counts only after two minutes: a small model doesn't take over because a big one pauses
+// for half a minute, nor does a computer that has given nothing in this reply. After that either is better than waiting till the
+// question's time is up.
+func (r *askRound) freeLocked(q *askOne, held time.Duration) (askSeat, bool) {
 	ds, pace := r.lenders(), r.app.jobPaceOf()
 	places := r.placesLocked(ds, r.theirsNow())
 	after := false
@@ -637,8 +655,11 @@ func (r *askRound) free(q *askOne) (s askSeat, ok bool) {
 	for id := range q.not {
 		o.not[id] = true
 	}
-	s, _, ok = o.pick(ds, places, pace, r.mute)
-	return s, ok && s.starts <= 0
+	s, _, ok := o.pick(ds, places, pace, r.mute)
+	if !ok || s.starts > 0 || s.held >= askLast && held <= askTime/5 {
+		return askSeat{}, false
+	}
+	return s, true
 }
 
 // answer has a question answered, and comes back when it is, when nobody can, or when the reply was stopped (ctx): what came of
@@ -646,7 +667,7 @@ func (r *askRound) free(q *askOne) (s askSeat, ok bool) {
 func (r *askRound) answer(ctx context.Context, q *askOne) {
 	defer func() {
 		r.mu.Lock()
-		q.runs, q.waits = false, false // also when this breaks off
+		q.runs, q.waits, q.next = false, false, askSeat{} // also when this breaks off
 		r.mu.Unlock()
 		q.takePart()
 		r.tell(genEvent{Type: "asking", Asking: &askNow{ID: q.n, Over: true}})
@@ -693,7 +714,7 @@ func (q *askOne) takePart() {
 // have the next.
 func (r *askRound) freed(ctx context.Context, q *askOne, again bool) {
 	r.mu.Lock()
-	q.runs, q.waits, r.came = false, again, time.Now()
+	q.runs, q.waits, q.next, r.came = false, again, askSeat{}, time.Now()
 	waits := slices.ContainsFunc(r.asks, func(o *askOne) bool { return o.waits })
 	r.mu.Unlock()
 	if waits && ctx.Err() == nil {
@@ -872,7 +893,7 @@ func (r *askRound) ask(ctx context.Context, q *askOne, s askSeat) (t askTry) {
 	// at would be thrown away for nobody.
 	moves := false
 	goes := func(held time.Duration) bool {
-		moves = mayMove(len(q.tries)+1, first) && r.elsewhere(q, held)
+		moves = mayMove(len(q.tries)+1, first) && r.leaves(q, held)
 		return moves
 	}
 	stood := "" // what it stood still for, when that ended it
@@ -905,11 +926,11 @@ wait:
 			mulls := !h.word.IsZero() && h.answer.Len() == 0 && time.Since(h.word) > askMulls
 			h.mu.Unlock()
 			switch been := time.Since(had); {
-			case actx.Err() != nil: // it has been called off
+			case actx.Err() != nil: // it's called off already (asked again, goes would find the new computer taken, by this very question)
 			case time.Since(first) >= askTime:
 				call(errAskLate)
 			case had.IsZero(): // in line: nobody is at it, so any that's free may have it
-				if in := time.Since(began); in > askStands && r.elsewhere(q, in) {
+				if in := time.Since(began); in > askStands && r.leaves(q, in) {
 					moves = true
 					call(errAskLine)
 				}
