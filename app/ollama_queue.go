@@ -266,14 +266,15 @@ func (q *ollamaQueue) replies(loaded []ollamaPS) map[string]int {
 }
 
 // repliesWith is how many replies for this computer's person are being written with a model of its Ollama now, one that's at its
-// tools too. A run's own steps aren't among them, nor one whose model waits for something to be made (standBy).
+// tools too. A run's own steps aren't among them, nor one whose model waits for something to be made (standBy), or has waited a
+// while for its person's answer: for the ten minutes a question stays open, a step for another model stood still behind it.
 func (g *GenManager) repliesWith(model string) (n int) {
 	if g == nil {
 		return 0
 	}
 	for _, gen := range g.going(func(*generation) bool { return true }) {
 		gen.mu.Lock()
-		if gen.status == "running" && !gen.waits && !gen.led && gen.meta.Local && normModel(gen.meta.Model) == normModel(model) {
+		if gen.status == "running" && !gen.waits && !gen.led && !gen.asksInVain() && gen.meta.Local && normModel(gen.meta.Model) == normModel(model) {
 			n++
 		}
 		gen.mu.Unlock()

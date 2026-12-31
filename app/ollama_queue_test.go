@@ -792,6 +792,25 @@ func TestAReplyAtItsToolsKeepsItsModel(t *testing.T) {
 		t.Error("it waits for something to be made, and holds the model")
 	}
 	gen.standBy(false)
+	asked := func(ago time.Duration) {
+		gen.mu.Lock()
+		defer gen.mu.Unlock()
+		if gen.ask = nil; ago > 0 {
+			gen.ask = &openAsk{ask: Ask{Until: time.Now().Add(askWait - ago)}}
+		}
+	}
+	asked(askedLong - 5*time.Second) // whoever is there answers in a moment, and the model is needed again
+	if used, reply := at(); !used || !reply {
+		t.Error("it has just asked its person something, and nobody seems to use the model")
+	}
+	asked(askedLong + time.Second)
+	if used, _ := at(); used {
+		t.Error("nobody has answered its question for a while, and it holds the model all the same")
+	}
+	asked(0)
+	if used, reply := at(); !used || !reply {
+		t.Error("it has its answer, and nobody seems to use the model")
+	}
 	gen.led = true // a run's own step
 	if used, _ := at(); used {
 		t.Error("a step is taken for a person's reply")
