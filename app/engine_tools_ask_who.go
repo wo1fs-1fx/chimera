@@ -608,7 +608,7 @@ func mayMove(tries int, first time.Time) bool {
 
 // elsewhere is whether another computer could begin a question right now that has been held up for so long where it is. One of the last
 // to be asked (askLast) counts only after two minutes: a small model doesn't take over because a big one pauses for half a minute, nor
-// does a computer that has given nothing in this reply. But better one of those than nobody, till the question's time is up.
+// does a computer that has given nothing in this reply. After that either is better than waiting till the question's time is up.
 func (r *askRound) elsewhere(q *askOne, held time.Duration) bool {
 	s, ok := r.free(q)
 	return ok && (s.held < askLast || held > askTime/5)
@@ -1034,7 +1034,8 @@ var (
 // askWantsComputers is somebody who wants each of their computers asked, or so many of them, in the languages askWantsModels knows:
 // then each stays the one its question names, a slow one too. In English they're said to be theirs, or a word of asking stands right
 // before them: "it has to look right on every computer", "a story about two computers" and "I have two computers" ask for nobody.
-// Machines and Macs only when they're theirs: "render each machine" is about something else.
+// Machines and Macs only when they're theirs: "render each machine" is about something else. In the other languages any computers will
+// do, though that takes in such a story too: the word of asking may stand far off there, or behind them ("alle Rechner fragen").
 var askWantsComputers = regexp.MustCompile(`(?:` +
 	`(?:\b(?:ask|let|give|tell)|(?:(?m:^)|[^\w\s]|\b(?:and|then|please|now|also|just|you(?:\s+to)?))\s*(?:have|use))\s+(?:(?:my|our|the|other)\s+){0,2}` +
 	`(?:each|every|all|both|two|three|four|five|[2-9])\s+(?:(?:one|single|of|the|other|different|two|three|four|five|[2-9])\s+){0,5}computers?|` +
