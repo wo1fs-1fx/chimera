@@ -7,6 +7,10 @@ package main
 // that isn't loaded, or a Head that does without ComfyUI starts there, ComfyUI is asked to let go of them
 // (its own POST /free), unless it's at work. Its next picture loads them again.
 //
+// What it holds is told by the card, not by its PyTorch's count alone: a newer ComfyUI keeps models that the count leaves
+// out. In the night to Dec 31 2026 a picture on FX4 was called off halfway, and for a quarter of an hour, until the next
+// whole job, its Qwen4 didn't start, with 6.7 GB of the card taken and next to nothing owned up to.
+//
 // On a Mac the GPU shares the computer's memory, and what runs there is checked by what's free.
 
 import (
@@ -25,6 +29,9 @@ import (
 const (
 	comfyHolds = 1 << 30         // less than this on the card isn't worth asking for
 	comfyWait  = 8 * time.Second // for it to let go
+	comfyHides = 3 << 30         // so much taken on the card, by whomever, may be models it doesn't own up to
+	comfyShows = 2 * time.Second // and if they're its own, some of it comes free within this
+	comfyStill = 450 * time.Millisecond
 )
 
 // comfyAt is where ComfyUI answers on this computer: where its Heads look for it (COMFYUI_URL), if that's here.
@@ -86,10 +93,12 @@ func comfyQueued(ctx context.Context) map[string]bool {
 // comfyCallOff has the person's own ComfyUI drop what a Head that was stopped has left there. was is what stood in its
 // queue as the Head began. Without it ComfyUI goes on with a job nobody waits for, and the next ones wait behind it: on
 // Dec 26 2026 a pile of books kept FX4's card busy long after its twelve minutes were up, and so did all that came after.
-func comfyCallOff(was map[string]bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), comfyWait)
+// Then ComfyUI lets go of the models it had for that Head. itsOwn: the Head works through ComfyUI, so they're there even when
+// it was stopped between two jobs.
+func comfyCallOff(was map[string]bool, itsOwn bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*comfyWait)
 	defer cancel()
-	var waiting []string
+	var stopped, waiting []string
 	for id, atWork := range comfyQueued(ctx) {
 		if _, had := was[id]; had {
 			continue
@@ -98,12 +107,41 @@ func comfyCallOff(was map[string]bool) {
 		if !atWork {
 			waiting = append(waiting, id)
 		} else if comfyAsk(ctx, comfyAt(), "POST", "/interrupt", string(body), nil) {
+			stopped = append(stopped, id)
 			log.Printf("gpu: a Head was stopped, so ComfyUI was told to stop its job")
 		}
 	}
 	if waiting != nil {
 		body, _ := json.Marshal(map[string][]string{"delete": waiting})
 		comfyAsk(ctx, comfyAt(), "POST", "/queue", string(body), nil)
+	}
+	if stopped == nil && !itsOwn {
+		return
+	}
+	// A Head has them let go of as its last act, and this one never came to that. Whoever has a job there meanwhile keeps them.
+	for ctx.Err() == nil {
+		var q struct {
+			Running []json.RawMessage `json:"queue_running"`
+			Pending []json.RawMessage `json:"queue_pending"`
+		}
+		if !comfyAsk(ctx, comfyAt(), "GET", "/queue", "", &q) || len(q.Pending) > 0 {
+			return
+		}
+		for _, raw := range q.Running {
+			var item []json.RawMessage
+			var id string
+			if json.Unmarshal(raw, &item) != nil || len(item) < 2 || json.Unmarshal(item[1], &id) != nil || !slices.Contains(stopped, id) {
+				return
+			}
+		}
+		if len(q.Running) == 0 {
+			comfyAsk(ctx, comfyAt(), "POST", "/free", `{"unload_models": true, "free_memory": true}`, nil)
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(150 * time.Millisecond):
+		}
 	}
 }
 
@@ -140,22 +178,27 @@ func (a *App) comfyLetGo(ctx context.Context, say func(string)) {
 		return
 	}
 	ask := func(method, p, body string, out any) bool { return comfyAsk(ctx, at, method, p, body, out) }
-	held := func() (n int64) { // what its PyTorch has of the cards
+	held := func() (own, card int64) { // what its PyTorch has of the cards, and what's taken of them by anybody (0: it doesn't say)
 		var s struct {
 			Devices []struct {
-				Torch int64 `json:"torch_vram_total"`
+				Torch int64  `json:"torch_vram_total"`
+				Total int64  `json:"vram_total"`
+				Free  *int64 `json:"vram_free"`
 			} `json:"devices"`
 		}
 		if !ask("GET", "/system_stats", "", &s) {
-			return 0
+			return 0, 0
 		}
 		for _, d := range s.Devices {
-			n += d.Torch
+			own += d.Torch
+			if d.Free != nil {
+				card += max(0, d.Total-*d.Free)
+			}
 		}
-		return n
+		return own, card
 	}
-	was := held()
-	if was < comfyHolds {
+	was, taken := held()
+	if was < comfyHolds && taken < comfyHides {
 		return
 	}
 	var q struct {
@@ -171,9 +214,18 @@ func (a *App) comfyLetGo(ctx context.Context, say func(string)) {
 	if !ask("POST", "/free", `{"unload_models": true, "free_memory": true}`, nil) {
 		return
 	}
-	for end := time.Now().Add(comfyWait); time.Now().Before(end) && ctx.Err() == nil; {
-		if held() < comfyHolds {
-			log.Printf("gpu: ComfyUI let go of %s of the graphics card for other work", humanBytes(was))
+	// It's done once its own count is down and the card has stopped coming free. What was somebody else's all along stays.
+	began, low, fell := time.Now(), taken, time.Now()
+	own, card := was, taken
+	for time.Since(began) < comfyWait && ctx.Err() == nil {
+		if own, card = held(); card < low {
+			low, fell = card, time.Now()
+		}
+		came, still := max(was, taken-low), time.Since(fell)
+		if own < comfyHolds && (card < comfyHides || still > comfyShows || came >= comfyHolds && still > comfyStill) {
+			if came >= comfyHolds {
+				log.Printf("gpu: ComfyUI let go of %s of the graphics card for other work", humanBytes(came))
+			}
 			return
 		}
 		select {
@@ -181,5 +233,5 @@ func (a *App) comfyLetGo(ctx context.Context, say func(string)) {
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
-	log.Printf("gpu: ComfyUI still holds %s of the graphics card", humanBytes(held()))
+	log.Printf("gpu: ComfyUI still holds %s of the graphics card", humanBytes(own))
 }

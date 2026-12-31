@@ -741,7 +741,7 @@ func (a *App) runPlugin(ctx context.Context, stepID, id string, input []byte, pr
 		was := comfyQueued(cctx)
 		defer func() {
 			if cctx.Err() != nil && was != nil {
-				comfyCallOff(was)
+				comfyCallOff(was, slices.Contains(p.Manifest.Env, "COMFYUI_URL"))
 			}
 		}()
 	}

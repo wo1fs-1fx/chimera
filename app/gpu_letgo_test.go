@@ -18,7 +18,10 @@ import (
 // was asked, in order. It lets go a moment after it's asked.
 type fakeComfy struct {
 	mu      sync.Mutex
-	holds   int64
+	holds   int64 // what its PyTorch owns up to
+	hides   int64 // what it has beside that
+	others  int64 // what others have of the card
+	tells   bool  // it says how much of the card is free
 	running int
 	asked   []string
 	when    time.Time // when it was asked to let go
@@ -34,12 +37,16 @@ func newFakeComfy(t *testing.T, holds int64) *fakeComfy {
 		c.asked = append(c.asked, r.Method+" "+r.URL.Path+" "+string(b))
 		switch r.URL.Path {
 		case "/system_stats":
-			json.NewEncoder(w).Encode(map[string]any{"devices": []any{map[string]any{"name": "cuda:0", "vram_total": 16 << 30, "torch_vram_total": c.holds}}})
+			card := map[string]any{"name": "cuda:0", "vram_total": 16 << 30, "torch_vram_total": c.holds}
+			if c.tells {
+				card["vram_free"] = int64(16<<30) - c.holds - c.hides - c.others
+			}
+			json.NewEncoder(w).Encode(map[string]any{"devices": []any{card}})
 		case "/queue":
 			json.NewEncoder(w).Encode(map[string]any{"queue_running": make([]int, c.running), "queue_pending": []int{}})
 		case "/free":
 			c.when = time.Now()
-			time.AfterFunc(300*time.Millisecond, func() { c.mu.Lock(); c.holds = 40 << 20; c.mu.Unlock() })
+			time.AfterFunc(300*time.Millisecond, func() { c.mu.Lock(); c.holds, c.hides = min(c.holds, 40<<20), 0; c.mu.Unlock() })
 		default:
 			http.NotFound(w, r)
 		}
@@ -93,6 +100,33 @@ func TestComfyUILetsGoOfTheCard(t *testing.T) {
 			t.Errorf("%s: it still holds %d when what needs the card starts", c.name, comfy.holds)
 		}
 		comfy.mu.Unlock()
+	}
+	// What its PyTorch doesn't count shows on the card: a picture that was called off had left 6.7 GB there, and FX4's model
+	// didn't start for a quarter of an hour (the night to Dec 31 2026). What somebody else has there costs one question, and no
+	// more than a moment.
+	for _, c := range []struct {
+		name          string
+		hides, others int64
+		want          int
+	}{
+		{"it hides seven gigabytes", gb(7), 200 << 20, 1},
+		{"it hides seven beside somebody else's five", gb(7), gb(5), 1},
+		{"it's all somebody else's", 0, gb(9), 1},
+		{"the desktop alone", 0, gb(1), 0},
+	} {
+		comfy := newFakeComfy(t, 200<<20)
+		comfy.hides, comfy.others, comfy.tells = c.hides, c.others, true
+		a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+		a.sys = roomySys
+		t0 := time.Now()
+		a.comfyLetGo(context.Background(), nil)
+		took := time.Since(t0)
+		comfy.mu.Lock()
+		left := comfy.hides
+		comfy.mu.Unlock()
+		if comfy.freed() != c.want || left != 0 || took > comfyShows+2*time.Second {
+			t.Errorf("%s: asked to let go %d times, %d still there, after %v", c.name, comfy.freed(), left, took)
+		}
 	}
 	// Nothing there, or an address that isn't this computer's: nothing is asked, and nothing waits.
 	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
@@ -337,13 +371,32 @@ func TestAStoppedHeadLeavesNoJobInComfyUI(t *testing.T) {
 			queue = append(queue, job{in.ID, in.Extra})
 			w.Write([]byte(`{}`))
 		case "/queue":
+			var in struct {
+				Delete []string `json:"delete"`
+			}
+			json.Unmarshal(b, &in)
+			queue = slices.DeleteFunc(queue, func(j job) bool { return slices.Contains(in.Delete, j.id) })
 			var all [2][]any
 			for i, j := range queue {
 				n := min(i, 1)
 				all[n] = append(all[n], []any{i, j.id, map[string]any{}, j.extra, []any{}})
 			}
 			json.NewEncoder(w).Encode(map[string]any{"queue_running": all[0], "queue_pending": all[1]})
-		case "/interrupt":
+		case "/interrupt": // it ends at its next step
+			var in struct {
+				ID string `json:"prompt_id"`
+			}
+			json.Unmarshal(b, &in)
+			time.AfterFunc(400*time.Millisecond, func() {
+				mu.Lock()
+				queue = slices.DeleteFunc(queue, func(j job) bool { return j.id == in.ID })
+				mu.Unlock()
+			})
+			w.Write([]byte(`{}`))
+		case "/free":
+			if len(queue) > 0 {
+				t.Errorf("told to let go of its models with %v in its queue", queue)
+			}
 			w.Write([]byte(`{}`))
 		default:
 			http.NotFound(w, r)
@@ -362,7 +415,8 @@ def put(id, extra=None):
 job = json.load(sys.stdin)["request"]
 put(job + "-first")
 put(job + "-second")
-put(job + "-theirs", {"extra_pnginfo": {"workflow": {"nodes": []}}})
+if job != "lone":
+    put(job + "-theirs", {"extra_pnginfo": {"workflow": {"nodes": []}}})
 sys.stderr.write(json.dumps({"event": "progress", "fraction": 0.5, "message": "at work"}) + "\n")
 sys.stderr.flush()
 if job != "short":
@@ -400,10 +454,23 @@ print(json.dumps({"ok": True, "summary": "made"}))
 	if slices.Sort(asked); strings.Join(asked, "\n") != `/interrupt {"prompt_id":"long-first"}`+"\n"+`/queue {"delete":["long-second"]}` {
 		t.Errorf("ComfyUI was told %q", asked)
 	}
+	// With nobody else there ComfyUI lets go of the models it had for the Head, once its job has ended: the Head does that
+	// itself as its last act, and this one never came to it. Else they keep the card from whatever starts there next.
+	asked, queue = nil, nil
+	mu.Unlock()
+	res := run("lone")
+	mu.Lock()
+	if want := []string{`/interrupt {"prompt_id":"lone-first"}`, `/queue {"delete":["lone-second"]}`, `/free {"unload_models": true, "free_memory": true}`}; !res.Cancelled || len(asked) != 3 || asked[2] != want[2] || !slices.Contains(asked, want[0]) || !slices.Contains(asked, want[1]) {
+		t.Errorf("with nobody else there: %+v, ComfyUI was told %q", res, asked)
+	}
 	// One of somebody else's is at work all the while: it isn't touched, and the Head's own only waited.
 	asked, queue = nil, []job{{"before", map[string]any{"client_id": "x"}}}
 	mu.Unlock()
-	res := run("late")
+	t0 := time.Now()
+	res = run("late")
+	if took := time.Since(t0); took > comfyWait {
+		t.Errorf("it waited %v for somebody else's job", took)
+	}
 	mu.Lock()
 	if !res.Cancelled || strings.Join(asked, "\n") != `/queue {"delete":["late-first","late-second"]}` && strings.Join(asked, "\n") != `/queue {"delete":["late-second","late-first"]}` {
 		t.Errorf("beside another's job: %+v, ComfyUI was told %q", res, asked)
