@@ -208,6 +208,28 @@ func TestTheRoomOfAStepIsSharedOut(t *testing.T) {
 	}
 }
 
+// That a reply has few calls left is said once, also when a step's calls go past the tenth from the end together.
+func TestFewCallsLeftIsSaidOnce(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	a.updateConfig(func(c *Config) {
+		c.HubAddress, c.Token, c.DeviceName, c.Owner = "http://127.0.0.1:1", "tok", "Studio", "Sam"
+	})
+	b := newAskBench(t, a, pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)))
+	b.does["a"], b.does["l"] = answersAfter(100*time.Millisecond), answersAfter(100*time.Millisecond)
+	ts := &toolSet{app: a, engine: "x", set: toolSetVersion, short: true, calls: toolCallsMax - 12}
+	told := 0
+	for _, task := range []string{"the rules", "the names"} {
+		for _, c := range runStep(ts, stepCalls("ask_computer", askTask(task), "ask_computer", askTask(task+", shorter"), "ask_computer", askTask(task+", longer"))) {
+			if strings.Contains(c.Result, "[Chimera: this reply can make 9 more tool calls.") {
+				told++
+			}
+		}
+	}
+	if told != 1 {
+		t.Errorf("said %d times", told)
+	}
+}
+
 // Questions go at the same time also with other calls between them, which run in their order. One that breaks off inside Chimera
 // costs only itself.
 func TestQuestionsAmongOtherCalls(t *testing.T) {
