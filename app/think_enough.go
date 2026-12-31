@@ -278,7 +278,7 @@ func (g *GenManager) promptThinking(ctx context.Context, gen *generation, r subm
 	}
 	gen.stepID = "" // its step is over: Stop stops what follows here
 	gen.mu.Unlock()
-	next := r
+	next, was := r, local
 	if next.Model, next.Target = meta.Model, ""; meta.Local || meta.Device == g.app.config().DeviceID {
 		local = true
 	} else {
@@ -292,7 +292,16 @@ func (g *GenManager) promptThinking(ctx context.Context, gen *generation, r subm
 	}
 	emit(genEvent{Type: "round", Round: &ToolRound{Thinking: thought, ThinkSecs: secs, PickUp: line}})
 	gen.emit(genEvent{Type: "status", Reason: enoughSays})
-	final = g.promptOn(ctx, gen, next, local, emit)
+	said := false
+	tell := func(ev genEvent) {
+		said = said || ev.Type == "delta" && ev.Content != ""
+		emit(ev)
+	}
+	final = g.promptOn(ctx, gen, next, local, tell)
+	if final.Type == "error" && !said && ctx.Err() == nil && next.Target != "" && r.Target == "" { // it has left the network since, say: whoever else can goes on from there
+		next.Model, next.Target = r.Model, ""
+		final = g.promptOn(ctx, gen, next, was, tell)
+	}
 	final.Tokens += pieces // what it thought before counts
 	return final
 }

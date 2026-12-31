@@ -324,6 +324,15 @@ func TestThinkingEndsOnAnotherComputer(t *testing.T) {
 			t.Errorf("target %q: what it went on from: %.200q", target, lastOf(reqs[1]))
 		}
 	}
+	// The answer after a thought that was ended is asked of the same computer. When that can't any more, whoever else can goes on.
+	o.next(mulls(toolsSay("Much later.")), toolsReply{status: 500, err: "it went away"}, toolsSay("A fox after all."))
+	gen, err := me.gens.Start(chatReq{Message: "Write about a fox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, reply := whenKept(t, me, gen); reply.Content != "A fox after all." || reply.Error != "" {
+		t.Errorf("%q, %q", reply.Content, reply.Error)
+	}
 }
 
 // The clock: 45 seconds count once it has thought for more than a few hundred tokens, so a slow computer's ordinary

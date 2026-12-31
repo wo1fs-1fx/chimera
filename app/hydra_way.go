@@ -172,7 +172,7 @@ func worksOnFiles(s *Session) bool {
 	own := s.Folder == ""
 	for i := range s.Messages {
 		m := &s.Messages[i]
-		if len(m.Attached) > 0 || m.Role == "user" && len(m.Files) > 0 || len(m.Rounds) > 0 {
+		if len(m.Attached) > 0 || m.Role == "user" && len(m.Files) > 0 || usedTools(m.Rounds) { // (a thought that was ended is a round too, and used none)
 			return true
 		}
 		if m.LongRun != nil && m.LongRun.Folder != "" { // made by Chimera, for what a run brought

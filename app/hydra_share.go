@@ -429,7 +429,7 @@ func (p *hydraSharing[T]) ended(j *hydraWork[T], g *hydraGo, v T, err error) {
 	others := slices.ContainsFunc(p.lanes, func(o hydraLane) bool { return o.computer() != key })
 	if others && p.mute[key] && !p.worksLocked(key) { // nobody waits for its word any more: it may try one after a rest (alone it goes on)
 		r := p.rests[key]
-		p.rests[key] = hydraRest{until: time.Now().Add(p.silent << min(r.times, 3)), times: r.times + 1}
+		p.rests[key] = hydraRest{until: time.Now().Add(min(p.silent<<min(r.times, 3), hydraNobody*2/3)), times: r.times + 1} // (longer, and the run would end without it: hydraNobody)
 	}
 	switch {
 	case j.over: // somebody else was quicker, or it was given up

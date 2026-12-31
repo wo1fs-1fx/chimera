@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -122,6 +123,45 @@ func TestPiecesWhereWindowsAreSmall(t *testing.T) {
 	s, r := hydraDone(t, a, gen.sessionID)
 	if r == nil || r.State != "done" || s.Messages[3].Content != "Funny.\n\nFunny.\n\nFunny." || time.Since(at) > 15*time.Second {
 		t.Errorf("%q in %+v after %v", s.Messages[3].Content, r, time.Since(at))
+	}
+}
+
+// A reply whose thinking was ended has a step without a tool in it: the chat isn't about files for that, and what comes next may
+// still go to all computers.
+func TestAThoughtThatWasEndedIsNoWorkOnFiles(t *testing.T) {
+	s := &Session{Messages: []SessionMessage{{Role: "user", Content: "Why is the sky blue?"}, {Role: "assistant", Content: "Because of the air.", Rounds: []ToolRound{{Thinking: "Light, air …", PickUp: enoughLine("Light, air …", false, false, carryOnRead)}}}}}
+	if worksOnFiles(s) {
+		t.Error("a thought that was ended counts as work on files")
+	}
+	s.Messages[1].Rounds[0].Calls = []ToolCall{{Name: "read_file"}}
+	if !worksOnFiles(s) {
+		t.Error("a file that was read doesn't")
+	}
+}
+
+// Whoever was silent rests, but never for so long that a run would end without it meanwhile.
+func TestNobodyRestsLongerThanARunWaits(t *testing.T) {
+	was, second := hydraNobody, hydraSecond
+	hydraNobody, hydraSecond = 600*time.Millisecond, time.Minute
+	t.Cleanup(func() { hydraNobody, hydraSecond = was, second })
+	silentSoon(t, 5*time.Second, 5*time.Second) // a rest would be that long
+	l := shareLead(t, hydraLane{device: "a", loaded: true}, hydraLane{device: "b", loaded: true})
+	var out sharedOut
+	got := hydraShare(l, hydraPool{Tries: 1}, []hydraJob[string]{out.job("x", func(ctx context.Context, on hydraLane, n int) (string, error) {
+		switch {
+		case on.device == "a" && n < 3:
+			tell(ctx, hydraWaits) // its person uses it
+			time.Sleep(60 * time.Millisecond)
+			return "", errors.New("it had to wait")
+		case on.device == "b":
+			time.Sleep(90 * time.Millisecond)
+			return "", errors.New("it broke")
+		}
+		tell(ctx, hydraSpoke)
+		return on.device, nil
+	})})
+	if got["x"] != "a" {
+		t.Errorf("%v, tried by %v", got, out.by["x"])
 	}
 }
 

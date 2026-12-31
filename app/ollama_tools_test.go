@@ -177,6 +177,9 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 			}
 			for i := 0; i < next.mulls && req["think"] != false && r.Context().Err() == nil; i++ {
 				json.NewEncoder(w).Encode(map[string]any{"message": map[string]any{"role": "assistant", "content": "", "thinking": mullsOver(i)}, "done": false})
+				if i%100 == 99 { // quick, but no quicker than somebody who listens over the network can say stop
+					time.Sleep(5 * time.Millisecond)
+				}
 				w.(http.Flusher).Flush()
 			}
 			for i, l := range next.lines {

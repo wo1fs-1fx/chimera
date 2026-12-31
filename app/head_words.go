@@ -139,11 +139,13 @@ func namesHead(text string, p PluginCandidate) bool {
 var (
 	headWordRe = regexp.MustCompile(`[\pL\pN]+(?:['.+#&-]+[\pL\pN]+)*|[^\s\pL\pN]`)
 	elisionRe  = regexp.MustCompile(`(^|[^\pL])(d|l|un|qu|nell|dell|all|dall|sull)'(\pL)`)
+	lowPolyRe  = regexp.MustCompile(`(?i)\b(low) (poly)\b`)
 	solidOfRe  = regexp.MustCompile(`\b(3-?d)-(\pL)`) // "3D-Modell"
 )
 
 // headWords are a message's words and marks in small letters, without its code and what it quotes.
 func headWords(text string) []string {
+	text = lowPolyRe.ReplaceAllString(text, "$1-$2") // "low poly", as many write it
 	return headWordRe.FindAllString(solidOfRe.ReplaceAllString(elisionRe.ReplaceAllString(notQuoted(askText(text)), "$1$2 $3"), "$1 $2"), -1)
 }
 
@@ -355,7 +357,7 @@ func sceneIn(w []string, thing string) bool {
 // ---------- a 3D model ----------
 
 var (
-	solidRe    = regexp.MustCompile(`^(?:3-?d(?:-.+)?|.+-3-?d|3-?dimensional|three-?dimensional|dreidimensional\pL*|tridimension\pL*|mesh|meshes|glb|gltf|stl|fbx|usdz|low-?poly|parametric|cad)$`)
+	solidRe    = regexp.MustCompile(`^(?:3-?d(?:-.+)?|.+-3-?d|3-?dimensional|three-?dimensional|dreidimensional\pL*|tridimension\pL*|mesh|meshes|glb|gltf|stl|fbx|usdz|low-?poly|parametric|cad|obj|ply)$`)
 	perhapsRe  = regexp.MustCompile(`^(?:print|prints|printable|printed|printing|sculpt|sculpture|figurine|asset|assets|prop|props|druck\pL*|drucken|imprim\pL*|stampa\pL*|figur|figurine)$`)
 	modelWords = headSet(`model models modell modelle modèle modèles modelo modelos modello modelli maquette maqueta`)
 	modelsIt   = headSet(`model modelliere modélise modela modella sculpt`)
@@ -557,14 +559,19 @@ var (
 	// writesIt has something written, and alsoSung is a song, which a tool may make with its words.
 	writesIt = regexp.MustCompile(`^(?:write|schreib(?:e)?|écris|escribe|scrivi)(?:$|[^\pL\pN])`)
 	alsoSung = regexp.MustCompile(`(?:^|[^\pL])(?:songs?|music|track|tune|melody|beat|jingle|rap|anthem|lullaby|ballad|soundtrack|instrumental|lied|musik|chanson|musique|canción|música|canzone|musica)(?:$|[^\pL])`)
-	notSung  = regexp.MustCompile(`(?:^|[^\pL])(?:lyrics|titles?|names?|reviews?|about (?:the|this|that) (?:song|track|music)|songtext|paroles|letra|testo)(?:$|[^\pL])`)
+	// notSung: what's wanted are its words, its name or what somebody thinks of it, and not the song.
+	notSung = regexp.MustCompile(`^(?:write|schreib(?:e)?|écris|escribe|scrivi)(?: (?:me|us|mir|uns|moi|nous|some|the|an?|new|good|funny|short|few|\d+|two|three|five|ten|song|einen?|die|den|das|les|des|une?|la|las|los|una?|il|le|gli))* (?:lyrics|titles?|names?|reviews?|songtexte?|liedtexte?|paroles|letras?|testo|testi)(?:$|[^\pL\pN])|(?:^|[^\pL])about (?:the|this|that) (?:song|track|music)(?:$|[^\pL])`)
 	// thenMakes: another sentence of the message wants something made, so it isn't only a question.
-	thenMakes = regexp.MustCompile(`[.?!\n]\s*(?:(?:please|then|now|and|also|bitte|dann) )*(?:draw|paint|sketch|make|create|generate|render|design|compose|sing|animate|zeichne|male|erstelle|mach|dessine|peins|fais|crée|dibuja|pinta|haz|crea|disegna|dipingi|fai|fammi)(?:$|[^\pL])`)
+	thenMakes = regexp.MustCompile(`(?:[.?!\n]\s*(?:(?:please|then|now|and|also|bitte|dann|(?:can|could|would|will) (?:you|we|u)) )*|,\s*(?:and )?(?:can|could|would|will) (?:you|we|u) (?:please )?)(?:draw|paint|sketch|make|create|generate|render|design|compose|sing|animate|zeichne|male|erstelle|mach|dessine|peins|fais|crée|dibuja|pinta|haz|crea|disegna|dipingi|fai|fammi)(?:$|[^\pL])`)
+	// politely stands before what somebody wants made, and sounds like a question: "is it possible to make a picture of …", "can we
+	// draw …". What follows says what it is.
+	politely = regexp.MustCompile(`^(?:(?:can|could|may|might|would) (?:we|i|you|u)(?: (?:please|also|just|maybe|perhaps))*|(?:is|would) it (?:be )?possible(?: for you)? to|is there (?:a|any) way (?:to|(?:you|we) (?:can|could)|for you to)|(?:are|would) you (?:be )?able to|do you think (?:you|we|u) (?:can|could)|est-ce que (?:tu|vous) (?:peux|pouvez|pourrais|pourriez)(?: (?:me|nous))?)(?: please)? ((?:get|have|make|draw|paint|create|generate|render|design|build|sketch|compose|sing|animate|sculpt|model|produce|faire|dessiner|peindre|créer)(?:$|[^\pL]))`)
 )
 
 // wantsTelling says whether a message wants to know something or have something written, and nothing made besides.
 func wantsTelling(text string) bool {
 	s := askManners.ReplaceAllString(strings.TrimLeft(notQuoted(askText(text)), " ¿¡\n\t"), "")
+	s = politely.ReplaceAllString(s, "$1")
 	switch {
 	case thenMakes.MatchString(s) || stillAsksFor.MatchString(s):
 		return false
