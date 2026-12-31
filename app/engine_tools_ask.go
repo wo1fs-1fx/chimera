@@ -129,6 +129,17 @@ func (ts *toolSet) askNames(a toolArgs, task string, others []DeviceView) (q *as
 	}
 	if base := modelBase(model); !has("") && len(base) > 3 { // written shorter: "gemma4" for gemma4:26b
 		q.names = func(name string) bool { return strings.HasPrefix(modelBase(name), base) }
+		whole := map[string]bool{} // those of them that the person wrote out: then it's these
+		for _, d := range others {
+			for _, m := range d.Models {
+				if q.names(m.Name) && saysName(words, m.Name) {
+					whole[normModel(m.Name)] = true
+				}
+			}
+		}
+		if len(whole) > 0 {
+			q.names = func(name string) bool { return whole[normModel(name)] }
+		}
 	}
 	switch {
 	case !has(""):
@@ -140,7 +151,9 @@ func (ts *toolSet) askNames(a toolArgs, task string, others []DeviceView) (q *as
 	default:
 		q.said, q.computer = fmt.Sprintf("[Chimera: %s doesn't have %s, so a computer that has it was asked.]\n", where, model), ""
 	}
-	if q.sureModel = saidModel(words, model); q.sureModel == nil && askWantsModels.MatchString(words) && !notThose.MatchString(words) {
+	if said := saidModel(words, model); said != nil { // (where both say "gemma4", there's no model whose whole name that is)
+		q.sureModel = func(name string) bool { return said(name) || q.names(name) }
+	} else if askWantsModels.MatchString(words) && !notThose.MatchString(words) {
 		q.sureModel = q.names
 	}
 	return q, "", ""

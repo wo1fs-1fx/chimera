@@ -767,6 +767,9 @@ func TestWhoIsAsked(t *testing.T) {
 		"a model of its on another computer": {[]DeviceView{attic, loft, cellar}, "reed:9b", "Attic", "", want{"l", "reed:9b"}, "Attic doesn't have reed:9b, so a computer that has it was asked."},
 		"and the person named the computer":  {[]DeviceView{attic, loft, cellar}, "reed:9b", "Attic", "Ask Attic.", want{"a", "river4:35b"}, "Attic doesn't have reed:9b, so another model there was asked."},
 		"written short":                      {[]DeviceView{attic, loft, cellar}, "reed", "", "", want{"l", "reed:9b"}, ""},
+		"as the person wrote it":             {[]DeviceView{attic, loft, cellar}, "cedar4", "", "Ask cedar4 for the rules.", want{"c", "cedar4:26b"}, ""},
+		"shorter still, both of them":        {[]DeviceView{attic, loft, cellar}, "cedar", "", "Ask Cedar for the rules.", want{"c", "cedar4:26b"}, ""},
+		"shorter than the person wrote it":   {[]DeviceView{attic, pc("s", "Shed", readyModel("cedar4:12b", 12, 90), readyModel("cedar4:26b", 26, 25))}, "cedar4", "", "Ask cedar4:26b for the rules.", want{"s", "cedar4:26b"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
