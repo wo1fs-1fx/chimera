@@ -1759,12 +1759,12 @@ func (h *Hub) handleComplete(w http.ResponseWriter, r *http.Request, d *hubDevic
 }
 
 // waitsForPlaceLocked says whether a computer would take st now if its model there had a place free. It has always waited in
-// that computer's Ollama then, for as long as that took. So does a message that somebody waits for while a computer's places are
-// taken, and one of those that have them only waits there itself.
+// that computer's Ollama then, for as long as that took. So does a message that somebody waits for, or a run's step, while a
+// computer's places are taken and one of those that have them only waits there itself: a script sends its step to nobody else.
 func (h *Hub) waitsForPlaceLocked(st *hubStep) bool {
 	for _, d := range h.st.Devices {
 		ready := h.readyLocked(d)
-		if !ready && !(st.Person && h.heldUpLocked(d)) {
+		if !ready && !((st.Person || st.Led) && h.heldUpLocked(d)) {
 			continue
 		}
 		if model, _, ok := h.fits(d, st); ok && (!ready || h.fullLocked(d, model)) {

@@ -221,12 +221,13 @@ func TestNothingIsGivenUpBehindAMessageThatWaits(t *testing.T) {
 	}
 }
 
-// Nor is a message that goes to a Head given up behind it ("draw me a fox"). What a reply asks a Head for has its 20 minutes, as before.
-func TestAMessageForAHeadIsntGivenUpBehindOneThatWaits(t *testing.T) {
+// Nor is a message that goes to a Head given up behind it ("draw me a fox"), nor a script's step, which the run would have lost. What a
+// reply asks a Head for has its 20 minutes, as before.
+func TestAHeadsMessageAndAScriptsStepArentGivenUpEither(t *testing.T) {
 	h, _ := testHubWithPlugins(t, shadowPlugin) // its computer takes one step at a time
 	h.stop = make(chan struct{})
 	later, over := time.Now().Add(time.Hour), make(chan struct{})
-	h.st.Devices["w"].lastSeen, h.tokens["tok-a"] = later, "a"
+	h.st.Devices["w"].lastSeen, h.st.Devices["w"].models, h.tokens["tok-a"] = later, []ModelInfo{midM}, "a"
 	h.steps["first"] = &hubStep{ID: "first", Status: "running", Assigned: "w", RunModel: "big:q8", Person: true, LastProgress: later, stillAt: time.Now(), subs: map[chan hubEvent]struct{}{}}
 	srv := httptest.NewServer(h.routes())
 	go func() { defer close(over); h.monitor() }()
@@ -242,7 +243,7 @@ func TestAMessageForAHeadIsntGivenUpBehindOneThatWaits(t *testing.T) {
 		gen := &generation{id: "g", status: "running", subs: map[chan genEvent]struct{}{}}
 		came <- laptop.runPluginChat(ctx, gen, chatReq{}, "Give it a soft studio shadow", nil, nil, &pluginChoice{PluginCandidate: PluginCandidate{ID: shadowPlugin.ID, Name: shadowPlugin.Name}})
 	}()
-	var message, asked *hubStep
+	var message, script, asked *hubStep
 	waitWithin(t, "the hub has it", 10*time.Second, func() bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -255,8 +256,13 @@ func TestAMessageForAHeadIsntGivenUpBehindOneThatWaits(t *testing.T) {
 			return false
 		}
 		message.Created = time.Now().Add(-queueTimeout - time.Minute)
-		asked = &hubStep{ID: "asked", Kind: "run_plugin", Plugin: message.Plugin, Input: message.Input, Status: "queued", RequesterID: "a", RequesterOwner: "Sam", Created: message.Created, Exclude: map[string]bool{}, subs: map[chan hubEvent]struct{}{}}
-		h.steps["asked"], h.queue = asked, append(h.queue, asked)
+		script = &hubStep{ID: "script", Model: midM.Name, Target: "w", Led: true}
+		asked = &hubStep{ID: "asked", Kind: "run_plugin", Plugin: message.Plugin, Input: message.Input}
+		for _, st := range []*hubStep{script, asked} {
+			st.Status, st.RequesterID, st.RequesterOwner, st.Created = "queued", "a", "Sam", message.Created
+			st.Exclude, st.subs = map[string]bool{}, map[chan hubEvent]struct{}{}
+			h.steps[st.ID], h.queue = st, append(h.queue, st)
+		}
 		return true
 	})
 	waitWithin(t, "what a reply asked for is given up", 10*time.Second, func() bool {
@@ -265,8 +271,10 @@ func TestAMessageForAHeadIsntGivenUpBehindOneThatWaits(t *testing.T) {
 		if asked.Err != "Waited too long for a free device." {
 			return false
 		}
-		if message.Status != "queued" { // (it was looked at in the same round)
-			t.Errorf("21 minutes after it was sent it's %s: %s", message.Status, message.Err)
+		for what, st := range map[string]*hubStep{"the message": message, "the script's step": script} { // (they were looked at in the same round)
+			if st.Status != "queued" {
+				t.Errorf("21 minutes after it was sent %s is %s: %s", what, st.Status, st.Err)
+			}
 		}
 		return true
 	})
