@@ -301,6 +301,13 @@ func (a *App) ollamaToolRoutes(mux *http.ServeMux) {
 		var out struct {
 			Offer bool   `json:"offer"`
 			For   string `json:"for,omitempty"` // which of its tools, when it isn't for something on this computer (asksToReach)
+			// Program: an open program the message wants something made in, by its id (programs.go), whether or not a chat can.
+			Program string `json:"program,omitempty"`
+		}
+		if ask := readHeadAsk(req.Text); ask.program != "" && !ask.words { // (a question about Blender, or a script for it, is answered in words)
+			if i := slices.IndexFunc(ownPrograms, func(p outsideProgram) bool { return p.Name == ask.program }); i >= 0 {
+				out.Program = ownPrograms[i].ID
+			}
 		}
 		if v := a.ollamaToolsView(a.annotate(a.ollama.Offered())); v != nil && v.Best != "" {
 			names := v.Names

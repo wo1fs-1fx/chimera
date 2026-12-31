@@ -4989,7 +4989,7 @@ function renderCalls() {
   setHTML($("#cmd-chips"), calls.map((c) => {
     const over = c.style ? ++styleCount > 1 : ++skillCount > 2;
     return `<button type="button" class="task-badge cmd-chip${over ? " over" : ""}" data-uncall="${esc(c.name)}" title="${over ? "Left out: a message takes one style and two skills. Click to take it out." : `Take /${esc(c.name)} out`}">${c.style ? swatchHTML(c.colors) : SKILL_ICON}<span>${esc(c.style ? `${styleName(c.name)} style` : c.name)}</span><span class="x">${CHI_CLOSE}</span></button>`;
-  }).join("") + (calls.length ? "" : hintHTML()) + (typeof toolsHintHTML === "function" ? toolsHintHTML() : ""));
+  }).join("") + (calls.length ? "" : hintHTML()) + (typeof toolsHintHTML === "function" ? toolsHintHTML() : "") + (typeof programHintHTML === "function" ? programHintHTML() : ""));
 }
 function composeCalls() {
   if (!skills.loaded && $("#prompt").value.includes("/")) { loadSkills().then(composeCalls); return; }
