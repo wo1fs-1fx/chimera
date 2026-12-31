@@ -4723,6 +4723,7 @@ function liveMessage(el) {
           m.gen_id = ev.gen_id;
           if (!chat.current) {
             chat.current = live.shown = ev.session_id; chat.folder = ""; chat.group = "";
+            chipsGoTo(ev.session_id);
             if (chat.vmcWanted) { chat.vmcPendingFor = ev.session_id; chat.vmcWanted = false; } // its visual memory goes on once this reply ends
           }
           m._session = ev.session_id; m.content = ""; m.thinking = "";
@@ -4840,7 +4841,7 @@ function liveTask(el) {
   return {
     on(ev) {
       switch (ev.type) {
-        case "started": chat.busy = { kind: "task", id: ev.task_id }; m.task_id = ev.task_id; if (!chat.current) chat.current = live.shown = ev.session_id; m.content = ""; break;
+        case "started": chat.busy = { kind: "task", id: ev.task_id }; m.task_id = ev.task_id; if (!chat.current) { chat.current = live.shown = ev.session_id; chipsGoTo(ev.session_id); } m.content = ""; break;
         case "task": m.task = ev.task; m._says = ""; break;
         case "status": if (!ev.ask) m._says = ev.reason || ""; break; // what it waits for, or that another window follows it
         case "delta": m.content += ev.content || ""; break;
@@ -5005,6 +5006,12 @@ function hintHTML() {
   return `<button type="button" class="task-badge cmd-chip cmd-hint" data-skill-hint="${esc(names)}" title="${esc(`${fits} what you're asking: ${all.map((c) => c.about || c.name).join("; and ")}. Click to ${adds ? "use" : "start from"} ${one ? "it" : "them"}, with ${slashes} in your message. Nothing is added unless you do.`)}">${SKILL_ICON}<span>${adds ? "Use" : "Start from"} ${esc(slashes)}?</span><span class="x" data-skill-nohint="${esc(names)}" title="Not ${one ? "this one" : "these"}" aria-label="Not ${one ? "this one" : "these"}">×</span></button>`;
 }
 
+// "Not in this chat" on a chip that offers something for the chat (tools.js, programs.js) holds for that chat and no other. One that its
+// first message is still to make has no id: what was said there goes along with it once it has one, and not into the next new chat.
+const chipsNot = new Map(); // the chips a chat wants none of, by its id, "" for the one that has none yet
+const chipNot = (chip) => (chipsNot.get(chat.current || "") || []).includes(chip);
+const chipNever = (chip) => { chipsNot.set(chat.current || "", [...(chipsNot.get(chat.current || "") || []), chip]); };
+const chipsGoTo = (id) => { if (id && chipsNot.has("")) chipsNot.set(id, chipsNot.get("")); chipsNot.delete(""); };
 // The chips for what the draft calls, and what it means for sending.
 function renderCalls() {
   const calls = draftCalls();
@@ -5896,6 +5903,7 @@ async function openSession(id) {
   if (chat.busy) detachStream(); // the reply goes on; this chat picks it up again when opened
   if (listNarrow() && chatBox().classList.contains("list-drawer")) setListShown(false); // a chat picked from the list over it
   chat.current = id;
+  chipsGoTo("");
   chat.fresh = false;
   chat.sess = chat.sessions.find((s) => s.id === id) || null;
   renderSessions();
@@ -5921,6 +5929,7 @@ function newChat(group = "") {
   if (chat.busy) detachStream();
   chat.current = null; chat.sess = null; chat.fresh = true;
   chat.folder = ""; chat.group = group; chat.noNotes = false; chat.docs = []; chat.noWeb = false; chat.vmcWanted = false; chat.toolsHere = undefined; chat.workIn = [];
+  chipsGoTo("");
   chatModelWait = null; chatModelSeq++; // this device's own pick, as before
   renderSessions();
   renderMessages(null);

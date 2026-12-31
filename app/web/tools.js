@@ -103,12 +103,12 @@ document.addEventListener("change", (e) => { if (e.target.closest("[data-tools-o
 // has the chip under the message box, beside the one that suggests a skill, and so do files the model can't take
 // without its tools. The server says which messages (POST /api/tools/suggest, ollama_tools_offer.go). Nothing is
 // switched on unless it's clicked.
-const toolsHint = { offer: false, for: "", what: "", no: new Set(), timer: 0, seq: 0 }; // what: which tool, when it isn't for something on this computer
+const toolsHint = { offer: false, for: "", what: "", timer: 0, seq: 0 }; // what: which tool, when it isn't for something on this computer
 const toolsCanOffer = () => { const t = toolsModel(); return !!t && !t.why && !chatTools(); };
 function suggestToolsSoon() {
   clearTimeout(toolsHint.timer);
   const text = $("#prompt").value.trim();
-  if (!text || !toolsCanOffer() || toolsHint.no.has(chat.current || "new")) {
+  if (!text || !toolsCanOffer() || chipNot("tools")) {
     if (toolsHint.offer) { toolsHint.offer = false; renderCalls(); }
     toolsHint.for = "";
     return;
@@ -134,7 +134,7 @@ function suggestToolsSoon() {
   }, 600);
 }
 function toolsHintHTML() {
-  if (!toolsCanOffer() || toolsHint.no.has(chat.current || "new")) return "";
+  if (!toolsCanOffer() || chipNot("tools")) return "";
   const files = chat.files.length > 0 && !attachFits(); // attached, and it can't take them as it is
   if (!files && !(toolsHint.offer && $("#prompt").value.trim())) return "";
   const name = shortModel(toolsModel().name);
@@ -148,7 +148,7 @@ function toolsHintHTML() {
 $("#prompt").addEventListener("input", suggestToolsSoon);
 $("#sel-model").addEventListener("change", suggestToolsSoon);
 $("#cmd-chips").addEventListener("click", (e) => {
-  if (e.target.closest("[data-tools-nohint]")) { toolsHint.no.add(chat.current || "new"); toolsHint.offer = false; renderCalls(); $("#prompt").focus(); return; }
+  if (e.target.closest("[data-tools-nohint]")) { chipNever("tools"); toolsHint.offer = false; toolsHint.for = ""; renderCalls(); $("#prompt").focus(); return; }
   if (e.target.closest("[data-tools-hint]")) { setTools(true, false); $("#prompt").focus(); }
 });
 
