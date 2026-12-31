@@ -22,52 +22,6 @@ import (
 
 // ---------- joined and played ----------
 
-// ripe has a version joined beside the pieces: a first one as soon as it can be played, with a hero, two worlds, four
-// monsters and a weapon, or with one whole world more; and one more when every piece is there while others are made again.
-func (g *gameWork) ripe() {
-	best := g.best()
-	n := func(kind string) (n int) {
-		for k := range best {
-			if strings.HasPrefix(k, kind+"-") {
-				n++
-			}
-		}
-		return n
-	}
-	worlds, monsters, _, _, _ := g.thePlan().counts(true)
-	enough := false
-	if g.old == nil {
-		enough = best["hero"] != nil && n("world") >= min(2, worlds) && n("monster") >= min(4, monsters) && n("weapon") >= 1
-	} else if worlds > 0 { // one of the new worlds, with somebody in it and its boss
-		for _, w := range g.thePlan().Worlds {
-			lives, boss := 0, true
-			for _, m := range g.thePlan().Monsters {
-				if m.isNew && slices.Contains(m.Worlds, w.ID) && best["monster-"+m.ID] != nil {
-					lives++
-				}
-			}
-			for _, b := range g.thePlan().allBosses() {
-				if b.isNew && b.World == w.ID {
-					boss = best["boss-"+b.ID] != nil
-				}
-			}
-			enough = enough || w.isNew && best["world-"+w.ID] != nil && lives >= min(2, monsters) && boss
-		}
-	}
-	all := !slices.ContainsFunc(g.newKeys(), func(k string) bool { return best[k] == nil })
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	switch {
-	case g.l.stopped():
-	case enough && g.early == 0 && !all: // with everything there, the version with everything comes at once
-		g.early = 1
-		g.aside(func() { g.join(0, "A first version") })
-	case all && g.early < 2 && g.l.req.Better && !g.blind.Load():
-		g.early = 2
-		g.aside(func() { g.join(1, "A version with everything in it") })
-	}
-}
-
 // aside does something while the pieces go on.
 func (g *gameWork) aside(do func()) {
 	g.beside.Add(1)
@@ -79,15 +33,18 @@ func (g *gameWork) aside(do func()) {
 }
 
 // join puts together what there is, has the robot play it, opens the page, and puts it into the chat when it's all right.
-func (g *gameWork) join(rank int, name string) {
+func (g *gameWork) join(rank int, name string) { g.joins(g.l.ctx, rank, name, false) }
+
+// joins is join, until ctx is over. brief: it's looked at only shortly (putsIn).
+func (g *gameWork) joins(ctx context.Context, rank int, name string, brief bool) {
 	g.joining.Lock()
 	defer g.joining.Unlock()
-	if g.shown != nil && g.shown.rank >= rank || g.l.stopped() {
+	if g.shown != nil && (g.shown.rank > rank || g.shown.rank == rank && rank > 0) && !brief || ctx.Err() != nil {
 		return
 	}
-	ctx, began, best := g.l.ctx, time.Now(), g.best()
+	began, best := time.Now(), g.best()
 	tabs := gameChromes
-	if rank < 2 { // the pieces are still being tried
+	if rank < 2 && !brief { // the pieces are still being tried
 		tabs = 2
 	}
 	for k, m := range best {
@@ -102,12 +59,20 @@ func (g *gameWork) join(rank int, name string) {
 			g.last = firstOf(g.last, map[bool]string{true: "nothing came that works in it", false: "nothing came that a game can be made of"}[g.old != nil])
 			return
 		}
-		v := &gameVersion{rank: rank, plan: laid.plan, pieces: laid.pieces}
+		v := &gameVersion{rank: rank, plan: laid.plan, pieces: laid.pieces, made: maps.Clone(best), brief: brief}
 		if g.blind.Load() {
-			g.show(laid, v, name)
+			g.show(ctx, laid, v, name)
 			return
 		}
-		played, err := laid.played(ctx, tabs, time.Now().Add(95*time.Second))
+		var played *gamePlayed
+		var err error
+		if brief {
+			short := laid.with(laid.plan, nil)
+			short.hand = g.soFar(laid)
+			played, err = short.brief(ctx, tabs)
+		} else {
+			played, err = laid.played(ctx, tabs, time.Now().Add(95*time.Second))
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -150,7 +115,7 @@ func (g *gameWork) join(rank int, name string) {
 			g.last = why
 			return
 		}
-		g.show(laid, v, name)
+		g.show(ctx, laid, v, name)
 		return
 	}
 	g.last = "too many of its pieces break when they're joined"
@@ -381,7 +346,7 @@ func (g *gameWork) worse(v *gameVersion, faults []string) string {
 		return faults[0]
 	}
 	switch {
-	case v.played == nil: // nobody can play here
+	case v.played == nil, v.brief: // nobody can play here, or nobody has
 	case g.old != nil && !v.played.plays():
 		return "in one of its worlds more than half fell"
 	case g.shown != nil && v.played.worst() < .25 && v.played.worst() < g.shown.played.worst():
@@ -395,7 +360,7 @@ func (g *gameWork) worse(v *gameVersion, faults []string) string {
 
 // show puts a version into the chat. What somebody has in the folder isn't written over: their pieces stay, what they
 // changed in the three files every version writes goes along (hands), and as it was it's kept beside (keepsBefore).
-func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
+func (g *gameWork) show(ctx context.Context, laid *gameLaid, v *gameVersion, name string) {
 	dir, err := os.MkdirTemp(g.dir, "shown-*")
 	if err != nil {
 		return
@@ -422,7 +387,7 @@ func (g *gameWork) show(laid *gameLaid, v *gameVersion, name string) {
 	case made > 0:
 		there = folder
 	case g.old != nil && g.moves:
-		laid.goAlong(g.l.ctx, dir, files)
+		laid.goAlong(ctx, dir, files)
 	case g.old != nil:
 		there = g.old.from
 	}
@@ -536,7 +501,7 @@ func (g *gameWork) mend() {
 	best := g.best()
 	var missing []gameJob
 	for _, k := range g.newKeys() {
-		if best[k] == nil {
+		if best[k] == nil && !gameSmall(k) { // (the game does without what's small)
 			missing = append(missing, gameJob{k, 9})
 		}
 	}
@@ -620,6 +585,9 @@ func (g *gameWork) mended(ctx context.Context, on hydraLane, m *gameMade) (*game
 func (g *gameWork) end(err error) hydraEnd {
 	g.beside.Wait()
 	stopped := g.l.stopped()
+	if stopped {
+		g.putsIn()
+	}
 	v := g.shown
 	if v == nil {
 		why := g.last
@@ -703,7 +671,11 @@ func (g *gameWork) reply(v *gameVersion, stopped bool) string {
 	}
 	if left := g.missing(p); left != "" {
 		say(" %s", left)
-		if v.rank < 2 && !stopped && g.last != "" {
+		switch {
+		case g.last == "":
+		case stopped && !v.brief:
+			say(" More of it was finished, and it isn't here because of this: %s.", strings.TrimSuffix(g.last, "."))
+		case v.rank < 2 && !stopped:
 			say(" A version with more in it was made, and it isn't here because of this: %s.", strings.TrimSuffix(g.last, "."))
 		}
 	}
@@ -799,6 +771,8 @@ func (g *gameWork) triedOut(v *gameVersion) string {
 		return "**Not tried out:** there's no Chrome on this computer to play it in" + getChrome() + ", so nobody has checked it. A piece that breaks is left out by itself, and the game goes on."
 	case p == nil:
 		return "**Not tried out:** the hidden browser doesn't start on this computer just now, so nobody has checked it. A piece that breaks is left out by itself, and the game goes on."
+	case v.brief:
+		return "**Tried out:** only shortly, since it was stopped: a program played every world and every boss for a moment, and nothing broke. How hard it is wasn't measured for what came in last."
 	case p.of == 0:
 		return "**Tried out:** the page opens and begins, but nobody could play it to its end."
 	}

@@ -637,6 +637,11 @@ func (r *gameRobot) rest(out *gamePlayed) error {
 	}); err != nil {
 		return err
 	}
+	return r.broken(out)
+}
+
+// broken notes what broke in the tabs.
+func (r *gameRobot) broken(out *gamePlayed) error {
 	for _, t := range r.crew.all {
 		var left struct{ Breaks []gameBroke }
 		if err := t.ask("TRY.left()", 10*time.Second, &left); err != nil {

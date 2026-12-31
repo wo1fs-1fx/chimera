@@ -308,7 +308,7 @@ func TestNumbersAProgramCannotRead(t *testing.T) {
 	}
 }
 
-// Stop ends it within seconds, and keeps the last version that plays.
+// Stop ends it within seconds. What was finished after the first version goes in, and the reply says what's in it and what isn't.
 func TestHydraStopsAPixelGame(t *testing.T) {
 	if chromePath() == "" {
 		t.Skip("no Chrome here")
@@ -342,10 +342,16 @@ func TestHydraStopsAPixelGame(t *testing.T) {
 		}
 		took = time.Since(at)
 	})
-	if took > 6*time.Second {
+	if took > 12*time.Second {
 		t.Errorf("it took %v to stop", took)
 	}
-	if m := s.Messages[1]; r.State != "stopped" || r.Made != 1 || !strings.HasPrefix(m.Content, "It was stopped, so this is as far as it came. **Alba Run** is a pixel art game") || !strings.Contains(m.Content, "Planned and not there: ") || !isGame(r.Folder) {
+	if m := s.Messages[1].Content; r.Made != 2 || !strings.Contains(m, "5 monsters") || !strings.Contains(m, "1 boss (Alba Giant A). Planned and not there: The monster Alba Beast F.") || !strings.Contains(m, "**Tried out:** only shortly, since it was stopped") || strings.Contains(m, "played it from the beginning") {
+		t.Errorf("what was finished isn't in it: %s", m)
+	}
+	if g, err := readGame(r.Folder); err != nil || len(g.plan.Monsters) != 5 || g.plan.Boss == nil || g.pieces["boss-alba-giant-a"].file == nil || g.tune.boss["alba-giant-a"].HP == 0 {
+		t.Errorf("its folder: %+v, %v", g, err)
+	}
+	if m := s.Messages[1]; r.State != "stopped" || !strings.HasPrefix(m.Content, "It was stopped, so this is as far as it came. **Alba Run** is a pixel art game") || !strings.Contains(m.Content, "Planned and not there: ") || !isGame(r.Folder) {
 		t.Errorf("%s, brought %d times: %s", r.State, r.Made, m.Content)
 	}
 	if n := len(gameGate); n != 0 {

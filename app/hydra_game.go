@@ -216,10 +216,18 @@ type gameWork struct {
 
 	mu    sync.Mutex
 	made  map[string][]*gameMade // the versions of each piece that can be used
-	early int                    // how many versions were begun beside the pieces (ripe)
 	again time.Time              // until when pieces are made a second and a third time
 	lanes []hydraLane            // who is there, as last looked
 	seen  time.Time
+
+	doing    map[gameJob]*gameDoing // how it stands with each piece (hydra_game_grows.go)
+	needed   time.Time              // since when all is there that a game needs
+	early    int                    // 1: a first version was begun beside the pieces, 2: one with everything (ripe)
+	growing  bool                   // one is being made
+	begun    time.Time              // when that began,
+	newest   map[string]*gameMade   // and what there was then
+	callsOff context.CancelFunc     // calls off a newer one: soon there's a better one
+	pieced   bool                   // the pieces are over
 
 	beside  sync.WaitGroup // what goes on beside the pieces
 	tries   sync.WaitGroup // pieces that are being tried: who was called off may still be at it when the pieces are over
@@ -262,7 +270,9 @@ type gameVersion struct {
 	rank   int
 	plan   *gamePlan
 	pieces gamePieces
-	played *gamePlayed // nil: nobody could play it
+	made   map[string]*gameMade // which of the pieces were made for it
+	played *gamePlayed          // nil: nobody could play it
+	brief  bool                 // it was only looked at shortly, after Stop
 }
 
 func newGameWork(l *hydraLead) *gameWork {
@@ -332,6 +342,11 @@ func (g *gameWork) run() hydraEnd {
 		l.named(g.thePlan().Title + ", more of it")
 	}
 	g.makePieces()
+	g.mu.Lock()
+	if g.callsOff != nil && !l.req.Better { // the version with everything comes now
+		g.callsOff()
+	}
+	g.mu.Unlock()
 	g.beside.Wait()
 	if !l.stopped() && l.req.Better {
 		g.pick()
@@ -1005,37 +1020,55 @@ func (g *gameWork) makePieces() {
 			}
 		}
 	}
-	cost := 0.0
+	cost, doing := 0.0, map[gameJob]*gameDoing{}
 	for _, j := range list {
 		kind, _ := gamePieceOf(j.key)
 		cost += gameTokens[kind]
+		doing[j] = &gameDoing{title: g.stepOf(j), since: time.Now()}
 	}
 	g.l.phase("pieces", len(list), withClicks(g.thePlan().newest()))
 	defer g.l.phaseOver("pieces")
 	takes := time.Duration(cost/g.rate()) * time.Second
 	// The limit is for the case that nothing goes on any more. What's made again is over when the time is that was reckoned.
 	g.again = gameUntil(takes*3/2, 10*time.Minute, 2*time.Hour)
-	g.make("pieces", gameUntil(4*takes+3*g.longest(9000), 15*time.Minute, 8*time.Hour), list)
+	g.mu.Lock()
+	g.doing = doing
+	g.mu.Unlock()
+	ctx, over := context.WithCancel(g.l.ctx)
+	defer over()
+	go func() {
+		defer hydraNet("the look after a game's pieces", nil)
+		g.watches(ctx, over)
+	}()
+	g.make(ctx, gameUntil(4*takes+3*g.longest(9000), 15*time.Minute, 8*time.Hour), list)
+	g.mu.Lock()
+	g.pieced = true
+	g.mu.Unlock()
 }
 
-// make has whoever is free make the next. What's large goes to the quicker ones while one of them is there.
-func (g *gameWork) make(phase string, until time.Time, list []gameJob) {
+// make has whoever is free make the next, until enough is done. What's large goes to the quicker ones while one of them is
+// there, and a second one of something comes after the first ones of all.
+func (g *gameWork) make(enough context.Context, until time.Time, list []gameJob) {
 	var jobs []hydraJob[*gameMade]
 	for _, j := range list {
 		kind, _ := gamePieceOf(j.key)
 		large := slices.Contains([]string{"hero", "world", "boss", "shop"}, kind)
 		jobs = append(jobs, hydraJob[*gameMade]{Key: fmt.Sprint(j.key, " ", j.try),
-			Fit: func(on hydraLane) bool { return !large || !g.slow(on) },
+			Fit: func(on hydraLane) bool {
+				return (!large || !g.slow(on) || g.wasStuck(j)) && (j.try == 1 || !g.firstsWait())
+			},
 			Do: func(ctx context.Context, on hydraLane) (*gameMade, error) {
-				if j.try > 1 && phase == "pieces" { // there's one of it: this is only for a better one
-					if time.Now().After(g.again) {
-						return nil, nil
+				return g.noted(ctx, j, func() (*gameMade, error) {
+					if j.try > 1 { // there's one of it: this is only for a better one
+						if time.Now().After(g.again) {
+							return nil, nil
+						}
+						var over context.CancelFunc
+						ctx, over = context.WithDeadline(ctx, g.again.Add(g.longest(6000)))
+						defer over()
 					}
-					var over context.CancelFunc
-					ctx, over = context.WithDeadline(ctx, g.again.Add(g.longest(6000)))
-					defer over()
-				}
-				return g.piece(ctx, on, phase, j, until)
+					return g.piece(ctx, on, "pieces", j, until)
+				})
 			},
 			Done: func(m *gameMade) {
 				if m != nil {
@@ -1044,7 +1077,7 @@ func (g *gameWork) make(phase string, until time.Time, list []gameJob) {
 				}
 			}})
 	}
-	hydraShare(g.l, hydraPool{Until: until}, jobs)
+	hydraShare(g.l, hydraPool{Until: until, Over: enough}, jobs)
 }
 
 func (g *gameWork) keep(m *gameMade) {
@@ -1087,13 +1120,22 @@ func (g *gameWork) worlds() gamePieces {
 	return out
 }
 
+// stepOf is what a piece's step is called.
+func (g *gameWork) stepOf(j gameJob) string {
+	title := g.thePlan().titleOf(j.key)
+	if j.try > 1 {
+		title += fmt.Sprintf(" (%d)", j.try)
+	}
+	return title
+}
+
 // piece is one computer's work on one piece: it writes it, a program tries it, and what that found goes back, three times
 // at most.
 func (g *gameWork) piece(ctx context.Context, on hydraLane, phase string, j gameJob, until time.Time) (best *gameMade, err error) {
 	kind, _ := gamePieceOf(j.key)
-	title := g.thePlan().titleOf(j.key)
-	if j.try > 1 && phase != "mend" {
-		title += fmt.Sprintf(" (%d)", j.try)
+	title := g.stepOf(j)
+	if phase == "mend" {
+		title = g.thePlan().titleOf(j.key)
 	}
 	q := hydraPrompt{Phase: phase, Title: title, Doing: "writing", Words: g.thePlan().brief(j.key, j.try), Most: g.most(on, 4000)}
 	look := 2
@@ -1106,6 +1148,7 @@ func (g *gameWork) piece(ctx context.Context, on hydraLane, phase string, j game
 	if err != nil {
 		return nil, err
 	}
+	g.spoke(j)
 	defer func() {
 		if best != nil && best.at != "" {
 			g.shows(said.Chat, g.thePlan().titleOf(j.key), best.at)
