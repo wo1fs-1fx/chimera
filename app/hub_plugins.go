@@ -254,7 +254,7 @@ var pluginWeakWords = map[string]bool{"picture": true, "pictures": true, "image"
 // the point ("generate an image of…"), so they stay.
 func pluginTerms(q string, withInput bool) []string {
 	var out []string
-	q = coloringRe.ReplaceAllString(q, "a picture, drawn, to color in") // no tool says that it makes coloring pages
+	q = coloringAs(q, "a picture, drawn, to color in") // no tool says that it makes coloring pages
 	for _, t := range tokenize(q) {
 		if withInput && pluginWeakWords[t] {
 			continue

@@ -88,6 +88,15 @@ var headMessages = []struct{ text, to string }{
 	{"sketch out a plan", ""},
 	{"sketch out a story about a fox", ""},
 	{"make a web page with coloring pages for kids", ""},
+	{"make a coloring page where my kid can click to fill in the colors", ""}, // to be colored on a screen, or here already: a model writes that
+	{"make a coloring page with buttons for the colors and a clear button", ""},
+	{"build me a coloring page my daughter can color in the browser", ""},
+	{"code a coloring page for kids with 5 pictures", ""},
+	{"the coloring page is blank, fix it", ""},
+	{"make an interactive coloring page", ""},
+	{"make a simple coloring page for the iPad", ""},
+	{"a coloring page where you pick a color and fill the shapes", ""},
+	{"mach mir ein interaktives Ausmalbild mit einem Drachen", ""},
 	// one object, also one that's to be used in a program afterwards
 	{"a 3D model of a chair", "model"},
 	{"a low-poly tractor as a GLB for Blender", "model"},
@@ -130,6 +139,11 @@ var headMessages = []struct{ text, to string }{
 	{"make a colouring sheet with a cat for my son", "image"},
 	{"mach mir ein Ausmalbild mit einem Einhorn", "image"},
 	{"une page de coloriage avec un dragon", "image"},
+	{"a coloring page with big shapes to fill in, that I can print", "image"},
+	{"make a coloring page of a frog on a lily pad", "image"}, // what's on it says nothing of a screen
+	{"a coloring page of a snowman with three buttons and a scarf", "image"},
+	{"a coloring page of a phone", "image"},
+	{"a coloring page of a football player scoring a touchdown", "image"},
 	{"a picture of my daughter with Maya at the beach", "image"}, // somebody, and not the program
 	{"paint Leo with Maya in the garden", "image"},
 	{"a picture of two hands in unity", "image"}, // together, and not in the program

@@ -136,19 +136,39 @@ func namesHead(text string, p PluginCandidate) bool {
 
 // ---------- words ----------
 
+// coloringPages is what a page to color in is called.
+const coloringPages = `(?:colou?ring[ -](?:book[ -])?(?:page|sheet)s?|page (?:de coloriage|à colorier)|coloriages?|página (?:para|de) colorear|pagina da colorare|ausmal(?:bild(?:er)?|seiten?)|malvorlagen?)`
+
 var (
 	headWordRe = regexp.MustCompile(`[\pL\pN]+(?:['.+#&-]+[\pL\pN]+)*|[^\s\pL\pN]`)
 	elisionRe  = regexp.MustCompile(`(^|[^\pL])(d|l|un|qu|nell|dell|all|dall|sull)'(\pL)`)
 	lowPolyRe  = regexp.MustCompile(`(?i)\b(low) (poly)\b`)
-	// coloringRe is a page to color in: a picture, and nothing that somebody writes.
-	coloringRe = regexp.MustCompile(`(?i)\b(?:colou?ring[ -](?:book[ -])?(?:page|sheet)s?|page (?:de coloriage|à colorier)|coloriages?|página (?:para|de) colorear|pagina da colorare|ausmal(?:bild(?:er)?|seiten?)|malvorlagen?)\b`)
-	solidOfRe  = regexp.MustCompile(`\b(3-?d)-(\pL)`) // "3D-Modell"
+	// coloringRe is a page to color in: a picture, and nothing that somebody writes. coloredThere is one that's to be colored on a screen, by what's
+	// done there, what it has and what it's for, or one that's here already: a model writes those. "A frog on a lily pad" and "a snowman with three
+	// buttons" only say what's on the picture.
+	coloringRe   = regexp.MustCompile(`(?i)\b` + coloringPages + `\b`)
+	coloredThere = gameWords(`(?:an)?(?:cli(?:ck|qu|c)|klick)\pL*|(?:can|could|by) (?:tap|touch)\pL*|(?:pick|choose|select)s? (?:(?:an?|the|her|his|their|your) )?colou?rs?|colou?r(?:ed)?(?: it)? online`,
+		`intera[ck]ti\pL*|interattiv\pL*|online colou?ring|undo|colou?r (?:palette|picker)|buttons? (?:for|to|that)|(?:page|sheet|clear|reset|save|print|colou?r)s?(?: with(?: \pL+)?)? buttons?`,
+		`browser|html5?|javascript|web ?(?:page|site|app)s?|apps?|(?:on|for|in|auf|für|sur|pour|en|para|su|sul|per) (?:(?:an?|the|my|our|his|her|their|dem|das|ein|une?|la|el|il) )?(?:ipads?|tablet\pL*|phones?|computers?|laptops?|screens?|bildschirm)`,
+		`(?:code|program) (?:me |us )?(?:an?|some) (?:[\pL-]+ )?`+coloringPages, `(?:the|this|that|my|die|das|dieses?|meine?|la|cette|ma|esta|mi|questa) `+coloringPages)
+	solidOfRe = regexp.MustCompile(`\b(3-?d)-(\pL)`) // "3D-Modell"
 )
+
+// coloringAs has a page to color in called what it is: as, where that's one for paper, and a web page else.
+func coloringAs(text, as string) string {
+	if !coloringRe.MatchString(text) {
+		return text
+	}
+	if coloredThere.MatchString(text) {
+		as = "webpage"
+	}
+	return coloringRe.ReplaceAllString(text, as)
+}
 
 // headWords are a message's words and marks in small letters, without its code and what it quotes.
 func headWords(text string) []string {
 	text = lowPolyRe.ReplaceAllString(text, "$1-$2") // "low poly", as many write it
-	text = coloringRe.ReplaceAllString(text, "coloring-page")
+	text = coloringAs(text, "coloring-page")
 	return headWordRe.FindAllString(solidOfRe.ReplaceAllString(elisionRe.ReplaceAllString(notQuoted(askText(text)), "$1$2 $3"), "$1 $2"), -1)
 }
 
