@@ -605,6 +605,31 @@ func TestHalfAnAnswerIsWaitedForAndKept(t *testing.T) {
 	}
 }
 
+// Of two halves of an answer the longer one counts, by the name of whoever wrote it.
+func TestTheLongerHalfCounts(t *testing.T) {
+	a := newBenchAsker(t)
+	breaksOff := func(lines int) func(context.Context, submitReq, func(genEvent)) genEvent {
+		return func(_ context.Context, _ submitReq, say func(genEvent)) genEvent {
+			for i := range lines {
+				say(genEvent{Type: "delta", Content: fmt.Sprintf("Attic's rule %d: a card for every rule, and a rule for every card.\n", i+1)})
+			}
+			return genEvent{Type: "error", Error: "Attic went offline."}
+		}
+	}
+	for lines, want := range map[int]string{
+		90: "[Chimera: m:30b on Loft wasn't done when the 2 seconds were up (N s). So it went to the one below.]\nThe answer from m:30b on Attic, cut off there: Attic went offline:\nAttic's rule 1:",
+		4:  "[Chimera: m:30b on Attic couldn't do it: Attic went offline (N s). So it went to the one below.]\nThe answer from m:30b on Loft, cut off, since its 2 seconds were up:\nRule 1:",
+	} {
+		b := newAskBench(t, a.App, pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)))
+		askTime = 1500 * time.Millisecond
+		b.does["a"], b.does["l"] = breaksOff(lines), pausesFor(time.Minute, 0) // (a line every 50 ms: 30 at most)
+		got := a.asks("", askTask("the rules"))[0]
+		if got.Error || !strings.HasPrefix(noSecs(got.Result), want) || !strings.HasPrefix(got.Shown, map[bool]string{true: "Asked Attic's m:30b: the rules", false: "Asked Loft's m:30b: the rules"}[lines > 30]) {
+			t.Errorf("%d lines of the first one's: asked %v (%s), and the model gets: %s", lines, b.asked(), got.Shown, shortLine(got.Result, 400))
+		}
+	}
+}
+
 // A computer that has just come free is the next question's that waits: another one isn't called off for it.
 func TestAComputerThatsTakenNextIsntFree(t *testing.T) {
 	a := newBenchAsker(t)

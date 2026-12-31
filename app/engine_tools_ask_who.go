@@ -116,7 +116,7 @@ type askTry struct {
 	text                 string // its answer ("": none)
 	cut                  string // why that isn't whole ("": it is), or what there is of one (part)
 	why                  string // and why there's none, in words that go after its name
-	part                 string // what there was of one when it ended early: better than nothing, once nobody else can have the question
+	part                 string // what there was of one when it ended early ("": text is whole): better than nothing, once nobody else can have the question
 	final                genEvent
 	reached              bool // a computer had it
 	silent               bool // and never said a word
@@ -547,18 +547,22 @@ func (r *askRound) answer(ctx context.Context, q *askOne) {
 	}
 }
 
-// takePart makes an answer of what there was of one, when nobody has given a whole one.
+// takePart makes an answer of what there was of one, when nobody has given a whole one: the longest there is, whoever wrote it. One
+// that another computer had only just begun when the time was up doesn't push out the many words of the first.
 func (q *askOne) takePart() {
-	n := len(q.tries)
-	if n == 0 || q.tries[n-1].text != "" {
+	n, most := len(q.tries), -1
+	if n == 0 || q.tries[n-1].text != "" && q.tries[n-1].part == "" {
 		return
 	}
-	for i := n - 1; i >= 0; i-- {
-		if t := q.tries[i]; t.part != "" {
-			t.text = t.part
-			q.tries = append(slices.Delete(q.tries, i, i+1), t)
-			return
+	for i, t := range q.tries {
+		if t.part != "" && (most < 0 || len(t.part) >= len(q.tries[most].part)) {
+			most = i
 		}
+	}
+	if most >= 0 {
+		t := q.tries[most]
+		t.text = t.part
+		q.tries = append(slices.Delete(q.tries, most, most+1), t)
 	}
 }
 
@@ -771,7 +775,7 @@ wait:
 	switch called := why != nil; {
 	case ctx.Err() != nil:
 	case final.Type == "done" && text != "":
-		t.text, t.cut = text, ""
+		t.text, t.part, t.cut = text, "", ""
 		switch {
 		case final.Circles:
 			t.cut = "stopped where it began to say the same things over again"
@@ -779,7 +783,7 @@ wait:
 			t.cut = "cut off at its length limit"
 		}
 	case errors.Is(why, errAskLate) && t.part != "":
-		t.text, t.cut = t.part, "cut off, since its "+durWords(askTime)+" were up"
+		t.text, t.why, t.cut = t.part, "wasn't done when the "+durWords(askTime)+" were up", "cut off, since its "+durWords(askTime)+" were up"
 	case stood != "" && h.word.IsZero():
 		t.why, t.silent = "couldn't begin: "+stood, true
 	case stood != "":
