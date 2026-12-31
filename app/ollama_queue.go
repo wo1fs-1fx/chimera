@@ -395,6 +395,8 @@ func (q *ollamaQueue) shutLocked(loaded []ollamaPS, at map[string]int, place *qu
 // outside already, or has just gone there and still has no model. Only a run's steps are asked, Hydra's and a script's: there would
 // always be one more. Whatever else comes is over soon (the answer after a thought that was ended, Hydra's look at a message, a
 // question of Remus's), and standing back as well, it stood for up to 15 minutes beside a reply that kept its model loaded anyway.
+// A run rests beside such a reply too, though the message has to wait for that in any case: whatever went in meanwhile would still be
+// at it when the reply is over, and where somebody here writes on and off, the model would never be free for the message.
 func (q *ollamaQueue) passesLocked(loaded []ollamaPS, place *queuedAsk) bool {
 	return slices.ContainsFunc(slices.Concat(q.outside, q.asks), func(o *queuedAsk) bool { return o.person && !o.got && q.apart(loaded, place, o) })
 }

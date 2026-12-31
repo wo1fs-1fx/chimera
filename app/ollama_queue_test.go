@@ -718,7 +718,8 @@ func fromElsewhere(id, model string, window int, words string) *Assignment {
 
 // What somebody sends from another computer waits outside as a step does, and a run has the next step for the loaded model at
 // once, each time: so it would never have its turn. While it waits no step goes in that it would have to wait for, neither
-// from the network nor one of this computer's own. What fits beside it does.
+// from the network nor one of this computer's own, also not beside a reply that keeps its model loaded anyway: it would still be
+// at it when that's over. What fits beside the message does.
 func TestNoStepPassesAMessageThatWaitsOutside(t *testing.T) {
 	o, a := newLineOllama(t)
 	h := newHandedBack(t)
@@ -733,12 +734,19 @@ func TestNoStepPassesAMessageThatWaitsOutside(t *testing.T) {
 	go func() {
 		own <- a.runLocalPrompt(context.Background(), submitReq{Model: "big:q4", Messages: []ChatMessage{{Role: "user", Content: "One of its own."}}, NeedCtx: 9000, TaskWork: true}, "", func(genEvent) {})
 	}()
+	run, err := a.newRun(runReq{Title: "A script's", Phases: []RunPhase{{ID: "pieces", Name: "Pieces"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.gens.Start(chatReq{Message: "One of a script's.", Model: "big:q4", Here: true, NoNotes: true, NoWeb: true, Step: &runStepReq{Run: run.ID, Phase: "pieces", Title: "One"}}); err != nil {
+		t.Fatal(err)
+	}
 	a.node.runStep(h.c, queueStep("small", "small:4b", 8192, "A small piece."))
 	o.written(t, "A small piece.")
 	time.Sleep(5 * queueLook)
 	none := func(when string) {
 		t.Helper()
-		for _, words := range []string{"One piece.", "One of its own."} {
+		for _, words := range []string{"One piece.", "One of its own.", "One of a script's."} {
 			if got := o.got(words); got != "" {
 				t.Errorf("%s: “%s” went in ahead of the message, with %s", when, words, got)
 			}
@@ -752,6 +760,7 @@ func TestNoStepPassesAMessageThatWaitsOutside(t *testing.T) {
 	none("as the message got its turn")
 	answer()
 	o.written(t, "One piece.")
+	o.written(t, "One of a script's.")
 	if ev := <-own; ev.Type != "done" {
 		t.Errorf("its own step: %+v", ev)
 	}
