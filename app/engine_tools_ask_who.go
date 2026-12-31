@@ -493,21 +493,29 @@ func (r *askRound) giveLocked(q *askOne, s askSeat) {
 func (q *askOne) mayMove(tries int) bool { return tries < askTries && time.Since(q.first) < askTime/2 }
 
 // elsewhere is whether another computer could begin a question right now, and not one of the last to be asked (askLast): a small
-// model doesn't take over because a big one pauses for half a minute, nor does a computer that has given nothing in this reply.
+// model doesn't take over because a big one pauses for half a minute, nor does a computer that has given nothing in this reply. One
+// that the step's next question gets in a moment isn't free either.
 func (r *askRound) elsewhere(q *askOne) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	ds := r.lenders()
+	ds, pace := r.lenders(), r.app.jobPaceOf()
 	places := map[string]*askPlaces{}
 	for _, d := range ds {
 		places[d.ID] = r.placesLocked(d)
+	}
+	for _, w := range r.asks {
+		if w.waits && w != q {
+			if s, _, ok := w.pick(ds, places, pace, r.mute); ok {
+				places[s.d.ID].take(s)
+			}
+		}
 	}
 	o := *q
 	o.not = map[string]bool{q.at.d.ID: true}
 	for id := range q.not {
 		o.not[id] = true
 	}
-	s, _, ok := o.pick(ds, places, r.app.jobPaceOf(), r.mute)
+	s, _, ok := o.pick(ds, places, pace, r.mute)
 	return ok && s.starts <= 0 && s.held < askLast
 }
 

@@ -526,6 +526,28 @@ func TestNobodyIsCalledOffForNobody(t *testing.T) {
 	}
 }
 
+// A computer that has just come free is the next question's that waits: another one isn't called off for it.
+func TestAComputerThatsTakenNextIsntFree(t *testing.T) {
+	a := newBenchAsker(t)
+	attic, loft, tower := pc("a", "Attic", readyModel("m:30b", 30, 50)), pc("l", "Loft", readyModel("m:30b", 30, 40)), pc("t", "Tower", readyModel("m:30b", 30, 30))
+	b := newAskBench(t, a.App, attic, loft)
+	r := (&toolSet{app: a.App}).newAskRound(nil)
+	r.began = time.Now()
+	at := &askOne{n: 1, task: "the rules", est: 100, runs: true, since: time.Now(), at: askSeat{d: attic, m: attic.Models[0]}}
+	r.asks = []*askOne{at}
+	if !r.elsewhere(at) {
+		t.Error("with nobody waiting, Loft isn't free")
+	}
+	r.asks = append(r.asks, &askOne{n: 2, task: "the story", est: 100, waits: true})
+	if r.elsewhere(at) {
+		t.Error("with one that waits, Loft is free for another")
+	}
+	b.ds = append(b.ds, tower)
+	if !r.elsewhere(at) {
+		t.Error("with one that waits and two free, none is")
+	}
+}
+
 // Stop stops them all, and at once, also one that doesn't hear of it. What had come back by then stays with the reply.
 func TestStopStopsAllQuestions(t *testing.T) {
 	o := newToolsOllama(t)
