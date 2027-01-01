@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -302,8 +303,25 @@ func TestACallThatIsCutOffAgainAndAgain(t *testing.T) {
 	}
 }
 
+// asOllamaSends is a text as Ollama 0.40.21 streams it, and how many tokens it has: every digit, blank and sign is one. But a blank is kept
+// back until the next word is there, since a call may follow, and so is a < or a [ that may begin one.
+func asOllamaSends(text string) (pieces []string, tokens int) {
+	held := ""
+	for _, tk := range regexp.MustCompile(`[\d\s<\[]|[^\d\s<\[]+`).FindAllString(text, -1) {
+		tokens++
+		if held += tk; strings.TrimSpace(tk) != "" && tk != "<" && tk != "[" {
+			pieces, held = append(pieces, held), ""
+		}
+	}
+	if held != "" {
+		pieces = append(pieces, held)
+	}
+	return pieces, tokens
+}
+
 // An answer in words that fills the window is no lost call, and ends as it did: one of ordinary words, also when several tokens come in one
-// piece, one full of figures, each digit of which is a token, one of letters that are several tokens each, and thinking.
+// piece, one full of figures, each digit of which is a token, and the blanks between them come with the next, one of letters that are several
+// tokens each, one that goes on in blank lines, and thinking.
 func TestAnAnswerThatFillsItsWindowIsNoLostCall(t *testing.T) {
 	o := newToolsOllama(t)
 	a, _ := toolsApp(t, o)
@@ -325,20 +343,46 @@ func TestAnAnswerThatFillsItsWindowIsNoLostCall(t *testing.T) {
 	big.lines[900] = endLineOf("length", 100, 2700)
 	faces := pieces(800, func(i int) string { return string(rune(0x1F600 + i*i%61)) }, false)
 	faces.lines[800] = endLineOf("length", 100, 3200)
+	rows := func(row func(i int) string) toolsReply {
+		var all strings.Builder
+		for i := range 400 {
+			all.WriteString(row(i))
+		}
+		sent, n := asOllamaSends(all.String())
+		r := pieces(len(sent), func(i int) string { return sent[i] }, false)
+		r.lines[len(sent)] = endLineOf("length", 100, n)
+		return r
+	}
+	const full = "It stopped where its window filled up. Ask it to go on."
 	for name, c := range map[string]struct {
 		next toolsReply
 		note string
 	}{
-		"words":    {pieces(3000, word, false), "It stopped where its window filled up. Ask it to go on."},
-		"pieces":   {big, "It stopped where its window filled up. Ask it to go on."},
-		"letters":  {faces, "It stopped where its window filled up. Ask it to go on."},
-		"figures":  {pieces(3000, digit, false), "It stopped where its window filled up. Ask it to go on."},
-		"thinking": {pieces(900, digit, true), "It was still thinking when its window filled up, so it never answered. Turn Thinking off for this model and send it again."},
+		"words":   {pieces(3000, word, false), full},
+		"pieces":  {big, full},
+		"letters": {faces, full},
+		"figures": {pieces(3000, digit, false), full},
+		"a table": {rows(func(i int) string { return fmt.Sprintf("| %d | %d | %.1f |\n", 1600+i, i*i%997, float64(i*7919%300)/7) }), full},
+		"a drawing": {rows(func(i int) string {
+			return fmt.Sprintf("<circle cx=\"%d\" cy=\"%d\" r=\"%d\"/>\n", i*i%797, i*7919%601, i%19)
+		}), full},
+		"rows of data": {rows(func(i int) string {
+			return fmt.Sprintf("[%d, %.2f, %.2f],\n", i, float64(i*i%997)/9, float64(i*7919%601)/7)
+		}), full},
+		"blank lines": {rows(func(i int) string { return map[bool]string{true: "Here it is.\n\n", false: "\n"}[i == 0] }), full},
+		"thinking":    {pieces(900, digit, true), "It was still thinking when its window filled up, so it never answered. Turn Thinking off for this model and send it again."},
 	} {
 		o.next(c.next, toolsSay("not asked for"))
 		_, reply := sayAndKeep(t, a, chatReq{Message: "Write it all out", Model: "eyes:12b", Here: true, ToolsOn: true, Thinking: "high"})
 		if _, _, left := o.got(); left != 1 || !reply.Cut || reply.Note != c.note || len(reply.Rounds) != 0 {
 			t.Errorf("%s: %d left, cut %v, %d steps, note %q", name, left, reply.Cut, len(reply.Rounds), reply.Note)
+		}
+	}
+	// A call that was cut off is known behind a long thought too, one full of code, with its blanks and brackets.
+	plan := strings.Repeat("    if (rows[i] < most) {\n        sum += rows[i];\n    }\n", 130)
+	for lost, is := range map[int]bool{6000: true, 200: false} {
+		if p := (enginePart{finish: "length", thinking: plan, pieces: len(plan) / 4, completion: len(plan)/3 + lost}); p.lostCall() != is {
+			t.Errorf("%d tokens of a call after a thought of %d characters: known %v", lost, len(plan), !is)
 		}
 	}
 }

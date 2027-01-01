@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -111,11 +112,18 @@ const (
 
 // lostCall says whether a request ended in the middle of a call. All there is to tell by is that it wrote more tokens than there are
 // words: more than one for every two bytes (36 whole replies had 2.6 to 4.4 bytes a token), and more than came. Each token comes in a
-// piece of its own, so a table of figures, where each digit is one, has as many pieces. Only a letter of several bytes may have taken
-// a token for each of them, and comes once it's whole.
+// piece of its own, so a table of figures, where each digit is one, has about as many pieces. What came all the same, and not by itself:
+// a letter of several bytes may have taken a token for each of them, and comes once it's whole. And Ollama's parsers keep every blank
+// back, and a < or [ that may begin a call, until they've seen the next word.
 func (p enginePart) lostCall() bool {
-	said := strings.TrimSpace(p.thinking + p.content)
+	said := p.thinking + p.content
 	came := p.pieces + len(said) - utf8.RuneCountInString(said)
+	for _, r := range said {
+		if unicode.IsSpace(r) || r == '<' || r == '[' {
+			came++
+		}
+	}
+	said = strings.TrimSpace(said)
 	return p.finish == "length" && len(p.calls) == 0 && !p.circles && (said == "" || p.completion > len(said)/2+lostLeast && p.completion-came > lostLeast)
 }
 
