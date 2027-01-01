@@ -801,7 +801,8 @@ func triedPageIn(folder string, rounds []ToolRound, since time.Time) string {
 }
 
 var (
-	filledInRe  = regexp.MustCompile(`\{%-?\s*\w|<%[=\-\s]|<\?(?:php|=|!=)|\{\{[^{}|]*\|\s*[a-z]\w*[^{}|]*\}\}`)
+	// (At its end: the places a script of the model's own puts a page together in, <script src="__THREE__"> and a line /*__APP__*/.)
+	filledInRe  = regexp.MustCompile(`\{%-?\s*\w|<%[=\-\s]|<\?(?:php|=|!=)|\{\{[^{}|]*\|\s*[a-z]\w*[^{}|]*\}\}|\b(?:src|href)\s*=\s*["']__[A-Z][A-Z0-9_]*__["']|(?m:^\s*/\*\s*__[A-Z][A-Z0-9_]*__\s*\*/\s*$)`)
 	filledTooRe = regexp.MustCompile(`\{\{-?\s*(?:[#>/]|(?:range|if|end|template|define|block|with|url_for)\b)`)
 	templatesRe = regexp.MustCompile(`(?i)(?:^|/)(?:templates|views)/`)
 	extensionRe = regexp.MustCompile(`"manifest_version"`)
