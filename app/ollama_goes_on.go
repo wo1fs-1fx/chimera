@@ -182,6 +182,30 @@ func lostLine(thought string, names []string, room int) string {
 		`In a file that's already there, change only what has to change, with edit_file.]`, max(room/2/lineTokens/50*50, 50)) + had
 }
 
+// ---------- its window full, and no answer yet ----------
+
+const (
+	// fullMark begins the line that asks a reply for its last word whose window filled up before it had answered (asksLast in engines.go).
+	// The page knows it by its start.
+	fullMark = lastWordMark + ": your window filled up"
+	fullSays = "Its window filled up before it had answered: having it finish with what it has…"
+)
+
+// whenFullLine asks for that: it was thinking, or in the middle of a call, which is lost.
+func whenFullLine(lost bool) string {
+	return fullMark + map[bool]string{true: " in the middle of a call, so nothing of that one was done", false: " while you were still thinking"}[lost] +
+		". Answer the person now, in words, with what there is: what you made and where it is, what you found, and plainly what's left to do. " +
+		"Don't say anything was done unless a result above says it was. They can ask you to go on.]"
+}
+
+// fullNote is the reply's note on that.
+func fullNote(name string, lost bool) string {
+	if lost {
+		return name + " ran out of room in the middle of a call to one of its tools, so nothing of that call was done, and Chimera asked it to finish with what it had. Ask it to go on, in smaller steps."
+	}
+	return name + "'s window filled up while it was still thinking, so Chimera asked it to finish with what it had. Ask it to go on if there's more to do."
+}
+
 // ---------- what one message may have made, used up ----------
 
 const (

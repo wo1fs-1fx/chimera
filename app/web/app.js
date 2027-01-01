@@ -4014,6 +4014,7 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: your reply was empty") ? "Its reply came back empty, so Chimera asked it once more" // a model in Ollama with its tools (ollama_slips.go)
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply: it has written") ? "It had written as much as one reply can, so Chimera had it finish and answer" // engines.go's lastWordLine
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply: you've worked at it for two hours") ? "It had worked at it for two hours, so Chimera had it stop and answer" // ollama_goes_on.go
+      : String(r.pick_up).startsWith("[Chimera: no more tools in this reply: your window filled up") ? "Its window filled up before it had answered, so Chimera had it finish with what it had" // ollama_goes_on.go
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply") ? "It was going in circles with its tools, so Chimera had it stop and answer"
       : String(r.pick_up).startsWith("[Chimera: your window was nearly full") ? "Its window was nearly full, so it wrote down what it needed before Chimera made room" // engine_notes.go
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
