@@ -59,18 +59,13 @@ func TestNobodyIsSentToAnotherColumnsFigure(t *testing.T) {
 	}
 }
 
-// One figure from one line is one column's, whoever gave it to two. It goes back once, and if it comes again the cell stays empty.
+// A figure under one column's name is that one's, whoever gave it to two. It goes back once, and if it comes again the cell stays empty.
 func TestOneFigureForTwoColumns(t *testing.T) {
 	newTableWorld(t)
 	const twice = "BELONGS: yes\n1: 8,586 m [2]\n2: 1955 [4]\n3: Joe Brown and George Band [4]\n4: 8,586 m [2]"
 	cells, back := reading(t, peaks(t), "Kangchenjunga", peakLines, twice, "4: 8,586 m [2]")
 	if len(back) != 1 || !strings.Contains(back[0], `4 ("8,586"): that line says it of "Elevation", which is another column.`) || strings.Contains(back[0], "\n1 (") || cells[0].Value != "8,586" || !cells[3].empty() {
 		t.Errorf("it was told %q, and the row is %+v", back, cells)
-	}
-	// From a sentence that names neither it's the one's whose words it has.
-	cells, back = reading(t, peaks(t), "Kangchenjunga", peakLines, strings.ReplaceAll(twice, "[2]", "[5]"), "4: NOT THERE")
-	if len(back) != 1 || cells[0].Value != "8,586" || !cells[3].empty() {
-		t.Errorf("from a sentence: it was told %q, and the row is %+v", back, cells)
 	}
 	// A line that says both gives both, and so does a page about the camp.
 	cells, back = reading(t, peaks(t), "Kangchenjunga", []string{"Kangchenjunga: its summit has an elevation of 8,586 m and its base camp one of 5,143 m."}, "BELONGS: yes\n1: 8,586 m [1]\n2: NOT THERE\n3: NOT THERE\n4: 5,143 m [1]")
@@ -82,6 +77,26 @@ func TestOneFigureForTwoColumns(t *testing.T) {
 	cell := tableCell{Value: "5,143", Num: 5143, Words: "Elevation: 5,143 m", head: "Elevation", URL: "https://a.example/camp"}
 	if p.anothers(3, cell, row, "Kangchenjunga Base Camp (a.example)") != nil || p.anothers(3, cell, row, "Kangchenjunga (a.example)") == nil {
 		t.Error("whose figure it is doesn't go by what the page is about")
+	}
+}
+
+// What a sentence says may be for two: all on board died, a war began and ended in one year, and a flight was over the day it began.
+func TestASentenceForTwoColumns(t *testing.T) {
+	newTableWorld(t)
+	for _, x := range []struct {
+		one, line, a, b, says, want string
+	}{
+		{"plane crash", "The crash killed all 176 occupants.", "Occupants|number|people", "Fatalities|number|people", "176", "176"},
+		{"war", "The Moor War was fought from April to September 1897.", "Start year|year", "End year|year", "1897", "1897"},
+		{"battle", "The battle was fought on 18 June 1815.", "Start date|date", "End date|date", "18 June 1815", "1815-06-18"},
+		{"mission", "It flew on 5 May 1961 and came down in the sea after 15 minutes.", "Launch date|date", "Landing date|date", "5 May 1961", "1961-05-05"},
+		{"tower", "It was built in 1931 in only ten months.", "Construction started|year", "Completed|year", "1931", "1931"},
+	} {
+		p := aPlanOf(t, "They with "+x.a+" and "+x.b, x.one, "Each row is one "+x.one+".", []string{"it is one"}, x.a, x.b)
+		cells, back := reading(t, p, "Moor", []string{x.line}, "BELONGS: yes\n1: "+x.says+" [1]\n2: "+x.says+" [1]", "2: NOT THERE")
+		if len(back) > 0 || cells[0].Value != x.want || cells[1].Value != x.want {
+			t.Errorf("%q: it was told %q, and the row is %+v", x.line, back, cells)
+		}
 	}
 }
 
@@ -173,6 +188,10 @@ func TestANothingInsideAnAnswer(t *testing.T) {
 		{where, "Ahyi, Farallon de Pajaros; NOT THERE; United States", "Ahyi, Farallon de Pajaros; United States"},
 		{where, "United States / NOT THERE", "United States"},
 		{where, "Anna's Not There", "Anna's Not There"},
+		{where, "Ahyi, n/a, United States", "Ahyi, United States"},
+		{where, "Ahyi, N/A, United States", "Ahyi, United States"},
+		{where, "JP, NA, EU", "JP, NA, EU"}, // North America
+		{where, "Taken, Unknown, Non-Stop", "Taken, Unknown, Non-Stop"},
 		{where, "Apache 2.0 NOT THERE", "Apache 2.0"},
 		{where, "Location: NOT THERE", "NOT THERE"},
 		{where, "Location (a few words): NOT THERE", "NOT THERE"},
