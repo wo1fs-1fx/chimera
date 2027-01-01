@@ -25,6 +25,7 @@ type toolsOllama struct {
 	bodies  []string // each streamed chat request, as it came
 	asked   []map[string]any
 	quick   []map[string]any // requests that aren't streamed: which messages need the web, summaries
+	looks   func()           // told of each of those before it's answered
 	summary string           // what those are answered with ("" for no searches)
 	// Romulus & Remus: what must be so on a page, written down before Remus sees it. The questions, which aren't among
 	// asked, and what they're answered with ("": nothing of use, so the checks are asked for without).
@@ -120,8 +121,11 @@ func newToolsOllama(t *testing.T) *toolsOllama {
 			if req["stream"] == false {
 				o.mu.Lock()
 				o.quick = append(o.quick, req)
-				said := o.summary
+				said, looks := o.summary, o.looks
 				o.mu.Unlock()
+				if looks != nil {
+					looks()
+				}
 				if said == "" {
 					said = `{"searches": []}`
 				}

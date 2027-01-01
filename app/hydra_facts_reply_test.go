@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -469,6 +472,25 @@ func TestStopWithFacts(t *testing.T) {
 		t.Errorf("before it was begun: %s", mustJSON(s))
 	}
 	waitFor(t, "the lists' chats to be gone", func() bool { return len(b.lists()) == 0 })
+
+	// Or when the lists had their columns already, and it was only looked whether the message needs the web.
+	b.holdRows()
+	ids = make(chan string, 1)
+	had := 0
+	b.o.mu.Lock()
+	b.o.looks = func() {
+		had = len(b.lists())
+		_ = b.a.gens.Cancel(<-ids)
+	}
+	b.o.mu.Unlock()
+	gen = b.starts(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked))
+	ids <- gen.id
+	if s, m = whenKept(t, b.a, gen); had != 1 || m.Status != "cancelled" || m.Orchestra != nil || m.Hydra != "It is one text." || m.Note != "" || s.Messages[0].OrchLine != "" {
+		t.Errorf("stopped right before it was begun, with %d lists: %s", had, mustJSON(s))
+	}
+	waitFor(t, "the lists' chats and the file to be gone", func() bool {
+		return len(b.lists()) == 0 && !fileExists(filepath.Join(s.Folder, "facts.js"))
+	})
 }
 
 // However a reply ends, nobody is waited for unless it ended by itself with an answer. What its model hasn't heard goes with the chat's next message: as
@@ -824,5 +846,124 @@ func TestFactsAreRemembered(t *testing.T) {
 	ts := &toolSet{app: b.a, folder: f.home()}
 	if f.back(ts); len(ts.heard) != 1 || !strings.Contains(ts.heard[0], `"name": "Cedar Ridge National Park"`) {
 		t.Errorf("it has read %q", ts.heard)
+	}
+}
+
+// A reply that ended since it had used up what one message may have made goes on with that first (ollama_goes_on.go). Nobody waits for the facts before all it
+// makes is there.
+func TestFactsWaitForWhatIsStillToBeMade(t *testing.T) {
+	b := newFactsChat(t)
+	lets := b.holdRows()
+	b.a.updateConfig(func(c *Config) { // (as in reachApp)
+		c.HubAddress, c.Token, c.DeviceID, c.DeviceName, c.Owner = "http://127.0.0.1:1", "tok", "me", "Studio", "Alex"
+	})
+	b.a.tools.mu.Lock()
+	b.a.tools.last = time.Now()
+	b.a.tools.mu.Unlock()
+	attic := pc("attic", "Attic", ModelInfo{Name: "scout:9b", ParamsB: 9, CtxMax: 32768, Caps: []string{"completion"}})
+	attic.Owner, attic.Profile.Plugins = "Alex", []PluginInfo{{ID: "pics", Name: "Pictures", Have: true, TaskKinds: []string{"image-generation"}, Produces: []string{"image/png"}}}
+	b.a.node.mu.Lock()
+	b.a.node.snap = &NetSnapshot{Devices: []DeviceView{attic}}
+	b.a.node.mu.Unlock()
+	b.a.assetSteps = func(context.Context, assetMaker, string, []byte, func(string, float64)) ([]StepFile, string, error) {
+		return []StepFile{{Name: "p.png", Data: aPicture(64, 64)}}, "", nil
+	}
+	first := othersFirst
+	t.Cleanup(func() { othersFirst = first })
+	othersFirst = 20 * time.Millisecond
+	makes := func(names string) toolsReply {
+		var all []string
+		for _, n := range names {
+			all = append(all, mustJSON(map[string]string{"name": "pin-" + string(n), "kind": "picture", "look": "a wooden pin, number " + string(n)}))
+		}
+		return callsTool("make_assets", `{"style":"Oils","assets":[`+strings.Join(all, ",")+`]}`)
+	}
+	rest := makes("gh")
+	rest.then = func(map[string]any) { lets() } // (so as long as it doesn't get there, nobody lets the rows come)
+	req := b.asks(parksPage)
+	req.Detail = "low" // six pictures a message
+	_, m := b.says(req, toolsSay(fromOneHand), toolsSay(parksAsked), writesFile("index.html", parksOfMyOwn), makes("abcdef"), makes("gh"), toolsSay("Six pins are there."), rest, toolsSay("All eight are there."), writesFile("index.html", parksOnMap), toolsSay("It takes them from the file now."))
+	var lines []string
+	for _, r := range m.Rounds {
+		if r.PickUp != "" {
+			lines = append(lines, r.PickUp[:len(againMark)])
+		}
+	}
+	if _, _, left := b.o.got(); left != 0 || m.Content != "It takes them from the file now." || len(lines) != 2 || lines[0] != againMark || !strings.HasPrefix(factsLineMark, lines[1][:len(twinLineMark)]) || m.Orchestra.Pieces[0].State != "done" {
+		t.Errorf("%d answers left, and it went on from %q: %s", left, lines, mustJSON(m))
+	}
+}
+
+// In the page itself: the panel has a row for the list, with a clock, while it's looked up. Then it says how much there is, and its link opens the table with the
+// words each value was taken from, from where it's one click back.
+func TestThePageShowsWhatIsLookedUp(t *testing.T) {
+	chrome := chromePath()
+	if chrome == "" {
+		t.Skip("no Chrome here")
+	}
+	b := newFactsChat(t)
+	t.Setenv("CHIMERA_CHROME", chrome) // for the page; what the reply makes is tried out by nobody
+	srv := httptest.NewServer(b.a.routes())
+	t.Cleanup(srv.Close)
+	p := hydraWindow(t, srv.URL)
+	lets := b.holdRows()
+	gen := b.starts(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), writesFile("index.html", parksOnMap), toolsSay("Here is your map."), toolsSay("It has all of them."))
+	p.opens(gen.sessionID)
+	const row = `details.helper[data-helper="facts:parks"]`
+	p.until(row+" .hl-who", regexp.MustCompile(`^(Desk and Attic|Attic and Desk)$`))
+	p.until(row+" .hl-state", regexp.MustCompile(`^looking things up · \d+ s$`))
+	p.until(".helpers-sum", regexp.MustCompile(`^1 list of facts on (Desk, Attic|Attic, Desk) · 1 working$`))
+	p.until(".msg.assistant .meta", regexp.MustCompile(regexp.QuoteMeta(factsWaits)))
+	lets()
+	_, m := whenKept(t, b.a, gen)
+	p.until(row+" .hl-state", regexp.MustCompile(`^done`))
+	p.until(row+" .hl-fact", regexp.MustCompile(`^15 of 15 values$`))
+	p.until(".msg.assistant .note", regexp.MustCompile(`looked up 5 things for it in .*send or move the two together\.$`))
+	p.press(".msg.assistant .run-bar") // (what it did on its way is drawn once it's opened)
+	p.untilTrue(`[...document.querySelectorAll(".msg.assistant .pick-up .tool-line")].some((x) => x.textContent.startsWith("All that your other computers had looked up was there by then"))`, "what it went on from")
+	p.press(row + " > summary")
+	p.press(row + " [data-lr-run]")
+	p.untilTrue(fmt.Sprintf(`chat.current === %q && document.querySelector("#messages").textContent.includes("Cedar Ridge National Park")`, m.Orchestra.Pieces[0].Chat), "the list's own chat, with its table")
+	p.until("#chat-run", regexp.MustCompile(`^Back to “Build an interactive map`))
+	p.press("#chat-run")
+	p.untilTrue(fmt.Sprintf(`chat.current === %q && !!document.querySelector(%q)`, gen.sessionID, row), "the reply again")
+	if e := p.errors(); e != "" {
+		t.Errorf("the page says %s", e)
+	}
+}
+
+// A list that doesn't come to its end when it's told to, whatever holds it, holds no reply up. And one that's done in the same moment as the reply isn't said to
+// have been stopped.
+func TestNoListHoldsAReplyUp(t *testing.T) {
+	ends := factsEnds
+	t.Cleanup(func() { factsEnds = ends })
+	factsEnds = 200 * time.Millisecond
+	b := newFactsChat(t)
+	f := &hydraFacts{g: b.a.gens, gen: &generation{}, has: map[string]*factsList{}, out: map[string]int{}}
+	x := &factsList{f: f, l: b.a.newHydraLead("hangs", chatReq{}, "parks"), chat: "hangs", planned: true, done: make(chan struct{})}
+	f.lists = []*factsList{x}
+	b.a.hydraGoing.Store("hangs", x.l) // and nobody ever takes it away
+	came, at := make(chan string, 1), time.Now()
+	go func() {
+		came <- f.before(t.Context(), []ToolRound{{Calls: []ToolCall{{Name: "write_file", File: "index.html"}}}}, "Here.", 9000)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	f.timeUp()
+	select {
+	case <-came:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reply waits for it for ever")
+	}
+	if n := f.now()[0]; time.Since(at) > 2*time.Second || n.State != "stopped" || n.Says != "the time was up" || n.Ended.IsZero() {
+		t.Errorf("after %v it stands like this: %+v", time.Since(at), n)
+	}
+
+	for range 12 {
+		_, f := b.begins(parksAsked)
+		<-f.lists[0].done
+		f.ends()
+		if s, err := b.a.sessions.Get(f.chats()[0]); err != nil || longRunOf(s).State != "done" {
+			t.Fatalf("its chat says %q (%v)", longRunOf(s).State, err)
+		}
 	}
 }

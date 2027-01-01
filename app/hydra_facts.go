@@ -661,7 +661,10 @@ func (f *hydraFacts) ends() {
 	}
 	a := f.g.app
 	for _, x := range f.lists {
-		if a.hydraLeads(x.chat) {
+		f.mu.Lock()
+		over := x.over // its table is done, and its chat is just being told so: stopped now it would say that it was stopped
+		f.mu.Unlock()
+		if !over && a.hydraLeads(x.chat) {
 			if err := a.stopRun(x.chat); err != nil && !errors.Is(err, errRunOver) && !errors.Is(err, os.ErrNotExist) { // (deleted with its reply's chat)
 				a.logRun(x.chat, err)
 			}

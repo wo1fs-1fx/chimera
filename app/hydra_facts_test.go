@@ -330,6 +330,7 @@ func TestFactsNeedOthersAndAPage(t *testing.T) {
 			s.Messages[0].Attached = []AttachedFile{{Path: "mine.txt", Name: "mine.txt", Bytes: 60}}
 		}},
 		"it's one small thing":        {"Make a map of volcanoes", 0, parksAsked, both, nil},
+		"an orchestrator leads it":    {parksPage, 1, parksAsked, both, func(_ *Session, req *chatReq) { req.Orchestra = true }},
 		"nothing is shown or played":  {"Write a long letter to Anna Keller about all national parks in Norland and Westland, with their real size and the year they were founded.", 1, parksAsked, both, nil},
 		"all of it is to be one file": {"Baue eine interaktive Karte aller Nationalparks in Norland und Westland mit ihrer echten Größe und dem Gründungsjahr, alles in einer Datei.", 1, parksAsked, both, nil},
 		"its model names no list":     {parksPage, 2, `{"builds": "a page with a map", "words": "", "lists": []}`, both, nil},
@@ -738,7 +739,12 @@ func TestFactsEndWithTheirReply(t *testing.T) {
 		t.Errorf("Chimera has quit, and it's over: %v, with %d rows", q.over(), len(got.Rows))
 	}
 
-	// Nothing goes into the file after that.
+	// Nothing goes into the file after that, and the list stands as it did, whatever its table still brings.
+	p, _ := readTablePlan(parkPlan, parkMessage)
+	f.lists[1].brings(&tableRun{l: f.lists[1].l, p: p}, []*tableThing{{name: "Too Late National Park", tableRead: tableRead{cells: make([]tableCell, len(p.Columns))}}})
+	if n := f.now()[1]; n.Says != "it was stopped" || len(f.lists[1].rows) != 0 {
+		t.Errorf("after its end it stands like this: %+v", n)
+	}
 	before := b.file(f, "parks").Text
 	f.lists[0].rows = nil
 	must(t, f.write())
