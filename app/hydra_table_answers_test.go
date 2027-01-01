@@ -47,6 +47,34 @@ func TestAHeadingOfSomethingElse(t *testing.T) {
 	}
 }
 
+// Nor to the line of another column. The plan of a list of mountains had pages say "elevation" for the base camp as well, and three readers who had said NOT THERE for it answered with the
+// summit's height then. A heading that two columns share, and that's the name of neither, is still theirs.
+func TestAHeadingOfAnotherColumn(t *testing.T) {
+	l, m := tableLead(t, hydraLane{device: "a", name: "Desk"})
+	p := &tablePlan{message: "a table", Row: "Each row is one peak.", One: "peak", Columns: []*tableColumn{{Name: "Elevation", Kind: tableNumber, Unit: "meters", Look: []string{"height", "altitude"}}, {Name: "Base-Camp Altitude", Kind: tableNumber, Unit: "meters", Look: []string{"base camp", "altitude", "elevation"}},
+		{Name: "First Ascent Year", Kind: tableYear, Look: []string{"first ascent"}}, {Name: "First Climbers", Kind: tableWords, Look: []string{"first ascent"}}}}
+	p.tidy()
+	r := l.newTable(p)
+	one := &tableThing{names: []string{"Moor Peak"}, by: map[string]bool{"model 0": true}, tableRead: tableRead{pages: []*tablePage{{url: "https://a.example/one", title: "Moor Peak", lines: []string{"Moor Peak", "Elevation: 5,895 m (19,341 ft)", "First ascent: 1889 by Anna Keller"}}}}}
+	p.settle(one)
+	r.things = []*tableThing{one}
+	back := ""
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		if strings.HasPrefix(q.Words, "A program held your answers") {
+			back = q.Words
+			return "BELONGS: yes\n2: 5,895 m [2]\n4: Anna Keller [3]", nil, true
+		}
+		return "BELONGS: yes\n1: 5,895 m [2]\n2: NOT THERE\n3: 1889 [3]\n4: NOT THERE", nil, true
+	}
+	told, err := r.readRow(context.Background(), l.lanes()[0], one, []int{0, 1, 2, 3}, "Moor Peak")
+	if err != nil || strings.Contains(back, "2 (NOT THERE)") || !strings.Contains(back, "4 (NOT THERE): line 3 has the heading of this column and says: First ascent: 1889 by Anna Keller.") {
+		t.Errorf("%v, it was sent back with %s", err, back)
+	}
+	if c := told.cells; c[0].Num != 5895 || !c[1].empty() || c[2].Value != "1889" || c[3].Value != "Anna Keller" {
+		t.Errorf("its row: %+v", c)
+	}
+}
+
 // Nor to a line about something else that only names the thing: the football club of a town, a river that ends in this one, or the county whose
 // page says that the town is its seat.
 func TestALineOfAnotherThing(t *testing.T) {

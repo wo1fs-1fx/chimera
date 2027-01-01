@@ -587,7 +587,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 			}
 			if !there || tableNothing.MatchString(x.value) {
 				told.cells[k] = tableCell{Why: "The pages that were read don't say it."}
-				if n, says := r.p.Columns[k].passedOver(lines, r.titles(t), t, all, forms); n > 0 && only == nil {
+				if n, says := r.p.Columns[k].passedOver(lines, r.titles(t), t, all, forms); n > 0 && only == nil && !r.p.headsAnother(k, says) {
 					bad[i+1] = fmt.Sprintf("%d (NOT THERE): line %d has the heading of this column and says: %s. When that's about %s, answer with what it says.", i+1, n, cutAtWord(says, 200), t.name)
 				}
 				continue
@@ -672,6 +672,14 @@ func (c *tableColumn) passedOver(lines []tableLine, titles map[string]string, t 
 		}
 	}
 	return 0, ""
+}
+
+// headsAnother is whether such a line has the name of another column over it, and not this one's: "Elevation: 5,895 m" says how high a mountain is, and nothing of its base camp, whose plan
+// has pages say "elevation" for it as well. Three readers had rightly said that no line has the camp, and were sent to that one (Jan 1 2027).
+func (p *tablePlan) headsAnother(k int, part string) bool {
+	label, _, _ := strings.Cut(part, ": ")
+	is := func(c *tableColumn) bool { return (&tableColumn{Name: c.Name}).ownHeading(label) }
+	return !is(p.Columns[k]) && slices.ContainsFunc(p.Columns, is)
 }
 
 // ownHeading is whether a heading is the column's name or one of the words pages use for it, with nothing else but brackets: "Countries" and

@@ -83,6 +83,9 @@ type tableSaid struct {
 
 var tableNothing = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known|applicable)|no line says(?: it| so)?|nothing|none(?: given| stated)?|unknown|unclear|unspecified|n/?a|null|-|–|—)?\W*$|^\W*NOT THERE\b`)
 
+// nothingInRe is such an answer in the middle of another one: "Ahyi, NOT THERE, United States" for a place made of three parts.
+var nothingInRe = regexp.MustCompile(`\s*[,;/|–—]?\s*(?:\(\s*NOT THERE\s*\)|\bNOT THERE\b)`)
+
 // hold holds an answer against the lines. why is what's wrong with it, "" when it may stand. doubt is what looks odd about
 // one that may: a second reader looks at that.
 // forms is how the lines' pages write their figures, by their addresses.
@@ -94,7 +97,7 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 		}
 	}
 	if c.Kind == tableWords {
-		value = c.ownPart(value, t)
+		value = c.ownPart(nothingInRe.ReplaceAllString(value, ""), t)
 	}
 	switch {
 	case squashed(value) == "" || squashed(value) == squashed(c.Name):
