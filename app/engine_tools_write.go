@@ -445,7 +445,9 @@ func (ts *toolSet) writeHistoryDir(root string) string {
 }
 
 // keepVersion keeps a file's old bytes before write_file changes it, numbered, and
-// says where. The oldest go once a folder has writeHistoryMax.
+// says where. The oldest go once a folder has writeHistoryMax, which one reply can make
+// (ollama_goes_on.go). Two of each file stay: the first, which is how it was before anything
+// here changed it, and what it held as this reply began to. Those may be the person's own.
 func (ts *toolSet) keepVersion(root, rel string, old []byte) (string, error) {
 	ts.keepEarlier(rel, old)
 	dir := ts.writeHistoryDir(root)
@@ -471,14 +473,27 @@ func (ts *toolSet) keepVersion(root, rel string, old []byte) (string, error) {
 		return "", err
 	}
 	ts.lastFrom, ts.lastKept = bytesSum(old), dst
+	if ts.asFound == nil {
+		ts.asFound = map[string]string{}
+	}
+	if at := filepath.Join(dir, flat); ts.asFound[at] == "" {
+		ts.asFound[at] = name
+	}
 	if extra := len(entries) + 1 - writeHistoryMax; extra > 0 {
 		names := make([]string, 0, len(entries))
 		for _, e := range entries {
 			names = append(names, e.Name())
 		}
 		sort.Strings(names) // numbered with leading zeros: oldest first
-		for _, n := range names[:min(extra, len(names))] {
-			os.Remove(filepath.Join(dir, n))
+		had := map[string]bool{}
+		for _, n := range names {
+			parts := strings.SplitN(n, "-", 4)
+			of := parts[len(parts)-1] // the file, behind the number, the day and the time
+			if extra > 0 && had[of] && ts.asFound[filepath.Join(dir, of)] != n {
+				os.Remove(filepath.Join(dir, n))
+				extra--
+			}
+			had[of] = true
 		}
 	}
 	return dst, nil

@@ -503,6 +503,8 @@ type toolSet struct {
 	// the call (ToolCall.File and Sum).
 	lastFile, lastSum  string
 	lastFrom, lastKept string // what that file held before, and where that's kept (ToolCall.from, kept)
+	// asFound is the kept version of each file as this reply found it, by where it's kept: that one stays (keepVersion).
+	asFound map[string]string
 	// assets is what this reply asks Chimera to make (make_assets; nil: it can't).
 	assets *engineAssets
 	// jobs is what this reply hands to the other computers (start_jobs; nil: it can't), and
