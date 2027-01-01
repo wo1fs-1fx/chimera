@@ -254,11 +254,11 @@ func (c *tableColumn) ownPart(value string, t *tableThing) string {
 }
 
 // nothingPartRe is a part of an answer that only says that there's nothing for it, nothingEndRe the mark behind one, and partNothingRe an answer that has
-// either.
+// either. A film may be called Unknown, and NA is North America in a list of regions.
 var (
-	nothingPartRe = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|n/?a)\W*$`)
+	nothingPartRe = regexp.MustCompile(`^\W*(?:NOT THERE|not (?:there|found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|[nN]/[aA])\W*$`)
 	nothingEndRe  = regexp.MustCompile(`[\s,;(–—-]+NOT THERE\W*$`)
-	partNothingRe = regexp.MustCompile(`\bNOT THERE\b|(?i)[,;]\s*(?:not (?:found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|n/?a)\s*(?:[,;]|$)`)
+	partNothingRe = regexp.MustCompile(`\bNOT THERE\b|[,;]\s*(?:not (?:found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|[nN]/[aA])\s*(?:[,;]|$)`)
 	betweenPartRe = regexp.MustCompile(`\s*[,;]\s+|\s+[/|]\s+`)
 )
 
@@ -1193,7 +1193,13 @@ func (c *tableColumn) same(a, b tableCell) bool {
 
 var tableMonths = strings.Fields("january february march april may june july august september october november december")
 
-var dateRe = regexp.MustCompile(`(?i)\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th|er|º)?\.?\s+(?:de\s+|of\s+)?(\p{L}{3,11})\.?,?\s+(?:de\s+|del\s+)?(\d{4})\b|\b(\p{L}{3,11})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b(\p{L}{3,11})\.?,?\s+(?:de\s+)?(\d{4})\b|\b(\d{4})-(\d\d)\b|\b(\d{1,2})([/.])\s?(\d{1,2})[/.]\s?(\d{4})\b|\b(1\d{3}|2[01]\d\d)\s+((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}{0,6})\.?\s+(\d{1,2})\b|\b(1\d{3}|2[01]\d\d)\b`)
+var dateRe = regexp.MustCompile(`(?i)\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th|er|º)?\.?\s+(?:de\s+|of\s+)?(\p{L}{3,11})\.?,?\s+(?:de\s+|del\s+)?(\d{4})\b|\b(\p{L}{3,11})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b(\p{L}{3,11})\.?,?\s+(?:de\s+)?(\d{4})\b|\b(\d{4})-(\d\d)\b|\b(\d{1,2})([/.])\s?(\d{1,2})[/.]\s?(\d{4})\b|\b(1\d{3}|2[01]\d\d)\b`)
+
+// yearFirstRe is a day with its year in front, "2025 Nov 23", as lists of eruptions have it. In "season 2020 December 15, 2020" the year is another one's (yearNextRe).
+var (
+	yearFirstRe = regexp.MustCompile(`(?i)\b(1\d{3}|2[01]\d\d)\s+((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}{0,6})\.?\s+(\d{1,2})\b`)
+	yearNextRe  = regexp.MustCompile(`^,?\s+(?:1\d{3}|2[01]\d\d)\b`)
+)
 
 // monthWords are the months in the languages a page may be in, each by the letters it can be told by.
 var monthWords = func() map[string]int {
@@ -1258,9 +1264,22 @@ func spansOut(s string) string {
 	return s
 }
 
+// yearLast is some words with the year of such a day behind it: "23 Nov 2025".
+func yearLast(s string) string {
+	var b strings.Builder
+	from := 0
+	for _, at := range yearFirstRe.FindAllStringSubmatchIndex(s, -1) {
+		if monthOf(s[at[4]:at[5]]) > 0 && !yearNextRe.MatchString(s[at[1]:]) {
+			b.WriteString(s[from:at[0]] + s[at[6]:at[7]] + " " + s[at[4]:at[5]] + " " + s[at[2]:at[3]])
+			from = at[1]
+		}
+	}
+	return b.String() + s[from:]
+}
+
 // datesIn is every date in some words, as much of it as they say: 1919-11-19, 1919-11 or 1919.
 func datesIn(s string) (all []string) {
-	s = spansOut(s)
+	s = spansOut(yearLast(s))
 	put := func(y, m, d string) {
 		n, _ := strconv.Atoi(m)
 		k, _ := strconv.Atoi(d)
@@ -1302,10 +1321,8 @@ func datesIn(s string) (all []string) {
 			} else {
 				put(m[17], "", "")
 			}
-		case m[18] != "": // "2025 Nov 23", as lists of eruptions have it
-			put(m[18], fmt.Sprint(monthOf(m[19])), m[20])
 		default:
-			put(m[21], "", "")
+			put(m[18], "", "")
 		}
 	}
 	return all

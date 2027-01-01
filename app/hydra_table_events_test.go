@@ -84,6 +84,16 @@ func TestTheRowsThatAreEvents(t *testing.T) {
 		{"concerto", "Ogni riga è un concerto.", []string{"Data|date", "Città|words"}, true},
 		{"vliegramp", "Each row is one plane crash.", []string{"Datum|date", "Doden|number|doden"}, true},
 		{"Naturkatastrophen", "Jede Zeile ist eine davon.", []string{"Jahr|year", "Tote|number|Tote"}, true},
+		{"bridge collapse", "Each row is one collapse of a bridge.", []string{"Date|date", "Deaths|number|deaths"}, true},
+		{"heat wave", "Each row is one heat wave in Europe since 2000.", []string{"Year|year", "Deaths|number|deaths"}, true},
+		{"ola de calor", "Each row is one period of very hot weather.", []string{"Año|year", "Muertos|number|deaths"}, true},
+		{"cyberattack", "Each row is one cyberattack.", []string{"Date|date", "Damage|number|billion US dollars"}, true},
+		{"shipwreck", "Each row is one shipwreck.", []string{"Date|date", "Deaths|number|deaths"}, true},
+		{"race", "Each row is one race of the 2026 season.", []string{"Date|date", "Winner|words"}, true},
+		{"Super Bowl", "Each row is one Super Bowl.", []string{"Date|date||the day the game was played", "Winner|words"}, true},
+		{"nuclear accident", "Each row is one nuclear accident.", []string{"Year|year", "INES|number|INES"}, true},
+		{"encounter", "Each row is one battle of the Second World War.", []string{"Year|year", "Deaths|number|deaths"}, true}, // by the sentence
+		{"Klavierkonzert", "Jede Zeile ist ein Abend mit Klavier.", []string{"Datum|date", "Ort|words"}, true},
 
 		{"annual event", "Each row is one annual event in Norland.", []string{"Founded|year", "Visitors|number|visitors a year"}, false},
 		{"concerto", "Each row is one violin concerto.", []string{"Composed|year", "Length|number|minutes"}, false},
@@ -108,6 +118,27 @@ func TestTheRowsThatAreEvents(t *testing.T) {
 		{"Auswahl", "Jede Zeile ist eine Auswahl.", []string{"Datum|date", "Größe|number|cm"}, false},
 		{"mountain", "Each row is one mountain.", []string{"Height|number|m", "First climbed|year"}, false},
 		{"video game", "Each row is one video game.", []string{"Released|date", "Copies|number|millions"}, false},
+
+		// What a thing is about isn't what it is. These are plans of a real model, most of which were taken for events.
+		{"film", "Each row is one film about the Vietnam War.", []string{"Director|words", "Year|year", "Budget|number|millions of US dollars"}, false},
+		{"movie", "Each row is one movie about plane crashes and survival.", []string{"Year|year", "Director|words"}, false},
+		{"movie", "Each row is one movie showing plane crashes.", []string{"Year|year", "Director|words"}, false},
+		{"museum", "Each row is one museum about the Second World War.", []string{"City|words", "Opened|year", "Visitors|number|visitors a year"}, false},
+		{"monument", "Each row is one monument marking a battle.", []string{"Unveiled|year", "Height|number|m"}, false},
+		{"war memorial", "Each row is one war memorial in Washington, D.C.", []string{"Unveiled|year", "Height|number|feet"}, false},
+		{"launch area", "Each row is one launch area.", []string{"Opened|year", "Size|number|km²"}, false},
+		{"shipwreck", "Each row is one famous shipwreck that can be reached by diving.", []string{"Depth|number|metres", "Year sank|year"}, false},
+		{"Klavierkonzert", "Each row is one piano concerto.", []string{"Komponist|words", "Uraufführung|year", "Dauer|number|minutes"}, false},
+		{"Konzert", "Jede Zeile ist ein Konzert von Mozart.", []string{"Jahr|year", "Dauer|number|Minuten"}, false},
+		{"Ware", "Jede Zeile ist eine Ware.", []string{"Preis|number|Euro"}, false},
+		{"fruta seca", "Each row is one dried fruit.", []string{"Calorias|number|kcal"}, false},
+		{"video game", "Each row is one video game released since September 2026.", []string{"Date|date", "Price|number|US dollars"}, false},
+		// And what's held every year has last year's visitors.
+		{"festival", "Each row is one music festival in Europe that runs in summer 2027.", []string{"Dates|date", "Visitors|number|visitors", "Founded|year"}, false},
+		{"marathon", "Each row is one World Marathon Majors marathon.", []string{"Date|date", "Runners|number|runners", "Founded|year"}, false},
+		{"conference", "Each row is one AI conference held in 2027.", []string{"Dates|date", "Participants|number|participants"}, false},
+		{"race", "Each row is one horse race.", []string{"Date|date", "Prize money|number|US dollars", "First run|year"}, false},
+		{"online course", "Each row is one online course.", []string{"Start date|date", "Price|number|US dollars"}, false},
 	} {
 		p := aPlanOf(t, "A table of them with "+strings.Join(x.columns, ", "), x.one, x.row, []string{"it is one"}, x.columns...)
 		if p.events != x.events {
@@ -237,7 +268,8 @@ func TestWhenAnEventWas(t *testing.T) {
 		}
 	}
 	// A list's "2025 Nov 23" is a whole day, and not only a year.
-	for s, want := range map[string]string{"2025 Nov 23": "2025-11-23", "2025 December 7 (continuing)": "2025-12-07", "the 2012 games": "2012", "in 2024 and 2025": "2024 2025", "2025 may 30 people": "2025-05-30", "2025 Marches 12": "2025"} {
+	for s, want := range map[string]string{"2025 Nov 23": "2025-11-23", "2025 December 7 (continuing)": "2025-12-07", "the 2012 games": "2012", "in 2024 and 2025": "2024 2025", "2025 may 30 people": "2025-05-30", "2025 Marches 12": "2025",
+		"since 2024 Jan 3": "2024-01-03", "2025 Nov 23 to 2025 Nov 30": "2025-11-23 2025-11-30", "Season 2020 December 15, 2020": "2020 2020-12-15", "2016 Mar 12, 2017": "2016 2017-03-12"} {
 		if got := strings.Join(datesIn(s), " "); got != want {
 			t.Errorf("%q has the dates %q", s, got)
 		}
@@ -443,6 +475,28 @@ func TestTwoEventsOfOneDay(t *testing.T) {
 	r.things = []*tableThing{a, b}
 	if r.oneEvent(); a.sameAs+b.sameAs != "" {
 		t.Error("two rows of one list became one")
+	}
+	// Two volcanoes of one land that had a 2 on one day, two launches from two places, and two elections of a day with one turnout.
+	for _, x := range []struct {
+		one, cols string
+		rows      [2]string
+	}{
+		{"eruption", "Date|date;VEI|number|VEI;Where|words", [2]string{"Moor Hill, Norland: 2026-06-17; 2; Norland", "Fern Hill, Norland: 2026-06-17; 2; Norland"}},
+		{"launch", "Date|date;Satellites|number|satellites;Site|words", [2]string{"Starchain from Elk Cape: 2026-12-04; 28; Elk Cape", "Starchain from Cedar Base: 2026-12-04; 28; Cedar Base"}},
+		{"election", "Date|date;Turnout|number|%;Winner|words", [2]string{"Norland Senate election: 2026-11-03; 61.2; Alex Moor", "Norland governor election: 2026-11-03; 61.2; Kim Fern"}},
+	} {
+		p := aPlanOf(t, "They with "+x.cols, x.one, "Each row is one "+x.one+".", []string{"it is one"}, strings.Split(x.cols, ";")...)
+		r := &tableRun{l: &hydraLead{}, p: p}
+		for _, s := range x.rows {
+			name, says, _ := strings.Cut(s, ": ")
+			f, n := strings.Split(says, "; "), 0.
+			fmt.Sscan(f[1], &n)
+			r.things = append(r.things, aRow(name, tableCell{Value: f[0], URL: "https://" + squashed(name) + ".example/"}, aFigure(n), tableCell{Value: f[2]}))
+		}
+		r.oneEvent()
+		if in, _ := r.rows(); len(in) != 2 {
+			t.Errorf("%q became one", x.rows)
+		}
 	}
 	// Two matches of one day with as many goals, and two launches of one rocket with as many satellites.
 	for _, x := range []struct {

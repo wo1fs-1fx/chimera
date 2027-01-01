@@ -56,7 +56,7 @@ func (l tableList) rowsOf(p *tablePlan) []tableItem {
 	for _, o := range l.also { // "Building", "Name of the building", "Country/Territory", but not "Building type", "Airport code" or "Vice President"
 		for _, part := range headCutRe.Split(o.head, -1) {
 			ws := slices.DeleteFunc(nameTokens(part), func(w string) bool { return docStop[w] || w == "name" || w == "names" })
-			if len(ws) >= max(least, 1) && !slices.ContainsFunc(ws, func(w string) bool { return !p.kind[w] }) {
+			if len(ws) >= max(least, 1) && !slices.ContainsFunc(ws, func(w string) bool { return !p.kind[w] && !(p.events && anEvent(w, eventWords)) }) { // a list of crashes calls them incidents
 				return o.rows
 			}
 		}

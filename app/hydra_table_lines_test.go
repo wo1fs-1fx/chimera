@@ -282,6 +282,7 @@ func TestWhichColumnHasTheNames(t *testing.T) {
 		{"painting", "Painter|Title|Price", []string{"Alex Moor|Elk by the Sea|$5 million", "Sam Reed|Fern|$4 million", "Kim Tide|Noon|$3 million"}, "Elk by the Sea, Fern, Noon"},
 		{"lake", "Name|State|Area", []string{"Elk Lake|Norland|500", "Fern Lake|Westland|400", "Moor Lake|Harland|300"}, "Elk Lake, Fern Lake, Moor Lake"},
 		{"town", "Town|County|People", []string{"Port|Elkshire|500", "Reedham|Fernshire|400", "Tideford|Moorshire|300"}, "Port, Reedham, Tideford"},
+		{"plane crash", "Deaths|Incident|Place", []string{"est. 1,700|Elk Air Flight 11|Port", "est. 1,000|Fern Air Flight 175|Port", "c. 260|Moor Air Flight 587|Reedham"}, "Elk Air Flight 11, Fern Air Flight 175, Moor Air Flight 587"}, // and no crash is called est. 1,000
 	} {
 		p := &tablePlan{message: "all of them", Row: "Each row is one of them.", One: x.one, Columns: []*tableColumn{{Name: "Size", Kind: tableNumber}}}
 		p.tidy()
