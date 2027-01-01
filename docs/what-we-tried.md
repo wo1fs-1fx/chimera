@@ -9,7 +9,7 @@ Most nights Chimera gets something to do on five computers that one person owns.
 - Every number was measured. Most tests ran once, so a point or a few minutes may be chance.
 - The judges who gave points are AI models (Claude). They saw the results side by side and didn't know who had made which. Where it says "a person", a person looked, without names too.
 - **Yes** means it works and we use it; where Chimera can't do it by itself yet, the row says so. **Sort of** means it helps in some cases, or costs about what it gives. **No** means we stopped.
-- Last updated on December 27, 2026, with Chimera 1.4.7. By then it was 4,413 test chats with 5,828 replies. Where a mistake has a fix, that version has it, unless it says otherwise.
+- Last updated on December 31, 2026, with Chimera 1.6.4. By December 27 it was 4,413 test chats with 5,828 replies. Where a mistake has a fix, that version has it, unless it says otherwise.
 
 | What we call it | What it is |
 |---|---|
@@ -35,6 +35,8 @@ Most nights Chimera gets something to do on five computers that one person owns.
 |---|---|---|
 | One strong model alone, looking at its own screenshots | **Yes** | On the first night Qwen 3.8 Flash Next alone beat every team on all three tasks. A 3D walk got 7.5 points of 10, against 4.5 and 3.0. A small game got 7.0 against 4.5, a website 7.0 against 6.0. It opened its own pages up to 21 times in a run and fixed what it saw. |
 | Other computers making pictures and 3D models meanwhile | **Yes** | Six 3D models took 12½ minutes on three Macs. Eight took 4½ with the gaming laptop's help. Meanwhile the lead goes on writing. |
+| The same prompt for one computer alone and for all five, picked by a person who didn't know which was which | **Yes**, for one | Eleven prompts: two websites, four 3D worlds, three games, two jobs in writing. Qwen 4 35B at 8 bits on the Mac Studio, working step by step with its tools, against the same model in smaller versions on all five, led by our script. The person took the Mac Studio's eight times and the five's once, and saw no difference in the writing. It wasn't a fair fight, though: our rules forbade the five painted pictures and maps, which the Mac Studio had in five of its eight wins, and hardly any of their models got to see its own work. Alone, the model opened its nine pages 50 times to look at them and made over 100 changes. |
+| A place with a game at every table, one computer for each game | **Yes**, so far | The one pair that the five won: a pixel casino to walk around in, with eight games. A script of ours had the hall, the walking and the chips ready. Played through, only two of the eight games worked properly, though our robot had called all of them fine. At craps nobody could win, and red and black never paid at roulette. |
 | One computer doing all of it | **Yes** | The Mac Studio wrote a website and painted its 8 pictures in 32 minutes, for 8.5 points. With two more computers painting, the best one took 41 minutes and got 7.5. |
 | One quick model for a pile of small jobs | **Yes** | 96 made-up customer mails, to answer by a shop's rules. Qwen 4 35B alone worked through all of them in one go, in 11.1 minutes, and got 94 entirely right. A 125B model alone took 17.1 and got 84. |
 | Helpers doing the same job too, to be sure | **Yes** | The 125B model answered the 96 mails itself while two other computers did so as well, and then compared. All 96 were right, in 22.6 minutes. |
@@ -56,6 +58,7 @@ Most nights Chimera gets something to do on five computers that one person owns.
 | A relay: one model designs, another builds, the first goes over it | **Sort of** | It tied for first at 8.5 points, but ran into its 75-minute limit. One model with the same kind of pictures took 32. |
 | Handing a finished piece on, to make it prettier | **No** | 22 tiny games were made over by another computer. Shown both versions in both orders, models that see preferred five of the new ones and five of the old ones. For the other twelve they couldn't tell. |
 | Critics that only get words | **No** | They judged how a page looks from its code. One suggestion put static noise over the whole picture. Every team with such critics lost to the model alone. |
+| Every computer writes the whole page, and votes pick the best | **No** | Seven prompts. A person saw the page that was picked beside one the Mac Studio had made alone, and took the other one all seven times. Of everything the five wrote, 14 % was in the pages that were shown. Half of the votes were asked wrongly, too (see "Two pictures the wrong way round" below). |
 | Helpers writing whole pages | **No** | 4.5 and 5.5 points, each below the model alone. A page is only three to four times as long as the brief it needs, so a quick lead saves two or three minutes and loses them again checking. |
 | Waiting for helpers | **No** | More than a third of the teams' time went on it, and over half in one run. All three runs with critics hit the 100-minute limit. Alone, the model took 21 to 47. |
 
@@ -183,7 +186,7 @@ The questions had one right answer each, and the code checks came with five smal
 ## Mistakes, and what fixed them
 
 <details>
-<summary><b>Working with helpers</b> (27)</summary>
+<summary><b>Working with helpers</b> (28)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -214,6 +217,7 @@ The questions had one right answer each, and the code checks came with five smal
 | A wish before the reading | Ten replies, and "at the end one line about them". The model read the wish first and the ten replies after it, went on writing replies, all ten twice more, and only then came the line. Asked for a list of 30 customers that others would work from, it made the whole table the list was for. | Say what's to be written last, after everything there is to read. Then 20 of 20 lists could be used, where it had been 3 of 6. And a program cuts out answers that are there already. |
 | Programs taken for short | Sixteen small shops in JavaScript, thought to have 500 tokens each, had 2,700. Every part was cut off in the middle and sent back for the rest. | The first answers say how much room the next ones get. So far that was tried with a stand-in for the model only. |
 | Four chats, one folder | They had begun in the same instant with the same words, and were given the same folder. One was to look at a bridge and wrote about an observatory in the snow: it had got another chat's picture. | A folder is its chat's from the moment it's made, also while it's still empty. |
+| Two pictures the wrong way round | Models that see held two pages against each other, in both orders. We turned the letters A and B round, but Chimera hands attached pictures over sorted by name, so the pictures never moved. 77 of 155 answers belonged to the wrong page. Asked rightly, four of seven votes name another winner. | Name the pictures so that they sort in the order the question speaks of, and look at one real question before counting a hundred. |
 
 </details>
 
@@ -337,6 +341,8 @@ The questions had one right answer each, and the code checks came with five smal
 
 | Date | Test | What came of it |
 |---|---|---|
+| Dec 31 | One computer alone against all five, on eleven prompts written by other chatbots | Picked by a person who didn't know which was which: one alone 8, all five 1, no difference 2. Eight AI readers, seven of whom didn't know either, then checked the facts and played the games. What looks better isn't always right: of 16 earthquakes and eruptions on the globe that was picked, 6 never happened, and a quarter of what its mountain atlas says is wrong. The facts the five had looked up were right in 228 of 244 cases, with half of them missing. None of the six games was finished on either side. |
+| Dec 31 | 30 customer mails to a made-up bike shop, by Hydra and by one computer | Hydra took half the time, and four of its letters were in the wrong language, one greeted another customer, and three broke the shop's rules. It hadn't seen that the mails are a list, because each began "Email 1 (Claire Bennett):" right under the instructions, and the way it took instead checks nothing. The one computer had all of that right and left the order number out of 23 letters of 25. |
 | Dec 30 | Which words get a model to put an answer into the right language? | Told only what's wrong with it, the model wrote it in the same wrong language again 6 times out of 8. Told which language to write in as well, 63 of 70 came right. What still held it back was a sentence meant to be fair: "Where the program is wrong about one, send that one as it was." Without it 201 of 210 came right, and with the mail's own words beside the order 140 of 140. In real piles a model still stood by its German answer now and then. Asked for once more by itself, that one came right as well: in 16 piles of 24 mails 51 answers went back, and all 384 were in the right language at the end. Chimera does it like that since 1.6.1. |
 | Dec 30 | What does a model do that notices its own mistake in the middle of a reply? | It writes the answer again below, under the same number, at times with "wait, that's English" in between. In 2 of 12 piles the first try was no more than the mail's own question, once with the model's doubts behind it. The later answer is the right one, so Chimera takes it since 1.6.1, but only where there's a sign of a mistake: a second text under a number can also be a note or a source. |
 | Dec 28 | Made-up myths once more: two by turns and in one pass, a third in one pass | Five films, graded without names. The turns got 4 and 3 stars, the one pass 3, 2 and 2. The big model's reply took 23 minutes, and its 3D models came from the other computers afterwards. In the one round of critics 1 of 5 repairs was kept in each scene. |
