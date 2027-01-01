@@ -1126,6 +1126,7 @@ func (r *tableRun) findPages(ctx context.Context, put func(*tablePage) bool) {
 			select {
 			case free <- struct{}{}:
 			case <-ctx.Done():
+				reading.Wait() // they end with it
 				return nil
 			}
 			mu.Lock()
