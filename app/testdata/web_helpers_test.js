@@ -305,8 +305,8 @@ const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)
   h = t([list({ title: "<img src=x>", by: ["<b>"], chat: '"><script>' })]);
   check(!/<img|<script|<b>"/.test(h) && h.includes("Facts about the &lt;img src=x&gt;") && h.includes('data-lr-run="&quot;&gt;&lt;script&gt;"'), "nothing of it is a tag: " + h);
   // Beside whatever else its computers did for it.
-  h = t([list()], "pending", { rounds: live.rounds, _jobs: live._jobs });
-  check(said(h).includes("3 jobs and 1 list of facts on Desk, Attic, FX2, FX1") || said(h).includes("3 jobs and 1 list of facts on FX2, FX1, Desk, Attic"), "beside jobs: " + said(h).slice(0, 200));
+  h = t([list()], "pending", { rounds: [{ calls: [{ name: "start_jobs", args: { jobs: [{ name: "sky", task: "Paint the sky" }] }, result: "1 job is started. Each computer does one at a time:\n- sky: Loft is working on it (0 s so far)" }] }] });
+  check(said(h).includes("1 job and 1 list of facts on Loft, Desk, Attic · 2 working") && h.indexOf("facts:parks") < h.indexOf("job:sky"), "beside a job: " + said(h).slice(0, 200));
 }
 
 // Colors (the user's ask, Dec 21 2026): the context grid's but the skills' and the tool calls', one a computer, another
