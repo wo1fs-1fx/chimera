@@ -4355,7 +4355,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	if loop != nil && ts != nil {
 		loop.anew, loop.may = ts.limitsAnew, run.GoesOn
-		ts.more = func() bool { return ts.room >= workRoom(window) && loop.goesOn(fmt.Sprintf(onSteps, loop.rounds+1)) } // in the step it's at
+		ts.more = func() bool { // (in the step it's at. As many calls again take more than its working room, however small they're made.)
+			return ts.room >= 2*workRoom(window) && loop.goesOn(fmt.Sprintf(onSteps, loop.rounds+1))
+		}
 	}
 	over := func() bool { return lastWord || loop.over() } // no more tools in this reply
 	if spec.Ollama != nil {
@@ -4556,6 +4558,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	takes, crowded := prompt, false // what its next request takes; and whether the one before had to stop, since others had the rest of the window
 	enough := false                 // it goes on from thinking that was ended, and thinks no more in this step (think_enough.go)
+	bare := false                   // its last word is asked for without its tools. (An engine has them still: so its server keeps what it has read.)
 	// finishes asks a reply that has written as much as one can for its last word, when its window has room for that. rec is the step
 	// that ends with the line which says so, used what the window holds, and steps how many there were.
 	finishes := func(rec ToolRound, used, steps int) bool {
@@ -4567,7 +4570,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		extra = append(extra, roundMessagesWith(rec, pics)...)
 		rounds = append(rounds, rec)
 		sentEst += roundTokensWith(rec, pics)
-		lastWord, budget, maxTok, takes = true, written+room, room, used+roundTokensWith(rec, pics)
+		lastWord, bare, budget, maxTok, takes = true, loop != nil, written+room, room, used+roundTokensWith(rec, pics)
 		addNote(fmt.Sprintf("%s had written as much as one reply can (%s tokens in %s), so Chimera asked it to finish with what it had. Ask it to go on if there's more to do.",
 			spec.Name, fmtNum(written), countOf(steps, "step", "steps")))
 		phased("", "It has written as much as one reply can: having it finish with what it has…")
@@ -4583,7 +4586,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if spec.ModelName != "" {
 			body["model"] = spec.ModelName
 		}
-		if tools && !loop.over() {
+		if tools && !loop.over() && !bare {
 			body["tools"] = toolDefs
 		}
 		for k, v := range run.Sampling {

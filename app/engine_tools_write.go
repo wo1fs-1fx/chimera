@@ -34,7 +34,7 @@ const (
 	writeMax        = 2 << 20   // bytes one write may hold
 	writeOldMax     = 256 << 20 // and the biggest file one may replace or add to
 	writesMax       = 200       // writes in one reply
-	writeHistoryMax = 400       // versions kept for one folder; the oldest go first
+	writeHistoryMax = 400       // versions kept for one folder; the oldest go first, but for two of each file (keepVersion)
 )
 
 func (ts *toolSet) write(ctx context.Context, a toolArgs) (string, string, bool) {

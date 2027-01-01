@@ -127,10 +127,19 @@ func TestALongJobWithSeveralCallsInAStepGoesOn(t *testing.T) {
 	if reply.Note != "Chimera had it go on 2 times where it would have stopped: after 37 steps and after 74 steps." {
 		t.Errorf("the note: %q", reply.Note)
 	}
-	o.next(append(three(43, "read_file", func(i int) string { return fmt.Sprintf(`{"path":"log.txt","start_line":%d,"max_lines":2}`, i+1) }), toolsSay("Nothing in it."), toolsSay("not asked for"))...)
-	_, reply = sayAndKeep(t, a, ask)
-	if reqs, bodies, left = o.got(); left != 1 || len(reqs) != 44 || !strings.Contains(bodies[43], few) || !toldToEnd(reqs[43]) || strings.Contains(reply.Note, "go on") {
-		t.Errorf("only reads: %d left, %d requests, told that few are left: %v, note %q", left, len(reqs), strings.Contains(bodies[43], few), reply.Note)
+	full := three(43, "write_file", func(i int) string { return fmt.Sprintf(`{"path":"more-%03d.txt","content":"More %d."}`, i, i) })
+	for i := range full {
+		full[i].lines[3] = endLineOf("stop", 100_000, 20) // so much of its window of 131,072 is taken, in small steps that stay
+	}
+	for name, next := range map[string][]toolsReply{
+		"only reads":               three(43, "read_file", func(i int) string { return fmt.Sprintf(`{"path":"log.txt","start_line":%d,"max_lines":2}`, i+1) }),
+		"no room for as many more": full,
+	} {
+		o.next(append(next, toolsSay("That's what I have."), toolsSay("not asked for"))...)
+		_, reply = sayAndKeep(t, a, ask)
+		if reqs, bodies, left = o.got(); left != 1 || len(reqs) != 44 || !strings.Contains(bodies[43], few) || !toldToEnd(reqs[43]) || reply.Content != "That's what I have." || strings.Contains(reply.Note, "had it go on") {
+			t.Errorf("%s: %d left, %d requests, told that few are left: %v, note %q", name, left, len(reqs), strings.Contains(bodies[len(bodies)-1], few), reply.Note)
+		}
 	}
 }
 
@@ -577,7 +586,7 @@ func TestACallThatIsMoreThanAReplyMayWrite(t *testing.T) {
 	_, reply := sayAndKeep(t, a, ask)
 	reqs, _, left := o.got()
 	last := reqs[len(reqs)-1]
-	if line := lastOf(last); left != 1 || reply.Cut || reply.Content != "All but the last part are there." || !strings.HasPrefix(line, lastWordMark+": it has written as much as one reply can (") || !strings.Contains(line, " tokens), and your last call was cut off, so nothing of that one was done. Answer the person now") || optNum(last, "num_predict") != lastWordRoom {
+	if line := lastOf(last); left != 1 || reply.Cut || reply.Content != "All but the last part are there." || !strings.HasPrefix(line, lastWordMark+": it has written as much as one reply can (") || !strings.Contains(line, " tokens), and your last call was cut off, so nothing of that one was done. Answer the person now") || optNum(last, "num_predict") != lastWordRoom || hasTools(last) {
 		t.Errorf("%d left, cut %v, %q, told %q, with %v tokens", left, reply.Cut, reply.Content, line, optNum(last, "num_predict"))
 	}
 	if !strings.Contains(reply.Note, fmt.Sprintf("tiny:4b had written as much as one reply can (%s tokens in %d steps), so Chimera asked it to finish", fmtNum(reply.Tokens-20), len(next)+1)) || strings.Contains(reply.Note, "ran out of room") {
