@@ -1099,3 +1099,72 @@ func TestQuittingWithFacts(t *testing.T) {
 		}
 	}
 }
+
+// With nothing of the app's own replaced: three whole Chimeras around a hub, each with an Ollama of its own. One builds the page and says what its facts are to
+// be, the other two look them up.
+func TestFactsThroughTheNetwork(t *testing.T) {
+	newTableWorld(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CHIMERA_CHROME", "/no/browser/here")
+	quiet := filepath.Join(t.TempDir(), "sys.json")
+	must(t, os.WriteFile(quiet, []byte(`{"os":"macOS","arch":"arm64","chip":"Apple M3 Ultra","ram_gb":96,"cores":28,"load":{"gpu":3,"cpu":3,"mem":30}}`), 0o644))
+	t.Setenv("CHIMERA_SYSINFO", quiet)
+	h := helperTestHub(t)
+	hub := httptest.NewServer(h.routes())
+	t.Cleanup(func() { hub.CloseClientConnections(); hub.Close() })
+	m := &tableModels{t: t, said: map[string][]hydraPrompt{}, by: map[string][]string{}}
+	others, by, names := m.speaks(), map[string]*toolsOllama{}, []string{"Studio", "Desk", "Attic"}
+	var a *App
+	for _, name := range names {
+		by[name] = newToolsOllama(t)
+		by[name].answers = others
+		if c := hereJoin(t, h, hub.URL, strings.ToLower(name), name, &hereOllama{srv: by[name].srv}, 0); a == nil {
+			a = c
+		}
+	}
+	hereUntil(t, "all of them lend, and the one that asks knows", func() bool {
+		signal1(a.node.beatNow)
+		return hereLends(h, "studio") && hereLends(h, "desk") && hereLends(h, "attic") && len((&hydraLead{app: a, lanes: func() []hydraLane { return a.hydraLanes(hydraAsker{want: "eyes:12b"}) }}).others()) == 2
+	})
+	by["Studio"].reply = func(said string) toolsReply {
+		switch {
+		case strings.Contains(said, "Several computers stand ready"):
+			return toolsSay(fromOneHand)
+		case strings.Contains(said, "Say what they should look up."):
+			return toolsSay(parksAsked)
+		case strings.HasPrefix(said, parksPage):
+			return writesFile("index.html", parksOnMap)
+		case strings.Contains(said, "`index.html` in this chat's folder"), strings.HasPrefix(said, factsLineMark):
+			return toolsSay("Here is your map.")
+		}
+		return toolsSay(others(said))
+	}
+	gen, err := a.gens.Start(chatReq{Message: parksPage, Model: "eyes:12b", Here: true, Hydra: true, ToolsOn: true})
+	must(t, err)
+	s, reply := whenKept(t, a, gen)
+	w := reply.Orchestra
+	if reply.Status != "" || reply.Content != "Here is your map." || w == nil || len(w.Pieces) != 1 || w.Pieces[0].State != "done" || !strings.HasSuffix(w.Pieces[0].Says, " of 15 values") || rowsIn(s, "parks") != 5 || !strings.Contains(s.Messages[0].OrchLine, "the person's other computers (") {
+		t.Fatalf("the reply: %s", mustJSON(s.Messages))
+	}
+	if got := w.Pieces[0].By; slices.Contains(got, "Studio") || len(got) == 0 || !strings.Contains(reply.Note, "The page takes them from facts.js") {
+		t.Errorf("%v looked them up, and the note says %s", got, reply.Note)
+	}
+	// The one that builds has read no page for it. Each row was read by another one.
+	reads := map[string]int{}
+	for _, name := range names {
+		asked, _, _ := by[name].got()
+		for _, r := range asked {
+			if strings.Contains(lastOf(r), "BELONGS:") {
+				reads[name]++
+			}
+		}
+	}
+	if reads["Studio"] > 0 || reads["Desk"]+reads["Attic"] < 5 {
+		t.Errorf("about so many rows each was asked: %v", reads)
+	}
+	waitFor(t, "the end of its table", func() bool { return !a.hydraLeads(w.Pieces[0].Chat) })
+	must(t, a.deleteChat(s.ID))
+	if all := a.sessions.ListAll(); len(all) > 0 {
+		t.Errorf("deleted, and these are left: %v", titlesOf(all))
+	}
+}
