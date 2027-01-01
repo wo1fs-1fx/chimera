@@ -149,7 +149,8 @@ type hydraFacts struct {
 	shut  bool                  // nothing goes into the file any more
 	heard bool                  // the model that builds has been told that all of it is there,
 	gave  bool                  // its tools know the links and the file,
-	held  bool                  // and its page was held against the file, which is done once (before)
+	held  bool                  // and its page was held against the file, which is done once (before);
+	was   string                // its answer until then, when it was sent back for it
 	tells func()                // told whenever something changes, for whoever shows it (hears)
 
 	filing sync.Mutex // the file, one version at a time (hydra_facts_out.go)

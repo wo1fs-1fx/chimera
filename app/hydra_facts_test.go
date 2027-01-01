@@ -1174,6 +1174,9 @@ func TestAPageIsHeldAgainstItsFacts(t *testing.T) {
 		if (got == "") != (len(x.has) == 0) || slices.ContainsFunc(x.has, func(s string) bool { return !strings.Contains(got, s) }) {
 			t.Errorf("%s: %q", name, got)
 		}
+		if was := f.answered(); (was == answer) != (got != "") {
+			t.Errorf("%s: what it had answered before: %q", name, was)
+		}
 		if got != "" {
 			if !strings.HasPrefix(got, factsLineMark) || strings.HasPrefix(got, triedLineMark) || strings.HasPrefix(got, triedBackMark) || !(ToolRound{Text: "x", PickUp: got}).goneOver() || !strings.HasSuffix(got, "so not a word about this line.]") {
 				t.Errorf("%s: the line reads like another one: %q", name, got)
@@ -1188,6 +1191,16 @@ func TestAPageIsHeldAgainstItsFacts(t *testing.T) {
 		if got := f.note(); !strings.Contains(got, x.note) {
 			t.Errorf("%s: the note: %s", name, got)
 		}
+	}
+	// The line itself has to fit as well. Where it doesn't, its model hasn't heard of it, and does with the chat's next message.
+	_, f := b.begins(parksAsked)
+	rounds := pageRound(t, f.home(), "index.html", own)
+	f.wait(t.Context())
+	if got := f.before(t.Context(), rounds, "Here is your map.", triedRoomLeast+100); got != "" || f.left() == "" || f.answered() != "" {
+		t.Errorf("with too little room for it: %q, and then %q", got, f.left())
+	}
+	if got := f.before(t.Context(), rounds, "Here is your map.", triedRoomLeast+2000); got == "" || f.left() != "" {
+		t.Errorf("with enough of it: %q, and then %q", got, f.left())
 	}
 }
 

@@ -568,7 +568,7 @@ func (f *hydraFacts) before(ctx context.Context, rounds []ToolRound, answer stri
 	f.mu.Lock()
 	held, heard, file := f.held, f.heard, f.file
 	f.mu.Unlock()
-	if ctx.Err() != nil || held || room < triedRoomLeast {
+	if ctx.Err() != nil || held {
 		return ""
 	}
 	var points []string
@@ -581,15 +581,30 @@ func (f *hydraFacts) before(ctx context.Context, rounds []ToolRound, answer stri
 	if len(points) == 0 {
 		return ""
 	}
-	f.mu.Lock()
-	f.held, f.heard = true, true
-	f.mu.Unlock()
 	if len(points) > 1 {
 		for i := range points {
 			points[i] = fmt.Sprintf("%d. %s", i+1, points[i])
 		}
 	}
-	return factsLineMark + " by a program.\n\n" + strings.Join(points, "\n\n") + "\n\nDo it with your tools, and change only what that takes. Then give your whole answer again" + twinOnlyNew + "]"
+	line := factsLineMark + " by a program.\n\n" + strings.Join(points, "\n\n") + "\n\nDo it with your tools, and change only what that takes. Then give your whole answer again" + twinOnlyNew + "]"
+	if room-estimateTokens(line) < triedRoomLeast { // it couldn't do it any more: with the chat's next message it hears how it stands (left)
+		return ""
+	}
+	f.mu.Lock()
+	f.held, f.heard, f.was = true, true, answer
+	f.mu.Unlock()
+	return line
+}
+
+// answered is what the reply had answered when it was sent back for its facts, "" when it wasn't. That was all there, so the person gets it where no new
+// answer comes: it was stopped meanwhile, or broke off.
+func (f *hydraFacts) answered() string {
+	if f == nil {
+		return ""
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.was
 }
 
 // left is one line on what's in the file, for the chat's next turn, where the reply ended before its model had heard that all of it is there. "" when it had.
