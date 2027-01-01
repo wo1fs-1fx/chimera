@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -14,8 +15,9 @@ import (
 // (Dec 31 2026), and no model had named a rule for either. Both stand in the request, so a program reads them there.
 //
 // It speaks up only when it's sure. The name greeted is another one's who wrote, and it stands neither in the answer's own mail nor in the
-// request: a nickname stays, and so does one person whom all of the answers are for. And the number counts where the request says outright
-// that each answer is to have it (numberWanted).
+// request: a nickname stays, and so does one person whom all of the answers are for. Where nobody is answered there are no names at all
+// (theirNames). And the number counts where the request says outright that each answer is to have it, and nothing above that forbids it
+// (numberWanted): a check that's wrong sends right answers back, and the person gets what they didn't want.
 
 // ---------- who a thing is from ----------
 
@@ -24,31 +26,56 @@ var (
 	fromLabelRe = regexp.MustCompile(`^[\s*_]*(?i:from|von|de|da|van|name|customer|kunde|kundin|client|cliente|sender|absender)[*_]{0,2}:[*_]{0,2}\s*(` + personName + `)`)
 	// fromLastRe is that where it's signed: "…, can I get a new one? Mia".
 	fromLastRe = regexp.MustCompile(`(?:[.!?…,;)]|\n)[\s–—-]*(` + personName + `)\s*$`)
-	onlyNameRe = regexp.MustCompile(`^` + personName + `$`)
-	// besideNames are words that go with a name, and noNames stand in the place of one: "Dear Valued Customer", "Hallo Team".
+	onlyNameRe = regexp.MustCompile(`^(` + personName + `)$`)
+	// besideNames are words that go with a name, and noNames stand in the place of one: "Dear Valued Customer", "Hallo Team", "Dear Parents".
 	besideNames = strings.Fields(`mr mrs ms miss mx dr prof professor herr herrn frau monsieur madame mademoiselle mme mlle señor señora señorita sr sra srta don doña signor signora signore sig senhor senhora meneer mevrouw
 		hi hey hello dear hallo bonjour hola ciao good family familie famille familia famiglia von van der den de da di to an`)
 	noNames = strings.Fields(`customer customers client clients cliente clienta clientes clienti kunde kunden kundin kundinnen klant klanten guest guests gast gäste gasten ospite ospiti friend friends freund freunde freundin ami amis amie
 		amigo amigos amiga amico amici vriend sir madam everyone everybody all there team shop store support service folks
+		parent parents mother father mom dad resident residents tenant tenants neighbor neighbors neighbour neighbours reader readers member members subscriber subscribers patient patients student students pupil pupils teacher teachers
+		user users visitor visitors driver drivers colleague colleagues donor donors applicant applicants manager managers staff eltern nachbar nachbarn nachbarin leser leserin leserinnen mitglied mitglieder mieter mieterin patientin patienten
+		voisin voisine voisins lecteur lectrice lecteurs membre membres locataire vecino vecina vecinos lector lectora lectores miembro miembros padres inquilino inquilina genitori vicino vicina vicini lettore lettrice lettori membro membri
 		from subject betreff objet sujet asunto oggetto onderwerp date datum name email mail phone order question frage note text message re fwd`)
+	// answersRe is a request to answer somebody, and not to write about something.
+	answersRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:answer(?:s|ed|ing)?|repl(?:y|ies|ied|ying)|respond\p{L}*|responses?|(?:write|get) back|antwort\p{L}*|beantwort\p{L}*|répon[ds]\p{L}*|respuestas?|contest(?:a\p{L}*|e|en)|rispond\p{L}*|rispost[ae]|respostas?|antwoord\p{L}*|beantwoord\p{L}*)(?:[^\p{L}]|$)`)
+	// notToThemRe is a request whose answers go to others than who wrote the things: the same letter once more, or one of them passed on.
+	notToThemRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:(?:forward|correct|proofread|translate|rewrite|rephrase|polish|edit) (?:each|every|all|these|those|them)|(?:leite|korrigiere?|übersetze?|überarbeite) (?:jede[nrs]?|diese|alle|die|sie)|(?:corrige|traduis|réécris|transfère) (?:chaque|ces|tous|toutes|les)|` +
+		`(?:corrige|traduce|reescribe|reenvía) (?:cada|estos|estas|todos|todas|los|las)|(?:correggi|traduci|riscrivi|inoltra) (?:ogni|questi|queste|tutti|tutte|i|le)|(?:corrigeer|vertaal|herschrijf) (?:elke?|deze|alle|de)|(?:corrija|traduza|reescreva|encaminhe) (?:cada|estes|estas|todos|todas|os|as))(?:[^\p{L}]|$)`)
 )
 
-// authorOf is who a text is from, "" where nobody can say.
-func authorOf(text string) string {
+// authorOf is who a text is from, "" where nobody can say. sure: it says so where it begins. What stands at its end, or alone above it, may be a
+// town or what it's about as well.
+func authorOf(text string) (who string, sure bool) {
 	text = strings.TrimSpace(text)
-	line, _, _ := strings.Cut(text, "\n")
-	if m := pileNumberRe.FindStringSubmatch(line); m != nil {
-		line = strings.TrimLeft(m[7], "-–—: ")
+	lines := strings.Split(text, "\n")
+	if m := pileNumberRe.FindStringSubmatch(lines[0]); m != nil {
+		lines[0] = strings.TrimLeft(m[7], "-–—: ")
 	}
-	for _, x := range []struct {
-		re *regexp.Regexp
-		in string
-	}{{fromLabelRe, line}, {fromFirstRe, line}, {fromLastRe, text}} {
-		if m := x.re.FindStringSubmatch(x.in); m != nil && len(personWords(strings.Join(m[1:], ""))) > 0 {
-			return strings.Join(m[1:], "")
+	is := func(re *regexp.Regexp, in string) bool {
+		m := re.FindStringSubmatch(in)
+		if m == nil || len(personWords(strings.Join(m[1:], ""))) == 0 {
+			return false
+		}
+		who = strings.Join(m[1:], "")
+		return true
+	}
+	for _, l := range lines[:min(len(lines), 6)] { // "Mail 3", and below it "From: Mia Berg"
+		if is(fromLabelRe, l) {
+			return who, true
 		}
 	}
-	return ""
+	if is(fromFirstRe, lines[0]) {
+		return who, true
+	}
+	for k := len(lines) - 1; k > 0; k-- { // "Best regards,", and the name right below it, whatever else stands there
+		if w := strings.Fields(plainWords(lines[k-1])); len(w) > 0 && len(w) < 5 && closings[w[0]] && is(onlyNameRe, strings.TrimSpace(lines[k])) {
+			return who, false
+		}
+	}
+	if is(fromLastRe, text) || len(lines) > 1 && is(onlyNameRe, strings.TrimSpace(lines[0])) {
+		return who, false
+	}
+	return "", false
 }
 
 // plainerWords is plainWords without the signs on their letters: who is called Amélie writes Amelie now and then.
@@ -67,35 +94,50 @@ func personWords(person string) (out []string) {
 	return out
 }
 
-// theirNames is the names of all those the things are from, and has each thing know who that is. What a thing is called counts only where all of that is a name: a point's whole
-// line has other words with a capital in it, "Ich bin seit Jahren Kundin", and "Liebe Kundin," would have been somebody else. And one word is a
-// name only where people have written the things: a poem about winter may begin with "Hello Autumn," though autumn has one as well.
-func (p *pile) theirNames() map[string]bool {
-	out, written := map[string]bool{}, p.written()
-	for i, th := range p.things {
-		who := authorOf(th.text)
-		p.things[i].author = who
-		if who == "" && onlyNameRe.MatchString(th.name) {
-			who = th.name
-		}
-		if words := personWords(who); written || len(words) > 1 {
-			for _, w := range words {
-				out[w] = true
-			}
+// theirNames has each thing know who it's from, and says whether anybody's names are known. What a thing is called counts only where all of that
+// is a name: a point's whole line has other words with a capital in it, "Ich bin seit Jahren Kundin", and "Liebe Kundin," would have been
+// somebody else. And one word is a name only where people have written the things: a poem about winter may begin with "Hello Autumn," though
+// autumn has one as well.
+//
+// And all of it only where somebody is answered (answersRe) or has at least written something, and not where the letters go to others (notToThemRe).
+// The topics of eight letters home are nobody's names: with "Parents Evening" among them "Dear Parents," was somebody else in the other seven, and
+// so was "Dear Hiring Manager," where one of ten jobs was that of a marketing manager.
+func (p *pile) theirNames() (any bool) {
+	speak, written := 0, p.written()
+	for _, th := range p.things {
+		if speaksRe.MatchString(th.text) {
+			speak++
 		}
 	}
-	return out
+	replies := (2*speak >= len(p.things) || answersRe.MatchString(p.asked)) && !notToThemRe.MatchString(p.asked)
+	for i := range p.things {
+		th := &p.things[i]
+		who, _ := authorOf(th.text)
+		if th.author = who; who == "" && onlyNameRe.MatchString(th.name) {
+			who = th.name
+		}
+		if words := personWords(who); replies && (written || len(words) > 1) {
+			th.names, any = words, any || len(words) > 0
+		}
+	}
+	return any
 }
 
 // ---------- the name in the greeting ----------
 
-// greetsRe is the line in which an answer greets somebody, with the name: "Bonjour Sophie,", "Buenas tardes, Lucía, …", "Dear Mr. Weber:".
-var greetsRe = regexp.MustCompile(`^[\s*_>"“¡]*(?i:hi|hey|hello|dear|good (?:morning|afternoon|evening|day)|hallo|guten (?:tag|morgen|abend)|moin|servus|liebe[rs]?|sehr geehrte[rs]?|` +
+const greetingWords = `^[\s*_>"“¡]*(?i:hi|hey|hello|dear|good (?:morning|afternoon|evening|day)|hallo|guten (?:tag|morgen|abend)|moin|servus|liebe[rs]?|sehr geehrte[rs]?|` +
 	`bonjour|bonsoir|salut|chère?|hola|buen(?:os|as)? (?:días?|tardes|noches)|estimad[oa]|querid[oa]|ciao|buongiorno|buonasera|salve|gentile|car[oa]|` +
-	`olá|oi|bom dia|boa (?:tarde|noite)|prezad[oa]|beste|hoi|goede(?:morgen|middag|navond|ndag)|geachte),? (` + personName + `) ?(?:[,!:;–—-]|$)`)
+	`olá|oi|bom dia|boa (?:tarde|noite)|prezad[oa]|beste|hoi|goede(?:morgen|middag|navond|ndag)|geachte)`
 
-// wrongName says that an answer greets by a name which another thing is from, and which neither its own has nor the request, where all
-// of them may be written to one person. "" when that isn't sure.
+var (
+	// greetsRe is the line in which an answer greets somebody, with the name: "Bonjour Sophie,", "Buenas tardes, Lucía, …", "Dear Mr. Weber:".
+	greetsRe = regexp.MustCompile(greetingWords + `,? (` + personName + `) ?(?:[,!:;–—-]|$)`)
+	// hailsRe is any, also "Hi there," and "Bonjour,".
+	hailsRe = regexp.MustCompile(greetingWords + `(?:[^\p{L}]|$)`)
+)
+
+// wrongName says that an answer greets somebody else whom a thing is from: by a name, or several that are all that one's, and which stand neither
+// in its own thing nor in the request, where all of them may be written to one person. "" when that isn't sure.
 func (p *pile) wrongName(a pileAnswer) string {
 	texts := []string{a.text}
 	for _, f := range p.fields {
@@ -107,17 +149,23 @@ func (p *pile) wrongName(a pileAnswer) string {
 			if m == nil {
 				continue
 			}
-			for _, w := range personWords(m[1]) {
-				if !p.who[w] || containsWord(plainerWords(a.of), w) || containsWord(plainerWords(p.common+" "+p.notes), w) {
-					continue
-				}
-				own := ""
-				if who := authorOf(a.of); strings.Contains(who, " ") { // one word may be a note: "Email 4 (Urgent):"
-					own = "; the name in this one is " + who
-				}
-				return fmt.Sprintf("it greets “%s”, a name from another %s%s", m[1], firstOf(p.one, "thing"), own)
+			names := slices.DeleteFunc(personWords(m[1]), func(w string) bool {
+				return containsWord(plainerWords(a.of), w) || containsWord(plainerWords(p.common+" "+p.notes), w)
+			})
+			if len(names) == 0 || !slices.ContainsFunc(p.things, func(o pileThing) bool { // "Hiring Manager" is none of them, though one is a marketing manager
+				return !slices.ContainsFunc(names, func(w string) bool { return !slices.Contains(o.names, w) })
+			}) {
+				break
 			}
-			break
+			who, sure := authorOf(a.of)
+			if strings.ContainsFunc(strings.Join(personWords(who), ""), func(r rune) bool { return r > unicode.MaxASCII }) {
+				break // Анна may well be greeted as Anna
+			}
+			own := ""
+			if sure && strings.Contains(who, " ") { // one word may be a note: "Email 4 (Urgent):"
+				own = "; the name in this one is " + who
+			}
+			return fmt.Sprintf("it greets “%s”, a name from another %s%s", m[1], firstOf(p.one, "thing"), own)
 		}
 	}
 	return ""

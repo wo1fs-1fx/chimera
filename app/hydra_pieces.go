@@ -179,7 +179,7 @@ func answered(goal string) *pile {
 				says.Many = one + "s"
 			}
 		}
-		if p, _ := newPile("", goal, []textList{l}, 0, says); p != nil && (len(p.rules) > 0 && p.written() || len(p.who) > 0) { // the request's own rules have numbers as well
+		if p, _ := newPile("", goal, []textList{l}, 0, says); p != nil && (len(p.rules) > 0 && p.written() || p.named) { // the request's own rules have numbers as well
 			return p
 		}
 	}

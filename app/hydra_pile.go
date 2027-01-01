@@ -86,8 +86,9 @@ type pileThing struct {
 	key   map[string]json.RawMessage // of an object in JSON: what it goes by, which its answer has to have too
 	ai    bool                       // a line of it speaks to AI models (speaksToAI)
 
-	tongue string // the language it's written in, where its answer is held against that (hydra_pile_tongue.go)
-	author string // who it's from, where its text says so (hydra_pile_whose.go)
+	tongue string   // the language it's written in, where its answer is held against that (hydra_pile_tongue.go)
+	author string   // who it's from, where its text says so (hydra_pile_whose.go)
+	names  []string // and the names of that one, where somebody is answered
 }
 
 // pile is a request that is one, sized up.
@@ -140,8 +141,8 @@ type pile struct {
 
 	said []saying // the request's own sentences, each with what it's about (hydra_pile_rules.go)
 
-	who     map[string]bool // the names of those the things are from (hydra_pile_whose.go)
-	numbers struct {        // and of which kind the numbers they give are, and how they're made, for Number
+	named   bool     // the names of some that the things are from are known (hydra_pile_whose.go)
+	numbers struct { // and of which kind the numbers they give are, and how they're made, for Number
 		kind int
 		made string
 	}
@@ -692,7 +693,6 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		}
 	}
 	p.knowsMarks()
-	p.who = p.theirNames()
 	var b, asked strings.Builder // what every part gets, and the person's own words in it
 	says := func(s string) { b.WriteString(s); asked.WriteString(s) }
 	says(goal[:items[0].From])
@@ -723,6 +723,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		p.things[k+1].over = over
 	}
 	p.asked, p.commas = asked.String(), withCommas(goal)
+	p.named = p.theirNames()
 	p.common = earlier + middleOut(b.String(), taskTextMost*2/3, taskTextMost/3)
 	p.short = max(0, utf8.RuneCountInString(b.String())-taskTextMost)
 	if p.inJSON {

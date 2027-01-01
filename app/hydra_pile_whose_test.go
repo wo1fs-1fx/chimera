@@ -172,6 +172,10 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 			t.Errorf("%d, %q: %q", c.n, c.said, got)
 		}
 	}
+	// Nor does the request have to speak of answers, where people write themselves.
+	if p, _ := hydraPile("Please take care of these emails for my shop.\n\n"+bagMails, "A", "email", "", ""); greetFaults(p, 8, "Bonjour Sophie, oui.") == "" {
+		t.Error("where nothing speaks of answers, another one's name isn't seen")
+	}
 	p.notes = "Every answer goes to our colleague Ida."
 	if got := greetFaults(p, 2, "Hi Ida, a customer needs a new bag."); got != "" {
 		t.Errorf("the notes name whom they're all for: %q", got)
@@ -180,6 +184,11 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 	right, wrong := pileAnswer{text: "Bonjour Amélie, oui.", of: p.things[7].text}, pileAnswer{text: "Bonjour Sophie, oui.", of: p.things[7].text}
 	if !better(right, wrong, true, p) || better(wrong, right, true, p) {
 		t.Error("the one to somebody else counts as no worse")
+	}
+	// Who writes with other letters may be greeted with ours, and two names of two people are nobody else's.
+	p, _ = hydraPile("Answer each of these emails to our shop.\n\n"+strings.NewReplacer("Ben Lund", "Анна Келлер", "Tobias Hahn", "Carlos Lake").Replace(bagMails), "A", "email", "", "")
+	if got := greetFaults(p, 3, "Hello Anna,\n\nyes, it will.") + greetFaults(p, 1, "Hi Sophie Hill,\n\nyes, you can.") + greetFaults(p, 6, "Hi Carlos,\n\nyes."); got != "Email 6: it greets “Carlos”, a name from another email; the name in this one is Anna Lake." {
+		t.Errorf("somebody with other letters, and a name that's nobody's: %q", got)
 	}
 	// Where a note stands in place of a name, nobody is told that it's the name; and in a table the reply is looked at.
 	p, _ = hydraPile("Answer each of these.\n\n"+strings.Replace(bagMails, "Tobias Hahn", "VIP", 1), "A", "email", `, "form": "table", "fields": ["what they want", "reply"]`, "")
@@ -191,6 +200,9 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 	for name, goal := range map[string]string{
 		"signed": potAsk + potMails, "a mail program": "Answer each of these.\n\n" + ofEach("\n\n", "From: NN <n@@example.com>\nSubject: Order QQ\n\nHello,\n\nTT."),
 		"a mail program without names": "Answer each of these.\n\n" + ofEach("\n\n", "From: n@@example.com\nSubject: Order QQ\n\nHello,\n\nTT.\n\nNN"), "in German, without names": "Beantworte jede dieser Mails.\n\n" + ofEach("\n\n", "Von: n@@example.com\nBetreff: Bestellung QQ\n\nHallo,\n\nTT.\n\nNN"), "with a von in it": strings.ReplaceAll("Answer each of these.\n\n"+ofEach("\n", "Mail @ (NN): UU."), "David Reed", "David von Reed"),
+		"a mail program below a number": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nSubject: Order QQ\nFrom: NN <n@@example.com>\n\nHello,\n\nTT."), "above the mail": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @ – NN\nHello, TT."),
+		"with a town below the name": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nBest regards,\nNN\nSalt Lake City\n+49 151 234567"), "from a phone": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nThanks\nNN\n\nSent from my phone"),
+		"with who wrote":                "Answer each of these.\n\n" + ofEach("\n", "@. NN wrote: UU."),
 		"a name with small words in it": strings.ReplaceAll("Answer each of these.\n\n"+ofEach("\n", "Mail @ (NN): UU."), "David Reed", "David van der Reed"),
 		"with a closing":                "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nBest regards,\nNN"),
 		"in front":                      "Answer each of these.\n\n" + ofEach("\n", "@. NN – UU."), "in words": "Answer each of these.\n\n" + ofEach("\n", "Mail @ from NN: UU."), "a table": "Answer each of these.\n\n| Name | Mail |\n|---|---|\n" + ofEach("\n", "| NN | UU. |"),
@@ -202,6 +214,8 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 		other := firstOf(p.things[3].author, p.things[3].name)
 		if got := greetFaults(p, 2, "Hi "+other+", yes."); other == "" || !strings.Contains(got, "it greets “"+other+"”") {
 			t.Errorf("%s: %q greeted in another one's answer: %q", name, other, got)
+		} else if atEnd := strings.HasPrefix(name, "signed") || strings.Contains(name, "without names") || strings.HasPrefix(name, "with a closing") || strings.HasPrefix(name, "with a town") || name == "from a phone"; atEnd && strings.Contains(got, "the name in this one") {
+			t.Errorf("%s: what stands at the end may be a town: %q", name, got)
 		}
 		if got := greetFaults(p, 4, "Hi "+other+", yes."); got != "" {
 			t.Errorf("%s: %q greeted in the own one: %q", name, other, got)
@@ -234,11 +248,25 @@ func TestAGreetingWithoutAName(t *testing.T) {
 			}
 		}
 	}
-	// Nor is what a poem is about, though another one is about that. Cards for people are another matter.
+	// Nor is what a poem is about, though another one is about that.
 	for _, c := range []struct{ ask, things, hello, want string }{
 		{"Write a poem for each of these.", "Spring|Summer|Autumn|Winter|Morning|Evening|Rain|Snow|Wind", "Hello Autumn", ""},
 		{"Write a poem for each of these.", "Spring: eight lines|Summer: six lines|Autumn: ten lines|Winter: four lines|Morning: no rhymes|Evening: short lines|Rain: slow|Snow: quiet|Wind: fast", "Hello Autumn", ""},
-		{"Write a birthday card for each of these people.", "Anna Keller|Ben Lund|Carla Moss|David Reed|Eva Hill|Finn Park|Greta Hahn|Ida Berg", "Dear Ida", "Entry 1: it greets “Ida”, a name from another entry."},
+		// Where nobody is answered, a list has no names at all, also where the jobs, the events or the products look like some. Seven of ten right
+		// letters to a "Hiring Manager" went back since one of the jobs was that of a marketing manager (Jan 1 2027).
+		{"Write a short cover letter for each of these jobs. I've been responsible for a warehouse for ten years.", "Software Engineer|Marketing Manager|Data Analyst|Project Manager|Office Assistant|Warehouse Lead|Sales Representative|Night Nurse", "Dear Hiring Manager", ""},
+		{"Write a cover letter for each of these jobs.", "Software Engineer: apps for farms|Marketing Manager: plans campaigns|Data Analyst: reads numbers|Project Manager: builds homes|Office Assistant: mail and calls|Warehouse Lead: two shifts|Store Manager: opens at 7|Night Nurse: nights", "Dear Manager", ""},
+		{"Write a short letter home about each of these for our primary school.", "School Trip|Parents Evening|Sports Day|New Lunch Menu|Book Fair|Head Lice|Summer Concert|Lost Property", "Dear Parents", ""},
+		{"Write a short promo email for each of these products.", "Milk Frother|Coffee Grinder|Tea Kettle|Travel Mug|Cold Brew Kit|Espresso Cups|Dog Bowl|Cat Bed", "Hey Coffee Lovers", ""},
+		{"Write a bedtime story for each of these.", "The Sleepy Bear|The Brave Fox|The Lost Star|The Little Boat|The Green Hat|The Kind Wolf|The Loud Owl|The Last Apple", "“Hello, Fox", ""},
+		// Nor is a letter that's only put right from somebody else, or one that's passed on, to who wrote it.
+		{"Correct each of these letters by my pupils.", "Mia: Dear Toom, how are you? I has a dog.|Tom: I likes football.|Lena: We was at the sea.|Ben: I am ten yers old.|Ida: What is you hobby?|Max: I goes by bus.|Eva: My name are Eva.|Jo: I have two cat.", "Dear Tom", ""},
+		{"Forward each of these mails to whoever of the others can help.", "Ben Lund: My bike is broken, who can help?|Anna Keller: I can repair bikes.|Carla Moss: I have flour left.|David Reed: Who has flour?|Eva Hill: I need a tent.|Finn Park: I have two tents.|Greta Hahn: Who can drive me?|Ida Berg: I drive to town on Monday.", "Hi Anna", ""},
+		{"Write a birthday card for each of these people.", "Anna Keller|Ben Lund|Carla Moss|David Reed|Eva Hill|Finn Park|Greta Hahn|Ida Berg", "Dear Ida", ""},
+		{"Write a reply to each of these people.", "Anna Keller|Ben Lund|Carla Moss|David Reed|Eva Hill|Finn Park|Greta Hahn|Ida Berg", "Dear Ida", "Entry 1: it greets “Ida”, a name from another entry."},
+		// And where somebody is, a name is one person's: a job ad that says "we" is from no Hiring Manager, nor is a parent or a neighbor one.
+		{"Answer each of these job ads.", "Software Engineer: We build apps for farms.|Marketing Manager: We need somebody who plans.|Data Analyst: We have a lot of numbers.|Project Manager: We build homes.|Office Assistant: We need help.|Hiring Lead: We grow.|Store Manager: We open in May.|Night Nurse: We need you at night.", "Dear Hiring Manager", ""},
+		{"Answer each of these emails to our school.", "Mother of Mia: Can she leave early?|Father of Tom: Who won the game?|Parent: When is the next holiday?|Teacher: I need more chalk.|Neighbor: Your bell is too loud, can you turn it down?|Student: I lost my key.|Coach: We need the gym.|Anna Keller: What now?", "Dear Parent", ""},
 	} {
 		p, why := hydraPile(c.ask+"\n\n- "+strings.ReplaceAll(c.things, "|", "\n- "), "A", "entry/entries", "", "")
 		if p == nil {
