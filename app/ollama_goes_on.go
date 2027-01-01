@@ -247,22 +247,25 @@ func asksOn(line string) bool {
 
 // ---------- a chat with such a reply ----------
 
-// manySteps says whether a chat with a model in Ollama has a reply with more steps than one could have before it went on by itself.
-// Made as small as they go (compactRound) they may still take more than its window, where nothing but its words counted for a
-// summary: the next message would have ended in "too long". Every other chat counts as it always did, also one that an engine wrote
-// such a reply in: those steps aren't sent to another model (keepsReplyWork). (sumsAlone in web/app.js.)
+// manySteps says whether a chat with a model in Ollama has more steps than one reply could have before it went on by itself, in one reply
+// or in all of them. Made as small as they go (compactRound) they may still take more than its window, where nothing but its words counted
+// for a summary: the next message, and each one after it, would have ended in "too long" (in a 32K window that was so after 72 steps in
+// three replies, Jan 1 2027). Every other chat counts as it always did, also one that an engine wrote those in: its steps aren't sent to
+// another model (keepsReplyWork). (sumsAlone in web/app.js.)
 func manySteps(sess *Session) bool {
-	st := sess.Start
-	return st.inOllama() && slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool {
+	st, n := sess.Start, 0
+	if !st.inOllama() {
+		return false
+	}
+	for _, m := range sess.Messages {
 		if !keepsReplyWork(m, []string{strings.TrimPrefix(st.Engine, ollamaEngine)}, st.ToolsSince) {
-			return false
+			continue
 		}
-		n := 0
 		for _, r := range m.Rounds {
 			if len(r.Calls) > 0 {
 				n++
 			}
 		}
-		return n > loopRounds
-	})
+	}
+	return n > loopRounds
 }

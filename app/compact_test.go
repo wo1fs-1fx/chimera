@@ -501,6 +501,8 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 	many := steps(61, ollamaEngine+"tiny:4b", "tiny:4b")
 	before := steps(61, ollamaEngine+"tiny:4b", "tiny:4b") // its tools were taken away since, and given back: those steps don't go any more
 	before.Messages[1].At, before.Start.ToolsSince = time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+	both := steps(31, ollamaEngine+"tiny:4b", "tiny:4b") // as many in two replies take as much
+	both.Messages = append(both.Messages, steps(30, ollamaEngine+"tiny:4b", "tiny:4b").Messages...)
 	jobs := chat(engine, 60)
 	jobs.Messages[1].Rounds[0].Calls[0] = ToolCall{ID: "c1", Name: "job_results", Args: json.RawMessage(`{}`), Result: words(9000)}
 	cases := []pick{
@@ -524,6 +526,7 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 		{"jobs' answers, which go whole", jobs, 2},
 		{"a long thought that was ended", ended, 0},
 		{"a reply that went on by itself", many, 0},
+		{"two replies with as many steps together", both, 2},
 		{"one of as many steps as there were before", steps(60, ollamaEngine+"tiny:4b", "tiny:4b"), 0},
 		{"one from before its tools", before, 0},
 		{"an engine's reply of as many, in a chat that went on with a model in Ollama", steps(90, ollamaEngine+"tiny:4b", "Fake Flash"), 0},
@@ -578,7 +581,7 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		alone := a.compactable(next.ID, "g1") == nil
-		if want := (next.Start == nil || next.Start.Engine == "") && next.Compact == nil || c.Chat == jobs || c.Chat == many; alone != want {
+		if want := (next.Start == nil || next.Start.Engine == "") && next.Compact == nil || c.Chat == jobs || c.Chat == many || c.Chat == both; alone != want {
 			t.Errorf("%s: something to sum up by itself: %v, want %v", c.What, alone, want)
 		}
 		tells = append(tells, told{c, alone})
