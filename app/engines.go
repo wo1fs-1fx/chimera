@@ -4734,6 +4734,25 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					continue
 				}
 			}
+			// It ended since it had used up what one message may have made: it goes on with as much again (ollama_goes_on.go). This comes
+			// before whatever else there is at the end of a reply: what that's about isn't all there yet.
+			if tools && !over() && rctx.Err() == nil && part.finish != "length" && strings.TrimSpace(part.content) != "" && ts.assets.ranDry(rounds) {
+				now := part.prompt
+				if now <= 0 {
+					now = takes
+				}
+				rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: againLine}
+				more, next := nextBudget(budget, written, budget0, run.MaxTokens), now+roundTokensWith(rec, pics)
+				if left := min(more-written, window-next-512); left >= 1024 && loop.goesOn(onMade) {
+					ts.assets.allowAnew()
+					emit(genEvent{Type: "round", Round: &rec})
+					extra = append(extra, roundMessagesWith(rec, pics)...)
+					rounds = append(rounds, rec)
+					sentEst, takes, maxTok, budget = next, next, left, more
+					status(againSays)
+					continue
+				}
+			}
 			// Remus goes over what it made before the person gets it, and it goes on from what he found.
 			if run.Twin != nil && !over() && rctx.Err() == nil && part.finish != "length" && strings.TrimSpace(part.content) != "" {
 				folder := ""

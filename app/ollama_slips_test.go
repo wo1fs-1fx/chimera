@@ -847,13 +847,13 @@ func TestThePageKnowsWhatItWasTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mark := range []string{lastWordMark, lastWordMark + ": it has written", emptyMark, badCallMark, cantMark, undoneMark, claimMark, lostMark} {
+	for _, mark := range []string{lastWordMark, lastWordMark + ": it has written", emptyMark, badCallMark, cantMark, undoneMark, claimMark, lostMark, againMark} {
 		if !strings.Contains(string(page), `startsWith("`+mark+`")`) {
 			t.Errorf("the page has no words for %q", mark)
 		}
 	}
 	l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "Open the calculator", deskShortNames...)
-	for mark, line := range map[string]string{emptyMark: emptyLine(deskShortNames), badCallMark: badCallLine(), cantMark: l.cantLine("I can't open apps.", deskShortNames), undoneMark: l.undoneLine(), claimMark: l.claimLine("renamed", deskShortNames), lostMark: lostLine("", deskShortNames, 9000)} {
+	for mark, line := range map[string]string{emptyMark: emptyLine(deskShortNames), badCallMark: badCallLine(), cantMark: l.cantLine("I can't open apps.", deskShortNames), undoneMark: l.undoneLine(), claimMark: l.claimLine("renamed", deskShortNames), lostMark: lostLine("", deskShortNames, 9000), againMark: againLine} {
 		if !strings.HasPrefix(line, mark) || !strings.HasSuffix(line, "]") {
 			t.Errorf("%q begins %q", mark, line)
 		}

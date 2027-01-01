@@ -3976,6 +3976,7 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, your page was") ? "Chimera tried its page out, and had it mend what broke" // hydra_tried.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, your change was") ? "Its change was tried out too, and taken back"
+      : String(r.pick_up).startsWith("[Chimera: before the person gets this, go on with it") ? "It had used up what one message may have made, so Chimera let it have as much again" // ollama_goes_on.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, Remus") ? "Remus went over it before you got it, and Romulus went on from what he found" // twins_tools.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this") ? "Its page broke when Chimera ran it, so Romulus went on to put that right"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
@@ -7690,11 +7691,11 @@ const PICS_LINE_TOKENS = 23, PIC_LINE_TOKENS = 19; // those lines for a message'
 const argsLen = ((seen) => (a) => { if (!a || typeof a !== "object") return JSON.stringify(a || {}).length; if (!seen.has(a)) seen.set(a, JSON.stringify(a).length); return seen.get(a); })(new WeakMap());
 // An answer that was gone over before you got it goes again with the line on what was found in it (goneOver in twins_tools.go).
 const goneOver = (r) => !!r.text && String(r.pick_up || "").startsWith("[Chimera: before the person gets this, ");
-// Of thinking that was ended, and of a call that was cut off, only the line goes again, without what it had thought, and not even that
-// when the reply was stopped right after it (enoughAlone and sentRounds in think_enough.go).
-const wasEnough = (r) => /^\[Chimera: (?:that was enough thinking for this step|your last call was cut off)/.test(r.pick_up || "");
+// Of thinking that was ended, and of a call that was cut off, only the line goes again, without what it had thought. When the reply was
+// stopped right after a line that has it go on, not even that goes: an answer before it does (enoughAlone and sentRounds in think_enough.go).
+const wasEnough = (r) => /^\[Chimera: (?:that was enough thinking for this step|your last call was cut off|before the person gets this, go on with it)/.test(r.pick_up || "");
 const pickUpSent = (r) => (wasEnough(r) ? r.pick_up.replace(/\]\n\n[^]*$/, "]") : r.pick_up);
-const sentRounds = (m) => { const all = m.rounds || []; let n = all.length; while (!(m.content || "").trim() && n && wasEnough(all[n - 1])) n--; return all.slice(0, n); };
+const sentRounds = (m) => { const all = m.rounds || []; let n = all.length; while (!(m.content || "").trim() && n && wasEnough(all[n - 1])) if (goneOver(all[--n])) return [...all.slice(0, n), { ...all[n], pick_up: "" }]; return all.slice(0, n); };
 function chatParts(tools, sees, engine) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
   const p = { mine: 0, files: 0, pictures: 0, skills: 0, vmc: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };

@@ -259,6 +259,16 @@ const overTokens = Math.floor((overRound.thinking.length + overRound.text.length
 put([user("go"), reply("Done.", { rounds: [overRound] })]);
 check(page.chatParts(true, true).thinking === overTokens + Math.floor(overRound.pick_up.length / 3) + 64, "an answer that was gone over counts with its line");
 check(page.chatLeftOut(undefined, true).thinking === overTokens, `and is left out where room is made: ${JSON.stringify(page.chatLeftOut(undefined, true))}`);
+// So does one that ended since it had used up what one message may have made (ollama_goes_on.go). Stopped right there, it goes without the line.
+const moreRound = { ...overRound, pick_up: "[Chimera: before the person gets this, go on with it: you can have as many pictures and models made again as this reply has had so far.]" };
+h = page.roundHTML(moreRound, "c1");
+has(h, ["It had used up what one message may have made, so Chimera let it have as much again", "The boat leaves at nine."], "a step that had used up what it may have made");
+check(!h.includes("Its page broke"), "not called a page that broke");
+put([user("go"), reply("Done.", { rounds: [moreRound] })]);
+check(page.chatParts(true, true).thinking === overTokens + Math.floor(moreRound.pick_up.length / 3) + 64, "its answer counts with its line");
+put([user("go"), reply("", { status: "cancelled", rounds: [moreRound, enoughRound] })]);
+p = page.chatParts(true, true);
+check(p.thinking === overTokens && p.replies === 64, `and alone when it was stopped there: ${JSON.stringify(p)}`);
 put([user("go", { docs_line: "x".repeat(2998) })]);
 check(page.chatParts(false).mine === 1000 + 64, `the passages and pages a message went with count: ${page.chatParts(false).mine}`);
 put([]);

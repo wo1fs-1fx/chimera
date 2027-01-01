@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -434,5 +436,109 @@ func TestTheLineOnALostCall(t *testing.T) {
 	}
 	if enoughAlone(got) != strings.TrimSuffix(got, "\n\nWhat you had thought:\n```\nPlan: a table.\n```") {
 		t.Errorf("without the thought: %s", enoughAlone(got))
+	}
+}
+
+// A reply that ended because make_assets had nothing left for it goes on with as much again, its own answer before it, and the person gets
+// the one it gives in the end. That happens once in a reply, and only where that was why it ended.
+func TestWhatAMessageMayHaveMadeIsRenewedOnce(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := reachApp(t, o, func(_ context.Context, look string) ([]byte, error) {
+		if strings.Contains(look, "broken") {
+			return nil, errors.New("the tool ran out of memory")
+		}
+		return aPicture(64, 64), nil
+	})
+	first := othersFirst
+	defer func() { othersFirst = first }()
+	othersFirst = 20 * time.Millisecond
+	makes := func(names string) toolsReply {
+		var all []string
+		for _, n := range names {
+			look := "a jug, number "
+			if n == 'x' {
+				look = "a broken jug, number "
+			}
+			all = append(all, mustJSON(map[string]string{"name": string(n), "kind": "picture", "look": look + string(n)}))
+		}
+		return callsTool("make_assets", `{"style":"Oils","assets":[`+strings.Join(all, ",")+`]}`)
+	}
+	send := func(next ...toolsReply) ([]map[string]any, SessionMessage, string) {
+		t.Helper()
+		folder := chatFolderWith(t, nil)
+		o.next(append(next, toolsSay("not asked for"))...)
+		_, reply := sayAndKeep(t, a, chatReq{Message: "Make me pictures of jugs.", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true, Detail: "low"}) // six pictures a message
+		reqs, _, left := o.got()
+		if left != 1 || reply.Status != "" || reply.Cut {
+			t.Fatalf("%d left: %s", left, shortened1500(mustJSON(reply)))
+		}
+		return reqs, reply, folder
+	}
+	there := func(folder, names string) bool {
+		got, _ := os.ReadDir(filepath.Join(folder, "assets"))
+		return len(got) == len(names) && !slices.ContainsFunc(strings.Split(names, ""), func(n string) bool { return !fileExists(filepath.Join(folder, "assets", n+".jpg")) })
+	}
+	const went = "Chimera had it go on once where it would have stopped: after it had used up what one message may have made."
+
+	reqs, reply, folder := send(makes("abcdef"), makes("gh"), toolsSay("Six are there. Say go on for the other two."), makes("gh"), toolsSay("All eight are there."))
+	if len(reqs) != 5 || reply.Content != "All eight are there." || !there(folder, "abcdefgh") || !strings.Contains(reply.Note, went) {
+		t.Errorf("%d requests, %q, note %q, %v", len(reqs), reply.Content, reply.Note, there(folder, "abcdefgh"))
+	}
+	if r := reply.Rounds; len(r) != 4 || !r[1].Calls[0].Error || r[2].Text != "Six are there. Say go on for the other two." || r[2].PickUp != againLine || r[3].Calls[0].Error {
+		t.Errorf("its steps: %s", shortened1500(mustJSON(r)))
+	}
+	if m := msgsOf(reqs[3]); m[len(m)-1]["content"] != againLine || m[len(m)-2]["role"] != "assistant" || m[len(m)-2]["content"] != "Six are there. Say go on for the other two." {
+		t.Errorf("how it was told: %s", shortened1500(mustJSON(m[len(m)-2:])))
+	}
+	// Once: with the second six used up as well, it ends where it ends. And six it is: one that came to nothing before gives no place back.
+	_, reply, folder = send(makes("abcdex"), makes("g"), makes("hi"), toolsSay("Six."), makes("hijklmn"), makes("op"), toolsSay("Twelve."))
+	if reply.Content != "Twelve." || !there(folder, "abcdeghijklm") || !strings.Contains(reply.Note, went) {
+		t.Errorf("a second time: %q, note %q, %v", reply.Content, reply.Note, there(folder, "abcdeghijklm"))
+	}
+	// It did something else after it was turned down, or what it wanted can't be made at all: then that isn't why it ended.
+	for name, next := range map[string][]toolsReply{
+		"went on without":           {makes("abcdef"), makes("gh"), callsTool("list_files", `{}`), toolsSay("Six are there.")},
+		"none of the kind allowed":  {makes("abcdef"), callsTool("make_assets", `{"assets":[{"name":"meadow","kind":"ground","look":"A flowering meadow"}]}`), toolsSay("Six are there.")},
+		"nobody can make that":      {makes("abcdef"), makes("gh"), callsTool("make_assets", `{"assets":[{"name":"cart","kind":"object","look":"a wooden cart"}]}`), toolsSay("Six are there.")},
+		"left some out of the call": {makes("abcdefgh"), toolsSay("Six are there.")},
+	} {
+		if _, reply, _ = send(next...); reply.Content != "Six are there." || strings.Contains(reply.Note, "go on") {
+			t.Errorf("%s: %q, note %q", name, reply.Content, reply.Note)
+		}
+	}
+	// The longest reply set in Settings holds for all of it.
+	a.updateConfig(func(c *Config) { c.ReplyMax = 1100 })
+	said := toolsSay("Six are there.")
+	said.lines[1] = endLineOf("stop", 100, 60)
+	if _, reply, _ = send(makes("abcdef"), makes("gh"), said); reply.Content != "Six are there." || strings.Contains(reply.Note, "go on") {
+		t.Errorf("at the longest reply: %q, note %q", reply.Content, reply.Note)
+	}
+}
+
+// Stopped right after it was told that it may have more made, a reply leaves its answer behind for the messages that follow, and not the line.
+func TestStopAsMoreIsMade(t *testing.T) {
+	read := ToolRound{Calls: []ToolCall{{ID: "c1", Name: "read_file", Args: json.RawMessage(`{}`), Result: "x"}}}
+	more := ToolRound{Thinking: "Hm.", Text: "Six are there.", PickUp: againLine}
+	lost := ToolRound{Text: "Now I write it.", PickUp: lostLine("Plan: a fox.", deskShortNames, 9000)}
+	enough := ToolRound{Thinking: "Plan: a fox.", PickUp: enoughLine("Plan: a fox.", true, false, 100)}
+	for name, c := range map[string]struct {
+		m    SessionMessage
+		want []ToolRound
+	}{
+		"with an answer after it": {SessionMessage{Content: "Eight.", Rounds: []ToolRound{read, more}}, []ToolRound{read, more}},
+		"stopped right there":     {SessionMessage{Rounds: []ToolRound{read, more}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
+		"stopped as it thought":   {SessionMessage{Rounds: []ToolRound{read, more, enough, lost}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
+		"stopped after a call":    {SessionMessage{Rounds: []ToolRound{more, read}}, []ToolRound{more, read}},
+	} {
+		if got := sentRounds(c.m); mustJSON(got) != mustJSON(c.want) {
+			t.Errorf("%s: %s", name, shortened1500(mustJSON(got)))
+		}
+	}
+	if more.PickUp != againLine {
+		t.Error("the chat lost the line")
+	}
+	sent := ollamaMessages(engineMessages(withoutOldThinking(engineHistoryOf([]SessionMessage{{Role: "user", Content: "Make jugs"}, {Role: "assistant", Status: "cancelled", Rounds: []ToolRound{more}, Model: "tiny:4b", Local: true}, {Role: "user", Content: "Use those"}}, []string{"tiny:4b"}, time.Time{})), true, nil))
+	if got := mustJSON(sent); got != `[{"content":"Make jugs","role":"user"},{"content":"Six are there.","role":"assistant"},{"content":"Use those","role":"user"}]` {
+		t.Errorf("the next message: %s", got)
 	}
 }

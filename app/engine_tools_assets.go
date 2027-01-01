@@ -56,6 +56,7 @@ type engineAssets struct {
 
 	style  string // how this reply's last call had a page's pictures painted: later ones match
 	redone int    // pictures made again under their names, which the Detail doesn't count
+	dry    bool   // its last call was turned down, since earlier ones had used up what a message may have made (ranDry)
 
 	makers []makerNow // what other computers made for its earlier calls (helper_now.go)
 }
@@ -112,6 +113,35 @@ func (ea *engineAssets) usedLocked() assetBudget {
 		used[i] -= min(n, max(2, full[i]/2))
 	}
 	return budgetOf(used)
+}
+
+// ranDry says whether a reply's last calls were to make_assets and came to nothing for that reason alone: with a new allowance
+// they'd be made. A reply that ended there goes on with one (ollama_goes_on.go).
+func (ea *engineAssets) ranDry(rounds []ToolRound) bool {
+	if ea == nil {
+		return false
+	}
+	ea.mu.Lock()
+	dry := ea.dry
+	ea.mu.Unlock()
+	for i := len(rounds) - 1; dry && i >= 0; i-- {
+		if len(rounds[i].Calls) > 0 {
+			return slices.ContainsFunc(rounds[i].Calls, func(c ToolCall) bool { return c.Name == "make_assets" && c.Error })
+		}
+	}
+	return false
+}
+
+// allowAnew lets a reply have as much made again as one message may.
+func (ea *engineAssets) allowAnew() {
+	ea.mu.Lock()
+	defer ea.mu.Unlock()
+	ea.used, ea.redone, ea.dry = assetBudget{}, 0, false
+	for _, j := range ea.jobs { // what came to nothing of those gives no place back any more
+		j.mu.Lock()
+		j.counted = nil
+		j.mu.Unlock()
+	}
 }
 
 // spare says whether this computer should leave its pictures and 3D shapes to the other
@@ -370,6 +400,14 @@ func (ea *engineAssets) start(asks []assetAsk, folder string) (string, string, b
 	}
 	again := ea.before(asks)
 	kept, cut := withinBudget(asks, budgetOf(left), func(a assetAsk) bool { _, shelf := hits[a.Name]; _, redo := again[a.Name]; return shelf || redo })
+	dry := false
+	if len(kept) == 0 && earlier > 0 {
+		anew, _ := withinBudget(asks, full, nil)
+		dry = len(anew) > 0
+	}
+	ea.mu.Lock()
+	ea.dry = dry
+	ea.mu.Unlock()
 	var told []string
 	if cut != "" {
 		if earlier > 0 {

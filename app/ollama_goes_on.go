@@ -6,10 +6,13 @@ package main
 //   - once it had gone back to its tools 60 times. Nothing is said to the model: its next call simply runs.
 //   - when a call it was writing was longer than the room it had left. Ollama hands a call over once it's whole, and throws away one
 //     that's cut off without a word, a whole page with it. The model is told, and how to write a long file in parts (lostLine).
+//   - when it ended because make_assets had nothing left for it of what one message may have made. It may have as much again, once in
+//     a reply: that's what has the graphics chips of all computers at work (againLine, and ranDry in engine_tools_assets.go).
 //
-// It does so for as long as it gets somewhere: since the last time it has to have changed a file or had something made (isNew). New
-// results are no sign of that: one read its own page piece by piece, in 50 steps with 50 different results, and changed nothing in
-// it. Only a call that was cut off is made again without that, the second time in a row with room made for it first.
+// Past 60 steps it goes on for as long as it gets somewhere: since the last time it has to have changed a file or had something made
+// (isNew). New results are no sign of that: one read its own page piece by piece, in 50 steps with 50 different results, and changed
+// nothing in it. A call that was cut off twice in a row, with nothing of that kind in between, has room made for it first, and a
+// third time it's over.
 //
 // What "Go on." gave a reply anew it has anew (limitsAnew). The line under the reply says how often it went on, and after what. It
 // happens goesMost times at most, never later than goesFor, and a reply that has gone on is over after goesEnd. One that goes in
@@ -29,6 +32,7 @@ const (
 	// Why it did, for the line under the reply.
 	onSteps = "after %d steps"
 	onLost  = "after a call that was too long for its window"
+	onMade  = "after it had used up what one message may have made"
 )
 
 // goesFor is how long after it began a reply may still go on, and goesEnd when one that has gone on is asked for its last word
@@ -43,13 +47,22 @@ func (l *ollamaLoop) goesOn(why string) bool {
 	if l.newer > 0 {
 		l.lost = 0
 	}
-	if why == onLost {
-		l.lost++
-	}
-	if l.newer == 0 && (why != onLost || l.lost > lostMost) {
-		return false
+	switch why {
+	case onLost:
+		if l.lost++; l.lost > lostMost {
+			return false
+		}
+	case onMade:
+		if slices.Contains(l.on, onMade) {
+			return false
+		}
+	default:
+		if l.newer == 0 {
+			return false
+		}
 	}
 	l.on, l.from, l.newer = append(l.on, why), l.rounds, 0
+	l.forget() // a call that one of its limits turned down may be made again as it was
 	if l.anew != nil {
 		l.anew()
 	}
@@ -71,8 +84,8 @@ func (l *ollamaLoop) isNew(c ToolCall) bool {
 }
 
 // limitsAnew gives a reply that goes on what a new one would have: its calls, its writes, and its searches and pages on the web.
-// What has graphics chips at work or fills the drive (materials, downloads) holds for the whole reply, and so do messages,
-// reminders, things opened, and every no of the person's.
+// What has graphics chips at work or fills the drive holds for the whole reply: new materials, downloads, and pictures and models but
+// for the once (allowAnew). So do messages, reminders, things opened, and every no of the person's.
 func (ts *toolSet) limitsAnew() {
 	if ts == nil {
 		return
@@ -118,7 +131,18 @@ func lostLine(thought string, names []string, room int) string {
 		`In a file that's already there, change only what has to change, with edit_file.]`, max(room/2/lineTokens/50*50, 50)) + had
 }
 
-// asksOn says whether a step's line has the model go on with what it was at.
+// ---------- what one message may have made, used up ----------
+
+const (
+	// againMark begins the line that has a reply go on with a new allowance. Its answer goes along, since that says what's still to
+	// be made (goneOver). The page knows it by its start.
+	againMark = twinLineMark + "go on with it"
+	againLine = againMark + ": you can have as many pictures and models made again as this reply has had so far. Do what's still to be done, " +
+		"and answer the person once all of it is there. If nothing is left to do, give your answer again as it was.]"
+	againSays = "It had used up what one message may have made. It has as much again, and goes on…"
+)
+
+// asksOn says whether a step's line has the model go on with what it was at: with its answer, a call that was cut off, or all of it.
 func asksOn(line string) bool {
-	return strings.HasPrefix(line, enoughMark) || strings.HasPrefix(line, lostMark)
+	return strings.HasPrefix(line, enoughMark) || strings.HasPrefix(line, lostMark) || strings.HasPrefix(line, againMark)
 }
