@@ -239,6 +239,36 @@ func TestAJobWhoseToolsAreSwitchedOffDoesntGoOn(t *testing.T) {
 	}
 }
 
+// Who may go on by itself at all: a reply of the person's own, in a chat that still has the tools the reply began with.
+func TestWhoMayGoOnByItself(t *testing.T) {
+	a := NewApp(t.TempDir(), 0, 0, "http://127.0.0.1:1")
+	for name, c := range map[string]struct {
+		led, only, tools bool
+		in               []string
+		may              bool
+	}{
+		"with its tools":                       {tools: true, may: true},
+		"a script's step":                      {led: true, tools: true},
+		"its tools switched off":               {},
+		"with a program alone":                 {only: true, in: []string{"blender"}, may: true},
+		"the program taken away":               {only: true},
+		"its tools switched off, in a program": {in: []string{"blender"}},
+	} {
+		s := a.sessions.New()
+		s.ToolsOn, s.WorkIn = c.tools, c.in
+		if err := a.sessions.Save(s); err != nil {
+			t.Fatal(err)
+		}
+		gen := &generation{sessionID: s.ID, led: c.led, tools: &toolJob{run: engineRun{OnlyPrograms: c.only}}}
+		if got := a.gens.mayGoOn(gen); got != c.may {
+			t.Errorf("%s: %v", name, got)
+		}
+		if gen.sessionID = "gone"; a.gens.mayGoOn(gen) {
+			t.Errorf("%s: in a chat that was deleted", name)
+		}
+	}
+}
+
 // What counts as getting somewhere, and where it ends: by how often it went on, by the clock, and when its window has no working room.
 func TestWhenAReplyGoesOn(t *testing.T) {
 	loop := func() *ollamaLoop { return newOllamaLoop(EngineSpec{Name: "tiny:4b", Ollama: &ollamaChatRun{}}, "") }
