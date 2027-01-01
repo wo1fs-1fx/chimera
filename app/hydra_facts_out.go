@@ -128,8 +128,14 @@ func (c *tableColumn) factValue(cell tableCell) any {
 	case c.Kind == tableYesNo:
 		return cell.Value == "Yes"
 	}
-	return cell.Value
+	return factSays(cell.Value)
 }
+
+// factSays is words of a web page for somebody's own page. Most pages put them in as HTML, and a "<img src=x onerror=…>" that some page had shown as text would be a stranger's code there: so no
+// tag begins in them.
+func factSays(s string) string { return factTagRe.ReplaceAllString(s, "‹$1") }
+
+var factTagRe = regexp.MustCompile(`<([\pL/!?])`)
 
 // factJSON is a value as it stands in the file. What ends a script, </script> in a name, doesn't there: Go writes its < as \u003c.
 func factJSON(v any) string {
@@ -144,7 +150,8 @@ func factJSON(v any) string {
 func (x *factsList) rowsOf(r *tableRun, in []*tableThing) (rows []factRow) {
 	at := x.placesOf(r.l.ctx, in)
 	for _, t := range in {
-		row, vs, notes := factRow{name: t.name}, []string{`"name": ` + factJSON(t.name), `"what": ` + factJSON(t.what)}, []string{}
+		row, notes := factRow{name: factSays(t.name)}, []string{}
+		vs := []string{`"name": ` + factJSON(row.name), `"what": ` + factJSON(factSays(t.what))}
 		link := func(u string) {
 			if u != "" && !slices.Contains(row.links, u) && len(row.links) < 6 {
 				row.links = append(row.links, u)
@@ -168,7 +175,7 @@ func (x *factsList) rowsOf(r *tableRun, in []*tableThing) (rows []factRow) {
 			lat, lon, row.placed = p.Lat, p.Lon, true
 		}
 		if len(notes) > 0 {
-			says = strings.Join(notes, "; ")
+			says = factSays(strings.Join(notes, "; "))
 		}
 		sources := append([]string{}, row.links...) // (never null)
 		vs = append(vs, `"notes": `+factJSON(says), `"lat": `+factJSON(lat), `"lon": `+factJSON(lon), `"sources": `+factJSON(sources))

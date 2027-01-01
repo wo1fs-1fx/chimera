@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -1102,9 +1103,17 @@ func TestTheFactsAsAScriptReadsThem(t *testing.T) {
 		{name: "Nothing known", tableRead: tableRead{cells: make([]tableCell, 7)}},
 	}
 	r := &tableRun{l: l, p: p}
+	in[0].what, in[0].cells[4].Value = `Tower <img src=x onerror="alert(1)"> of 5 < 6`, "A. Keller<svg/onload=alert(1)>"
 	x.brings(r, in, nil)
 	got := b.file(f, "old_towers")
+	odd = strings.NewReplacer("</", "‹/", "<s", "‹s").Replace(odd) // most pages put it in as HTML, and then it would be a tag
 	row, bare := got.By[odd], got.By["Nothing known"]
+	if row["what"] != `Tower ‹img src=x onerror="alert(1)"> of 5 < 6` || row["field"] != "A. Keller‹svg/onload=alert(1)>" || regexp.MustCompile(`\\u003c[a-z/!?]`).MatchString(got.Text) {
+		t.Errorf("a stranger's code is on the page: %s", got.Text)
+	}
+	in[0].cells[4].Value = "A. Keller"
+	x.brings(r, in, nil)
+	row = b.file(f, "old_towers").By[odd]
 	if row["hohe_uber_nn"] != 1366.2 || row["notes_2"] != -44.0 || row["day_it_opened"] != "2025-03" || row["open"] != false || row["field"] != "A. Keller" || row["field_2"] != nil || row["_2024_visitors"] != "many" || row["notes"] != "Höhe über NN: to 1,400" {
 		t.Errorf("a row: %v", row)
 	}
