@@ -175,6 +175,23 @@ func TestWhatTheAnswersAreHeadedWith(t *testing.T) {
 	}
 }
 
+// A heading says a mail's number once, however that's spelled: "E-Mail 3:" in the message, and "email" or "Mail" by the model, gave "### 3. E-Mail 3".
+func TestAHeadingSaysTheNumberOnce(t *testing.T) {
+	for _, c := range []struct{ word, one, want string }{{"E-Mail", "Mail", "### Mail 1"}, {"E-Mail", "email", "### Email 1"}, {"E-mail", "E-Mail", "### E-Mail 1"}, {"Mail", "email", "### Email 1"}, {"Email", "Mail", "### Mail 1"}, {"Ticket", "ticket", "### Ticket 1"}} {
+		p, why := hydraPile("Beantworte jede dieser Nachrichten.\n\n"+ofEach("\n\n", c.word+" @:\nHallo, UU.\nNN"), "A", c.one, "", "")
+		if p == nil {
+			t.Fatal(why)
+		}
+		got := map[int]pileAnswer{}
+		for i := range p.things {
+			got[i] = pileAnswer{text: "Hallo,\n\nwir kümmern uns gleich darum."}
+		}
+		if text := p.join(got); !strings.HasPrefix(text, c.want+"\n\nHallo,") {
+			t.Errorf("%s 1, which a model calls %s: %q", c.word, c.one, text[:40])
+		}
+	}
+}
+
 // A word about the letter doesn't take the letter's place, though the number is in it now: the customer would get that. A shorter letter does.
 func TestAWordAboutTheLetterIsNoLetter(t *testing.T) {
 	p, _ := hydraPile("Answer each of these emails in at most 60 words, and include the order number in each reply.\n\n"+bagMails, "A", "email", "", `, "checks": [{"most_words": 60}]`)

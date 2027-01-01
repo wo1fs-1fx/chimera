@@ -656,7 +656,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		if ids[k] = it.ID; l.Kind == "labels" && !idHeadRe.MatchString(l.Label) && !strings.EqualFold(l.Label, p.one) {
 			ids[k] = "" // "Price: 3" is no number of a thing's
 		}
-		if _, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(strings.ToLower(th.name), strings.ToLower(p.one)))); err == nil {
+		if _, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(oneWord(strings.ToLower(th.name)), oneWord(strings.ToLower(p.one))))); err == nil { // "E-Mail 17" as well, where a model calls them emails
 			p.called = p.called || strings.ContainsFunc(th.name, unicode.IsLetter)
 			th.name = "" // "Mail 17" is its number again
 		}
