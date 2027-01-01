@@ -386,7 +386,7 @@ func (f *hydraFacts) free(mine []hydraLane) []hydraLane {
 // (hydraShare), so it would get twice what it can take, and whoever then says nothing for a minute counts as silent. While both lists are
 // going each has every second one, and all of them once the other is over. With only one, they go one after the other. This computer helps to
 // say what goes into them, as long as the page isn't begun: its model has nothing else to do then, and knows best.
-func (x *factsList) share(there []hydraLane) (mine []hydraLane) {
+func (x *factsList) share(there []hydraLane) []hydraLane {
 	f, own := x.f, x.f.g.app.config().DeviceID
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -394,31 +394,28 @@ func (x *factsList) share(there []hydraLane) (mine []hydraLane) {
 	for _, on := range there {
 		ids[x.l.idOf(on)] = true
 	}
-	some, read := f.sharedLocked(own)
-	waits := slices.ContainsFunc(f.lists, func(y *factsList) bool { return !y.over && !some[y] })
 	for id, y := range f.has {
-		if f.out[id] > 0 {
-			continue
-		}
-		if y.over || !ids[id] {
+		if f.out[id] == 0 && (y.over || !ids[id]) {
 			delete(f.has, id)
-		} else if waits && read[y] > 1 { // the other list has none any more
-			delete(f.has, id)
-			waits = false
 		}
 	}
 	for _, on := range there {
-		id := x.l.idOf(on)
-		if f.has[id] == nil {
+		if id := x.l.idOf(on); f.has[id] == nil {
 			if y := f.nextLocked(id, own); y != nil {
 				f.has[id] = y
 			}
 		}
-		if f.has[id] == x {
-			mine = append(mine, on)
+	}
+	some, read := f.sharedLocked(own)
+	for _, y := range f.lists {
+		for _, on := range there {
+			if id := x.l.idOf(on); !y.over && !some[y] && id != own && f.out[id] == 0 && read[f.has[id]] > 1 { // its only one has left: it gets one of the other's
+				f.has[id] = y
+				break
+			}
 		}
 	}
-	return mine
+	return slices.DeleteFunc(slices.Clone(there), func(on hydraLane) bool { return f.has[x.l.idOf(on)] != x })
 }
 
 // nextLocked is the list that a free computer goes to: one that nobody is there for to say what goes into it, else the one that has the fewest to read

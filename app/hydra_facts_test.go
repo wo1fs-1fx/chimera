@@ -642,6 +642,11 @@ func TestWhoLooksThingsUpMeanwhile(t *testing.T) {
 	if got, left := names(y, there), names(x, there); !slices.Equal(got, []string{"c"}) || !slices.Equal(left, []string{"a"}) {
 		t.Errorf("then it has %v, and the other %v", got, left)
 	}
+	// While one is free, nobody gives away any.
+	f.has, f.out = map[string]*factsList{"a": x, "c": x}, map[string]int{}
+	if got, left := names(y, on("a", "c", "d")), names(x, on("a", "c", "d")); !slices.Equal(got, []string{"d"}) || !slices.Equal(left, []string{"a", "c"}) {
+		t.Errorf("with a free one it has %v, and the other %v", got, left)
+	}
 }
 
 // A list that has its columns waits for the other one's computer before its table goes on, or its time would run while nobody reads for it.
