@@ -356,7 +356,8 @@ def main():
         ended = wait(f"both parts of the finisher end at {step}", lambda: cut(step, chimera), 60)
         for pid, _, cmd in ours():  # what it had started already goes with the power too
             if "/Contents/MacOS/" in cmd:
-                os.kill(pid, signal.SIGKILL)
+                try: os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError: pass  # it has ended by itself since it was listed
         time.sleep(.5)
         code, said = run("codesign", "--verify", "--strict", mac.place)
         whole = mac.info()["ChimeraBuilt"]
