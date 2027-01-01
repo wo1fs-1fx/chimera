@@ -86,8 +86,9 @@ type pileThing struct {
 	key   map[string]json.RawMessage // of an object in JSON: what it goes by, which its answer has to have too
 	ai    bool                       // a line of it speaks to AI models (speaksToAI)
 
-	tongue string // the language it's written in, where its answer is held against that (hydra_pile_tongue.go)
-	author string // who it's from, where its text says so (hydra_pile_whose.go)
+	tongue string   // the language it's written in, where its answer is held against that (hydra_pile_tongue.go)
+	author string   // who it's from, where its text says so (hydra_pile_whose.go)
+	names  []string // and the names of that one, where somebody is answered
 }
 
 // pile is a request that is one, sized up.
@@ -140,8 +141,8 @@ type pile struct {
 
 	said []saying // the request's own sentences, each with what it's about (hydra_pile_rules.go)
 
-	who     map[string]bool // the names of those the things are from (hydra_pile_whose.go)
-	numbers struct {        // and of which kind the numbers they give are, and how they're made, for Number
+	named   bool     // the names of some that the things are from are known (hydra_pile_whose.go)
+	numbers struct { // and of which kind the numbers they give are, and how they're made, for Number
 		kind int
 		made string
 	}
@@ -692,7 +693,6 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		}
 	}
 	p.knowsMarks()
-	p.who = p.theirNames()
 	var b, asked strings.Builder // what every part gets, and the person's own words in it
 	says := func(s string) { b.WriteString(s); asked.WriteString(s) }
 	says(goal[:items[0].From])
@@ -723,6 +723,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		p.things[k+1].over = over
 	}
 	p.asked, p.commas = asked.String(), withCommas(goal)
+	p.named = p.theirNames()
 	p.common = earlier + middleOut(b.String(), taskTextMost*2/3, taskTextMost/3)
 	p.short = max(0, utf8.RuneCountInString(b.String())-taskTextMost)
 	if p.inJSON {
@@ -743,7 +744,7 @@ func (p *pile) nameByText() {
 		if m == nil || more && m[2] == "" {
 			return
 		}
-		if in := namedRe.FindString(m[7]); in != "" && in != m[7] { // "(Mia Berg): Hi, …" is who it's from, and then its own words
+		if onlyNoted(m) && namedRe.FindString(m[7]) != m[7] { // "Mail 1 (Mia Berg): Hi, …" is who it's from, and then its own words
 			return
 		}
 		if names[k] = strings.Trim(m[7], " \t*_#-–—:|"); names[k] == "" || utf8.RuneCountInString(names[k]) > pileNameMost {
@@ -758,10 +759,13 @@ func (p *pile) nameByText() {
 // nameInBrackets notes what stands in brackets behind the numbers: "Email 1 (Mia Berg): Hi, …".
 func (p *pile) nameInBrackets() {
 	for k := range p.things {
-		line, _, _ := strings.Cut(p.things[k].text, "\n")
+		th := &p.things[k]
+		line, _, _ := strings.Cut(th.text, "\n")
 		if m := pileNumberRe.FindStringSubmatch(line); m != nil {
 			if in := namedRe.FindStringSubmatch(m[7]); in != nil && utf8.RuneCountInString(in[1]+in[2]) <= pileNameMost {
-				p.things[k].by = strings.TrimSpace(in[1] + in[2])
+				if th.by = strings.TrimSpace(in[1] + in[2]); th.name == strings.TrimSpace(strings.TrimSpace(m[4])+" "+m[5]) { // "Mail 1" says nothing beside that, where a model calls them emails
+					th.name = ""
+				}
 			}
 		}
 	}

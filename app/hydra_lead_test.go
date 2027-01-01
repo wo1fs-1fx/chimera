@@ -911,6 +911,46 @@ func TestAPieceWithASlipGoesBack(t *testing.T) {
 	}
 }
 
+// Stop is pressed while a program has the pieces gone over once more: what was written whole before that stays in the reply. Every letter lacked
+// its number, so all of them were on their way back, and until Jan 1 2027 the person was left with an empty reply.
+func TestStopWhilePiecesAreGoneOver(t *testing.T) {
+	a, o := switchApp(t)
+	cut := `{"title": "Three replies", "keep": "k", "pattern": "## Email 1 (…)", "pieces": [{"title": "Email 1", "things": ["Email 1 (Anna Keller)"], "ask": "Answer 1."}, {"title": "Email 2", "things": ["Email 2 (Carlos Ruiz)"], "ask": "Answer 2."}, {"title": "Email 4", "things": ["Email 4 (Sophie Moreau)"], "ask": "Answer 4."}]}`
+	o.next(toolsSay(inPieces), toolsSay(cut))
+	letters := map[int]string{1: "## Email 1 (Anna Keller)\n\nHi Anna, you can send it back for free.\n\nMia", 2: "## Email 2 (Carlos Ruiz)\n\nHola Carlos, mañana le enviamos una bolsa nueva.\n\nMia", 4: "## Email 4 (Sophie Moreau)\n\nBonjour Sophie, les 30 jours sont passés, mais vous avez un code.\n\nMia"}
+	backs := make(chan bool, 9)
+	o.reply = func(said string) toolsReply {
+		if strings.HasPrefix(said, "A program went over your piece. ") {
+			backs <- true
+			r := toolsSay("## Email")
+			r.lines, r.wait = append(r.lines[:1:1], r.lines...), 15*time.Second
+			return r
+		}
+		for n, letter := range letters {
+			if strings.Contains(said, fmt.Sprintf("Answer %d.", n)) {
+				return toolsSay(letter)
+			}
+		}
+		return toolsSay("ok")
+	}
+	mails := strings.Split(bagMails, "\n")
+	gen := hydraSends(t, a, chatReq{Message: "Answer these emails for my shop, and include the order number in each reply.\n\n" + mails[0] + "\n" + mails[1] + "\n" + mails[3]})
+	for range 3 {
+		select {
+		case <-backs:
+		case <-time.After(10 * time.Second):
+			t.Fatal("no piece went back")
+		}
+	}
+	if err := a.stopRun(gen.sessionID); err != nil {
+		t.Fatal(err)
+	}
+	s, r := hydraDone(t, a, gen.sessionID)
+	if want := letters[1] + "\n\n" + letters[2] + "\n\n" + letters[4]; r.State != "stopped" || s.Messages[1].Content != want {
+		t.Errorf("%s: the reply is %q", r.State, s.Messages[1].Content)
+	}
+}
+
 // Mails that a model takes for no pile are answered in pieces, and a program goes over each piece as it does over a pile's answers: one goes back
 // for an answer to somebody else, one for an answer in another language. What stays wrong is named under the reply.
 func TestPiecesThatAnswerSomebodyAreGoneOver(t *testing.T) {

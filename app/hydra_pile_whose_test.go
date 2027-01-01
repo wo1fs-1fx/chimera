@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Mails as people put them into one message: right below a long order, with who wrote each in brackets behind its number.
@@ -142,6 +143,62 @@ func TestMailsThatAreThereAreNotMadeUp(t *testing.T) {
 	}
 }
 
+// The answers are headed with who wrote, also where the model calls the mails otherwise than the message does. What stands in brackets in a list
+// with nothing but numbers belongs to what the thing is about, "1. [bug] – Login fails".
+func TestWhatTheAnswersAreHeadedWith(t *testing.T) {
+	for _, c := range []struct{ goal, one, want string }{
+		{"Answer each of these.\n\n" + strings.ReplaceAll(bagMails, "Email ", "Mail "), "email", "Email 1: Anna Keller|Email 2: Carlos Ruiz"}, {"Check each of these claims.\n\n" + ofEach("\n", "Claim @ (NN): a bill from CC over @0 euros, for a night and a meal."), "expense claim", "Expense claim 1: Anna Keller|Expense claim 2: Ben Lund"},
+		{"Write a short reply to each ticket:\n\n" + ofEach("\n", "@. [bug] – UU"), "ticket", "[bug] – The kettle leaks since day one|[bug] – My parcel has not arrived"},
+		{"A line for each town:\n\n" + strings.Replace(ofEach("\n", "@. CC"), "4. Ulm", "4. (optional): Ulm", 1), "town", "Bonn|Graz"},
+	} {
+		p, why := hydraPile(c.goal, "A", c.one, "", "")
+		if p == nil {
+			t.Fatal(why)
+		}
+		if got := p.heads(0, false) + "|" + p.heads(1, false); got != c.want {
+			t.Errorf("%q: %q", c.goal[:40], got)
+		}
+	}
+	// And a model that leaves out the marks, and heads its answers so itself: the name stays with the heading.
+	p, _ := hydraPile(bagOrder+"\n"+bagMails, "A", "email", "", "")
+	for _, form := range []string{"**Email @ (NN)**\n\nTT", "Email @ (NN):\nTT", "**Email @ (NN):** TT"} {
+		var all []string
+		for _, n := range []int{4, 5} {
+			all = append(all, strings.NewReplacer("@", fmt.Sprint(n), "NN", p.things[n-1].by, "TT", bagAnswers[n-1]).Replace(form))
+		}
+		if got := p.read(strings.Join(all, "\n\n"), []int{3, 4}, false); got[3].text != bagAnswers[3] || got[4].text != bagAnswers[4] {
+			t.Errorf("%q: %q and %q", form, got[3].text, got[4].text)
+		}
+	}
+	if got := p.read("Email 4: (Yes) – we do, for the order #AB-4144.\n\nEmail 5: (No) – we don't.", []int{3, 4}, false); !strings.HasPrefix(got[3].text, "(Yes)") {
+		t.Errorf("an answer that begins with a bracket: %q", got[3].text)
+	}
+}
+
+// A word about the letter doesn't take the letter's place, though the number is in it now: the customer would get that. A shorter letter does.
+func TestAWordAboutTheLetterIsNoLetter(t *testing.T) {
+	p, _ := hydraPile("Answer each of these emails in at most 60 words, and include the order number in each reply.\n\n"+bagMails, "A", "email", "", `, "checks": [{"most_words": 60}]`)
+	of := func(n int, text string) pileAnswer {
+		return pileAnswer{text: text, of: p.things[n-1].text, tongue: p.things[n-1].tongue}
+	}
+	without, with := strings.Replace(bagAnswers[5], " #AB-4185", "", 1), bagAnswers[5]
+	for _, c := range []struct {
+		what, was, now string
+		better         bool
+	}{
+		{"put right", without, with, true}, {"only a word about it", without, "I've added the order number AB-4185.", false}, {"a word about a short one", "Hi Anna, we've changed that.", "I've added the number AB-4185.", false},
+		{"a shorter letter", without, "Hi Anna, the address of order AB-4185 is right now.", true}, {"one that was too long", strings.Repeat(without+" ", 6), with, true},
+		{"a word about it that greets", strings.Repeat(without+" ", 2), "Hi! I've added the order number AB-4185 now, as you asked.", false},
+		{"with no name in its greeting", without, strings.Replace(with, "Hi Anna", "Hi there", 1), true}, {"not to somebody else any more", strings.Replace(with, "Hi Anna", "Hi Sophie", 1), strings.Replace(with, "Hi Anna", "Hello", 1), true},
+		{"a word about the name", strings.Replace(with, "Hi Anna", "Hi Sophie", 1), "I've put the right name into the greeting of this one.", false},
+		{"in English for one in Russian", "Здравствуйте, Анна! Мы изменили адрес вашего заказа, и он будет отправлен уже сегодня. Большое спасибо за ваше письмо!", with, true}, // which has twice as many bytes
+	} {
+		if got := better(of(6, c.now), of(6, c.was), true, p); got != c.better {
+			t.Errorf("%s: it's taken: %v", c.what, got)
+		}
+	}
+}
+
 // greetFaults is what a program says of an answer to the n-th thing.
 func greetFaults(p *pile, n int, said string) string {
 	th := p.things[n-1]
@@ -172,6 +229,10 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 			t.Errorf("%d, %q: %q", c.n, c.said, got)
 		}
 	}
+	// Nor does the request have to speak of answers, where people write themselves.
+	if p, _ := hydraPile("Please take care of these emails for my shop.\n\n"+bagMails, "A", "email", "", ""); greetFaults(p, 8, "Bonjour Sophie, oui.") == "" {
+		t.Error("where nothing speaks of answers, another one's name isn't seen")
+	}
 	p.notes = "Every answer goes to our colleague Ida."
 	if got := greetFaults(p, 2, "Hi Ida, a customer needs a new bag."); got != "" {
 		t.Errorf("the notes name whom they're all for: %q", got)
@@ -180,6 +241,11 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 	right, wrong := pileAnswer{text: "Bonjour Amélie, oui.", of: p.things[7].text}, pileAnswer{text: "Bonjour Sophie, oui.", of: p.things[7].text}
 	if !better(right, wrong, true, p) || better(wrong, right, true, p) {
 		t.Error("the one to somebody else counts as no worse")
+	}
+	// Who writes with other letters may be greeted with ours, and two names of two people are nobody else's.
+	p, _ = hydraPile("Answer each of these emails to our shop.\n\n"+strings.NewReplacer("Ben Lund", "Анна Келлер", "Tobias Hahn", "Carlos Lake").Replace(bagMails), "A", "email", "", "")
+	if got := greetFaults(p, 3, "Hello Anna,\n\nyes, it will.") + greetFaults(p, 1, "Hi Sophie Hill,\n\nyes, you can.") + greetFaults(p, 6, "Hi Carlos,\n\nyes."); got != "Email 6: it greets “Carlos”, a name from another email; the name in this one is Anna Lake." {
+		t.Errorf("somebody with other letters, and a name that's nobody's: %q", got)
 	}
 	// Where a note stands in place of a name, nobody is told that it's the name; and in a table the reply is looked at.
 	p, _ = hydraPile("Answer each of these.\n\n"+strings.Replace(bagMails, "Tobias Hahn", "VIP", 1), "A", "email", `, "form": "table", "fields": ["what they want", "reply"]`, "")
@@ -191,6 +257,9 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 	for name, goal := range map[string]string{
 		"signed": potAsk + potMails, "a mail program": "Answer each of these.\n\n" + ofEach("\n\n", "From: NN <n@@example.com>\nSubject: Order QQ\n\nHello,\n\nTT."),
 		"a mail program without names": "Answer each of these.\n\n" + ofEach("\n\n", "From: n@@example.com\nSubject: Order QQ\n\nHello,\n\nTT.\n\nNN"), "in German, without names": "Beantworte jede dieser Mails.\n\n" + ofEach("\n\n", "Von: n@@example.com\nBetreff: Bestellung QQ\n\nHallo,\n\nTT.\n\nNN"), "with a von in it": strings.ReplaceAll("Answer each of these.\n\n"+ofEach("\n", "Mail @ (NN): UU."), "David Reed", "David von Reed"),
+		"a mail program below a number": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nSubject: Order QQ\nFrom: NN <n@@example.com>\n\nHello,\n\nTT."), "above the mail": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @ – NN\nHello, TT."),
+		"with a town below the name": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nBest regards,\nNN\nSalt Lake City\n+49 151 234567"), "from a phone": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nThanks\nNN\n\nSent from my phone"),
+		"with who wrote":                "Answer each of these.\n\n" + ofEach("\n", "@. NN wrote: UU."),
 		"a name with small words in it": strings.ReplaceAll("Answer each of these.\n\n"+ofEach("\n", "Mail @ (NN): UU."), "David Reed", "David van der Reed"),
 		"with a closing":                "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nBest regards,\nNN"),
 		"in front":                      "Answer each of these.\n\n" + ofEach("\n", "@. NN – UU."), "in words": "Answer each of these.\n\n" + ofEach("\n", "Mail @ from NN: UU."), "a table": "Answer each of these.\n\n| Name | Mail |\n|---|---|\n" + ofEach("\n", "| NN | UU. |"),
@@ -202,6 +271,8 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 		other := firstOf(p.things[3].author, p.things[3].name)
 		if got := greetFaults(p, 2, "Hi "+other+", yes."); other == "" || !strings.Contains(got, "it greets “"+other+"”") {
 			t.Errorf("%s: %q greeted in another one's answer: %q", name, other, got)
+		} else if atEnd := strings.HasPrefix(name, "signed") || strings.Contains(name, "without names") || strings.HasPrefix(name, "with a closing") || strings.HasPrefix(name, "with a town") || name == "from a phone"; atEnd && strings.Contains(got, "the name in this one") {
+			t.Errorf("%s: what stands at the end may be a town: %q", name, got)
 		}
 		if got := greetFaults(p, 4, "Hi "+other+", yes."); got != "" {
 			t.Errorf("%s: %q greeted in the own one: %q", name, other, got)
@@ -234,11 +305,25 @@ func TestAGreetingWithoutAName(t *testing.T) {
 			}
 		}
 	}
-	// Nor is what a poem is about, though another one is about that. Cards for people are another matter.
+	// Nor is what a poem is about, though another one is about that.
 	for _, c := range []struct{ ask, things, hello, want string }{
 		{"Write a poem for each of these.", "Spring|Summer|Autumn|Winter|Morning|Evening|Rain|Snow|Wind", "Hello Autumn", ""},
 		{"Write a poem for each of these.", "Spring: eight lines|Summer: six lines|Autumn: ten lines|Winter: four lines|Morning: no rhymes|Evening: short lines|Rain: slow|Snow: quiet|Wind: fast", "Hello Autumn", ""},
-		{"Write a birthday card for each of these people.", "Anna Keller|Ben Lund|Carla Moss|David Reed|Eva Hill|Finn Park|Greta Hahn|Ida Berg", "Dear Ida", "Entry 1: it greets “Ida”, a name from another entry."},
+		// Where nobody is answered, a list has no names at all, also where the jobs, the events or the products look like some. Seven of ten right
+		// letters to a "Hiring Manager" went back since one of the jobs was that of a marketing manager (Jan 1 2027).
+		{"Write a short cover letter for each of these jobs. I've been responsible for a warehouse for ten years.", "Software Engineer|Marketing Manager|Data Analyst|Project Manager|Office Assistant|Warehouse Lead|Sales Representative|Night Nurse", "Dear Hiring Manager", ""},
+		{"Write a cover letter for each of these jobs.", "Software Engineer: apps for farms|Marketing Manager: plans campaigns|Data Analyst: reads numbers|Project Manager: builds homes|Office Assistant: mail and calls|Warehouse Lead: two shifts|Store Manager: opens at 7|Night Nurse: nights", "Dear Manager", ""},
+		{"Write a short letter home about each of these for our primary school.", "School Trip|Parents Evening|Sports Day|New Lunch Menu|Book Fair|Head Lice|Summer Concert|Lost Property", "Dear Parents", ""},
+		{"Write a short promo email for each of these products.", "Milk Frother|Coffee Grinder|Tea Kettle|Travel Mug|Cold Brew Kit|Espresso Cups|Dog Bowl|Cat Bed", "Hey Coffee Lovers", ""},
+		{"Write a bedtime story for each of these.", "The Sleepy Bear|The Brave Fox|The Lost Star|The Little Boat|The Green Hat|The Kind Wolf|The Loud Owl|The Last Apple", "“Hello, Fox", ""},
+		// Nor is a letter that's only put right from somebody else, or one that's passed on, to who wrote it.
+		{"Correct each of these letters by my pupils.", "Mia: Dear Toom, how are you? I has a dog.|Tom: I likes football.|Lena: We was at the sea.|Ben: I am ten yers old.|Ida: What is you hobby?|Max: I goes by bus.|Eva: My name are Eva.|Jo: I have two cat.", "Dear Tom", ""},
+		{"Forward each of these mails to whoever of the others can help.", "Ben Lund: My bike is broken, who can help?|Anna Keller: I can repair bikes.|Carla Moss: I have flour left.|David Reed: Who has flour?|Eva Hill: I need a tent.|Finn Park: I have two tents.|Greta Hahn: Who can drive me?|Ida Berg: I drive to town on Monday.", "Hi Anna", ""},
+		{"Write a birthday card for each of these people.", "Anna Keller|Ben Lund|Carla Moss|David Reed|Eva Hill|Finn Park|Greta Hahn|Ida Berg", "Dear Ida", ""},
+		{"Write a reply to each of these people.", "Anna Keller|Ben Lund|Carla Moss|David Reed|Eva Hill|Finn Park|Greta Hahn|Ida Berg", "Dear Ida", "Entry 1: it greets “Ida”, a name from another entry."},
+		// And where somebody is, a name is one person's: a job ad that says "we" is from no Hiring Manager, nor is a parent or a neighbor one.
+		{"Answer each of these job ads.", "Software Engineer: We build apps for farms.|Marketing Manager: We need somebody who plans.|Data Analyst: We have a lot of numbers.|Project Manager: We build homes.|Office Assistant: We need help.|Hiring Lead: We grow.|Store Manager: We open in May.|Night Nurse: We need you at night.", "Dear Hiring Manager", ""},
+		{"Answer each of these emails to our school.", "Mother of Mia: Can she leave early?|Father of Tom: Who won the game?|Parent: When is the next holiday?|Teacher: I need more chalk.|Neighbor: Your bell is too loud, can you turn it down?|Student: I lost my key.|Coach: We need the gym.|Anna Keller: What now?", "Dear Parent", ""},
 	} {
 		p, why := hydraPile(c.ask+"\n\n- "+strings.ReplaceAll(c.things, "|", "\n- "), "A", "entry/entries", "", "")
 		if p == nil {
@@ -302,6 +387,9 @@ func TestTheNumberThatAMailGives(t *testing.T) {
 		{"Answer each of these and include the order number.", "Email @: My order #AB-410@ is late.|Email 5: Order 4715 was quicker than #AB-4105.|Email 6: My order 4716 at another shop came at once.", "order number", "1 2 3 4 5 7 8 9"},
 		{"Answer each of these and include the order number.", "Email @: The RB-20@ is broken.|Email 2: The RB-202 of order #4712 is broken.|Email 7: The RB-207 of order #4717 is broken.", "order number", "2 7"},
 		{"Reply to each of these, and mention the ticket number.", "Ticket #204@: it leaks.|Ticket #2043: order 4711 leaks.", "ticket number", "1 2 3 4 5 6 7 8 9"},
+		// What's made like the orders' numbers and is none: a product by itself, an amount, how many, a year, a flat, a customer's number, a store.
+		{"Answer each of these and include the order number.", "Email @: My order #AB-410@ is late.|Email 5: Is the AB-2000 in stock?|Email 7: I got AB-4107 yesterday.", "order number", "1 2 3 4 6 8 9"},
+		{"Answer each of these and include the order number.", "Email @: My order #104@ is late.|Email 2: My order was 1299 € and I need an invoice.|Email 3: New order: 1200 flyers in A5, please.|Email 4: We've moved to Apt #412.|Email 5: My customer number is #20417.|Email 6: Is store #2041 open on Sunday?|Email 7: I still have the form of order 2019.|Email 8: Order 1048 arrived broken.", "order number", "1 8 9"},
 		{"Answer each of these and include the order number.", "Email @: Does the RB-20@ fit a frame of 26 inches? I'd like 150 of them for 1299 euros.", "", ""},
 		{"Answer each of these and include the order number.", "Email @: Is the bag with 2@ liters in stock?|Email 4: Where's my order 4711?", "", ""},
 	} {
@@ -343,14 +431,10 @@ func TestANumberInAMail(t *testing.T) {
 	for text, want := range map[string]string{
 		"I ordered the bag (#AB-4102, $65) 12 days ago": "AB-4102", "Order 1042 still says packed": "1042", "my order number is 20417": "20417", "Order No. 20417": "20417", "Order-ID: 20417": "20417", "order id AB4102": "AB4102", "about order #8841—I need": "8841",
 		"meine Bestellnummer 20417": "20417", "Bestellung Nr. 20417": "20417", "Bestell-Nr. 20417": "20417", "die letzte Bestellung (Nr. 2024-1201), da": "2024-1201", "ma commande n° 5498": "5498", "commande N°5498": "5498", "mi pedido nº 5550": "5550", "Pedido número 5550": "5550",
-		"ordine n. 5498": "5498", "encomenda n.º 5498": "5498", "bestelling nummer 48291": "48291", "orders #AB-4340 and #AB-4341": "AB-4340 AB-4341", "I got AB-4102 yesterday": "AB-4102?", "Ticket: order 4711 is late": "4711", "Email #101: my order #4711": "4711",
+		"ordine n. 5498": "5498", "encomenda n.º 5498": "5498", "bestelling nummer 48291": "48291", "orders #AB-4340 and #AB-4341": "AB-4340 AB-4341", "I got AB-4102 yesterday": "", "Ticket: order 4711 is late": "4711", "Email #101: my order #4711": "4711",
 		"I'd like to order 1500 mugs": "", "je commande 1500 sacs": "", "is the model RB-200 in stock": "", "item #8823": "", "(Artikelnummer 8823)": "", "Rechnung Nr. 2024-1187": "", "invoice #8841": "", "tracking #9400111899": "", "my order of 2026-03-14": "", "order 2026-03-14": "", "for 1299 euros in 2026, call 0151 2345678": "",
 	} {
-		var got []string
-		for _, g := range numbersGiven(text, 0) {
-			got = append(got, g.code+map[bool]string{true: "", false: "?"}[g.sure])
-		}
-		if s := strings.Join(got, " "); s != want {
+		if s := strings.Join(numbersGiven(text, 0), " "); s != want {
 			t.Errorf("%q: %q, not %q", text, s, want)
 		}
 	}
@@ -387,7 +471,13 @@ Réponds en deux phrases et mentionne le numéro de commande.
 Responde en dos frases e incluye el número de pedido.
 Rispondi in due frasi e cita il numero d'ordine.
 Beantwoord elke mail en vermeld het ordernummer.
-Responda a cada um e mencione o número do pedido.`) {
+Responda a cada um e mencione o número do pedido.
+Reply to each and include their name and order number.
+Include the customer's first name and order number in each reply.
+Write an email to each of these customers and mention the order number in it.
+Mention the order number in each reply, please, and sign as Mia.
+Mention the order number in every reply and the date when it ships.
+Mention the order number in each reply and don't promise a date.`) {
 		if numberWanted(s) == "" {
 			t.Errorf("it wants the number: %q", s)
 		}
@@ -432,7 +522,28 @@ Si el cliente está enfadado, responde con calma y menciona el número de pedido
 Rispondi a ogni mail e non citare il numero d'ordine.
 Vermeld het ordernummer niet in je antwoord.
 Não mencione o número do pedido na resposta.
-Sort these by order number. Include the price and a friendly closing in each reply.`) {
+Sort these by order number. Include the price and a friendly closing in each reply.
+Reply to each, and include the order number and a prepaid label for returns.
+Reply to each. Include the order number and the amount in the table, not in the replies.
+Reply to each. Include the order number and the return address if they want to send something back.
+Reply to each. Mention the order number and the photo rule in the replies about damage, nowhere else.
+Reply to each. Include the order number in the reply, please, but only for returns.
+Reply to each customer. Then write one email to the warehouse and include the order numbers.
+Reply to each, then write a message to our carrier and include the order numbers of the late ones.
+Reply to each customer. Write me a summary message too and include the order numbers at the end.
+End each reply with: Please include the order number in your reply.
+At the end of each reply add: Please include the order number in your reply so we can find it quickly.
+Reply to each. Close with these two sentences: Thank you for writing. Please always mention the order number in your reply.
+Close each reply with the sentence: Always quote the order number in emails to us.
+Add this line to each reply: "Please always mention the order number in your emails."
+Reply to each. End with this: “Thank you for writing to us. Please include the order number in your reply.”
+Our policy: Items can be returned within 30 days. Please include the order number in your email. Reply to each of these emails by that policy.
+Put each reply in its own file and include the order number in the name.
+Here is our old text. “Dear customer! Always mention the order number in your reply. Thanks!” Write a friendlier one for each of these mails.
+Reply to each of these customers. Include the order number in the reply? No, they know it themselves.
+Schreib unter jede Antwort: Bitte nenne die Bestellnummer in jeder Mail.
+Schreib dem Lager eine Mail und nenne die Bestellnummer.
+Ajoute à la fin de chaque réponse : Merci de mentionner le numéro de commande dans la réponse.`) {
 		if n := numberWanted(s); n != "" {
 			t.Errorf("%q, and it doesn't want the %s", s, n)
 		}
@@ -470,6 +581,35 @@ Sort these by order number. Include the price and a friendly closing in each rep
 	}
 	if numberWanted("# Mails to my shop\n\nReply to each and include the order number.") == "" {
 		t.Error("what the whole message is called narrows nothing down")
+	}
+	// Who forbids it writes that in many ways, and none of them may be read as a wish: seven right letters of nine had the number in them in the
+	// end, and the block said that a program had sent them back for it (Jan 1 2027). Each of these with a W for three ways to say it.
+	for _, frame := range []string{
+		"## Don't\n- W\n- Promise a date", "## Don't\nW\nPromise a date", "**Do**\nUse first names\n\n**Don't**\nW\nPromise a date", "Do:\nUse first names\nDon't:\nW\nPromise a date", "Don't:\nPromise a date\nW", "Don't:\n\nPromise a date\n\nW",
+		"Don't\n- W", "Don't\nW\nPromise a date", "- Do:\n  - Use first names\n- Don't:\n  - W\n  - Promise a date", "1. Do:\n   - Use first names\n2. Don't:\n   - W", "1. Do\na) Use first names\n2. Don't\na) W\nb) Promise a date", "- Don't:\n- W\n- Promise a date",
+		"Don't:\n- In the greeting:\n  - use nicknames\n- In the replies:\n  - W", "✅ Use first names\n❌ W\n❌ Promise a date", "- ✅ Use first names\n- ❌ W", "🚫 W\n🚫 Promise a date", "Use first names ✅\nW ❌", "~~W~~", "+ Use first names\n- W", "[x] Use first names\n[ ] W",
+		"Please don't do any of this.\n- W\n- Promise a date", "Please don't do any of this.\nW.\nPromise a date.", "These are things I don't want.\n1. W\n2. Promise a date", "Things to avoid\nW\nPromise a date", "What we never do:\n\nW\nDiscuss prices",
+		"Never:\nW\nPromise a date", "Avoid:\nW", "NO:\nW\nPromise a date", "Bad habits:\n- W", "W? No.", "- Use first names? Yes.\n- W? No.", "Nicht erwünscht:\nW", "À éviter :\n- W", "Evita:\n- W", "Da evitare:\n- W", "Niet doen:\n- W",
+		"If it's broken:\nAsk for a photo.\nW.", "- Returns:\n  - free within 30 days\n  - W\n- Questions:\n  - two sentences", "**Returns**\n\nW.\n\n**Questions**\n\nTwo sentences.", "Returns\n\n- free within 30 days\n- W", "## Please leave these out\n- W", "Please leave these out:\n- W", "Please stop doing this:\n- W",
+	} {
+		for _, say := range []string{"Mention the order number in the reply", "Include the order number in the replies", "Nenne die Bestellnummer in der Antwort"} {
+			if s := strings.Replace(frame, "W", say, 1); numberWanted("Reply to each of these emails for my shop.\n\n"+s) != "" {
+				t.Errorf("it's forbidden, or for some of them only: %q", s)
+			}
+		}
+	}
+	// And what stands beside such lines is a wish all the same.
+	for _, s := range []string{
+		"Our return policy:\n- 30 days\n- unused\n\nReply to each email below, and include the order number in each reply.", "Our return policy:\n30 days, unused\nDamaged goods are replaced\n\nReply to each email below, and include the order number in each reply.",
+		"Don't:\n- promise a date\n\nDo:\n- mention the order number in each reply", "## Don't\n- promise a date\n\n## Do\n- mention the order number in each reply", "- Do:\n  - mention the order number in each reply\n- Don't:\n  - promise a date",
+		"✅ Mention the order number in each reply\n❌ Promise a date", "Don't:\nPromise a date\nUse emojis\n\nReply to each of these, and include the order number in each reply.", "Don't:\n- promise a date\n\nAlways include the order number in the reply.",
+		"Don't:\nPromise a date\nDo:\nMention the order number in each reply", "Returns:\n- free within 30 days\nAlways include the order number in the reply.",
+		"Reply to each of these emails\nKeep it short, no emojis\nInclude the order number in each reply\nSign as Mia", "Reply to each of these emails.\nDon't use emojis.\nInclude the order number in each reply.", "Please don't use emojis in these replies.\nInclude the order number in each reply.", "Two sentences each\nInclude the order number in each reply\nFriendly tone",
+		"I run a small shop\nAnswer these mails for me and include the order number in each reply\nSign as Mia", "Here's what I need:\n- mention the order number in each reply", "What matters:\nAlways mention the order number.", "Rules for the replies:\n\n1. Two sentences.\n2. Always mention the order number.",
+	} {
+		if numberWanted(s) == "" {
+			t.Errorf("it wants the number: %q", s)
+		}
 	}
 }
 
@@ -512,6 +652,62 @@ func TestPiecesThatAnswerMails(t *testing.T) {
 				t.Errorf("%s, %s: it takes its place: %v", name, what, got)
 			}
 		}
+	}
+	// A right letter that comes back as nothing but "(unchanged)" isn't taken, nor is a wrong one that's only a word about it.
+	c := &hydraCut{asked: answered(bagOrder + "\n" + bagMails), Pieces: []*hydraPiece{{Things: []string{"Email 3 (Ben Lund)", "Email 5 (Tobias Hahn)"}}}}
+	pair := func(ben, tobias string) string {
+		return "## Email 3 (Ben Lund)\n\n" + ben + "\n\n## Email 5 (Tobias Hahn)\n\n" + tobias
+	}
+	was := pair(bagAnswers[2], strings.Replace(bagAnswers[4], "die Bestellung #AB-4172", "Ihre Bestellung", 1)+" Und die alte können Sie gerne wegwerfen, wenn Sie sie nicht mehr brauchen.")
+	for now, mends := range map[string]bool{pair(bagAnswers[2], bagAnswers[4]): true, pair("(unchanged)", bagAnswers[4]+" Und die alte können Sie gerne wegwerfen, wenn Sie sie nicht mehr brauchen."): false,
+		pair("…", bagAnswers[4]+" Und die alte können Sie gerne wegwerfen, wenn Sie sie nicht mehr brauchen."): false, pair(strings.Repeat(bagAnswers[2]+" ", 2), "Ich habe die Bestellnummer AB-4172 ergänzt."): false} {
+		if c.mends(c.Pieces[0], was, now) != mends {
+			t.Errorf("it takes its place: %v\n%s", !mends, now)
+		}
+	}
+	// A right one in English comes for one in Russian, which has twice as many bytes, also where it's the only one of its piece.
+	russian := "Здравствуйте, Бен! Да, конечно: в сумке хватит места для ноутбука с экраном 16 дюймов, и для зарядного устройства тоже. Напишите нам, если будут вопросы."
+	alone := &hydraPiece{Title: "One", Things: []string{"Email 3 (Ben Lund)"}}
+	if !c.mends(c.Pieces[0], pair(russian, bagAnswers[4]), pair(bagAnswers[2], bagAnswers[4])) || !c.mends(alone, "## Email 3 (Ben Lund)\n\n"+russian, "## Email 3 (Ben Lund)\n\n"+bagAnswers[2]) {
+		t.Error("a letter in English isn't taken for one in Russian")
+	}
+	// Where a letter is there twice, all of it is once as long.
+	twice := pair(bagAnswers[2], bagAnswers[4]) + "\n\n## Email 5 (Tobias Hahn)\n\n" + bagAnswers[4]
+	if !c.mends(c.Pieces[0], twice, pair(bagAnswers[2], strings.TrimSuffix(bagAnswers[4], ", und die alte können Sie behalten.")+".")) {
+		t.Error("once in place of twice isn't taken")
+	}
+	// What the person is left to do stands below the last letter under a title of its own, in their language, and is none of that letter. Nor is a
+	// heading over several letters one of them, though it has a word of a header in it.
+	todo := "\n\n## What you have to do yourself\n\n1. Send Carlos a new bag today, and take it out of the stock list.\n2. Ask Ida for a photo of the crack, and wait for her answer before you send the new one.\n3. Change the address of Anna's order before it goes out.\n4. Look for David's order, since he couldn't find the number.\n5. Put a new bag for Tobias into the mail, and tell him when it will be there."
+	for _, title := range []string{"## Email 5 (Tobias Hahn)", "### Email 5 (Tobias Hahn)", "**Email 5 (Tobias Hahn)**"} {
+		for _, more := range []string{"", todo, "\n\n**Ihre Möglichkeiten**\n\nSie können die Tasche auch tauschen."} {
+			if said := c.asked.stillWrong(c.asked.answersIn(title+"\n\nHallo Tobias, das tut uns leid! Für die Bestellung #AB-4172 schicken wir Ihnen gleich eine neue Tasche.\n\nMia"+more), &ruleWatch{}); said != "" {
+				t.Errorf("below %q stands %q: %q", title, more, said)
+			}
+		}
+	}
+	// A line in bold may be one of the letter's own, and the number stand below it.
+	if said := c.asked.stillWrong(c.asked.answersIn("**Email 5 (Tobias Hahn)**\n\nHallo Tobias, das tut uns leid!\n\n**Ihre Bestellung**\n\nFür die #AB-4172 schicken wir Ihnen gleich eine neue Tasche.\n\nMia"), &ruleWatch{}); said != "" {
+		t.Errorf("below a bold line of its own: %q", said)
+	}
+	kinds := answered(bagOrder + "\n" + strings.NewReplacer("(Carlos Ruiz)", "(Repair)", "(Anna Keller)", "(Return)").Replace(bagMails))
+	if got := kinds.answersIn("# Repair and address\n\n## Email 6 (Anna Lake)\n\n" + bagAnswers[5]); len(got) != 1 || got[5].text == "" {
+		t.Errorf("below a heading over several: %v", got)
+	}
+	// The request's own rules may begin with "We" and be as many as the mails: those are gone over whose names are known.
+	rules := "Our rules:\n1. We take everything back within 30 days.\n2. We replace what's broken at once.\n3. We never pay for the way back.\n4. We ask for a photo from 80 euros on.\n5. We don't promise dates.\n6. We say sorry only once.\n7. We don't joke.\n8. We send no links.\n9. We sign as Mia.\n10. We like it short.\n\n"
+	if p := answered("Answer each email in the customer's language.\n\n" + rules + bagMails); p == nil || !strings.Contains(p.things[0].text, "Anna Keller") {
+		t.Errorf("below ten rules that begin with We: %+v", p)
+	}
+	// A manual with hundreds of short lists held all of them up for three minutes: each was tried, and each takes as long as the whole text. So it's
+	// held against one of them, as a busy computer is slow at both.
+	manual := "Write three short guides from this manual.\n\n" + strings.Repeat("About the machine\nStep 1: Switch it off first.\nStep 2: Wait until it has cooled down.\nStep 3: Open the lid.\nThe lever stands at the left.\n\n", 400)
+	began := time.Now()
+	newPile("", manual, listsOf(manual, 2)[:1], 0, pileSays{Pile: true, List: "A", One: "step", Many: "steps", Form: pileText})
+	one := time.Since(began)
+	began = time.Now()
+	if p := answered(manual); p != nil || time.Since(began) > 60*one {
+		t.Errorf("a manual took %v, and one of its lists %v: %+v", time.Since(began), one, p)
 	}
 	// Of two lists that people have written it's the longer one, and where the message asks for nothing that can be tested the name can be.
 	faq := "What they ask most:\n" + lots(1, 8, "Question @: What do I have to do when I want to send it back, and is it free in the first @ weeks?\n")
