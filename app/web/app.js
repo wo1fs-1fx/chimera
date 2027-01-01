@@ -2949,8 +2949,10 @@ function pagesHTML(m, held = "") {
 // a link beside the status line opens the page as it is in the folder by then: in the reply it would be drawn anew with every word. Of
 // several pages it's the first that it wrote, since what comes after is mostly a copy to test with, and never a template, which isn't a page yet.
 const wentOn = (m) => manySteps(m) || (m.rounds || []).some((r) => /^\[Chimera: (?:your last call was cut off|before the person gets this, go on with it)/.test(r.pick_up || ""));
+// So it is for a page whose facts other computers look up (hydra_facts_reply.go), from when it's written: it may be done long before they are, and waits for them.
+const waitsFacts = (m) => ((m.orchestra || {}).pieces || []).some((p) => p.chat);
 function pageSoFar(m) {
-  const pages = m.status === "pending" && wentOn(m) ? pagesWritten(m).filter((p) => !/template/i.test(p.path)) : [];
+  const pages = m.status === "pending" && (wentOn(m) || waitsFacts(m)) ? pagesWritten(m).filter((p) => !/template/i.test(p.path)) : [];
   return (pages.find((p) => p.wrote) || pages[0] || { path: "" }).path;
 }
 async function syncSoFar(el, m) {
