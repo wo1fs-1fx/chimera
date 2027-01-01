@@ -559,7 +559,8 @@ func (c *OllamaClient) chatLines(ctx context.Context, body map[string]any) (*htt
 }
 
 // saysTooLong says whether Ollama refused a chat because it doesn't fit its window ("the request exceeds the available
-// context size", with truncate false), not some other limit ("context deadline exceeded").
+// context size", with truncate false; of a model that sees no pictures 0.40.21 says "the prompt is longer than the context
+// length currently available to the model"), not some other limit ("context deadline exceeded").
 func saysTooLong(s string) bool {
 	s = strings.ToLower(s)
 	for _, w := range []string{"context size", "context length", "context window"} {
@@ -567,7 +568,7 @@ func saysTooLong(s string) bool {
 			return true
 		}
 	}
-	return strings.Contains(s, "prompt is too long")
+	return strings.Contains(s, "prompt is too long") || strings.Contains(s, "longer than the context length")
 }
 
 // tooLongWords is what a reply ends with when its chat doesn't fit and can't be made smaller.
