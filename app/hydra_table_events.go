@@ -23,13 +23,13 @@ import (
 var eventWords = eventSet(strings.Join(slices.Collect(maps.Keys(latinEvents)), " "),
 	// English
 	`earthquake quake aftershock tremor tsunami eruption landslide mudslide avalanche flood flooding hurricane typhoon cyclone tornado storm snowstorm thunderstorm blizzard wildfire bushfire fire heatwave drought famine epidemic pandemic outbreak
-	disaster catastrophe accident crash collision collapse derailment sinking explosion spill blackout outage incident attack cyberattack airstrike bombing shooting massacre assassination murder killing robbery heist theft breach kidnapping hijacking
+	disaster catastrophe accident crash collision collapse derailment sinking explosion spill blackout outage incident crisis attack cyberattack airstrike bombing shooting massacre assassination murder killing robbery heist theft breach kidnapping hijacking
 	battle siege war invasion raid coup revolution uprising revolt riot protest demonstration strike election referendum
 	launch liftoff landing spacewalk flyby eclipse gig match bout fight auction merger acquisition takeover bankruptcy transfer wedding funeral coronation expedition`,
 	// German, also as the end of a longer word (eventTails)
 	`erdbeben beben ausbruch eruption tsunami flutwelle uberschwemmung hochwasser sturmflut erdrutsch lawine sturm orkan hurrikan taifun zyklon tornado waldbrand grossbrand durre hungersnot hitzewelle kaltewelle seuche epidemie pandemie
 	katastrophe ungluck unfall absturz einsturz zusammenstoss entgleisung explosion anschlag attentat angriff massaker mord uberfall schlacht krieg belagerung invasion putsch revolution aufstand protest demonstration streik
-	wahl referendum volksabstimmung raketenstart landung finsternis begegnung auktion fusion ubernahme vorfall`,
+	wahl referendum volksabstimmung raketenstart landung finsternis begegnung auktion fusion ubernahme vorfall krise`,
 	// Dutch
 	`aardbeving beving uitbarsting overstroming orkaan tyfoon cycloon storm bosbrand natuurbrand aardverschuiving lawine droogte hongersnood epidemie ongeluk ongeval botsing ontsporing schipbreuk explosie aanslag aanval moord overval
 	veldslag oorlog beleg invasie staatsgreep revolutie opstand protest staking verkiezing lancering landing verduistering wedstrijd veiling fusie overname incident`)
@@ -39,18 +39,18 @@ var eventWords = eventSet(strings.Join(slices.Collect(maps.Keys(latinEvents)), "
 var latinEvents = eventSet(
 	// French
 	`seisme tremblement eruption inondation ouragan typhon cyclone tornade tempete incendie glissement avalanche secheresse famine epidemie pandemie catastrophe accident naufrage collision deraillement explosion
-	attentat attaque massacre assassinat meurtre braquage bataille guerre invasion revolution soulevement emeute manifestation greve election referendum lancement atterrissage eclipse match rencontre enchere fusion acquisition incident`,
+	attentat attaque massacre assassinat meurtre braquage bataille guerre invasion revolution soulevement emeute manifestation greve election referendum lancement atterrissage eclipse match rencontre enchere fusion acquisition incident crise`,
 	// Spanish and Portuguese
 	`terremoto sismo seismo temblor erupcion maremoto inundacion huracan tifon ciclon tornado tormenta incendio deslizamiento avalancha sequia hambruna epidemia pandemia catastrofe desastre accidente naufragio choque explosion
 	atentado ataque masacre asesinato robo batalla guerra invasion golpe revolucion levantamiento disturbio protesta huelga eleccion referendum lanzamiento aterrizaje eclipse encuentro subasta adquisicion suceso incidente
 	erupcao inundacao enchente furacao tufao ciclone tempestade deslizamento acidente colisao explosao massacre assassinato roubo batalha invasao revolucao protesto greve eleicao referendo lancamento pouso leilao`,
 	// Italian
 	`terremoto sisma scossa eruzione maremoto alluvione inondazione uragano tifone ciclone tempesta incendio frana valanga carestia epidemia catastrofe disastro incidente naufragio collisione deragliamento esplosione attentato attacco massacro
-	omicidio rapina furto battaglia guerra assedio invasione colpo rivoluzione rivolta protesta sciopero elezione lancio atterraggio eclissi asta fusione acquisizione`)
+	omicidio rapina furto battaglia guerra assedio invasione colpo rivoluzione rivolta protesta sciopero elezione lancio atterraggio eclissi asta fusione acquisizione crisi`)
 
 // eventTails are those of them that end a longer word of German or Dutch: Vulkanausbruch, Flugzeugabsturz, vliegramp.
 var eventTails = strings.Fields(`beben ausbruch uberschwemmung hochwasser flut erdrutsch lawine sturm orkan katastrophe ungluck unfall absturz einsturz zusammenstoss entgleisung explosion anschlag attentat angriff massaker uberfall schlacht krieg belagerung
-	aufstand protest demonstration streik referendum abstimmung raketenstart landung finsternis auktion ubernahme epidemie
+	aufstand protest demonstration streik referendum abstimmung raketenstart landung finsternis auktion ubernahme epidemie krise
 	beving uitbarsting overstroming orkaan storm ramp ongeluk ongeval botsing aanslag aanval overval oorlog opstand staking verkiezing lancering landing verduistering wedstrijd veiling`)
 
 // eventsOfADay are what is as often a thing, like a Konzert by Mozart: only with a day of its own is it one event. What's held again and again under one name isn't among them, for of
@@ -81,8 +81,8 @@ var (
 	eventAdjectiveRe = regexp.MustCompile(`(?:iques?|ic[oaie]s?|aires?|ar(?:es)?|ari[oae]s?|al(?:es|i|e)?|aux|ai[s]?|ifs?|ives?|iv[oaie]s?|ien(?:ne)?s?|e[oa]s?|istes?|istas?|euses?|eux|os[oaie]s?)$`)
 	// heatWaveRe is one that's called by two words.
 	heatWaveRe = regexp.MustCompile(`(?i)(?:^|\s)(?:heat|cold)[- ]waves?$|^(?:olas?|oleadas?) de (?:calor|frío)|^ondat[ae] di (?:caldo|calore|gelo|freddo)|^ondas? de (?:calor|frio)|^canicules?$|^vagues? de (?:chaleur|froid)`)
-	// itHappenedRe says of a row that it took place.
-	itHappenedRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:(?:it|they|the (?:event|game|match|fight|show)) (?:(?:was |were |is |are )?(?:held|fought|played|staged)|happen(?:ed|s)?|occur(?:red|s)?|(?:took|takes?) place)|es (?:geschah|passierte|stattfand|sich ereignete)|(?:il|elle) (?:a eu|eut) lieu)(?:\PL|$)`)
+	// itHappenedRe says of a row that it took place once.
+	itHappenedRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:(?:it|they|the (?:event|game|match|fight|show)) (?:(?:was|were) (?:held|fought|played|staged)|happened|occurred|took place)|es (?:geschah|passierte|stattfand|sich ereignete)|(?:il|elle) (?:a eu|eut) lieu)(?:\PL|$)`)
 	// boughtRe is what somebody can buy as well, cameOutRe says that they can since a day, and beganRe is a column that says since when there is one: a race of
 	// every spring.
 	boughtRe  = regexp.MustCompile(`^(?:games?|spiele?|jeux?|jogos?)$`)
@@ -102,14 +102,18 @@ func (p *tablePlan) happen() bool {
 	if anEvent(what, eventWords) || endsAsEvent(what) || heatWaveRe.MatchString(p.One) || anEvent(eventHead(rowSubject(p.Row)), eventWords) {
 		return true
 	}
-	day := slices.IndexFunc(p.Columns, func(c *tableColumn) bool { return c.Kind == tableDate && p.ownTime(c) })
-	if day >= 0 {
-		says := p.Row + "\n" + p.Columns[day].Counts
-		once := anEvent(what, eventsOfADay) || strings.Contains(what, "konzert") || strings.HasSuffix(what, "concert")
-		return once && !(boughtRe.MatchString(what) && cameOutRe.MatchString(says)) && !slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return beganRe.MatchString(c.Name) }) ||
-			anEvent(what, eventsOfAYear) || itHappenedRe.MatchString(says)
+	if slices.ContainsFunc(p.Columns, func(c *tableColumn) bool {
+		return beganRe.MatchString(c.Name) || yearlyRe.MatchString(c.Name+" "+c.Unit)
+	}) { // it comes again and again
+		return false
 	}
-	return anEvent(what, eventsOfAYear) && slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return c.Kind == tableYear && p.ownTime(c) })
+	day := slices.IndexFunc(p.Columns, func(c *tableColumn) bool { return c.Kind == tableDate && p.ownTime(c) })
+	if day < 0 {
+		return anEvent(what, eventsOfAYear) && slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return c.Kind == tableYear && p.ownTime(c) })
+	}
+	says := p.Row + "\n" + p.Columns[day].Counts
+	once := anEvent(what, eventsOfADay) && !(boughtRe.MatchString(what) && cameOutRe.MatchString(says))
+	return once || strings.Contains(what, "konzert") || strings.HasSuffix(what, "concert") || anEvent(what, eventsOfAYear) || itHappenedRe.MatchString(says)
 }
 
 var (
