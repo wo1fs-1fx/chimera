@@ -181,6 +181,8 @@ var numberKinds = []string{
 	`invoices?|rechnung(?:s-?nummer|s-?nr\.?)?|factures?|facturas?|fattura|faturas?|factuur(?:nummer)?`,
 }
 
+const ticketKind = 2 // the third of them: that's what a help desk counts itself, and needn't say so
+
 var (
 	// numberAskedRe is a wish for such a number: a verb, nothing but small words, and what it's called. The verbs in the second group are said of
 	// other places as well, "add the order number to the table".
@@ -430,14 +432,21 @@ var (
 
 // numbersGiven is the numbers in a text that are surely of a kind, in their order: behind a # or a word for it. "RB-200" by itself may be a
 // product's, and digits alone may be how many somebody wants, a year or a shop's: "New order: 1200 flyers", "order 2019", "store #2041".
-func numbersGiven(text string, kind int) (out []string) {
+func numbersGiven(text string, kind int) []string {
+	all, _ := numbersNamed(text, kind)
+	return all
+}
+
+// numbersNamed is those, and which of them have the word for it, "order 4102": a # alone is before a help desk's own number as well.
+func numbersNamed(text string, kind int) (out, named []string) {
 	known := func(w string) bool { return w == "" || len(tongueWords[w]) > 0 || arrivedRe.MatchString(w) }
 	at := map[int]string{}
 	for k, re := range []*regexp.Regexp{givenRes[kind], hashRe} {
 		not := []*regexp.Regexp{ordersRe, elsewhereRes[kind]}[k] // what may not stand before it
 		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
 			code, before, behind := text[m[2]:m[3]], text[max(0, m[0]-40):m[0]], text[m[3]:]
-			if not.MatchString(before) || inFiguresRe.MatchString(code) || muchRe.MatchString(strings.TrimLeft(behind, " ")) {
+			apart, _ := utf8.DecodeRuneInString(text[m[0]:]) // "from you (order 4102)" is nobody who orders so many
+			if not.MatchString(before) && (k == 1 || unicode.IsSpace(apart)) || inFiguresRe.MatchString(code) || muchRe.MatchString(strings.TrimLeft(behind, " ")) {
 				continue
 			}
 			if strings.Trim(code, "0123456789") == "" {
@@ -448,13 +457,15 @@ func numbersGiven(text string, kind int) (out []string) {
 					continue
 				}
 			}
-			at[m[2]] = code
+			if at[m[2]] = code; k == 0 {
+				named = append(named, code)
+			}
 		}
 	}
 	for _, i := range slices.Sorted(maps.Keys(at)) {
 		out = append(out, at[i])
 	}
-	return out
+	return out, named
 }
 
 var (
@@ -473,7 +484,11 @@ func madeLike(code string) string {
 func (p *pile) sureRules() []pileRule { return append(p.tongueRules(), p.numberRules()...) }
 
 // numberRules is that an answer names the number its thing gives, where the request wants that in each. Of the numbers in a mail the order's is
-// the one that's made like those most of the mails have.
+// the one that's made like those most of the mails call so.
+//
+// At least one of them has to call it so: a help desk puts its own number on each mail, "#48213 Where is my parcel?", "Subject: [#48213] Return".
+// Taken for the order's that one sent every right answer back, and the customer was to get the wrong number (Jan 1 2027). And where most mails that
+// name their order have both, "#4821" above "my order 4102", a # alone is the help desk's in all of them.
 func (p *pile) numberRules() []pileRule {
 	called := numberWanted(p.asked)
 	if p.made || called == "" {
@@ -485,31 +500,51 @@ func (p *pile) numberRules() []pileRule {
 			kind = k
 		}
 	}
-	often, most := map[string]int{}, ""
+	often, named, both := map[string]int{}, map[string]int{}, map[string]int{} // how many give one that's made so, with the word for it, and one of each
 	for _, th := range p.things {
-		its := map[string]bool{}
-		for _, code := range numbersGiven(th.text, kind) {
-			its[madeLike(code)] = true
+		all, its := numbersNamed(th.text, kind)
+		for made := range madeSo(its) {
+			if named[made]++; slices.ContainsFunc(all, func(code string) bool { return madeLike(code) == made && !slices.Contains(its, code) }) {
+				both[made]++
+			}
 		}
-		for made := range its {
+		for made := range madeSo(all) {
 			often[made]++
 		}
 	}
+	most := ""
 	for _, made := range slices.Sorted(maps.Keys(often)) {
-		if often[made] > often[most] {
+		if named[made] > named[most] || named[made] == named[most] && often[made] > often[most] {
 			most = made
 		}
 	}
-	if often[most] < 2 {
+	marked := 2*both[most] <= named[most]
+	if !marked {
+		often = named
+	}
+	if often[most] < 2 || named[most] == 0 && kind != ticketKind {
 		return nil
 	}
-	p.numbers.kind, p.numbers.made = kind, most
+	p.numbers.kind, p.numbers.made, p.numbers.marked = kind, most, marked
 	return []pileRule{{Number: called}}
+}
+
+// madeSo is the ways in which some numbers are made.
+func madeSo(codes []string) map[string]bool {
+	out := map[string]bool{}
+	for _, code := range codes {
+		out[madeLike(code)] = true
+	}
+	return out
 }
 
 // withoutNumber says that an answer doesn't name the number that its thing gives, whichever where it gives several. SB4102 and 4102 will do.
 func (p *pile) withoutNumber(called string, a pileAnswer) string {
-	its := slices.DeleteFunc(numbersGiven(a.of, p.numbers.kind), func(code string) bool { return madeLike(code) != p.numbers.made })
+	its, named := numbersNamed(a.of, p.numbers.kind)
+	if !p.numbers.marked {
+		its = named
+	}
+	its = slices.DeleteFunc(slices.Clone(its), func(code string) bool { return madeLike(code) != p.numbers.made })
 	if len(its) == 0 || slices.ContainsFunc(its, func(code string) bool {
 		digits := slices.DeleteFunc(digitsRe.FindAllString(code, -1), func(d string) bool { return len(d) < 3 })
 		return strings.Contains(a.text, digits[len(digits)-1])

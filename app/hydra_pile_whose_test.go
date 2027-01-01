@@ -175,6 +175,23 @@ func TestWhatTheAnswersAreHeadedWith(t *testing.T) {
 	}
 }
 
+// A heading says a mail's number once, however that's spelled: "E-Mail 3:" in the message, and "email" or "Mail" by the model, gave "### 3. E-Mail 3".
+func TestAHeadingSaysTheNumberOnce(t *testing.T) {
+	for _, c := range []struct{ word, one, want string }{{"E-Mail", "Mail", "### Mail 1"}, {"E-Mail", "email", "### Email 1"}, {"E-mail", "E-Mail", "### E-Mail 1"}, {"Mail", "email", "### Email 1"}, {"Email", "Mail", "### Mail 1"}, {"Ticket", "ticket", "### Ticket 1"}} {
+		p, why := hydraPile("Beantworte jede dieser Nachrichten.\n\n"+ofEach("\n\n", c.word+" @:\nHallo, UU.\nNN"), "A", c.one, "", "")
+		if p == nil {
+			t.Fatal(why)
+		}
+		got := map[int]pileAnswer{}
+		for i := range p.things {
+			got[i] = pileAnswer{text: "Hallo,\n\nwir kümmern uns gleich darum."}
+		}
+		if text := p.join(got); !strings.HasPrefix(text, c.want+"\n\nHallo,") {
+			t.Errorf("%s 1, which a model calls %s: %q", c.word, c.one, text[:40])
+		}
+	}
+}
+
 // A word about the letter doesn't take the letter's place, though the number is in it now: the customer would get that. A shorter letter does.
 func TestAWordAboutTheLetterIsNoLetter(t *testing.T) {
 	p, _ := hydraPile("Answer each of these emails in at most 60 words, and include the order number in each reply.\n\n"+bagMails, "A", "email", "", `, "checks": [{"most_words": 60}]`)
@@ -426,12 +443,75 @@ func TestTheNumberThatAMailGives(t *testing.T) {
 	}
 }
 
+// A help desk's own number on each mail is none of an order's: no right answer goes back for it, and nobody is told to write it to a customer as
+// the order's. What a mail calls its order is still asked for, also where both have four digits (Jan 1 2027).
+func TestAHelpDesksNumberIsNotTheOrders(t *testing.T) {
+	const order = "Answer each of these emails for our shop, and include the order number in each reply.\n\n"
+	texts := []string{"Hi, my order 4102 came with a broken lamp in it. Can I have a new one?", "I bought the lamp from you (order 4118) and it's too bright. Can I send it back?", "Is the small lamp in stock?", "Where is order number 4121? I've waited for two weeks.",
+		"Order 4130 is the wrong color, and I don't like it.", "Do you ship to Spain?", "I'd like to cancel order 4144, please.", "My order #4159 has no manual in it.", "Can I get an invoice for order 4163?", "My lamp flickers (order 4172). What should I do?"}
+	gives := []string{"4102", "4118", "", "4121", "4130", "", "4144", "4159", "4163", "4172"}
+	for name, c := range map[string]struct {
+		make  string // # is the desk's number, and TT what the mail says
+		first int    // of those numbers
+		says  bool   // the mails say their order's
+	}{
+		"above each":                 {"#NN A question\nTT", 48213, true},
+		"in each subject":            {"Subject: [#NN] A question\nFrom: someone@example.com\n\nTT", 48213, true},
+		"behind it":                  {"From: someone@example.com\nSubject: Re: A question (#NN)\n\nTT", 48213, true},
+		"as a heading":               {"## #NN\n\nTT", 48213, true},
+		"behind what one cancels":    {"Subject: SS (#NN)\n\nTT", 48213, true},
+		"with a name":                {"Email @ (Mia Berg, #NN): TT", 48213, true},
+		"with four digits":           {"Subject: [#NN] A question\nFrom: someone@example.com\n\nTT", 7213, true},
+		"and nobody says an order's": {"Subject: [#NN] A question\nFrom: someone@example.com\n\nTT", 48213, false},
+	} {
+		var mails []string
+		for i, text := range texts {
+			subject := "A question"
+			if i == 6 {
+				subject = "Cancel order" // and the desk's number right behind that
+			}
+			if !c.says {
+				text = "Is the small lamp in stock, in green?"
+			}
+			mails = append(mails, strings.NewReplacer("NN", fmt.Sprint(c.first+3*i), "SS", subject, "TT", text, "@", fmt.Sprint(i+1)).Replace(c.make))
+		}
+		p, why := hydraPile(order+strings.Join(mails, "\n\n---\n\n"), "A", "email", "", "")
+		if p == nil || len(p.things) != len(texts) {
+			t.Fatalf("%s: %s, %+v", name, why, p)
+		}
+		for i := range p.things {
+			want := ""
+			if c.says && gives[i] != "" {
+				want = "it doesn't name the order number, " + gives[i]
+			}
+			if said := greetFaults(p, i+1, "Thanks for your mail, we'll see to it today."); !strings.Contains(said, want) || want == "" && said != "" {
+				t.Errorf("%s: of an answer without a number to the %d. it says %q", name, i+1, said)
+			}
+			if said := greetFaults(p, i+1, "Thanks for your mail about order "+gives[i]+", we'll see to it today."); said != "" {
+				t.Errorf("%s: a right answer to the %d. goes back: %q", name, i+1, said)
+			}
+		}
+	}
+	// Who wants the help desk's own number gets that one, without a word for it on the mails.
+	var mails []string
+	for i, text := range texts {
+		mails = append(mails, fmt.Sprintf("#%d A question\n%s", 48213+3*i, text))
+	}
+	p, why := hydraPile("Answer each of these emails, and include the ticket number in each reply.\n\n"+strings.Join(mails, "\n\n---\n\n"), "A", "email", "", "")
+	if p == nil {
+		t.Fatal(why)
+	}
+	if said := greetFaults(p, 1, "We'll see to it."); said != "Email 48213: it doesn't name the ticket number, 48213." {
+		t.Errorf("the ticket's own: %q", said)
+	}
+}
+
 // How people write such a number, and what's none of an order's.
 func TestANumberInAMail(t *testing.T) {
 	for text, want := range map[string]string{
 		"I ordered the bag (#AB-4102, $65) 12 days ago": "AB-4102", "Order 1042 still says packed": "1042", "my order number is 20417": "20417", "Order No. 20417": "20417", "Order-ID: 20417": "20417", "order id AB4102": "AB4102", "about order #8841—I need": "8841",
 		"meine Bestellnummer 20417": "20417", "Bestellung Nr. 20417": "20417", "Bestell-Nr. 20417": "20417", "die letzte Bestellung (Nr. 2024-1201), da": "2024-1201", "ma commande n° 5498": "5498", "commande N°5498": "5498", "mi pedido nº 5550": "5550", "Pedido número 5550": "5550",
-		"ordine n. 5498": "5498", "encomenda n.º 5498": "5498", "bestelling nummer 48291": "48291", "orders #AB-4340 and #AB-4341": "AB-4340 AB-4341", "I got AB-4102 yesterday": "", "Ticket: order 4711 is late": "4711", "Email #101: my order #4711": "4711",
+		"I bought it from you (order 4102) last week": "4102", "did you get it? (order no. 4102)": "4102", "ordine n. 5498": "5498", "encomenda n.º 5498": "5498", "bestelling nummer 48291": "48291", "orders #AB-4340 and #AB-4341": "AB-4340 AB-4341", "I got AB-4102 yesterday": "", "Ticket: order 4711 is late": "4711", "Email #101: my order #4711": "4711",
 		"I'd like to order 1500 mugs": "", "je commande 1500 sacs": "", "is the model RB-200 in stock": "", "item #8823": "", "(Artikelnummer 8823)": "", "Rechnung Nr. 2024-1187": "", "invoice #8841": "", "tracking #9400111899": "", "my order of 2026-03-14": "", "order 2026-03-14": "", "for 1299 euros in 2026, call 0151 2345678": "",
 	} {
 		if s := strings.Join(numbersGiven(text, 0), " "); s != want {
