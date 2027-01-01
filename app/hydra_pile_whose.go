@@ -10,7 +10,7 @@ import (
 )
 
 // Whose mail it is (hydra_pile_read.go): the name that an answer greets by, and the number of the order that its mail gave. Of thirty replies
-// to a shop's mails one went to another customer, "Bonjour Claire," to Amélie, and nine left out the number that the request wanted in each
+// to a shop's mails one went to another customer, "Bonjour Sophie," to Amélie, and nine left out the number that the request wanted in each
 // (Dec 31 2026), and no model had named a rule for either. Both stand in the request, so a program reads them there.
 //
 // It speaks up only when it's sure. The name greeted is another one's who wrote, and it stands neither in the answer's own mail nor in the
@@ -89,7 +89,7 @@ func (p *pile) theirNames() map[string]bool {
 
 // ---------- the name in the greeting ----------
 
-// greetsRe is the line in which an answer greets somebody, with the name: "Bonjour Claire,", "Buenas tardes, Lucía, …", "Dear Mr. Weber:".
+// greetsRe is the line in which an answer greets somebody, with the name: "Bonjour Sophie,", "Buenas tardes, Lucía, …", "Dear Mr. Weber:".
 var greetsRe = regexp.MustCompile(`^[\s*_>"“¡]*(?i:hi|hey|hello|dear|good (?:morning|afternoon|evening|day)|hallo|guten (?:tag|morgen|abend)|moin|servus|liebe[rs]?|sehr geehrte[rs]?|` +
 	`bonjour|bonsoir|salut|chère?|hola|buen(?:os|as)? (?:días?|tardes|noches)|estimad[oa]|querid[oa]|ciao|buongiorno|buonasera|salve|gentile|car[oa]|` +
 	`olá|oi|bom dia|boa (?:tarde|noite)|prezad[oa]|beste|hoi|goede(?:morgen|middag|navond|ndag)|geachte),? (` + personName + `) ?(?:[,!:;–—-]|$)`)
@@ -361,8 +361,8 @@ func (p *pile) withoutNumber(called string, a pileAnswer) string {
 
 // ---------- answers under titles ----------
 
-// titledFor is which of the things a title is about, -1 when nobody can say. A number counts for more than a name: "Email 28 (Claire Dubois)" is
-// the 28th, whoever wrote that. The word before it has to be the list's own, or the thing's own name has to stand there as well, "3. Mia Berg". A
+// titledFor is which of the things a title is about, -1 when nobody can say. A number counts for more than a name: "Email 8 (Sophie Moreau)" is
+// the 8th, whoever wrote that. The word before it has to be the list's own, or the thing's own name has to stand there as well, "3. Mia Berg". A
 // title without a number goes by a name that only one of them has.
 func (p *pile) titledFor(title string) int {
 	m, at, one := pileNumberRe.FindStringSubmatch(title), -1, alikeText(p.one)

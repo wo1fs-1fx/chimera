@@ -17,7 +17,8 @@ import (
 // Hydra's way with several texts that need nothing from each other (hydra_way.go), like ten product texts or a quiz with
 // fifty questions. The chat's own model cuts the message into pieces and says what all of them keep to; whoever is free
 // takes the next (hydra_share.go); a program puts them under one another. Nobody writes all of it out again: that was what
-// made a long task slow.
+// made a long task slow. What a program is sure of in a piece goes back once (hydraSlips), and where pieces answer mails or the
+// like they're gone over as a pile's answers are (answered).
 
 func hydraPiecesWay() *hydraWay {
 	return &hydraWay{id: "pieces", name: "In pieces",
