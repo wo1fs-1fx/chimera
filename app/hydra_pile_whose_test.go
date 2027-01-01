@@ -220,6 +220,20 @@ func TestAGreetingWithoutAName(t *testing.T) {
 			}
 		}
 	}
+	// Nor is what a poem is about, though another one is about that. Cards for people are another matter.
+	for _, c := range []struct{ ask, things, hello, want string }{
+		{"Write a poem for each of these.", "Spring|Summer|Autumn|Winter|Morning|Evening|Rain|Snow|Wind", "Hello Autumn", ""},
+		{"Write a poem for each of these.", "Spring: eight lines|Summer: six lines|Autumn: ten lines|Winter: four lines|Morning: no rhymes|Evening: short lines|Rain: slow|Snow: quiet|Wind: fast", "Hello Autumn", ""},
+		{"Write a birthday card for each of these people.", "Anna Keller|Ben Lund|Carla Moss|David Reed|Eva Hill|Finn Park|Greta Hahn|Ida Berg", "Dear Ida", "Entry 1: it greets “Ida”, a name from another entry."},
+	} {
+		p, why := hydraPile(c.ask+"\n\n- "+strings.ReplaceAll(c.things, "|", "\n- "), "A", "entry/entries", "", "")
+		if p == nil {
+			t.Fatal(why)
+		}
+		if got := greetFaults(p, 1, c.hello+",\nhow are you today, and what will you bring us?"); got != c.want {
+			t.Errorf("%q: %q", c.things, got)
+		}
+	}
 	p, _ := hydraPile("Parents have sent us these emails. For each, write a short note to the class teacher that says what the parent wants.\n\n"+strings.Replace(ofEach("\n", "Email @ (NN): UU."), ": ", ": Ms. Weber never answers. ", 1), "A", "email", "", "")
 	for i := range p.things {
 		if got := greetFaults(p, i+1, "Dear Ms. Weber,\n\na parent has written to us and would like to have an answer soon."); got != "" {

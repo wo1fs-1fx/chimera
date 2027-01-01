@@ -67,16 +67,19 @@ func personWords(person string) (out []string) {
 }
 
 // theirNames is the names of all those the things are from. What a thing is called counts only where all of that is a name: a point's whole
-// line has other words with a capital in it, "Ich bin seit Jahren Kundin", and "Liebe Kundin," would have been somebody else.
+// line has other words with a capital in it, "Ich bin seit Jahren Kundin", and "Liebe Kundin," would have been somebody else. And one word is a
+// name only where people have written the things: a poem about winter may begin with "Hello Autumn," though autumn has one as well.
 func (p *pile) theirNames() map[string]bool {
-	out := map[string]bool{}
+	out, written := map[string]bool{}, p.written()
 	for _, th := range p.things {
 		who := th.from()
 		if who == "" && onlyNameRe.MatchString(th.name) {
 			who = th.name
 		}
-		for _, w := range personWords(who) {
-			out[w] = true
+		if words := personWords(who); written || len(words) > 1 {
+			for _, w := range words {
+				out[w] = true
+			}
 		}
 	}
 	return out
