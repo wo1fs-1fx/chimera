@@ -4570,6 +4570,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				}
 				base = engineMessages(send, tools, pics)
 				sentEst -= saved
+				takes -= saved
+				maxTok = min(budget-written, window-takes-512)
 				madeRoom++
 				roomSaved += saved
 				loop.forget()
@@ -4583,6 +4585,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			extra = append(extra, roundMessagesWith(rec, pics)...)
 			rounds = append(rounds, rec)
 			sentEst += roundTokensWith(rec, pics)
+			takes += roundTokensWith(rec, pics)
 			status("Its call to one of its tools couldn't be read: asking for it again…")
 			continue
 		}
@@ -4616,7 +4619,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			final.WaitSecs = part.waitSecs
 		}
 		if enough = part.enough && rctx.Err() == nil; enough { // it has thought for long enough: it goes on without (think_enough.go)
-			most := min(carryOnRead, (window-sentEst-512)/2)
+			// The room it has goes by what its server had counted of the chat (takes). By Chimera's own count, which is a rough
+			// one, a step had 10,000 tokens left for a file where there were 16,000, and was cut off in it (Dec 31 2026).
+			most := min(carryOnRead, (window-takes-512)/2)
 			// Its thinking may have taken nearly all that the longest reply set in Settings allows, before the person asked for the
 			// answer: that comes all the same, in words and with nothing more done (promptThinking gives as much without tools).
 			if budget = nextBudget(budget, written, budget0, run.MaxTokens); budget-written < answerLeast {
@@ -4627,7 +4632,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			extra = append(extra, roundMessagesWith(rec, pics)...)
 			rounds = append(rounds, rec)
 			sentEst += roundTokensWith(rec, pics)
-			takes, maxTok = sentEst, min(budget-written, window-sentEst-512)
+			takes += roundTokensWith(rec, pics)
+			maxTok = min(budget-written, window-takes-512)
 			if maxTok < answerLeast {
 				addNote(fmt.Sprintf("%s's window was full after its thinking, so it never answered. %s, or ask it to go on.", spec.Name, spec.moreRoom()))
 				return finish(enginePart{finish: "length"})
@@ -4906,6 +4912,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			extra = append(extra, roundMessagesWith(rec, pics)...)
 			rounds = append(rounds, rec)
 			sentEst += roundTokensWith(rec, pics)
+			used += roundTokensWith(rec, pics)
 			reading = "It's going in circles: having it answer with what it has…"
 		}
 		takes = used
