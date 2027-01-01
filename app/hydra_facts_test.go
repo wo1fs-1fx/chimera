@@ -522,6 +522,8 @@ func TestTheThingsAnAskNames(t *testing.T) {
 		"The Saturn V plus the lander Eagle – and the module Columbia: height.":                                                                      "The Saturn V, the lander Eagle, the module Columbia: height.",
 		"A table of 12 metro systems: Tokyo Metro, London Underground and Singapore MRT: year opened, round/stage, fare in 2025–2026, 24/7 service.": "",
 		"Eight phones, the Harbor 8 Plus among them: weight, price - and the year.":                                                                  "",
+		"Six cities: Tokyo / Osaka / Kyoto, Köln / Bonn and Graz: people, area in km² / mi², Founded.":                                               "Six cities: Tokyo / Osaka / Kyoto, Köln (Bonn) and Graz: people, area in km² / mi², Founded.",
+		"Two peaks: Sagarmatha / Mount Everest; Puncak Jaya / Carstensz Pyramid.":                                                                    "Two peaks: Sagarmatha (Mount Everest); Puncak Jaya (Carstensz Pyramid).",
 	} {
 		if got := factNamed(ask); got != firstOf(want, ask) {
 			t.Errorf("%q becomes %q", ask, got)

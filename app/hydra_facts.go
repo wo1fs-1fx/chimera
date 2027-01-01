@@ -120,12 +120,18 @@ func factsIn(answer, message string) (asks []factAsk) {
 // factNamed has the things that an ask names stand between commas, since that's where a table cuts such a list (ownThings): of "…, and Vinson Massif—plus K2, Annapurna I" two mountains had
 // one row, and for "Puncak Jaya / Carstensz Pyramid" no page was found (Jan 1 2027).
 func factNamed(ask string) string {
-	return factSlashRe.ReplaceAllString(factPlusRe.ReplaceAllString(ask, ", "), "$1 ($2)")
+	return factItemRe.ReplaceAllStringFunc(factPlusRe.ReplaceAllString(ask, ", "), func(item string) string {
+		if m := factSlashRe.FindStringSubmatch(item); m != nil {
+			return m[1] + " (" + m[2] + ")" + m[3]
+		}
+		return item
+	})
 }
 
 var (
 	factPlusRe  = regexp.MustCompile(`,?\s*[–—]\s*(?:plus|and|as well as|und|sowie|et|y|e|en)\s+|,?\s+plus\s+`)
-	factSlashRe = regexp.MustCompile(`(\p{Lu}[\pL\pN.'’ -]*?) / (\p{Lu}[\pL\pN.'’ -]*)`)
+	factItemRe  = regexp.MustCompile(`[^,;:()–—\n]+`)
+	factSlashRe = regexp.MustCompile(`^(\s*(?:(?:and|und|et|y|e|en)\s+)?\p{Lu}[^/]*?)\s+/\s+(\p{Lu}[^/]*?)((?:\s+(?:and|und|et|y|e|en)\s[^/]*)?[\s.]*)$`) // one thing by two names: of "Tokyo / Osaka / Kyoto" each is one
 )
 
 var factsWordRe = regexp.MustCompile(`\pL+|\pN+`)
