@@ -387,7 +387,8 @@ const factsLine = "[Chimera: what you're building stands on facts about real thi
 	"FACTS.%[4]s.fields has the label of each of these, with its unit.\n\n" +
 	"Whatever the page says of these things it takes from FACTS as it runs: names, figures, dates, places, links. A value that nobody found is null. The page says \"not found\" for it and leaves it out of drawings, sums and filters. " +
 	"Right now the file is there without any rows, and it fills up while you work, so the page has to work without rows, with some and with all of them.\n\n" +
-	"%[5]sWhat else the page is to say of them, look up first, or leave it out. Begin with the page now.]"
+	"%[5]sWhat else the page is to say of them, look up first, or leave it out. What the person's message itself says of them counts more than the file, and if it wants more of them than these, the others are yours to look up. " +
+	"Should it want no page at all, nor anything else that runs in a browser, leave the file alone and answer as you would without this. Otherwise begin with the page now.]"
 
 // line goes with the person's message to the model that builds: what's being looked up, and how the page gets it. It's asked for once, as the page is begun, and
 // kept with the message.

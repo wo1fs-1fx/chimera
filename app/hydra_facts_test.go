@@ -206,7 +206,8 @@ func TestFactsAreLookedUpWhileOneComputerBuilds(t *testing.T) {
 	}
 	line := f.line()
 	for _, want := range []string{"the person's other computers (Desk and Attic) are looking those up", "<script src=\"facts.js\"></script>", "\n- FACTS.parks.rows. Each row is one national park in Norland or Westland. A row has name, ",
-		"size (a number, km²), founded (a year, like 1953, or -44 for 44 BC), visitors (a number, visitors a year), notes (", "\nFACTS.parks.fields has the label", "Don't change the file before that, and keep the page in the same folder as `facts.js`."} {
+		"size (a number, km²), founded (a year, like 1953, or -44 for 44 BC), visitors (a number, visitors a year), notes (", "\nFACTS.parks.fields has the label", "Don't change the file before that, and keep the page in the same folder as `facts.js`.",
+		"What the person's message itself says of them counts more than the file", "Should it want no page at all, nor anything else that runs in a browser, leave the file alone and answer as you would without this. Otherwise begin with the page now.]"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("the line with the message doesn't say %q", want)
 		}
@@ -381,6 +382,78 @@ func TestFactsNeedOthersAndAPage(t *testing.T) {
 	}
 	if l := b.a.sessions.ListAll(); slices.ContainsFunc(l, func(c SessionSummary) bool { return c.StepOf != "" }) {
 		t.Errorf("chats were begun for it: %v", titlesOf(l))
+	}
+}
+
+// A question, a list, or what no browser shows isn't a page, however many museums, games or sites are in it: nobody is asked what should be looked up. And where its model makes a
+// page of one itself, nothing is.
+func TestWhatWantsNoPage(t *testing.T) {
+	for _, say := range []string{
+		"What are the 10 most visited museums in the world, and how many people go there a year?",
+		"Which 10 video games sold the most copies, and in which year did each come out?",
+		"List the 12 World Heritage sites in Norland with the year each was added.",
+		"What are the ten most downloaded apps of the year, with their maker and price?",
+		"Give me the 15 longest novels ever written with author, year and number of pages.",
+		"Tell me the medal table of the last 6 Olympic Games, with year, host city and number of countries.",
+		"Name 10 famous movie scenes that were shot in one take, with the film, the year and the director.",
+		"Was sind die zehn meistbesuchten Museen der Welt und wie viele Besucher haben sie im Jahr?",
+		"Nenne mir die zwölf erfolgreichsten Videospiele mit Jahr und verkauften Exemplaren.",
+		"Quels sont les dix musées les plus visités du monde, avec le nombre de visiteurs par an?",
+		"¿Cuáles son los diez museos más visitados del mundo y cuántos visitantes tienen al año?",
+		"Compare 8 web browsers: maker, first release, engine and market share.",
+		"Which app is best for tracking workouts? Compare 8 of them with price and rating.",
+		"¿Qué juego de mesa es el mejor para cuatro? Compara ocho con su precio.",
+		"Write an essay on the five largest museums in Europe, with their visitors and what they show.",
+		"Make a spreadsheet of the 12 best-selling video games with year, maker and copies sold.",
+		"Make a 3D scene in Blender with the eight planets in their real relative sizes, tilts and colors, lit by the sun.",
+		"Build a Unity scene with the ten largest dinosaurs in their real sizes, side by side.",
+		"Create a 3D print of the 10 tallest buildings in the world on one plate, all in the same scale with their real heights.",
+		"Write a game in Python about twelve real castles, with the year each was built.",
+	} {
+		if wantsFacts(say) {
+			t.Errorf("%q is asked about", say)
+		}
+	}
+	for _, say := range []string{parksPage, "Make a museum of the 12 oldest cars, one hall each.", "I want a website that compares ten real lighthouses by height and age.", "Baue eine Webseite, die zehn echte Leuchttürme nach Höhe und Alter vergleicht, mit Bild.",
+		"Une carte interactive des vingt plus hauts sommets, avec leur altitude.", "An app for the twelve largest lakes: how deep and how long each is."} {
+		if !wantsFacts(say) {
+			t.Errorf("%q isn't asked about", say)
+		}
+	}
+	// What its model says is built, held against the message. (The answers to the 86 that want none were like the first four.)
+	for _, x := range []struct {
+		builds, message string
+		want            bool
+	}{
+		{"a page with the 12 last winners to compare", "List the last 12 winners of the Golden Globe with director and country.", false},
+		{"a page with board games to compare", "Recommend a board game for 4 adults: list 8 with their price.", false},
+		{"a ranked table of bridges", "Put together a ranked table of the 25 longest bridges, and a map.", false},
+		{"nothing", "Build a web page about ten real bridges.", false},
+		{"a page with ten bridges", "Build a web page about ten real bridges.", true},
+		{"a page with a map of bridges", "Mach eine interaktive Karte der zehn längsten Brücken.", true},
+		{"an interactive map", "Mach eine Karte der zehn längsten Brücken.", true},
+		{"a 3D globe web app", "Create a 3D globe of ten real bridges.", true},
+	} {
+		if factsBuilt(x.builds, x.message) != x.want {
+			t.Errorf("%q for %q counts: %v", x.builds, x.message, !x.want)
+		}
+	}
+
+	// The whole way: a plain question costs no question more, and the chat's next table isn't one computer's alone.
+	b := newFactsBench(t)
+	const invents = `{"builds": "a page with the last winners to compare", "words": "the last 12 winners of the Golden Globe", "lists": [{"name": "winners", "ask": "` + parkMessage + `"}]}`
+	for say, asked := range map[string]int{"What are the 10 most visited museums in the world, and how many people go there a year?": 1, "List the last 12 winners of the Golden Globe for the best film with director and country.": 2} {
+		gen, req := b.reply(say, nil)
+		b.o.next(toolsSay(fromOneHand), toolsSay(invents))
+		if f := b.takes(gen, req); f != nil {
+			t.Errorf("%q: something is looked up", say)
+		}
+		if got, _, _ := b.o.got(); len(got) != asked {
+			t.Errorf("%q: its model was asked %d things", say, len(got))
+		}
+		if s, _ := b.a.sessions.Get(gen.sessionID); s.Folder != "" || len(b.used()) > 0 {
+			t.Errorf("%q: its folder is %q, and %d prompts went out", say, s.Folder, len(b.used()))
+		}
 	}
 }
 
