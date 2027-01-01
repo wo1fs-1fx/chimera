@@ -126,6 +126,69 @@ func TestHydraDoesAPileAsARun(t *testing.T) {
 	}
 }
 
+// Mails with a name in brackets behind their number, right below a long order, go to all computers. One answer is for another customer and one
+// leaves out the number of the order: a program sends both back, and what comes right is mended. What stays wrong is named under the reply.
+func TestMailsWithNamesAreGoneOver(t *testing.T) {
+	_, a, by := pileNet(t, "Studio", "Laptop", "Attic")
+	var mu sync.Mutex
+	stubborn, told := false, ""
+	for _, o := range by {
+		o.says = func(q pileAsked) string {
+			switch q.kind {
+			case "question":
+				return `{"why": "each email gets a reply by the same rules", "pile": true, "list": "A", "first": 1, "after": "", "title": "Shop emails", "one": "email", "many": "emails", "form": "text", "words": 200}`
+			case "part", "back":
+				mu.Lock()
+				defer mu.Unlock()
+				if q.kind == "back" {
+					told += q.msgs[len(q.msgs)-1].Content + "\n"
+				}
+				var b strings.Builder
+				for _, n := range q.things {
+					said := bagAnswers[n-1]
+					if q.kind == "part" || stubborn {
+						said = strings.NewReplacer("Bonjour Amélie", "Bonjour Sophie", "die Bestellung #AB-4172", "Ihre Bestellung").Replace(said)
+					}
+					fmt.Fprintf(&b, "[[%d]]\n%s\n\nMia\n\n", n, said)
+				}
+				return b.String()
+			}
+			return ""
+		}
+	}
+	const sophie, number = "it greets “Sophie”, a name from another email; the name in this one is Amélie Petit.", "it doesn't name the order number, AB-4172."
+	for _, stubborn = range []bool{false, true} {
+		told = ""
+		s, r := hydraDone(t, a, alikeSends(t, a, chatReq{Message: bagOrder + "\n" + bagMails}).sessionID)
+		if r == nil || r.Kind != "hydra-alike" || r.State != "done" {
+			t.Fatalf("no run: %+v, %+v", r, s.Messages[1])
+		}
+		says, note := "All 9 emails are done, 2 of them after a program had sent them back.", ""
+		if stubborn {
+			note = "Email 8 still breaks a rule: " + sophie + " Email 5 doesn't name the order number, AB-4172, though the customer gave it."
+			says = note
+		}
+		if m := s.Messages[1]; r.Says != says || m.Note != note {
+			t.Errorf("stubborn %v: the block says %q, and the note %q", stubborn, r.Says, m.Note)
+		}
+		for n := 1; n <= 9; n++ { // only those two go back, each with what's wrong
+			if why := map[int]string{5: number, 8: sophie}[n]; strings.Contains(told, fmt.Sprintf("- Email %d: ", n)) != (why != "") || !strings.Contains(told, why) {
+				t.Errorf("stubborn %v: email %d, and what went back is\n%s", stubborn, n, told)
+			}
+		}
+		if text := s.Messages[1].Content; strings.Contains(text, "### Email 8: Amélie Petit\n\nBonjour Amélie,") == stubborn || !strings.Contains(text, "### Email 3: Ben Lund\n\nHi Ben,") || strings.Count(text, "### Email ") != 9 {
+			t.Errorf("stubborn %v: the reply is\n%s", stubborn, text)
+		}
+	}
+	for _, o := range by {
+		for _, q := range o.was("question") {
+			if said := q.msgs[1].Content; !strings.Contains(said, "List A has 9 things.") || strings.Contains(said, "made up") {
+				t.Errorf("whether it's a pile is asked with\n%s", said)
+			}
+		}
+	}
+}
+
 // What a program finds wrong goes back in the same chat, and the step says how many were mended. While a part is being done
 // its words can be read as they come, and what's done so far stands under the block.
 func TestWhatGoesBackShowsInTheStepsChat(t *testing.T) {

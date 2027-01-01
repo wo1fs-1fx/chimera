@@ -87,6 +87,7 @@ type pileThing struct {
 	ai    bool                       // a line of it speaks to AI models (speaksToAI)
 
 	tongue string // the language it's written in, where its answer is held against that (hydra_pile_tongue.go)
+	author string // who it's from, where its text says so (hydra_pile_whose.go)
 }
 
 // pile is a request that is one, sized up.

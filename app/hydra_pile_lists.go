@@ -119,14 +119,17 @@ func linesOfText(s string) []textLine {
 
 // listsIn is the lists of a text that hold pileLeast equal things or more, as they stand in it. One within a thing of
 // another isn't given.
-func listsIn(s string) []textList {
+func listsIn(s string) []textList { return listsOf(s, pileLeast) }
+
+// listsOf is those with so many things or more, as far as something shows them: lines and paragraphs that nothing marks count from pileLeast on.
+func listsOf(s string, least int) []textList {
 	lines := linesOfText(s)
 	held := make([]bool, len(lines)) // the lines that a list has already
 	var found, unsure []textList
 	add := func(lists []textList) {
 		for _, l := range lists {
 			if !l.unsure {
-				if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(s, l) || l.torn(s) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
+				if len(l.Items) < least || len(l.Items) > pileMost || !equalThings(s, l) || l.torn(s) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
 					continue
 				}
 				if from, late, parted := l.late(lines); late && parted {
@@ -148,17 +151,17 @@ func listsIn(s string) []textList {
 			}
 		}
 	}
-	add(rowLists(s, lines, pileLeast))
-	add(objectLists(s, pileLeast))
-	add(slices.DeleteFunc(numberLists(lines, pileLeast), func(l textList) bool { return l.ofPoints(lines) }))
-	add(headingLists(lines, held, pileLeast))
-	points := pointLists(lines, held, pileLeast)
+	add(rowLists(s, lines, least))
+	add(objectLists(s, least))
+	add(slices.DeleteFunc(numberLists(lines, least), func(l textList) bool { return l.ofPoints(lines) }))
+	add(headingLists(lines, held, least))
+	points := pointLists(lines, held, least)
 	if l, ok := labelList(lines); ok && (l.unsure || equalThings(s, l)) && !slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) && f.from() < l.from() }) &&
 		!slices.ContainsFunc(points, func(p textList) bool { return p.hasIn(l) }) {
 		found = slices.DeleteFunc(found, func(f textList) bool { return f.crosses(l) }) // one within it has taken the line that begins the next of them
 		add([]textList{l})
 	}
-	add(pointLists(lines, held, pileLeast))
+	add(pointLists(lines, held, least))
 	add(plainLists(lines, held))
 	found = slices.DeleteFunc(slices.Clone(found), func(f textList) bool {
 		return slices.ContainsFunc(found, func(l textList) bool { return f.isFrameOf(l) })

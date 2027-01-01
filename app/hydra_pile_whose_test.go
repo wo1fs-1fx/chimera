@@ -21,6 +21,17 @@ Email 8 (Amélie Petit): Bonjour, j'ai reçu la sacoche #AB-4371 il y a 22 jours
 Email 9 (Ida Berg): Hi Mia, the bag from order #AB-4399 came with a crack in it. How do we get a new one started?`
 )
 
+// bagAnswers are answers to them with nothing wrong: each in its mail's language, to who wrote it, and with the number of the order where there's one.
+var bagAnswers = strings.Split(`Hi Anna, thanks for writing about order #AB-4102! As long as the bag hasn't been used you can send it back for free.
+Hola Carlos, sentimos mucho lo de su pedido #AB-4118. Mañana le enviamos una bolsa nueva, y no tiene que devolver la otra.
+Hi Ben, yes, it will: there's room for a laptop with 16 inches, and for the charger as well.
+Bonjour Sophie, merci pour votre message. Les 30 jours sont passés pour la commande #AB-4144, mais vous avez 15 % avec le code RIDE15.
+Hallo Tobias, das tut uns leid! Für die Bestellung #AB-4172 schicken wir Ihnen gleich eine neue Tasche, und die alte können Sie behalten.
+Hi Anna, we've changed the address of your order #AB-4185, and it will go out today.
+Hi David, sorry about the zipper! We'll send you a new bag, and you don't have to look for that mail.
+Bonjour Amélie, merci pour votre message. Vous pouvez nous renvoyer la sacoche de la commande #AB-4371, et c'est gratuit.
+Hi Ida, we're sorry about the crack. Could you send us a photo of the bag from order #AB-4399? Then a new one is on its way.`, "\n")
+
 // eachBagMail is the nine mails, each written as make has it, below their order.
 func eachBagMail(sep string, make func(n int, who, text string) string) string {
 	var all []string
@@ -185,7 +196,7 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 		if p == nil {
 			t.Fatal(why)
 		}
-		other := firstOf(p.things[3].from(), p.things[3].name)
+		other := firstOf(p.things[3].author, p.things[3].name)
 		if got := greetFaults(p, 2, "Hi "+other+", yes."); other == "" || !strings.Contains(got, "it greets “"+other+"”") {
 			t.Errorf("%s: %q greeted in another one's answer: %q", name, other, got)
 		}
@@ -442,5 +453,69 @@ Sort these by order number. Include the price and a friendly closing in each rep
 	}
 	if numberWanted("# Mails to my shop\n\nReply to each and include the order number.") == "" {
 		t.Error("what the whole message is called narrows nothing down")
+	}
+}
+
+// What answers mails in pieces is gone over as a pile's answers are, as far as a title says whose each is: by its number, whatever name stands
+// behind that. A few mails are enough where each has its word, also below rules that have one.
+func TestPiecesThatAnswerMails(t *testing.T) {
+	few := strings.Join(strings.Split(bagMails, "\n")[:5], "\n")
+	for name, goal := range map[string]string{
+		"nine": bagOrder + "\n" + bagMails, "five": bagOrder + "\n" + few,
+		"five below some rules": "Reply in the language of each email, and mention the order number.\n\n1. Be friendly.\n2. Be brief.\n3. Sign as Mia.\n4. No jokes.\n5. No emojis.\n6. No links.\n\n" + few,
+		"and with a word":       "Reply in the language of each email, and mention the order number.\n\n" + lots(1, 6, "Rule @: Be kind to all of them, and keep to what's said for case @.\n") + "\n" + few,
+	} {
+		c := &hydraCut{asked: answered(goal), Pieces: []*hydraPiece{{Things: []string{"The second", "The fifth"}}, {Things: []string{"Email 3 (Ben Lund)"}}}}
+		if c.asked == nil || c.asked.one != "email" {
+			t.Errorf("%s: %+v", name, c.asked)
+			continue
+		}
+		const letters = "## Email 2 (Sophie Moreau)\n\nHola Sophie,\n\nsentimos mucho lo de la rasgadura, y mañana le enviamos una bolsa nueva sin ningún costo para usted.\n\nMia\n\n" +
+			"## Email 5 (Tobias Hahn)\n\nHallo Tobias,\n\nmerci de nous avoir écrit. Nous sommes désolés pour la commande #AB-4172, et nous vous envoyons une nouvelle sacoche demain.\n\nMia"
+		slips := c.slips(c.Pieces[0], letters)
+		for k, want := range []string{"Email 2: it greets “Sophie”, a name from another email; the name in this one is Carlos Ruiz.", "Email 2: it doesn't name the order number, AB-4118.", "Email 5: it is in French, and the email is in German: the request wants it in the email's own language. Write it in German, as the email is:"} {
+			if len(slips) != 3 || !strings.HasPrefix(slips[k], want) {
+				t.Fatalf("%s: %q", name, slips)
+			}
+		}
+		if got, want := c.asked.stillWrong(c.asked.answersIn(letters), &ruleWatch{}), "2 emails still break a rule: 2 and 5. The first: it greets “Sophie”, a name from another email; the name in this one is Carlos Ruiz. Email 2 doesn't name the order number, AB-4118, though the customer gave it."; got != want {
+			t.Errorf("%s: the note says %q", name, got)
+		}
+		// All of it, put right, takes its place, also shorter by half, and without what's another one's. Not with a letter less.
+		right := strings.NewReplacer("Hola Sophie", "Hola Carlos", "una bolsa nueva", "una bolsa nueva por su pedido #AB-4118", "merci de nous avoir écrit. Nous sommes désolés pour la commande #AB-4172, et nous vous envoyons une nouvelle sacoche demain.",
+			"vielen Dank für Ihre Nachricht. Es tut uns leid wegen der Bestellung #AB-4172, und wir schicken Ihnen morgen eine neue Tasche.").Replace(letters)
+		brief := "## Email 2\n\nHola Carlos, le enviamos una bolsa nueva por su pedido #AB-4118 mañana mismo.\n\n## Email 5\n\nHallo Tobias, es tut uns leid wegen der Bestellung #AB-4172, und wir schicken Ihnen eine neue."
+		less := right[:strings.Index(right, "## Email 5")] + strings.Repeat("Le deseamos un buen día. ", 9)
+		another := "\n\n## Email 3 (Ben Lund)\n\nHi Ben, yes, it will, and there's room for the charger as well.\n\nMia"
+		for what, x := range map[string]struct {
+			was, now string
+			mends    bool
+		}{"all of it": {letters, right, true}, "a shorter one": {letters, brief, true}, "as it was": {letters, letters, false}, "a letter less": {letters, less, false}, "without another one's": {letters + another, right, true}} {
+			if got := c.mends(c.Pieces[0], x.was, x.now); got != x.mends {
+				t.Errorf("%s, %s: it takes its place: %v", name, what, got)
+			}
+		}
+	}
+	// Of two lists that people have written it's the longer one, and where the message asks for nothing that can be tested the name can be.
+	faq := "What they ask most:\n" + lots(1, 8, "Question @: What do I have to do when I want to send it back, and is it free in the first @ weeks?\n")
+	if p := answered(faq + "\n" + bagOrder + "\n" + bagMails); p == nil || p.one != "email" {
+		t.Errorf("below another list: %+v", p)
+	}
+	if p := answered("Answer these for me, please.\n\n" + few); p == nil || len(p.rules) > 0 || greetFaults(p, 2, "Hola Tobias, sí.") == "" {
+		t.Errorf("with no rules: %+v", p)
+	}
+	p := answered(bagOrder + "\n" + bagMails)
+	for title, want := range map[string]int{
+		"Email 8 (Sophie Moreau)": 8, "Email 8": 8, "Reply to email 8": 8, "8. Amélie Petit": 8, "Reply 8: Amélie Petit": 8, "Amélie Petit": 8, "To Amélie Petit (Acme)": 8,
+		"Option 2: a new one": 0, "2. Send it back": 0, "Email 12": 0, "Your bag": 0, "Emails 1 to 3": 0, "Ida Berg and Ben Lund": 0,
+	} {
+		if got := p.titledFor(title) + 1; got != want {
+			t.Errorf("%q is a title for %d", title, got)
+		}
+	}
+	for _, goal := range []string{"Write a quiz with fifty questions, ten for each of these:\n1. Planets\n2. Stars\n3. Rockets\n4. Moons\n5. People", seasons, "Describe our tour in the language of the guide.\n\nDay 1: Bergen\nDay 2: Graz\nDay 3: Porto", "Write a page for each of these, in the same language.\n\n" + lots(1, 12, "@. Town T@\n")} {
+		if p := answered(goal); p != nil {
+			t.Errorf("%q answers nobody: %+v", goal, p.things[0])
+		}
 	}
 }

@@ -32,9 +32,9 @@ var (
 		amigo amigos amiga amico amici vriend sir madam everyone everybody all there team shop store support service folks`)
 )
 
-// from is who a thing is from, "" where nobody can say.
-func (th pileThing) from() string {
-	text := strings.TrimSpace(th.text)
+// authorOf is who a text is from, "" where nobody can say.
+func authorOf(text string) string {
+	text = strings.TrimSpace(text)
 	line, _, _ := strings.Cut(text, "\n")
 	if m := pileNumberRe.FindStringSubmatch(line); m != nil {
 		line = strings.TrimLeft(m[7], "-–—: ")
@@ -71,8 +71,9 @@ func personWords(person string) (out []string) {
 // name only where people have written the things: a poem about winter may begin with "Hello Autumn," though autumn has one as well.
 func (p *pile) theirNames() map[string]bool {
 	out, written := map[string]bool{}, p.written()
-	for _, th := range p.things {
-		who := th.from()
+	for i, th := range p.things {
+		who := authorOf(th.text)
+		p.things[i].author = who
 		if who == "" && onlyNameRe.MatchString(th.name) {
 			who = th.name
 		}
@@ -110,7 +111,7 @@ func (p *pile) wrongName(a pileAnswer) string {
 					continue
 				}
 				own := ""
-				if who := (pileThing{text: a.of}).from(); strings.Contains(who, " ") { // one word may be a note: "Email 4 (Urgent):"
+				if who := authorOf(a.of); strings.Contains(who, " ") { // one word may be a note: "Email 4 (Urgent):"
 					own = "; the name in this one is " + who
 				}
 				return fmt.Sprintf("it greets “%s”, a name from another %s%s", m[1], firstOf(p.one, "thing"), own)
@@ -353,4 +354,44 @@ func (p *pile) withoutNumber(called string, a pileAnswer) string {
 		return ""
 	}
 	return fmt.Sprintf("it doesn't name the %s, %s", called, its[0].code)
+}
+
+// ---------- answers under titles ----------
+
+// titledFor is which of the things a title is about, -1 when nobody can say. A number counts for more than a name: "Email 28 (Claire Dubois)" is
+// the 28th, whoever wrote that. The word before it has to be the list's own, or the thing's own name has to stand there as well, "3. Mia Berg". A
+// title without a number goes by a name that only one of them has.
+func (p *pile) titledFor(title string) int {
+	m, at, one := pileNumberRe.FindStringSubmatch(title), -1, alikeText(p.one)
+	for i, th := range p.things {
+		named := containsWord(alikeText(title), alikeText(th.author))
+		switch {
+		case m == nil && named && at >= 0:
+			return -1
+		case m == nil && named:
+			at = i
+		case m != nil && m[5] == p.label(i) && th.under == "" && (named || p.called && strings.HasSuffix(" "+alikeText(m[4]), " "+one)):
+			return i
+		}
+	}
+	return at
+}
+
+// answersIn is the answers of a text in which each stands under a title that says whose it is.
+func (p *pile) answersIn(text string) map[int]pileAnswer {
+	got, at := map[int]pileAnswer{}, -1
+	eachLine(text, func(line string) string {
+		if t := titlesIn(line); len(t) == 1 {
+			if its := p.titledFor(t[0].words); its >= 0 {
+				at = its
+				return line
+			}
+		}
+		if at >= 0 {
+			th := p.things[at]
+			got[at] = pileAnswer{text: got[at].text + line + "\n", of: th.text, tongue: th.tongue}
+		}
+		return line
+	})
+	return got
 }
