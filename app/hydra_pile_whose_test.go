@@ -415,7 +415,13 @@ Réponds en deux phrases et mentionne le numéro de commande.
 Responde en dos frases e incluye el número de pedido.
 Rispondi in due frasi e cita il numero d'ordine.
 Beantwoord elke mail en vermeld het ordernummer.
-Responda a cada um e mencione o número do pedido.`) {
+Responda a cada um e mencione o número do pedido.
+Reply to each and include their name and order number.
+Include the customer's first name and order number in each reply.
+Write an email to each of these customers and mention the order number in it.
+Mention the order number in each reply, please, and sign as Mia.
+Mention the order number in every reply and the date when it ships.
+Mention the order number in each reply and don't promise a date.`) {
 		if numberWanted(s) == "" {
 			t.Errorf("it wants the number: %q", s)
 		}
@@ -460,7 +466,28 @@ Si el cliente está enfadado, responde con calma y menciona el número de pedido
 Rispondi a ogni mail e non citare il numero d'ordine.
 Vermeld het ordernummer niet in je antwoord.
 Não mencione o número do pedido na resposta.
-Sort these by order number. Include the price and a friendly closing in each reply.`) {
+Sort these by order number. Include the price and a friendly closing in each reply.
+Reply to each, and include the order number and a prepaid label for returns.
+Reply to each. Include the order number and the amount in the table, not in the replies.
+Reply to each. Include the order number and the return address if they want to send something back.
+Reply to each. Mention the order number and the photo rule in the replies about damage, nowhere else.
+Reply to each. Include the order number in the reply, please, but only for returns.
+Reply to each customer. Then write one email to the warehouse and include the order numbers.
+Reply to each, then write a message to our carrier and include the order numbers of the late ones.
+Reply to each customer. Write me a summary message too and include the order numbers at the end.
+End each reply with: Please include the order number in your reply.
+At the end of each reply add: Please include the order number in your reply so we can find it quickly.
+Reply to each. Close with these two sentences: Thank you for writing. Please always mention the order number in your reply.
+Close each reply with the sentence: Always quote the order number in emails to us.
+Add this line to each reply: "Please always mention the order number in your emails."
+Reply to each. End with this: “Thank you for writing to us. Please include the order number in your reply.”
+Our policy: Items can be returned within 30 days. Please include the order number in your email. Reply to each of these emails by that policy.
+Put each reply in its own file and include the order number in the name.
+Here is our old text. “Dear customer! Always mention the order number in your reply. Thanks!” Write a friendlier one for each of these mails.
+Reply to each of these customers. Include the order number in the reply? No, they know it themselves.
+Schreib unter jede Antwort: Bitte nenne die Bestellnummer in jeder Mail.
+Schreib dem Lager eine Mail und nenne die Bestellnummer.
+Ajoute à la fin de chaque réponse : Merci de mentionner le numéro de commande dans la réponse.`) {
 		if n := numberWanted(s); n != "" {
 			t.Errorf("%q, and it doesn't want the %s", s, n)
 		}
@@ -498,6 +525,35 @@ Sort these by order number. Include the price and a friendly closing in each rep
 	}
 	if numberWanted("# Mails to my shop\n\nReply to each and include the order number.") == "" {
 		t.Error("what the whole message is called narrows nothing down")
+	}
+	// Who forbids it writes that in many ways, and none of them may be read as a wish: seven right letters of nine had the number in them in the
+	// end, and the block said that a program had sent them back for it (Jan 1 2027). Each of these with a W for three ways to say it.
+	for _, frame := range []string{
+		"## Don't\n- W\n- Promise a date", "## Don't\nW\nPromise a date", "**Do**\nUse first names\n\n**Don't**\nW\nPromise a date", "Do:\nUse first names\nDon't:\nW\nPromise a date", "Don't:\nPromise a date\nW", "Don't:\n\nPromise a date\n\nW",
+		"Don't\n- W", "Don't\nW\nPromise a date", "- Do:\n  - Use first names\n- Don't:\n  - W\n  - Promise a date", "1. Do:\n   - Use first names\n2. Don't:\n   - W", "1. Do\na) Use first names\n2. Don't\na) W\nb) Promise a date", "- Don't:\n- W\n- Promise a date",
+		"Don't:\n- In the greeting:\n  - use nicknames\n- In the replies:\n  - W", "✅ Use first names\n❌ W\n❌ Promise a date", "- ✅ Use first names\n- ❌ W", "🚫 W\n🚫 Promise a date", "Use first names ✅\nW ❌", "~~W~~", "+ Use first names\n- W", "[x] Use first names\n[ ] W",
+		"Please don't do any of this.\n- W\n- Promise a date", "Please don't do any of this.\nW.\nPromise a date.", "These are things I don't want.\n1. W\n2. Promise a date", "Things to avoid\nW\nPromise a date", "What we never do:\n\nW\nDiscuss prices",
+		"Never:\nW\nPromise a date", "Avoid:\nW", "NO:\nW\nPromise a date", "Bad habits:\n- W", "W? No.", "- Use first names? Yes.\n- W? No.", "Nicht erwünscht:\nW", "À éviter :\n- W", "Evita:\n- W", "Da evitare:\n- W", "Niet doen:\n- W",
+		"If it's broken:\nAsk for a photo.\nW.", "- Returns:\n  - free within 30 days\n  - W\n- Questions:\n  - two sentences", "**Returns**\n\nW.\n\n**Questions**\n\nTwo sentences.", "Returns\n\n- free within 30 days\n- W", "## Please leave these out\n- W", "Please leave these out:\n- W", "Please stop doing this:\n- W",
+	} {
+		for _, say := range []string{"Mention the order number in the reply", "Include the order number in the replies", "Nenne die Bestellnummer in der Antwort"} {
+			if s := strings.Replace(frame, "W", say, 1); numberWanted("Reply to each of these emails for my shop.\n\n"+s) != "" {
+				t.Errorf("it's forbidden, or for some of them only: %q", s)
+			}
+		}
+	}
+	// And what stands beside such lines is a wish all the same.
+	for _, s := range []string{
+		"Our return policy:\n- 30 days\n- unused\n\nReply to each email below, and include the order number in each reply.", "Our return policy:\n30 days, unused\nDamaged goods are replaced\n\nReply to each email below, and include the order number in each reply.",
+		"Don't:\n- promise a date\n\nDo:\n- mention the order number in each reply", "## Don't\n- promise a date\n\n## Do\n- mention the order number in each reply", "- Do:\n  - mention the order number in each reply\n- Don't:\n  - promise a date",
+		"✅ Mention the order number in each reply\n❌ Promise a date", "Don't:\nPromise a date\nUse emojis\n\nReply to each of these, and include the order number in each reply.", "Don't:\n- promise a date\n\nAlways include the order number in the reply.",
+		"Don't:\nPromise a date\nDo:\nMention the order number in each reply", "Returns:\n- free within 30 days\nAlways include the order number in the reply.",
+		"Reply to each of these emails\nKeep it short, no emojis\nInclude the order number in each reply\nSign as Mia", "Reply to each of these emails.\nDon't use emojis.\nInclude the order number in each reply.", "Please don't use emojis in these replies.\nInclude the order number in each reply.", "Two sentences each\nInclude the order number in each reply\nFriendly tone",
+		"I run a small shop\nAnswer these mails for me and include the order number in each reply\nSign as Mia", "Here's what I need:\n- mention the order number in each reply", "What matters:\nAlways mention the order number.", "Rules for the replies:\n\n1. Two sentences.\n2. Always mention the order number.",
+	} {
+		if numberWanted(s) == "" {
+			t.Errorf("it wants the number: %q", s)
+		}
 	}
 }
 

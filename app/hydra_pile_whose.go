@@ -186,7 +186,7 @@ var (
 	// other places as well, "add the order number to the table".
 	numberAskedRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}'’])((?:includes?|including|mentions?|repeats?|quotes?|cites?|states?|names?|references?|refers? to|contains?|(add|give|use|put|write|have|has)|nenne|nennt|nennen|erwähne|erwähnt|erwähnen|wiederhole|` +
 		`mentionne[rz]?|indique[rz]?|incluez|inclus|inclure|cite[rz]|rappelle[rz]?|inclu(?:ye|ya|yan|ir)|mencion(?:a|e|ar)|indicar?|cita|repite|inclu(?:di|dete|dere)|menziona(?:re)?|indicare|citare|riporta(?:re)?|vermeld|noem|herhaal|inclua)` +
-		`(?: (?:dabei|auch|immer|stets|toujours|siempre|sempre|altijd|always|also|the|their|his|her|its|any|all|each|every|customer['’]s|die|der|das|ihre|seine|jeweilige|le|la|les|leur|sa|son|el|los|su|sus|il|loro|lo|het|hun|de|o|a|os|seu|sua)){0,4} (?:[ld]['’])?)` +
+		`(?: (?:dabei|auch|immer|stets|toujours|siempre|sempre|altijd|always|also|the|their|his|her|its|any|all|each|every|customer['’]s|(?:first )?names? and|die|der|das|ihre|seine|jeweilige|le|la|les|leur|sa|son|el|los|su|sus|il|loro|lo|het|hun|de|o|a|os|seu|sua)){0,5} (?:[ld]['’])?)` +
 		`((?:order|booking|reservation|ticket|case|invoice|reference|confirmation) (?:numbers?|no\.|ids?|codes?)|(?:bestell|auftrags|buchungs|reservierungs|ticket|vorgangs|rechnungs)-?(?:nummern?|nr\.?)|` +
 		`num[ée]ros? de (?:leur |la |sa )?(?:commande|réservation|facture|ticket|dossier)|n[úu]meros? (?:de|do|da) (?:su |la |seu |sua )?(?:pedido|orden|reserva|factura|ticket|encomenda|fatura)|` +
 		`numer[oi] (?:d['’]|dell['’]|di |del |della )(?:loro )?(?:ordine|prenotazione|fattura|ticket)|(?:bestel|order|ticket|factuur|reserverings|boekings)nummers?)(?:[^\p{L}]|$)`)
@@ -206,52 +206,141 @@ var (
 	// ofRepliesRe is a sentence about the answers, also by "if they gave one". toldRe how somebody says what's to be done, beside asksRe and wishBeginsRe.
 	ofRepliesRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + repliesWords + `|always|whenever|(?:if|when|where) (?:(?:they|one|it|he|she|there|the customer) (?:\p{L}+ )?)?(?:gave|gives?|given|mention\w*|named?|provided|available|is|has|have)|(?:wenn|falls|sofern) [^.,;!?]{0,30}(?:angegeben|genannt|vorhanden)|respond\w*|immer|antworte\w*|beantwort\w*|toujours|répond\w*|siempre|contesta\w*|sempre|rispond\w*|altijd|beantwoord\w*)(?:[^\p{L}]|$)`)
 	toldRe      = regexp.MustCompile(`(?i)^\W*(?:offer|ask|apologi[sz]e|thank|greet|address|suggest|mention|include|limit|halte|bleib|unterschreib|rispond|contesta|beantwoord|antwoord)`)
-	// labelRe is a heading over wishes for all of them: "Our rules: …", "For each reply:". "Returns: …" is one for some.
-	labelRe = regexp.MustCompile(`(?i)^\W*(?:(?:the|our|my|your|some|for|all|each|every|also|please|do|rules?|polic(?:y|ies)|guidelines?|instructions?|notes?|important|style|tone|format|` +
+	// labelRe is a heading over wishes for all of them: "Our rules: …", "For each reply:", "Here's what matters:". "Returns: …" is one for some.
+	labelRe = regexp.MustCompile(`(?i)^\W*(?:(?:the|our|my|your|some|for|all|each|every|also|please|do|rules?|polic(?:y|ies)|guidelines?|instructions?|notes?|important|style|tone|format|here|s|are|is|what|i|need|want|like|matters|task|always|` +
 		repliesWords + `|für|jede|unsere|regeln|wichtig|pour|chaque|règles|para|cada|reglas|per|ogni|regole|voor|elke|regels|regras)\W+)*$`)
 	// pointMarkRe is what stands before a point of a list.
-	pointMarkRe = regexp.MustCompile(`^\s*(?:[-*•·▪◦‣–—+]|\(?\d{1,2}[.)])\s+`)
+	pointMarkRe = regexp.MustCompile(`^\s*(?:[-*•·▪◦‣–—+]|\(?(?:\d{1,2}|[a-h])[.)])\s+`)
 	// deniesRe is a word that forbids something or narrows it down, which may hold for what comes after a comma as well.
 	deniesRe = regexp.MustCompile(`(?i)n['’]t(?:[^\p{L}]|$)|(?:^|[^\p{L}])(?:not?|never|nor|none|without|avoid|cannot|only|nicht|nie|niemals|kein\p{L}*|ohne|nur|ne|pas|jamais|sans|nunca|sin|solo|sólo|non|mai|senza|niet|nooit|geen|zonder|alleen|não|sem|só)(?:[^\p{L}]|$)`)
+	// forbidsRe is that in a heading, "Don't:", "Things to avoid", or what else forbids all below it.
+	forbidsRe = regexp.MustCompile(deniesRe.String() + `|(?i)(?:^|[^\p{L}])(?:don['’]?ts|stop|skip|no-?gos?|leave (?:\p{L}+ )?out|bad habits|forbidden|unwanted|verboten|vermeid\p{L}*|unerwünscht|interdit\p{L}*|évite\p{L}*|prohibido|evita\p{L}*|vietato|evitare|verboden|vermijd\p{L}*|proibido|evite\p{L}*)(?:[^\p{L}]|$)`)
+	deniedRe  = regexp.MustCompile(`(?i)(?:n['’]t|not|never|no|avoid|stop|skip|nicht|nie|pas|no|non|niet|não)\W*$`)                                                                                                                                               // and nothing stands behind it: "Please don't"
+	belowIsRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:(?:any|none|all|do|doing|want|like|see)(?: of)? (?:this|these|those)|following|things?|folgende\p{L}*|das hier|suivant\p{L}*|ça|ceci|siguiente\p{L}*|esto|seguent\p{L}*|questo|volgende)(?:[^\p{L}]|$)`) // it speaks of what comes
+	crossRe   = regexp.MustCompile(`[❌✗✘✖🚫⛔👎]|~~|^\[ ?\]`)                                                                                                                                                                                                        // a line that's crossed out
+	quotedRe  = regexp.MustCompile(`"[^"\n]{15,}"|“[^”\n]{15,}”|„[^“”\n]{15,}[“”]|«[^»\n]{15,}»|‘[^’\n]{15,}’`)                                                                                                                                                   // somebody else's words, or what an answer ends with
 	// theyDoRe is what customers are to do, or what somebody does already.
 	theyDoRe = regexp.MustCompile(`(?i)\b(?:ask|tell|have|remind|want|need|let) (?:them|him|her|customers?|the customers?|people)\b|\byour (?:order|booking|ticket|invoice)|\b(?:that|as|since|because) (?:they|he|she|customers?|people|you|we|our)\b|\bhow to\b|(?:^|[,;:] ?|\band )(?:our )?(?:they|customers?|people|he|she|we)\b`)
 	// plainlyRe is what only sounds like one of those: "don't forget to", "in no more than three sentences", "so that they know".
 	plainlyRe = regexp.MustCompile(`(?i)\b(?:(?:don['’]t|do not|never) forget to|(?:no|not) (?:more|longer) than|(so) that)\b`)
 	wordsRe   = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	// oneTextRe is one text for somebody else, "write a message to the warehouse", unless eachRe follows: "an email to each of them".
+	oneTextRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:one|an?|another|me|eine?[nmrs]?|dem|une?|una?|uno|een|uma?)(?: \p{L}+){0,3} (?:messages?|(?:e-?)?mails?|letters?|notes?|summar(?:y|ies)|lists?|overview|tables?|files?|reports?|nachricht|liste|tabelle|übersicht|lettre|courriel|liste|résumé|tableau|correo|mensaje|carta|lista|tabla|resumen|messaggio|tabella|riassunto|bericht|lijst|tabel|mensagem|tabela)(?:[^\p{L}]|$)`)
+	eachRe    = regexp.MustCompile(`(?i)^(?:[^\p{L}]*\p{L}+){0,2}[^\p{L}]*(?:each|every|all|jede\p{L}*|alle\p{L}*|chaque|cada|todos|todas|tous|toutes|ogni|tutti|elke?|alle)(?:[^\p{L}]|$)`)
+	// endsWithRe is a text that the answers are to hold, "end each reply with: …", "Add this line to each: …".
+	endsWithRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:with|end|close|closing|finish|bottom|below|under|lines?|sentences?|phrases?|footer|signature|add|append|unter|darunter|ende|satz|sätze|zeile|mit|fin|ligne|ajoute\p{L}*|avec|frase|línea|final|añade|pon|con|fine|riga|aggiungi|zin|regel|einde|voeg|met|fim|linha)(?:[^\p{L}]|$)`)
+	// notInThemRe is that it goes somewhere else: into what they write to us, "in your email", or into a file's name. "In your reply" may be said to
+	// whoever writes those.
+	notInThemRe = regexp.MustCompile(`(?i)^ (?:(?:in|im|dans|en|nella|em) (?:(?:your|ihrer|eurer|votre|vos|tus?|sus?|tua|vostra|sua) )?(?:(?:e-?)?mails?|messages?|letters?|nachricht|courriels?|correos?|mensajes?|messaggio|mensagem)|(?:in|as|im) (?:the|its|their|each|every|den) (?:[\p{L}'’]+ )?namen?)(?:[^\p{L}]|$)`)
+	// narrowsRe narrows a wish down behind its "and", or turns it round: "and the label for returns", "and the date, not in the replies".
+	narrowsRe = regexp.MustCompile(deniesRe.String() + `|(?i)(?:^|[^\p{L}])(?:except|unless|if|for (?:returns?|refunds?|complaints?|exchanges?|those|the|some|any|anything|broken|damaged|late)|about|when (?:an?|the|some\p{L}*|they)|nowhere|otherwise|there|wenn|falls|bei|si|pour les|cuando|para l[oa]s|se|quando|per i|als|bij)(?:[^\p{L}]|$)`)
 )
 
 // repliesWords are what an answer is called.
 const repliesWords = `repl(?:y|ies)|answers?|responses?|(?:e-?)?mails?|messages?|letters?|antwort(?:en)?|nachricht(?:en)?|réponses?|respuestas?|correos?|rispost[ae]|respostas?|antwoord(?:en)?|bericht(?:en)?`
 
 // numberWanted is what a request calls the number that it wants in each answer: "order number", "" when it doesn't say so outright. Each
-// sentence is read with what it stands under: a point below "Don't:" or "Returns:" is no wish for all.
+// sentence is read with what it stands under: a point below "Returns:" is no wish for all. And what stands below "Don't:" is read by nobody,
+// with a mark before it or without one, a list in a list as well: seven right letters got the number that the person had forbidden (Jan 1 2027).
 func numberWanted(request string) string {
-	section, head := "", ""
-	for k, line := range strings.Split(saidWords(request), "\n") {
+	var heads []wishHead
+	section, blank := "", false
+	lines := strings.Split(saidWords(request), "\n")
+	plus := slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "+ ") }) // then "- " is what they don't want
+	for k, line := range lines {
 		words := strings.TrimSpace(pointMarkRe.ReplaceAllString(line, ""))
+		if words == "" {
+			blank = true
+			continue
+		}
 		if strings.HasPrefix(words, "#") {
-			if head = ""; k > 0 { // else it's what the whole message is called
+			if section, heads = "", nil; k > 0 { // else it's what the whole message is called
 				section = strings.Trim(words, "#*_: ") + ": "
 			}
 			continue
 		}
-		under := section
-		if words != strings.TrimSpace(line) {
-			under += head
+		at := wishHead{words: strings.Trim(words, "*_:. ") + ": ", indent: wishIndent(line), marked: words != strings.TrimSpace(line), forbids: forbidsRe.MatchString(words)}
+		is, below := at.heads(words), ""
+		for i := k + 1; i < len(lines) && below == ""; i++ {
+			below = strings.TrimRight(lines[i], " \t")
 		}
-		label, _, is := strings.Cut(words, ": ") // "Returns: free within 30 days. Include …"
-		for i, s := range webSentenceEnd.Split(words, -1) {
-			if i > 0 && is && len(strings.Fields(label)) < 6 {
-				s = label + ": " + s
-			}
-			if n := numberAsked(under + s); n != "" {
+		for len(heads) > 0 && !heads[len(heads)-1].holds(at, is, blank) {
+			heads = heads[:len(heads)-1]
+		}
+		blank = false
+		under, no := section, forbidsRe.MatchString(section) || crossRe.MatchString(words) || plus && strings.HasPrefix(strings.TrimSpace(line), "- ") // "❌ Mention the order number"
+		for i := range heads {
+			under, no = under+heads[i].words, no || heads[i].forbids
+			heads[i].had, heads[i].pointed = true, heads[i].pointed || at.marked
+		}
+		if !no {
+			if n := numberInLine(words, under); n != "" {
 				return n
 			}
 		}
-		if words != "" && words == strings.TrimSpace(line) {
-			if head = ""; endsLike(words) != '.' {
-				head = strings.Trim(words, "*_: ") + ": "
-			}
+		if at.loose = !is && endsLike(words) == 0 && pointMarkRe.MatchString(below) && (!at.marked || wishIndent(below) > at.indent); is || at.loose { // "Returns", and points below it
+			heads = append(heads, at)
+		}
+	}
+	return ""
+}
+
+// wishHead is a line that says what those below it are for: "Don't:", "**Returns**", "What matters".
+type wishHead struct {
+	words           string
+	indent          int
+	marked, forbids bool
+	loose           bool // it's one for the points right below it alone
+	had, pointed    bool // something stands below it already, and that has marks
+}
+
+// heads is whether a line is one. What forbids something may be a wish by itself, "No emojis", or hold for what follows: "Please don't", "Things to
+// avoid", "I don't want any of these."
+func (h wishHead) heads(words string) bool {
+	switch {
+	case endsLike(words) == ':' || headsOthers(words):
+		return true
+	case !h.forbids || len(strings.Fields(words)) > 13:
+		return false
+	case endsLike(words) == '.':
+		return belowIsRe.MatchString(words)
+	}
+	return deniedRe.MatchString(words) || !asksRe.MatchString(words) && !wishBeginsRe.MatchString(words) && !toldRe.MatchString(words)
+}
+
+// holds is whether a line stands under it. is: the line is a heading itself. blank: it stands after an empty line.
+func (h wishHead) holds(line wishHead, is, blank bool) bool {
+	switch {
+	case line.indent != h.indent:
+		return line.indent > h.indent && (line.marked || !h.loose)
+	case line.marked && !h.marked: // its points
+		return true
+	case h.loose || is || h.marked && !line.marked && blank:
+		return false
+	case !blank:
+		return !h.pointed || line.marked || h.forbids
+	}
+	return !h.had || h.forbids && !h.pointed && !isOrder(strings.TrimSuffix(line.words, ": ")) // "Don't:", and a paragraph for each
+}
+
+func wishIndent(line string) int {
+	return len(strings.ReplaceAll(line[:len(line)-len(strings.TrimLeft(line, " \t"))], "\t", "    "))
+}
+
+// numberInLine is what a line calls the number that it wants, with what it stands under.
+func numberInLine(words, under string) string {
+	words = quotedRe.ReplaceAllString(words, "“…”")
+	at, label := 0, ""
+	for _, end := range append(webSentenceEnd.FindAllStringIndex(words, -1), []int{len(words), len(words)}) {
+		s, asks := words[at:end[0]], strings.HasPrefix(words[end[0]:], "?") || strings.HasSuffix(words[:end[0]], "?")
+		if at = end[1]; asks { // "Include the order number? No."
+			continue
+		}
+		if n := numberAsked(under + label + s); n != "" {
+			return n
+		}
+		if l, _, is := strings.Cut(s, ": "); is && len(strings.Fields(l)) < 6 { // "Returns: free within 30 days. Include …"
+			label = l + ": "
 		}
 	}
 	return ""
@@ -273,11 +362,17 @@ func numberAsked(s string) string {
 	if all := clauseAtRe.FindAllStringIndex(lead, -1); len(all) > 0 {
 		at := all[len(all)-1]
 		before, joined, lead = lead[:at[0]], lead[at[0]] == ' ' || lead[at[0]] == ';', lead[at[1]:]
+		if said := before[strings.LastIndexAny(before, ".,;:")+1:]; s[at[0]] == ':' && endsWithRe.MatchString(said) { // "end each reply with: please include …"
+			return ""
+		}
 	}
-	if !beforeVerbRe.MatchString(lead) {
+	if !beforeVerbRe.MatchString(lead) || notInThemRe.MatchString(s[m[7]:]) {
 		return ""
 	}
 	before = strings.TrimSpace(before)
+	if at := oneTextRe.FindStringIndex(before); at != nil && !eachRe.MatchString(before[at[1]:]) {
+		return ""
+	}
 	if deniesRe.MatchString(before) && !(joined && strings.HasSuffix(before, ",")) { // "No emojis, and include …": what it forbids is over there
 		return ""
 	}
@@ -293,7 +388,10 @@ func numberAsked(s string) string {
 		if end := strings.IndexAny(rest, ",;:()!?"); end >= 0 {
 			rest = rest[:end]
 		}
-		if slices.Contains([]string{"and", "und", "et", "y", "so", "damit"}, word) || strings.ContainsAny(gap, ",;:()–—") && wish(rest) && !deniesRe.MatchString(rest) {
+		if slices.Contains([]string{"and", "und", "et", "y", "e", "en", "so", "damit"}, word) || strings.ContainsAny(gap, ",;:()–—") && wish(rest) && !deniesRe.MatchString(rest) {
+			if _, next, _ := strings.Cut(rest, " "); strings.HasPrefix(rest, word) && word != "so" && word != "damit" && !wish(next) && narrowsRe.MatchString(s[m[7]+w[1]:]) { // "… and the label for returns"
+				return ""
+			}
 			break
 		}
 		if !slices.Contains(behindNumber, word) && !repliesRe.MatchString(word) {
