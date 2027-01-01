@@ -58,9 +58,11 @@ type ollamaLoop struct {
 	program *programLoop
 
 	// Going on where it would have stopped (ollama_goes_on.go): when the reply began, the rounds there were when it last did and the
-	// calls since that brought it further, what the files it wrote have held, why it went on, and what gives it its limits anew.
+	// calls since that brought it further, the calls that were cut off in a row, what the files it wrote have held, why it went on,
+	// and what gives it its limits anew.
 	began       time.Time
 	from, newer int
+	lost        int
 	sums        map[string]bool
 	on          []string
 	anew        func()
@@ -334,11 +336,11 @@ func (l *ollamaLoop) notes(part enginePart, most, written int) []string {
 		out = append(out, l.why+", so Chimera had it stop and answer with what it had. Look at what it did before you count on it.")
 	}
 	if part.finish == "length" && part.prompt+part.completion > 0 {
-		words, thought := strings.TrimSpace(part.content) != "", strings.TrimSpace(part.thinking) != ""
-		if !words && !thought { // a call that's cut off is thrown away, without a word
+		lost := part.lostCall() // a call that's cut off is thrown away, without a word
+		if lost && (most <= 0 || written < most-16) {
 			out = append(out, l.name+" ran out of room while it was writing a call to one of its tools, so that call was lost. Ask it to go on, in smaller steps.")
 		} else {
-			out = append(out, cutNote(!words, most, written))
+			out = append(out, cutNote(!lost && strings.TrimSpace(part.content) == "", most, written))
 		}
 	}
 	if l.program.claimsStill(part.content, l.made > 0) {

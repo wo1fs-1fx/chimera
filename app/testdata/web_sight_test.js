@@ -244,6 +244,15 @@ check(p.thinking === 0 && p.replies === 0, `nothing of a reply that was stopped 
 put([user("go"), reply("", { status: "cancelled", rounds: [{ calls: [look] }, enoughRound] })]);
 p = page.chatParts(true, true);
 check(p.thinking === 64 && p.calls > 64 && p.replies === 64, `but what it did before: ${JSON.stringify(p)}`);
+// A call that was cut off is the same (ollama_goes_on.go): its line goes, without the thought or the words that came before it.
+const lostLine = "[Chimera: your last call was cut off: it was longer than the room you had left in your window.]", lostRound = { text: "Now I write it.", thinking: "Plan: a fox. ".repeat(90), pick_up: `${lostLine}\n\nWhat you had thought:\n\`\`\`\n${"Plan: a fox. ".repeat(90)}\n\`\`\``, calls: [] };
+h = page.roundHTML(lostRound, "c1");
+has(h, ["Its call to one of its tools was too long for its window and was cut off, so Chimera had it make that in parts", '<div class="round-text"><p>Now I write it.</p></div>', "Thought"], "a step whose call was cut off");
+put([user("go"), reply("It's there.", { rounds: [lostRound] })]);
+check(page.chatParts(true, true).thinking === Math.floor(lostLine.length / 3) + 64, `a call that was cut off counts as its line: ${page.chatParts(true, true).thinking}`);
+put([user("go"), reply("", { status: "cancelled", rounds: [lostRound] })]);
+p = page.chatParts(true, true);
+check(p.thinking === 0 && p.replies === 0, `nothing of a reply that was stopped there either: ${JSON.stringify(p)}`);
 // An answer that was gone over goes again with the line about it, till room is made of an earlier one's (twins_tools.go).
 const overRound = { thinking: "Hm. ".repeat(30), text: "The boat leaves at nine. ".repeat(20), pick_up: "[Chimera: before the person gets this, Remus has gone over it. He found one thing.]", calls: [] };
 const overTokens = Math.floor((overRound.thinking.length + overRound.text.length) / 3) + 64;

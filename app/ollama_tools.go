@@ -484,7 +484,7 @@ func (m *EngineManager) askOllama(ctx context.Context, spec EngineSpec, body map
 			part.finish, part.prompt, part.completion, part.predN, part.tokPerSec = l.DoneReason, l.PromptEvalCount, l.EvalCount, l.EvalCount, l.TokPerSec()
 		}
 	}
-	part.thinking, part.content = thinking.String(), words.String()
+	part.thinking, part.content, part.pieces = thinking.String(), words.String(), pieces
 	if part.circles {
 		part.content = withoutRounds(part.content)
 		emit(genEvent{Type: "replay", Content: part.content, Thinking: part.thinking})

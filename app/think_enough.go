@@ -73,9 +73,9 @@ func enoughLine(thought string, tools, asked bool, most int) string {
 }
 
 // enoughAlone is a step's line without the thinking behind it, for whatever comes later: a new message, or a step that's
-// short of room. Any other line is as it was.
+// short of room. So is the one for a call that was cut off (asksOn). Any other line is as it was.
 func enoughAlone(line string) string {
-	if strings.HasPrefix(line, enoughMark) {
+	if asksOn(line) {
 		if head, _, ok := strings.Cut(line, "]\n\n"); ok {
 			return head + "]"
 		}
@@ -83,12 +83,12 @@ func enoughAlone(line string) string {
 	return line
 }
 
-// sentRounds are a reply's steps as later messages send them. When nothing came any more after a thought that was ended,
-// the person had stopped the reply: the line that has it write its answer went on asking for that then, over their next
-// message. The page counts the same way (sentRounds in web/app.js).
+// sentRounds are a reply's steps as later messages send them. When nothing came any more after a thought that was ended, or
+// after a call that was cut off, the person had stopped the reply: the line that has it write its answer, or make that call
+// again, went on asking for that then, over their next message. The page counts the same way (sentRounds in web/app.js).
 func sentRounds(m SessionMessage) []ToolRound {
 	n := len(m.Rounds)
-	for strings.TrimSpace(m.Content) == "" && n > 0 && strings.HasPrefix(m.Rounds[n-1].PickUp, enoughMark) {
+	for strings.TrimSpace(m.Content) == "" && n > 0 && asksOn(m.Rounds[n-1].PickUp) {
 		n--
 	}
 	return m.Rounds[:n]

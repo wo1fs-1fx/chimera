@@ -4767,9 +4767,37 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					continue
 				}
 			}
+			// The call it was writing was longer than the room it had left, and is lost: it makes that again, in parts (ollama_goes_on.go).
+			lost := loop != nil && part.lostCall()
+			if lost && tools && !over() && rctx.Err() == nil && nextBudget(budget, written, budget0, run.MaxTokens)-written >= 1024 && loop.goesOn(onLost) {
+				used := part.prompt
+				if used <= 0 {
+					used = takes
+				}
+				if window-used-512 < workRoom(window) || loop.lost > 1 { // what it had looked up for it stays in view the first time, if it can
+					var end *genEvent
+					if used, end = makeRoom(used); end != nil {
+						return *end
+					}
+				}
+				rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: lostLine(part.thinking, kit.list(), window-used-512)}
+				budget = nextBudget(budget, written, budget0, run.MaxTokens)
+				takes = used + roundTokensWith(rec, pics)
+				if maxTok = min(budget-written, window-takes-512); maxTok < 1024 {
+					loop.on = loop.on[:len(loop.on)-1] // it can't after all
+					return finish(part)
+				}
+				emit(genEvent{Type: "round", Round: &rec})
+				extra = append(extra, roundMessagesWith(rec, pics)...)
+				rounds = append(rounds, rec)
+				sentEst += roundTokensWith(rec, pics)
+				enough = true // it has thought about this call already
+				status(lostSays)
+				continue
+			}
 			// It filled the room it had while still thinking: it sums up what it had worked
 			// out and goes on in a new request (pickup.go). Not a lent step: its asker's.
-			if lastWord || pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" ||
+			if lastWord || pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" || lost ||
 				loop != nil && run.MaxTokens > 0 && written >= run.MaxTokens-16 { // the longest reply set in Settings stopped it: the person's to raise
 				return finish(part)
 			}
@@ -4983,6 +5011,7 @@ type enginePart struct {
 	crowded             bool // and those had the rest of the window, so it had to stop
 	enough              bool // its thinking was ended, by the person when wanted (think_enough.go)
 	wanted              bool
+	pieces              int // the pieces a model in Ollama's thinking and words came in, a token each (lostCall, ollama_goes_on.go)
 }
 
 type engineCall struct {

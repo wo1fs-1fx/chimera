@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -209,4 +210,229 @@ func TestWhatAReplyHasAnew(t *testing.T) {
 	}
 	var none *toolSet
 	none.limitsAnew()
+}
+
+// cutCall is a reply that was cut off in the middle of a call: Ollama says how many tokens it wrote, and nobody has seen the call.
+func cutCall(thought, words string, wrote int) toolsReply {
+	r := toolsReply{lines: []map[string]any{endLineOf("length", 100, wrote)}}
+	if thought+words != "" {
+		r.lines = append([]map[string]any{{"message": map[string]any{"role": "assistant", "content": words, "thinking": thought}, "done": false}}, r.lines...)
+	}
+	return r
+}
+
+const wentOnLost = "Chimera had it go on once where it would have stopped: after a call that was too long for its window."
+
+// A call that was longer than the room it had left is made again in the same reply, in parts: the model is told that it's lost and how to
+// write a long file, with what it had thought on the way there, and doesn't think it through again.
+func TestACallThatWasCutOffIsMadeInParts(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	folder := chatFolderWith(t, nil)
+	o.next(cutCall("Plan: a page with a fox on it.", "Now I write the page.", 100_000),
+		callsTool("write_file", `{"path":"fox.html","content":"<!doctype html>\n<h1>A fox</h1>\n"}`), callsTool("write_file", `{"path":"fox.html","content":"<p>It's red.</p>\n","mode":"append"}`), toolsSay("It's in fox.html."))
+	sess, reply := sayAndKeep(t, a, chatReq{Message: "Write a page about a fox", Model: "eyes:12b", Here: true, Folder: folder, ToolsOn: true})
+	reqs, _, left := o.got()
+	if left != 0 || len(reqs) != 4 || reply.Content != "It's in fox.html." || reply.Status != "" || reply.Cut || reply.Note != wentOnLost {
+		t.Fatalf("%d left, %d requests, %q, %q, cut %v, note %q", left, len(reqs), reply.Content, reply.Status, reply.Cut, reply.Note)
+	}
+	if b, _ := os.ReadFile(filepath.Join(folder, "fox.html")); string(b) != "<!doctype html>\n<h1>A fox</h1>\n<p>It's red.</p>\n" {
+		t.Errorf("the page: %q", b)
+	}
+	told := lastOf(reqs[1])
+	if !strings.HasPrefix(told, lostMark+": it was longer than the room") || !strings.Contains(told, "write_file with its first part, about ") || !strings.Contains(told, `write_file with mode "append" for each part after that, until all of it is there.`) ||
+		!strings.HasSuffix(told, "]\n\nWhat you had thought:\n```\nPlan: a page with a fox on it.\n```") || !hasTools(reqs[1]) || toldToThink(reqs) != "<nil> false <nil> <nil>" {
+		t.Errorf("what it's told, thinking %s: %s", toldToThink(reqs), told)
+	}
+	if was, is := int(optNum(reqs[0], "num_predict")), int(optNum(reqs[1], "num_predict")); is != was-estimateTokens(told) { // what was lost takes none of it
+		t.Errorf("room for %d tokens, and then for %d", was, is)
+	}
+	if r := reply.Rounds[0]; len(reply.Rounds) != 3 || r.Text != "Now I write the page." || r.Thinking != "Plan: a page with a fox on it." || r.PickUp != told {
+		t.Errorf("its steps: %s", shortened1500(mustJSON(reply.Rounds)))
+	}
+	// The next message is sent the line, without the thought that went with it.
+	o.next(toolsSay("Yes."))
+	sayAndKeep(t, a, chatReq{SessionID: sess.ID, Message: "Is it red?", Model: "eyes:12b", Here: true})
+	if _, bodies, _ := o.got(); strings.Count(bodies[0], lostMark) != 1 || strings.Contains(bodies[0], "Plan: a page with a fox") || strings.Contains(bodies[0], "What you had thought") {
+		t.Errorf("the next message: %s", shortened1500(bodies[0]))
+	}
+}
+
+// Cut off twice in a row, room is made for it before it tries once more. The first time all it had looked up stays in view. A third time it's
+// over, and the reply says so, with words before the call and without.
+func TestACallThatIsCutOffAgainAndAgain(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	var facts strings.Builder
+	for i := range 120 {
+		fmt.Fprintf(&facts, "Fact %d of the foxes of the north.\n", i+1)
+	}
+	folder := chatFolderWith(t, map[string]string{"facts.txt": facts.String()})
+	ask := chatReq{Message: "Write a page with these facts", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true}
+	read, list, cut, page := callsTool("read_file", `{"path":"facts.txt"}`), callsTool("list_files", `{}`), cutCall("", "Now I write the page.", 9000), callsTool("write_file", `{"path":"foxes.html","content":"<h1>Foxes</h1>"}`)
+	const out = "taken out of the chat to make room: read_file (facts.txt)"
+	o.next(read, list, cut, cut, page, toolsSay("It's there."))
+	_, reply := sayAndKeep(t, a, ask)
+	reqs, bodies, left := o.got()
+	if left != 0 || len(reqs) != 6 || reply.Content != "It's there." || reply.Cut || !strings.Contains(reply.Note, "Chimera had it go on 2 times where it would have stopped: after a call that was too long for its window.") {
+		t.Fatalf("%d left, %d requests, %q, note %q", left, len(reqs), reply.Content, reply.Note)
+	}
+	if !strings.Contains(bodies[3], "Fact 120 of the foxes") || strings.Contains(bodies[3], out) || strings.Contains(bodies[4], "Fact 120 of the foxes") || !strings.Contains(bodies[4], out) {
+		t.Error("room was made for it before its first try, or not before the second")
+	}
+	lost := "tiny:4b ran out of room while it was writing a call to one of its tools, so that call was lost. Ask it to go on, in smaller steps."
+	for _, words := range []string{"", "Now I write the page."} {
+		cut := cutCall("", words, 9000)
+		o.next(cut, cut, cut, toolsSay("not asked for"))
+		_, reply = sayAndKeep(t, a, ask)
+		if _, _, left = o.got(); left != 1 || !reply.Cut || reply.Content != words || !strings.HasSuffix(reply.Note, "after a call that was too long for its window. "+lost) {
+			t.Errorf("three in a row: %d left, cut %v, %q, note %q", left, reply.Cut, reply.Content, reply.Note)
+		}
+	}
+	// With a file written in between it's no row any more.
+	other := callsTool("write_file", `{"path":"foxes-2.html","content":"<h1>More foxes</h1>"}`)
+	ask.Folder = chatFolderWith(t, nil)
+	o.next(cut, cut, page, cut, cut, other, toolsSay("Both are there."))
+	_, reply = sayAndKeep(t, a, ask)
+	if _, _, left = o.got(); left != 0 || reply.Content != "Both are there." || reply.Cut {
+		t.Errorf("two files: %d left, %q, note %q", left, reply.Content, reply.Note)
+	}
+}
+
+// An answer in words that fills the window is no lost call, and ends as it did: one of ordinary words, also when several tokens come in one
+// piece, one full of figures, each digit of which is a token, and thinking.
+func TestAnAnswerThatFillsItsWindowIsNoLostCall(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	pieces := func(n int, word func(i int) string, thinks bool) toolsReply {
+		r := toolsReply{}
+		for i := range n {
+			m := map[string]any{"role": "assistant", "content": word(i)}
+			if thinks {
+				m = map[string]any{"role": "assistant", "content": "", "thinking": word(i)}
+			}
+			r.lines = append(r.lines, map[string]any{"message": m, "done": false})
+		}
+		r.lines = append(r.lines, endLineOf("length", 100, n))
+		return r
+	}
+	digit := func(i int) string { return fmt.Sprint(i * i % 1009 % 10) }
+	word := func(i int) string { return fmt.Sprintf("w%d ", i) }
+	big := pieces(900, func(i int) string { return fmt.Sprintf("w%d x%d y%d ", i, i, i) }, false)
+	big.lines[900] = endLineOf("length", 100, 2700)
+	for name, c := range map[string]struct {
+		next toolsReply
+		note string
+	}{
+		"words":    {pieces(3000, word, false), "It stopped where its window filled up. Ask it to go on."},
+		"pieces":   {big, "It stopped where its window filled up. Ask it to go on."},
+		"figures":  {pieces(3000, digit, false), "It stopped where its window filled up. Ask it to go on."},
+		"thinking": {pieces(900, digit, true), "It was still thinking when its window filled up, so it never answered. Turn Thinking off for this model and send it again."},
+	} {
+		o.next(c.next, toolsSay("not asked for"))
+		_, reply := sayAndKeep(t, a, chatReq{Message: "Write it all out", Model: "eyes:12b", Here: true, ToolsOn: true, Thinking: "high"})
+		if _, _, left := o.got(); left != 1 || !reply.Cut || reply.Note != c.note || len(reply.Rounds) != 0 {
+			t.Errorf("%s: %d left, cut %v, %d steps, note %q", name, left, reply.Cut, len(reply.Rounds), reply.Note)
+		}
+	}
+}
+
+// Where the longest reply set in Settings ends it, it doesn't go on, and the note says that. Nor does it with no room left at all.
+func TestALostCallWithNothingLeftToWriteItIn(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	var long strings.Builder
+	for i := 0; long.Len() < 345_000; i++ {
+		fmt.Fprintf(&long, "Line %d of a long letter, %d.\n", i, i*7919%10007)
+	}
+	folder := chatFolderWith(t, map[string]string{"letter.txt": long.String()})
+	full := cutCall("", "", 900)
+	full.lines[0] = endLineOf("length", 129_500, 900)
+	o.next(full, toolsSay("not asked for"))
+	_, reply := sayAndKeep(t, a, chatReq{Message: long.String(), Model: "tiny:4b", Here: true, ToolsOn: true})
+	const lost = "tiny:4b ran out of room while it was writing a call to one of its tools, so that call was lost. Ask it to go on, in smaller steps."
+	if _, _, left := o.got(); left != 1 || !reply.Cut || reply.Note != lost || len(reply.Rounds) != 0 {
+		t.Errorf("no room: %d left, cut %v, %d steps, note %q", left, reply.Cut, len(reply.Rounds), reply.Note)
+	}
+	// Nor once its time to go on is up. What it had thought on the way to its call didn't fill its window, so it isn't asked to sum that up.
+	was := goesFor
+	goesFor = 0
+	o.next(cutCall(strings.Repeat("A wall on the left, and a door in it. ", 120), "", 9000), toolsSay("not asked for"))
+	_, reply = sayAndKeep(t, a, chatReq{Message: "Write a long file", Model: "tiny:4b", Here: true, ToolsOn: true})
+	goesFor = was
+	if _, _, left := o.got(); left != 1 || !reply.Cut || reply.Note != lost || len(reply.Rounds) != 0 {
+		t.Errorf("no time: %d left, cut %v, %d steps, note %q", left, reply.Cut, len(reply.Rounds), reply.Note)
+	}
+	a.updateConfig(func(c *Config) { c.ReplyMax = 4096 })
+	ends := func(r ...toolsReply) {
+		t.Helper()
+		o.next(append(r, toolsSay("not asked for"))...)
+		_, reply := sayAndKeep(t, a, chatReq{Message: "Write a long file", Model: "tiny:4b", Here: true, ToolsOn: true, Folder: folder})
+		if _, _, left := o.got(); left != 1 || !reply.Cut || len(reply.Rounds) != len(r)-1 || reply.Note != "It stopped at the longest reply set in Settings (4K tokens, thinking included). Ask it to go on, or allow a longer reply in Settings." {
+			t.Errorf("at the longest reply: %d left, cut %v, %d steps, note %q", left, reply.Cut, len(reply.Rounds), reply.Note)
+		}
+	}
+	ends(cutCall("", "", 4096))
+	ends(cutCall("", "Now I write it.", 4096))
+	ends(cutCall("Plan: a long one.", "", 4096))
+	late := cutCall("", "", 4056) // with its window nearly full: no room is made for what won't come
+	late.lines[0] = endLineOf("length", 118_000, 4056)
+	ends(callsTool("read_file", `{"path":"letter.txt"}`), callsTool("list_files", `{}`), late)
+}
+
+// Stop ends it as it writes the call again, and the next message doesn't ask for that call.
+func TestStopAsACallIsMadeAgain(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	waits := toolsSay("It's there.")
+	waits.lines = append([]map[string]any{{"message": map[string]any{"role": "assistant", "content": ""}, "done": false}}, waits.lines...)
+	waits.wait = 20 * time.Second
+	o.next(cutCall("Plan: a fox.", "Now I write it.", 9000), waits)
+	gen, err := a.gens.Start(chatReq{Message: "Write a page about a fox", Model: "eyes:12b", Here: true, ToolsOn: true, Folder: chatFolderWith(t, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	past, ch := gen.Subscribe()
+	says := func(ev genEvent) bool { return ev.Type == "status" && ev.Reason == lostSays }
+	said, end := slices.ContainsFunc(past, says), time.After(20*time.Second)
+	for !said {
+		select {
+		case ev := <-ch:
+			said = says(ev)
+		case <-end:
+			t.Fatal("the status line never said that it goes on")
+		}
+	}
+	gen.Unsubscribe(ch)
+	at := time.Now()
+	a.gens.Cancel(gen.id)
+	sess, m := whenKept(t, a, gen)
+	if time.Since(at) > 5*time.Second || m.Status != "cancelled" || m.Content != "" || len(m.Rounds) != 1 || !strings.HasPrefix(m.Rounds[0].PickUp, lostMark) {
+		t.Fatalf("%s after Stop: %s, %q, %s", time.Since(at), m.Status, m.Content, shortened1500(mustJSON(m.Rounds)))
+	}
+	o.next(toolsSay("Yes."))
+	sayAndKeep(t, a, chatReq{SessionID: sess.ID, Message: "Is a fox red?", Model: "eyes:12b", Here: true})
+	if _, bodies, _ := o.got(); strings.Contains(bodies[0], lostMark) || strings.Contains(bodies[0], "Plan: a fox") {
+		t.Errorf("the next message: %s", shortened1500(bodies[0]))
+	}
+}
+
+// How many lines a part may have goes by the room there is, and a chat that writes no files is told nothing of any.
+func TestTheLineOnALostCall(t *testing.T) {
+	for room, lines := range map[int]string{20000: "about 400 lines at most", 9000: "about 150 lines at most", 1200: "about 50 lines at most"} {
+		if got := lostLine("", deskShortNames, room); !strings.Contains(got, lines) || !strings.HasSuffix(got, "with edit_file.]") {
+			t.Errorf("%d tokens of room: %s", room, got)
+		}
+	}
+	thought := strings.Repeat("The wall goes on to the left, and then to the right. ", 900)
+	got := lostLine(thought, deskShortNames, 20000)
+	if n := estimateTokens(got); n > 20000/2+300 || !strings.Contains(got, "of this thinking left out here") || !strings.Contains(got, "about 200 lines at most") {
+		t.Errorf("a long thought: %d tokens, %.700s", n, got)
+	}
+	if got = lostLine("Plan: a table.", blenderChatTools, 20000); got != lostMark+": it was longer than the room you had left in your window. Nothing of it was done. Make it again in smaller parts, one call after another.]\n\nWhat you had thought:\n```\nPlan: a table.\n```" {
+		t.Errorf("in an open program: %s", got)
+	}
+	if enoughAlone(got) != strings.TrimSuffix(got, "\n\nWhat you had thought:\n```\nPlan: a table.\n```") {
+		t.Errorf("without the thought: %s", enoughAlone(got))
+	}
 }

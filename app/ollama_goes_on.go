@@ -1,25 +1,34 @@
 package main
 
 // A long job goes on by itself (1.6.4, Dec 31 2026), when it's written by a model in Ollama with tools. Such a reply used to stop
-// where all its person could say was "Go on.": once it had gone back to its tools 60 times. Now the same reply goes on there, for as
-// long as it gets somewhere: since the last time it has to have changed a file or had something made (isNew). New results are no
-// sign of that: one read its own page piece by piece, in 50 steps with 50 different results, and changed nothing in it.
+// where all its person could say was "Go on.", and now the same reply goes on there:
 //
-// Nothing is said to the model: its next call simply runs, and what "Go on." gave a reply anew it has anew (limitsAnew). The
-// line under the reply says how often it went on, and after what. It happens goesMost times at most, never later than goesFor,
-// and a reply that has gone on is over after goesEnd. One that goes in circles still ends at once (after, in ollama_slips.go).
+//   - once it had gone back to its tools 60 times. Nothing is said to the model: its next call simply runs.
+//   - when a call it was writing was longer than the room it had left. Ollama hands a call over once it's whole, and throws away one
+//     that's cut off without a word, a whole page with it. The model is told, and how to write a long file in parts (lostLine).
+//
+// It does so for as long as it gets somewhere: since the last time it has to have changed a file or had something made (isNew). New
+// results are no sign of that: one read its own page piece by piece, in 50 steps with 50 different results, and changed nothing in
+// it. Only a call that was cut off is made again without that, the second time in a row with room made for it first.
+//
+// What "Go on." gave a reply anew it has anew (limitsAnew). The line under the reply says how often it went on, and after what. It
+// happens goesMost times at most, never later than goesFor, and a reply that has gone on is over after goesEnd. One that goes in
+// circles still ends at once (after, in ollama_slips.go).
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 )
 
 const (
-	goesMost = 4 // times one reply goes on
+	goesMost = 4 // times one reply goes on,
+	lostMost = 2 // and times in a row for a call that was cut off, with nothing changed in between
 
 	// Why it did, for the line under the reply.
 	onSteps = "after %d steps"
+	onLost  = "after a call that was too long for its window"
 )
 
 // goesFor is how long after it began a reply may still go on, and goesEnd when one that has gone on is asked for its last word
@@ -28,7 +37,16 @@ var goesFor, goesEnd = 90 * time.Minute, 2 * time.Hour
 
 // goesOn says whether a reply goes on where it would have stopped, why saying where that is, and counts it.
 func (l *ollamaLoop) goesOn(why string) bool {
-	if l == nil || l.last || l.newer == 0 || len(l.on) >= goesMost || time.Since(l.began) >= goesFor {
+	if l == nil || l.last || len(l.on) >= goesMost || time.Since(l.began) >= goesFor {
+		return false
+	}
+	if l.newer > 0 {
+		l.lost = 0
+	}
+	if why == onLost {
+		l.lost++
+	}
+	if l.newer == 0 && (why != onLost || l.lost > lostMost) {
 		return false
 	}
 	l.on, l.from, l.newer = append(l.on, why), l.rounds, 0
@@ -61,4 +79,46 @@ func (ts *toolSet) limitsAnew() {
 	}
 	ts.calls, ts.writes, ts.webSearches, ts.webReads, ts.picSearches = 0, 0, 0, 0, 0
 	delete(ts.toldOnce, "few calls left")
+}
+
+// ---------- a call that was cut off ----------
+
+const (
+	// lostMark begins the line that has a model make a call again that was cut off. The page knows it by its start.
+	lostMark = "[Chimera: your last call was cut off"
+	lostSays = "Its call was too long for the room it had left: having it make that in parts…"
+
+	lostLeast  = 256 // tokens that nobody has seen: so many such a call has at the least
+	lineTokens = 25  // about what a line of a page takes
+)
+
+// lostCall says whether a request ended in the middle of a call. All there is to tell by is that it wrote more tokens than there are
+// words: more than one for every two bytes (36 whole replies had 2.6 to 4.4 bytes a token), and more than came in pieces, which is
+// one for each token. A table of figures, where each digit is a token, comes in as many pieces.
+func (p enginePart) lostCall() bool {
+	n := len(strings.TrimSpace(p.thinking + p.content))
+	return p.finish == "length" && len(p.calls) == 0 && !p.circles && (n == 0 || p.completion > n/2+lostLeast && p.completion-p.pieces > lostLeast)
+}
+
+// lostLine has a model make that call again: what it had thought on the way to it, and with write_file among its tools (names) how a long file goes in parts.
+// room is what its window has left.
+func lostLine(thought string, names []string, room int) string {
+	had := ""
+	if strings.TrimSpace(thought) != "" {
+		excerpt := thinkingExcerpt(thought, min(carryOnRead, room/2))
+		fence := tickFence(excerpt)
+		had = "\n\nWhat you had thought:\n" + fence + "\n" + excerpt + "\n" + fence
+		room -= estimateTokens(had)
+	}
+	line := lostMark + ": it was longer than the room you had left in your window. Nothing of it was done. Make it again in smaller parts"
+	if !slices.Contains(names, "write_file") {
+		return line + ", one call after another.]" + had
+	}
+	return line + fmt.Sprintf(`. A long file goes in several calls this time: write_file with its first part, about %d lines at most, then write_file with mode "append" for each part after that, until all of it is there. `+
+		`In a file that's already there, change only what has to change, with edit_file.]`, max(room/2/lineTokens/50*50, 50)) + had
+}
+
+// asksOn says whether a step's line has the model go on with what it was at.
+func asksOn(line string) bool {
+	return strings.HasPrefix(line, enoughMark) || strings.HasPrefix(line, lostMark)
 }

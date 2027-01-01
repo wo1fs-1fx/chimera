@@ -381,9 +381,9 @@ func TestAToolReplyCutOffSaysWhy(t *testing.T) {
 	o := newToolsOllama(t)
 	a, send := toolsApp(t, o)
 	cut := toolsReply{lines: []map[string]any{endLineOf("length", 100, 4000)}}
-	o.next(cut, toolsSay("not asked for"))
+	o.next(cut, cut, cut, toolsSay("not asked for")) // it's made again twice (ollama_goes_on.go)
 	_, reply := send(chatReq{Message: "Write a long file", Model: "tiny:4b", Here: true, ToolsOn: true})
-	if _, _, left := o.got(); left != 1 || !reply.Cut || reply.Note != "tiny:4b ran out of room while it was writing a call to one of its tools, so that call was lost. Ask it to go on, in smaller steps." {
+	if _, _, left := o.got(); left != 1 || !reply.Cut || !strings.HasSuffix(reply.Note, "tiny:4b ran out of room while it was writing a call to one of its tools, so that call was lost. Ask it to go on, in smaller steps.") {
 		t.Errorf("a call cut off: %d left, cut %v, note %q", left, reply.Cut, reply.Note)
 	}
 	a.updateConfig(func(c *Config) { c.ReplyMax = 4096 })
@@ -847,13 +847,13 @@ func TestThePageKnowsWhatItWasTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mark := range []string{lastWordMark, lastWordMark + ": it has written", emptyMark, badCallMark, cantMark, undoneMark, claimMark} {
+	for _, mark := range []string{lastWordMark, lastWordMark + ": it has written", emptyMark, badCallMark, cantMark, undoneMark, claimMark, lostMark} {
 		if !strings.Contains(string(page), `startsWith("`+mark+`")`) {
 			t.Errorf("the page has no words for %q", mark)
 		}
 	}
 	l := newOllamaLoop(EngineSpec{Ollama: &ollamaChatRun{}}, "Open the calculator", deskShortNames...)
-	for mark, line := range map[string]string{emptyMark: emptyLine(deskShortNames), badCallMark: badCallLine(), cantMark: l.cantLine("I can't open apps.", deskShortNames), undoneMark: l.undoneLine(), claimMark: l.claimLine("renamed", deskShortNames)} {
+	for mark, line := range map[string]string{emptyMark: emptyLine(deskShortNames), badCallMark: badCallLine(), cantMark: l.cantLine("I can't open apps.", deskShortNames), undoneMark: l.undoneLine(), claimMark: l.claimLine("renamed", deskShortNames), lostMark: lostLine("", deskShortNames, 9000)} {
 		if !strings.HasPrefix(line, mark) || !strings.HasSuffix(line, "]") {
 			t.Errorf("%q begins %q", mark, line)
 		}
