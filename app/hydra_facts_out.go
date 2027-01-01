@@ -890,7 +890,11 @@ func (f *hydraFacts) note() string {
 	}
 	says := []string{fmt.Sprintf("%s looked up %s for it in %s: %s of %s, each with the page it stands on.", andList((&factsList{who: who}).whoLocked()), countOf(things, "thing", "things"), aboutLong(last.Sub(f.began)), fmtNum(full), countOf(all, "value", "values"))}
 	if stopped {
-		says = append(says, map[bool]string{true: "Then the time was up, and they weren't done yet.", false: "Then it ended, and they weren't done yet."}[f.late])
+		why := "it ended"
+		if f.gone || f.late {
+			why = f.whyLocked()
+		}
+		says = append(says, "Then "+why+", and they weren't done yet.")
 	} else if all > full && now == nil {
 		says = append(says, "Nobody found "+map[bool]string{true: "the other one", false: "the other " + fmtNum(all-full)}[all-full == 1]+".")
 	}

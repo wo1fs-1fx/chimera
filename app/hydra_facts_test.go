@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1061,6 +1062,45 @@ func nobodyIsThere(t *testing.T, lists string) {
 	}
 	if got := f.note(); len(f.lists) == 1 && got != "Your other computers were gone before they had found any facts for it on the web." {
 		t.Errorf("the note: %s", got)
+	}
+}
+
+// It leaves while it reads for the only list there is. What's left of that waits for somebody step after step, each time as long as all of it may, so the page that was ready had been held up
+// for a quarter of an hour. What was found until then stays.
+func TestNobodyIsThereAnyMoreInTheMiddle(t *testing.T) {
+	no := hydraNobody
+	t.Cleanup(func() { hydraNobody = no })
+	hydraNobody = 300 * time.Millisecond // in place of 3 minutes
+	for name, reads := range map[string]int{"before anything was found": 0, "after the first look": 7} {
+		t.Run(name, func(t *testing.T) {
+			b := newFactsBench(t, "Desk")
+			var n atomic.Int32
+			b.hook = func(ctx context.Context, _ int, _ hydraLane, q hydraPrompt) (string, error, bool) {
+				if q.Phase != "rows" || int(n.Add(1)) <= reads {
+					return "", nil, false
+				}
+				b.mu.Lock()
+				b.lanes = b.lanes[:1]
+				b.mu.Unlock()
+				select { // it has been away for a while by the time its answer is given up (ask)
+				case <-ctx.Done():
+				case <-time.After(100 * time.Millisecond):
+				}
+				return "", errHydraAway, true
+			}
+			_, f := b.begins(parksAsked)
+			waitFor(t, "its end", f.over)
+			x, want := f.now()[0], [2]string{"nothing", factsGone}
+			if reads > 0 {
+				want = [2]string{"stopped", ", then no other computer was there any more"}
+			}
+			if x.State != want[0] || !strings.HasSuffix(x.Says, want[1]) || (len(f.lists[0].rows) > 0) != (reads > 0) {
+				t.Errorf("it stands at %q, %q with %d rows", x.State, x.Says, len(f.lists[0].rows))
+			}
+			if said := f.note(); !strings.Contains(said, map[bool]string{true: "Then no other computer was there any more, and they weren't done yet.", false: "Your other computers were gone before they had found any facts"}[reads > 0]) {
+				t.Errorf("the note says %s", said)
+			}
+		})
 	}
 }
 
