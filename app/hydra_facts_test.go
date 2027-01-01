@@ -1678,6 +1678,46 @@ func TestValuesThatAreAnotherOnes(t *testing.T) {
 	}
 }
 
+// A whole list, from its plan to the file: nobody has to read about a place, which a program looks up, and what a program finds mixed up in the end is said to its page's model and to the person.
+func TestAWholeListIsLookedOver(t *testing.T) {
+	b := newFactsBench(t)
+	b.w.places = map[string]string{"Cedar Ridge National Park": `{"lat": 61.5, "lon": 8.25, "globe": "earth"}`}
+	plan := strings.Replace(parkPlan, `{"name": "Founded"`, `{"name": "Latitude", "asked": "where it is", "kind": "number", "unit": "degrees", "counts": "that of its middle", "look": ["latitude"]}, {"name": "Forest", "asked": "how much of it is forest", "kind": "number", "unit": "km²", "counts": "the forest in it", "look": ["forest", "area"]}, {"name": "Founded"`, 1)
+	if plan == parkPlan {
+		t.Fatal("the plan is as it was")
+	}
+	b.hook = func(ctx context.Context, _ int, on hydraLane, q hydraPrompt) (string, error, bool) {
+		if q.Title == "What goes into the table" {
+			return plan, nil, true
+		}
+		if q.Phase != "rows" {
+			return "", nil, false
+		}
+		if strings.Contains(strings.ToLower(q.Words), "latitude") {
+			t.Errorf("%s: somebody has to read where it is", q.Title)
+		}
+		said, err := b.m.send(ctx, on, q)
+		b.m.mu.Lock()
+		first := b.m.said[said.Chat][0].Words
+		b.m.mu.Unlock()
+		forest, size := regexp.MustCompile(`(?m)^(\d+)\. Forest \(`).FindStringSubmatch(first), regexp.MustCompile(`(?m)^(\d+)(: .*acres.*)$`).FindStringSubmatch(said.Text)
+		if strings.HasPrefix(q.Title, "Cedar Ridge") && forest != nil && size != nil { // a park that's all forest, by the line that has its size
+			said.Text += "\n" + forest[1] + size[2]
+		}
+		return said.Text, err, true
+	}
+	_, f := b.begins(parksAsked)
+	f.wait(t.Context())
+	got := b.file(f, "parks")
+	if row := got.By["Cedar Ridge National Park"]; row["size"] != 593.26 || row["forest"] != 593.26 || row["lat"] != 61.5 || row["latitude"] != nil || strings.Contains(strings.ToLower(got.Text), "latitude") {
+		t.Errorf("its row: %v\n%s", row, got.Text)
+	}
+	const odd = "Look at Cedar Ridge National Park again, since one of these is most likely the other's: Size and Forest are both 593.26 km²."
+	if words, note := f.all(), f.note(); !strings.Contains(words, "\nOf the parks: "+odd+"\n") || !strings.Contains(note, " "+odd+" ") {
+		t.Errorf("its model is told %s\nand the person %s", words, note)
+	}
+}
+
 // With everything of the app's own between: the lists' prompts are steps with chats of their own, and all of it goes with the list's chat.
 func TestFactsAsStepsOfARun(t *testing.T) {
 	b := newFactsBench(t)
