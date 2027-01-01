@@ -668,7 +668,7 @@ func TestFactsInAFullWindow(t *testing.T) {
 	if left != 0 || len(asked) != 10 || m.Status != "" || m.Content != "Here is your map." || m.Cut {
 		t.Fatalf("%d answers left, %d requests: %s", left, len(asked), mustJSON(m))
 	}
-	if !strings.Contains(m.Note, "Chimera had it go on 2 times where it would have stopped: after a call that was too long for its window.") || !strings.Contains(m.Note, "The page takes them from facts.js") || !slices.Equal(b.tried, []string{"index.html"}) {
+	if !strings.Contains(m.Note, "Chimera had it go on 2 times where it would have stopped: "+onLost+".") || !strings.Contains(m.Note, "The page takes them from facts.js") || !slices.Equal(b.tried, []string{"index.html"}) {
 		t.Errorf("the note says %s, and %v were tried out", m.Note, b.tried)
 	}
 	for i, body := range bodies[4:] {

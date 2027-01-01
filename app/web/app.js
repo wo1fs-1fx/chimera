@@ -4016,13 +4016,13 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: your window was nearly full") ? "Its window was nearly full, so it wrote down what it needed before Chimera made room" // engine_notes.go
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
       : String(r.pick_up).startsWith("[Chimera: your last call couldn't be read") ? "Its call to one of its tools couldn't be read, so Chimera asked for it again"
-      : String(r.pick_up).startsWith("[Chimera: your last call was cut off") ? "Its call to one of its tools was too long for its window and was cut off, so Chimera had it make that in parts" // ollama_goes_on.go
+      : String(r.pick_up).startsWith("[Chimera: your last call was cut off") ? "Its step was too long for its window and was cut off, so Chimera had it do that in parts" // ollama_goes_on.go
       : String(r.pick_up).startsWith("[Chimera: that isn't done yet") ? "It answered before doing it, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: nothing was changed in ") ? "It said something was changed there, but nothing was, so Chimera had it answer again" // in an open program (programs_slips.go)
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, your page was") ? "Chimera tried its page out, and had it mend what broke" // hydra_tried.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, your change was") ? "Its change was tried out too, and taken back"
-      : String(r.pick_up).startsWith("[Chimera: before the person gets this, go on with it") ? "It had used up what one message may have made, so Chimera let it have as much again" // ollama_goes_on.go
+      : String(r.pick_up).startsWith("[Chimera: before the person gets this, go on with it") ? "It had used up the pictures or 3D models one message can have, so Chimera gave it as many again" // ollama_goes_on.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, its facts were looked over") ? (r.pick_up.includes("The page doesn't load ") ? "Its page didn't take what your other computers had looked up, so Chimera had it put that right" : "All that your other computers had looked up was there by then, so Chimera had it go over its page with that") // hydra_facts_out.go
       : String(r.pick_up).startsWith("[Chimera: that reply ended before you heard what the other computers had looked up") ? "It ended before it heard what your other computers had looked up, so it hears that with your next message"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, Remus") ? "Remus went over it before you got it, and Romulus went on from what he found" // twins_tools.go
@@ -7744,7 +7744,8 @@ const goneOver = (r) => !!r.text && String(r.pick_up || "").startsWith("[Chimera
 // stopped right after a line that has it go on, not even that goes: an answer before it does (enoughAlone and sentRounds in think_enough.go).
 const wasEnough = (r) => /^\[Chimera: (?:that was enough thinking for this step|your last call was cut off|before the person gets this, go on with it)/.test(r.pick_up || "");
 const pickUpSent = (r) => (wasEnough(r) ? r.pick_up.replace(/\]\n\n[^]*$/, "]") : r.pick_up);
-const sentRounds = (m) => { const all = m.rounds || []; let n = all.length; while (!(m.content || "").trim() && n && wasEnough(all[n - 1])) if (goneOver(all[--n])) return [...all.slice(0, n), { ...all[n], pick_up: "" }]; return all.slice(0, n); };
+// (What a stopped reply's last step says of the facts that were being looked up for it asks for nothing: that goes.)
+const sentRounds = (m) => { const all = m.rounds || []; let n = all.length; if ((m.content || "").trim() || !n) return all; if (/^\[Chimera: that reply ended before you heard/.test(all[n - 1].pick_up || "")) return [...sentRounds({ ...m, rounds: all.slice(0, -1) }), all[n - 1]]; while (n && wasEnough(all[n - 1])) if (goneOver(all[--n])) return [...all.slice(0, n), { ...all[n], pick_up: "" }]; return all.slice(0, n); };
 function chatParts(tools, sees, engine) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
   const p = { mine: 0, files: 0, pictures: 0, skills: 0, vmc: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
@@ -8062,11 +8063,13 @@ function compactPlan(k) {
 const manySteps = (m) => (m.rounds || []).filter((r) => (r.calls || []).length).length > 60;
 // sumsAlone says whether there's something for Chimera to sum up by itself before your next message, once a chat no
 // longer fits (compact.go's compactable): 2,000 tokens or more after its first message, without the replies' work, but
-// for results that go whole, and for the steps of a model in Ollama that made very many. A shorter chat goes as it is.
+// for results that go whole, and for the steps of its own model in Ollama when that made very many (another model's aren't
+// sent: keepsReplyWork in chat_notes.go). A shorter chat goes as it is.
 function sumsAlone() {
   const els = $$("#messages .msg").filter((el) => el._m && el._m.status !== "pending"), plan = compactPlan(0), cs = railSess();
   if (!plan || plan.done) return false;
-  if (cs && (cs.note_for || "").startsWith("ollama:") && els.some((el) => manySteps(el._m))) return true;
+  const since = Date.parse(((cs && cs.start) || {}).tools_since);
+  if (cs && els.some((el) => manySteps(el._m) && cs.note_for === `ollama:${el._m.model}` && !(Date.parse(el._m.at) < since))) return true;
   const whole = els.slice(1).flatMap((el) => el._m.rounds || []).flatMap((r) => r.calls || []).filter((c) => !c.error && STAYS_WHOLE.includes(c.name));
   return spanTokens(els, 1, plan.upto, false) + whole.reduce((n, c) => n + Math.floor((c.result || "").length / 3), 0) >= 2 * COMPACT_LEAST;
 }

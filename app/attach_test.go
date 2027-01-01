@@ -61,6 +61,19 @@ func stage(t *testing.T, dir string, data []byte) string {
 	return id
 }
 
+// homeOfItsOwn is a made-up home for a test, with a Documents folder. Every test needs one whose chat or run gets a folder (NewFolder):
+// without it that's made in the person's own Documents, where some tests had left about 500 by Dec 31 2026.
+func homeOfItsOwn(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "Documents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the same on Windows
+	return home
+}
+
 // Chats that begin with the same words at the same moment each get a folder of their own, though nothing is in
 // it yet; one that's empty and nobody's is used again (Dec 27 2026: four chats of a swarm got one, and a chat
 // about a bridge looked at another's picture of an observatory).

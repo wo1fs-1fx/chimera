@@ -656,6 +656,7 @@ func TestTheChipIsOfferedForPicturesAndOtherModels(t *testing.T) {
 
 // An engine with a small window has both as well, and a chat from before keeps exactly the tools and words it had.
 func TestReachForASmallEngineAndAnOlderChat(t *testing.T) {
+	homeOfItsOwn(t) // the chat's folder is made in it
 	a, logPath := engineApp(t, func(s *EngineSpec) { s.Context, s.MaxTokens = 16384, 4096 })
 	a.updateConfig(func(c *Config) {
 		c.HubAddress, c.Token, c.DeviceID, c.DeviceName, c.Owner = "http://127.0.0.1:1", "tok", "me", "Studio", "Sam"

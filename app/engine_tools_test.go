@@ -946,7 +946,7 @@ func TestALongJobsStepsMayWriteMoreThanOneAnswer(t *testing.T) {
 	}
 	a, _ := json.Marshal(reqs[3]["tools"])
 	b, _ := json.Marshal(reqs[4]["tools"])
-	if msgs := reqs[4]["messages"].([]any); most(reqs[4]) != lastWordRoom || string(a) != string(b) || len(a) < 100 || msgs[len(msgs)-1].(map[string]any)["content"] != lastWordLine(16000) {
+	if msgs := reqs[4]["messages"].([]any); most(reqs[4]) != lastWordRoom || string(a) != string(b) || len(a) < 100 || msgs[len(msgs)-1].(map[string]any)["content"] != lastWordLine(16000, false) {
 		t.Errorf("its last word: %d tokens, %v", most(reqs[4]), msgs[len(msgs)-1])
 	}
 

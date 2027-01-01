@@ -368,7 +368,14 @@ func TestAChatTooLongForItsWindowGoesOnceMoreShorter(t *testing.T) {
 	if _, _, left := o.got(); left != 1 || reply.Status != "error" || !strings.HasPrefix(reply.Error, "This chat is too long for tiny:4b's 128K-token window. Compact it") {
 		t.Errorf("nothing to take out: %d left, %q", left, reply.Error)
 	}
-	for s, want := range map[string]bool{"the request exceeds the available context size, try increasing it": true, "the input length exceeds the context length": true,
+	// Of a model that sees no pictures Ollama says it in other words.
+	long.err = "the prompt is longer than the context length currently available to the model; shorten the prompt, adjust the context length in settings, or use a model with a longer context length"
+	o.next(callsTool("read_file", `{"path":"a.csv","max_lines":900}`), long, toolsSay("It's all figures."))
+	_, reply = send(chatReq{Message: "What's in a.csv?", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true})
+	if _, _, left := o.got(); left != 0 || reply.Status != "" || reply.Content != "It's all figures." {
+		t.Errorf("in other words: %d left, %q, %q", left, reply.Content, reply.Error)
+	}
+	for s, want := range map[string]bool{"the request exceeds the available context size, try increasing it": true, "the input length exceeds the context length": true, long.err: true,
 		"context deadline exceeded": false, "model requires more system memory (20 GiB) than is available": false} {
 		if saysTooLong(s) != want {
 			t.Errorf("saysTooLong(%q)", s)

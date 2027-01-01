@@ -67,6 +67,8 @@ type ollamaLoop struct {
 	sums        map[string]bool
 	on          []string
 	anew        func()
+	may         func() bool // whether it may, as its chat is by then (nil: yes),
+	mending     bool        // and whether its answer is there, and it only puts something right any more
 }
 
 type pastCall struct {

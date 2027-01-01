@@ -14,15 +14,18 @@ package main
 // nothing in it. A call that was cut off twice in a row, with nothing of that kind in between, has room made for it first, and a
 // third time it's over.
 //
-// What "Go on." gave a reply anew it has anew (limitsAnew). The reply's note says how often it went on, and after what. It happens
-// goesMost times at most, never later than goesFor, and a reply that has gone on is over after goesEnd. One that goes in circles
-// still ends at once (after, in ollama_slips.go).
+// What "Go on." gave a reply anew it has anew (limitsAnew), its calls also as they run out within its 60 steps (toolSet.more). The
+// reply's note says how often it went on, and after what. It happens goesMost times at most, never later than goesFor, and a reply that
+// has gone on is over after the step it's at once goesEnd has passed. One that goes in circles still ends at once (after, in
+// ollama_slips.go). A script's step makes a call again that was cut off, but doesn't go on past its steps and its allowance, and nor
+// does a reply whose answer is there, and that's only sent back to put something right (stays).
 
 import (
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -32,8 +35,8 @@ const (
 
 	// Why it did, for the reply's note.
 	onSteps = "after %d steps"
-	onLost  = "after a call that was too long for its window"
-	onMade  = "after it had used up what one message may have made"
+	onLost  = "after a step that was too long for its window"
+	onMade  = "after it had used up the pictures or 3D models one message can have"
 )
 
 // goesFor is how long after it began a reply may still go on, and goesEnd when one that has gone on is asked for its last word
@@ -62,12 +65,46 @@ func (l *ollamaLoop) goesOn(why string) bool {
 			return false
 		}
 	}
-	l.on, l.from, l.newer = append(l.on, why), l.rounds, 0
+	stays := l.stays()
+	if stays && why != onLost {
+		return false
+	}
+	if l.on, l.newer = append(l.on, why), 0; !stays { // else it makes that call again with the steps and the calls it has left
+		l.renews()
+	}
+	return true
+}
+
+// renews has its steps and its limits begin anew.
+func (l *ollamaLoop) renews() {
+	l.from = l.rounds
 	l.forget() // a call that one of its limits turned down may be made again as it was
 	if l.anew != nil {
 		l.anew()
 	}
-	return true
+}
+
+// stays says whether it has to end where its steps and its allowance do: a script's step, one in a chat whose tools the person has
+// switched off meanwhile (may), and a reply that only puts something right any more (mends).
+func (l *ollamaLoop) stays() bool { return l.mending || l.may != nil && !l.may() }
+
+// mends is told that the reply's answer is there, and that it's sent back to put something right, or to take in what was looked up for
+// it. For all of that together it has the steps of one reply, and it doesn't go on after them: the person waits for an answer that's ready.
+func (l *ollamaLoop) mends() {
+	if l != nil && !l.stays() {
+		l.mending = true
+		l.renews()
+	}
+}
+
+// mayGoOn says whether a reply may go on by itself where it would have stopped. A script's step may not: whoever leads its run says how long
+// that is, and may have given it a time. Nor may one whose chat has lost its tools since it began (Let it use this computer).
+func (g *GenManager) mayGoOn(gen *generation) bool {
+	if gen.led {
+		return false
+	}
+	s, err := g.app.sessions.Get(gen.sessionID)
+	return err == nil && (s.ToolsOn || gen.tools.run.OnlyPrograms && len(s.WorkIn) > 0)
 }
 
 // wentOn says whether it did, so far.
@@ -77,7 +114,8 @@ func (l *ollamaLoop) wentOn() bool { return l != nil && len(l.on) > 0 }
 // in this reply, or had something made. Asking somebody, opening an app and a command that changed no file don't.
 func (l *ollamaLoop) isNew(c ToolCall) bool {
 	switch {
-	case slices.Contains(goBeside, c.Name), c.Name == "computer", c.Name == "run_command" && !strings.Contains(c.Result, "\nFiles: "):
+	case slices.Contains(goBeside, c.Name), c.Name == "computer", c.Name == "run_command" && !strings.Contains(c.Result, "\nFiles: "),
+		c.Name == "organize_files" && c.Undo == "": // (it was all in place)
 		return false
 	case c.Sum == "":
 		return true
@@ -103,7 +141,7 @@ func (ts *toolSet) limitsAnew() {
 const (
 	// lostMark begins the line that has a model make a call again that was cut off. The page knows it by its start.
 	lostMark = "[Chimera: your last call was cut off"
-	lostSays = "Its call was too long for the room it had left: having it make that in parts…"
+	lostSays = "Its last step was too long for the room it had left: having it do that in parts…"
 
 	lostLeast  = 256 // tokens that nobody has seen: so many such a call has at the least
 	lineTokens = 25  // about what a line of a page takes
@@ -111,11 +149,18 @@ const (
 
 // lostCall says whether a request ended in the middle of a call. All there is to tell by is that it wrote more tokens than there are
 // words: more than one for every two bytes (36 whole replies had 2.6 to 4.4 bytes a token), and more than came. Each token comes in a
-// piece of its own, so a table of figures, where each digit is one, has as many pieces. Only a letter of several bytes may have taken
-// a token for each of them, and comes once it's whole.
+// piece of its own, so a table of figures, where each digit is one, has about as many pieces. What came all the same, and not by itself:
+// a letter of several bytes may have taken a token for each of them, and comes once it's whole. And Ollama's parsers keep every blank
+// back, and a < or [ that may begin a call, until they've seen the next word.
 func (p enginePart) lostCall() bool {
-	said := strings.TrimSpace(p.thinking + p.content)
+	said := p.thinking + p.content
 	came := p.pieces + len(said) - utf8.RuneCountInString(said)
+	for _, r := range said {
+		if unicode.IsSpace(r) || r == '<' || r == '[' {
+			came++
+		}
+	}
+	said = strings.TrimSpace(said)
 	return p.finish == "length" && len(p.calls) == 0 && !p.circles && (said == "" || p.completion > len(said)/2+lostLeast && p.completion-came > lostLeast)
 }
 
@@ -143,10 +188,29 @@ const (
 	// againMark begins the line that has a reply go on with a new allowance. Its answer goes along, since that says what's still to
 	// be made (goneOver). The page knows it by its start.
 	againMark = twinLineMark + "go on with it"
-	againLine = againMark + ": you can have as many pictures and models made again as this reply has had so far. Do what's still to be done, " +
-		"and answer the person once all of it is there. If nothing is left to do, give your answer again as it was.]"
-	againSays = "It had used up what one message may have made. It has as much again, and goes on…"
+	againLine = againMark + ": you can have as many pictures and models made again as this reply has had so far. Do what's still to be done. " +
+		"Once all of it is there, give your answer again, whole" + twinOnlyNew + " If nothing is left to do, give your answer again as it was.]"
+	againSays = "It had used up the pictures or 3D models one message can have. It gets as many again, and goes on…"
 )
+
+// answerStands gives the person the answer that their reply had given before it was sent back, where no whole one came after that: it was
+// stopped, it broke off, or it ran out of room. Remus and the facts see to theirs (twinKeep, factsOver), but not in a reply that broke off
+// once it had gone on, since that one is done. What was tried out has its answer back by then, whatever its own line says (triedOver).
+func (gen *generation) answerStands(final genEvent) {
+	content, thinking, _ := gen.Snapshot()
+	if final.Type == "done" && !final.broke && final.DoneReason != "length" && strings.TrimSpace(content) != "" {
+		return
+	}
+	for _, r := range slices.Backward(gen.Rounds()) {
+		switch {
+		case strings.HasPrefix(r.PickUp, triedLineMark), strings.HasPrefix(r.PickUp, triedBackMark):
+			return
+		case r.goneOver():
+			gen.emit(genEvent{Type: "replay", Content: r.Text, Thinking: thinking})
+			return
+		}
+	}
+}
 
 // asksOn says whether a step's line has the model go on with what it was at: with its answer, a call that was cut off, or all of it.
 func asksOn(line string) bool {
@@ -157,9 +221,14 @@ func asksOn(line string) bool {
 
 // manySteps says whether a chat with a model in Ollama has a reply with more steps than one could have before it went on by itself.
 // Made as small as they go (compactRound) they may still take more than its window, where nothing but its words counted for a
-// summary: the next message would have ended in "too long". Every other chat counts as it always did. (manySteps in web/app.js.)
+// summary: the next message would have ended in "too long". Every other chat counts as it always did, also one that an engine wrote
+// such a reply in: those steps aren't sent to another model (keepsReplyWork). (sumsAlone in web/app.js.)
 func manySteps(sess *Session) bool {
-	return sess.Start.inOllama() && slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool {
+	st := sess.Start
+	return st.inOllama() && slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool {
+		if !keepsReplyWork(m, []string{strings.TrimPrefix(st.Engine, ollamaEngine)}, st.ToolsSince) {
+			return false
+		}
 		n := 0
 		for _, r := range m.Rounds {
 			if len(r.Calls) > 0 {

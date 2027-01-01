@@ -97,6 +97,9 @@ type genEvent struct {
 	Undos []fileChange `json:"undos,omitempty"`
 
 	raw *StepFile // a file as it came from the hub, before it's saved with the chat
+	// broke: a reply that had gone on by itself ended here in an error, and is done all the same (ollama_goes_on.go): what it was
+	// writing isn't whole.
+	broke bool
 }
 
 type generation struct {

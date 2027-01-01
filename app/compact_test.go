@@ -490,14 +490,17 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 	ended.Messages[1].Rounds = []ToolRound{{Thinking: words(2500), PickUp: enoughLine(words(2500), true, false, 8000)}}
 	// A model in Ollama that went on by itself has a reply of more than 60 steps (ollama_goes_on.go). One of 60 is an older chat, and an
 	// engine's had no such limit.
-	steps := func(n int, who string) *Session {
+	steps := func(n int, who, wrote string) *Session {
 		s := chat(&ChatStart{Engine: who, Tools: toolSetVersion}, 60)
+		s.Messages[1].Model = wrote
 		for len(s.Messages[1].Rounds) < n {
 			s.Messages[1].Rounds = append(s.Messages[1].Rounds, s.Messages[1].Rounds[0])
 		}
 		return s
 	}
-	many := steps(61, ollamaEngine+"tiny:4b")
+	many := steps(61, ollamaEngine+"tiny:4b", "tiny:4b")
+	before := steps(61, ollamaEngine+"tiny:4b", "tiny:4b") // its tools were taken away since, and given back: those steps don't go any more
+	before.Messages[1].At, before.Start.ToolsSince = time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
 	jobs := chat(engine, 60)
 	jobs.Messages[1].Rounds[0].Calls[0] = ToolCall{ID: "c1", Name: "job_results", Args: json.RawMessage(`{}`), Result: words(9000)}
 	cases := []pick{
@@ -521,8 +524,10 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 		{"jobs' answers, which go whole", jobs, 2},
 		{"a long thought that was ended", ended, 0},
 		{"a reply that went on by itself", many, 0},
-		{"one of as many steps as there were before", steps(60, ollamaEngine+"tiny:4b"), 0},
-		{"an engine's reply of as many", steps(90, "fake"), 2},
+		{"one of as many steps as there were before", steps(60, ollamaEngine+"tiny:4b", "tiny:4b"), 0},
+		{"one from before its tools", before, 0},
+		{"an engine's reply of as many, in a chat that went on with a model in Ollama", steps(90, ollamaEngine+"tiny:4b", "Fake Flash"), 0},
+		{"an engine's reply of as many", steps(90, "fake", "Fake Flash"), 2},
 	}
 	for _, c := range cases {
 		upto := 0

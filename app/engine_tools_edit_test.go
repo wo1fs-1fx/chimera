@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -206,6 +207,50 @@ func TestWriteFileWritesOverItsOwnFile(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(folder, "theirs.txt")); string(b) != "theirs\n" {
 		t.Fatalf("their file holds %q", b)
+	}
+}
+
+// A folder keeps 400 old versions, and one reply can change files more often than that (ollama_goes_on.go). What stays of each file all the
+// same is the first, which is how the person had it, and what it held as this reply began, which they may have put right meanwhile.
+func TestWhatThePersonWroteStaysHoweverOftenItsChanged(t *testing.T) {
+	folder, _ := toolFolder(t)
+	a := &App{dataDir: t.TempDir()}
+	dir := ""
+	writes := func(ts *toolSet, rel, was, is string) {
+		t.Helper()
+		if was != "" { // the person's
+			if err := os.WriteFile(filepath.Join(folder, rel), []byte(was), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if res, _, bad := toolCall(t, ts, "write_file", `{"path": "`+rel+`", "content": "`+is+`", "mode": "replace"}`); bad {
+			t.Fatalf("%s: %s", rel, res)
+		}
+		dir = filepath.Dir(ts.lastKept)
+	}
+	reply := &toolSet{app: a, folder: folder, set: toolSetEdit}
+	writes(reply, "mine.html", "What I wrote.", "one")
+	writes(reply, "list.txt", "My list.", "one")
+	reply = &toolSet{app: a, folder: folder, set: toolSetEdit}
+	writes(reply, "mine.html", "What I put right.", "two")
+	for i := 4; i <= writeHistoryMax; i++ { // what the same reply changes until the folder is full
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%04d-20270101-120000-mine.html", i)), []byte(fmt.Sprint("try ", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 3 {
+		writes(reply, "mine.html", "", fmt.Sprint("at last ", i))
+	}
+	kept, err := os.ReadDir(dir)
+	if err != nil || len(kept) != writeHistoryMax {
+		t.Fatalf("%d versions are kept: %v", len(kept), err)
+	}
+	has := func(n int, words string) bool {
+		b, _ := os.ReadFile(filepath.Join(dir, kept[n].Name()))
+		return string(b) == words
+	}
+	if !has(0, "What I wrote.") || !has(1, "My list.") || !has(2, "What I put right.") || !has(3, "try 7") || !has(len(kept)-1, "at last 1") {
+		t.Errorf("the first and the last that are kept: %v … %v", kept[:5], kept[len(kept)-2:])
 	}
 }
 

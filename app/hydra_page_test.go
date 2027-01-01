@@ -582,6 +582,7 @@ func TestANewerVersionWhileSomebodyPlays(t *testing.T) {
 	if chromePath() == "" {
 		t.Skip("no Chrome here")
 	}
+	homeOfItsOwn(t) // the run's folder is made in it
 	a, srv, _, _ := chatServer(t)
 	s, err := a.newRun(runReq{Title: "Ember Keep", Goal: "A platformer", Phases: []RunPhase{{Name: "Worlds", Of: 3}}})
 	if err != nil {
@@ -788,6 +789,7 @@ func TestAFinishedRunOpensWithWhatItMade(t *testing.T) {
 	if chromePath() == "" {
 		t.Skip("no Chrome here")
 	}
+	homeOfItsOwn(t) // each run's folder is made in it
 	a, srv, _, _ := chatServer(t)
 	made := func(kind, name, words string) string {
 		t.Helper()
