@@ -47,6 +47,17 @@ func TestWhichSideOfTheEquator(t *testing.T) {
 		{lon, "W 155.28°", "Summit: N 19.42° W 155.28°", -155.28},
 		{lat, "-8,31", "Ort: Ende | Breitengrad: -8,31 | Längengrad: 121,35", -8.31},
 		{lon, "160.165", "52.53,160.165", 160.165},
+		{lat, "S8.31", "Epicentre S8.31 E121.35, depth 10 km", -8.31},
+		{lat, "30 00 S", "Geographic coordinates: 30 00 S, 71 00 W", -30}, // as an almanac has it
+		{lon, "70 40 W", "Santiago 33 27 S, 70 40 W", -70.666667},
+		{lat, "33,92° ZB", "Kaapstad: 33,92° ZB, 18,42° OL", -33.92},
+		{lat, "34° S", "It lies between 33–34° S", -34},
+		{lat, "55° N", "It lies between 47–55° N", 55},
+		{lat, "33", "Santiago: 33° 27′ S, 70° 40′ W", -33.45},
+		{lat, "10° S", "It reaches from 10° N to 10° S", -10},
+		{lat, "10° N", "It reaches from 10° S to 10° N", 10},
+		{lon, "312.05° E", "Viking 1 stands at 22.27° N, 312.05° E", 312.05}, // on Mars they count all around
+		{lon, "47.95° W", "Viking 1 stands at 22.27° N, 312.05° E (47.95° W)", -47.95},
 	} {
 		h, why := x.c.check(x.said, x.words)
 		if why != "" || math.Abs(h.cell.Num-x.want) > 1e-6 {
@@ -54,7 +65,8 @@ func TestWhichSideOfTheEquator(t *testing.T) {
 		}
 	}
 	// What isn't there isn't there, and nobody puts it on the other side.
-	for _, x := range [][3]string{{"Latitude", "8.9° S", "Epicenter: 8.31° S, 121.35° E"}, {"Latitude", "121.35", "Epicenter: 8.31° S, 121.35° E"}, {"Longitude", "unknown place", "Epicenter: 8.31° S, 121.35° E"}} {
+	for _, x := range [][3]string{{"Latitude", "8.9° S", "Epicenter: 8.31° S, 121.35° E"}, {"Latitude", "121.35", "Epicenter: 8.31° S, 121.35° E"}, {"Longitude", "unknown place", "Epicenter: 8.31° S, 121.35° E"},
+		{"Latitude", "8.3", "On average it's 8.3 °C there."}, {"Latitude", "10", "at a depth of 10 km"}, {"Latitude", "12", "12 km S of Ende"}, {"Latitude", "8.31", "8.31 million people live there"}} {
 		if h, why := aDegree(x[0], "degrees").check(x[1], x[2]); why == "" {
 			t.Errorf("%s %q in %q is %s", x[0], x[1], x[2], h.cell.Value)
 		}
@@ -62,6 +74,19 @@ func TestWhichSideOfTheEquator(t *testing.T) {
 	// A cell shows how the page has it.
 	if h, _ := lat.check("8.31°S", "The epicenter was at 8.31°S, 121.35°E."); h.cell.Value != "-8.31" || h.cell.Was != "8.31°S" || h.doubt != "" {
 		t.Errorf("%+v, %q", h.cell, h.doubt)
+	}
+	if h, _ := lat.check("0° S", "It lies at 0° S, 78° W."); h.cell.Value != "0" {
+		t.Errorf("the equator is %q", h.cell.Value)
+	}
+	// What a model knows by heart is held against it by how far apart they are, with or without its side.
+	for knows, want := range map[string]bool{"-8.5": true, "8.5°S": true, "8.5": true, "8.5°N": false, "-38.5": false, "3.9° S": true, "?": false} {
+		cell := tableCell{Value: "-8.31", Num: -8.31, Words: "at 8.31° S, 121.35° E"}
+		if times, ok := lat.timesOf(cell, byHeart(knows)); ok && farness(times) < tableFarOff != want || ok == (knows == "?") {
+			t.Errorf("-8.31 and what's known, %q: %v times", knows, times)
+		}
+		if n, again := lat.readAgain(cell, byHeart(knows)); again {
+			t.Errorf("it's read again as %v, since somebody knows %q", n, knows)
+		}
 	}
 	// An O is the east in German and the west in Spanish: a second reader looks at it.
 	if h, _ := lon.check("70,66° O", "Santiago: 33,45° S, 70,66° O"); h.doubt == "" {
@@ -71,7 +96,8 @@ func TestWhichSideOfTheEquator(t *testing.T) {
 	for _, x := range []struct {
 		name, unit string
 		is         byte
-	}{{"Latitude", "degrees", 'N'}, {"Longitude", "°", 'E'}, {"Breitengrad", "Grad", 'N'}, {"Breite", "cm", 0}, {"Breite", "Grad", 'N'}, {"Länge", "km", 0}, {"Länge", "Grad", 'E'}, {"Long", "m", 0}, {"Temperature", "°C", 0}, {"Coordinates", "degrees", 0}, {"Flat size", "m²", 0}, {"Longest river", "km", 0}} {
+	}{{"Latitude", "degrees", 'N'}, {"Longitude", "°", 'E'}, {"Breitengrad", "Grad", 'N'}, {"Breite", "cm", 0}, {"Breite", "Grad", 'N'}, {"Länge", "km", 0}, {"Länge", "Grad", 'E'}, {"Long", "m", 0}, {"Temperature", "°C", 0}, {"Coordinates", "degrees", 0}, {"Flat size", "m²", 0}, {"Longest river", "km", 0},
+		{"Lat", "degrees", 'N'}, {"Long", "°", 'E'}, {"Long passes", "passes", 0}, {"Lat pulldown", "times", 0}, {"Landing longitude", "", 'E'}} {
 		p := &tablePlan{message: "x", One: "thing", Columns: []*tableColumn{aDegree(x.name, x.unit)}}
 		if p.tidy(); p.Columns[0].axis() != x.is {
 			t.Errorf("%s in %s: %q", x.name, x.unit, p.Columns[0].axis())
@@ -103,6 +129,7 @@ func TestWhereARowSaysThatItIs(t *testing.T) {
 		"10.4111° N":                          {},
 		"somewhere between 10° N and 20° N":   {},
 		"at 4,848 m, 200 km from the capital": {},
+		"22.27° N, 312.05° E":                 {22.27, -47.95},
 	} {
 		at := words("Coordinates", s)
 		if want == ([2]float64{}) != (at == nil) || at != nil && (math.Abs(at.Lat-want[0]) > 1e-5 || math.Abs(at.Lon-want[1]) > 1e-5) {
@@ -111,6 +138,9 @@ func TestWhereARowSaysThatItIs(t *testing.T) {
 	}
 	if at := words("Summary", "The plume rose 12.5, 14.2 km."); at != nil {
 		t.Errorf("a summary's figures are a place: %+v", at)
+	}
+	if at := words("Address", "55 S 100 E, Springdale"); at != nil {
+		t.Errorf("a street is a place in the ocean: %+v", at)
 	}
 	if at := words("Location", "Home Reef, Tonga (18.992° S, 174.775° W)"); at == nil || at.Lat != -18.992 {
 		t.Errorf("the place in a location's words is %+v", at)

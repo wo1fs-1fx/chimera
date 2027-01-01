@@ -30,6 +30,8 @@ const (
 	tableAlikeFew = 3    // and how many they are
 	tableFarOff   = 3    // times that one figure is off by
 	tableYearsOff = 60
+
+	tableDegreesOff = 5
 )
 
 // tableMisread is what a figure is off by when its unit was misread: square miles and acres for square kilometers and hectares,
@@ -195,6 +197,18 @@ func (c *tableColumn) timesOf(cell tableCell, knows string) (times float64, ok b
 			}
 		}
 		return times, ok
+	}
+	if c.axis() != 0 { // 8.5° S is near -8.31, and half a degree isn't half of one
+		all := degreesIn(knows)
+		if len(all) == 0 {
+			all = plainDegrees(knows)
+		}
+		for _, d := range all {
+			if ok = true; math.Abs(d.n-cell.Num) <= tableDegreesOff || !d.signed && math.Abs(d.n+cell.Num) <= tableDegreesOff {
+				return 1, true
+			}
+		}
+		return 10 * tableFarOff, ok
 	}
 	for _, a := range figuresOf(knows, c.unit, pointForm) {
 		reads := []float64{c.amount(a)}
