@@ -1,0 +1,171 @@
+package main
+
+// A long job goes on by itself (1.6.4, Dec 31 2026), when it's written by a model in Ollama with tools. Such a reply used to stop
+// where all its person could say was "Go on.", and now the same reply goes on there:
+//
+//   - once it had gone back to its tools 60 times. Nothing is said to the model: its next call simply runs.
+//   - when a call it was writing was longer than the room it had left. Ollama hands a call over once it's whole, and throws away one
+//     that's cut off without a word, a whole page with it. The model is told, and how to write a long file in parts (lostLine).
+//   - when it ended because make_assets had nothing left for it of what one message may have made. It may have as much again, once in
+//     a reply: that's what has the graphics chips of all computers at work (againLine, and ranDry in engine_tools_assets.go).
+//
+// Past 60 steps it goes on for as long as it gets somewhere: since the last time it has to have changed a file or had something made
+// (isNew). New results are no sign of that: one read its own page piece by piece, in 50 steps with 50 different results, and changed
+// nothing in it. A call that was cut off twice in a row, with nothing of that kind in between, has room made for it first, and a
+// third time it's over.
+//
+// What "Go on." gave a reply anew it has anew (limitsAnew). The reply's note says how often it went on, and after what. It happens
+// goesMost times at most, never later than goesFor, and a reply that has gone on is over after goesEnd. One that goes in circles
+// still ends at once (after, in ollama_slips.go).
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	goesMost = 4 // times one reply goes on,
+	lostMost = 2 // and times in a row for a call that was cut off, with nothing changed in between
+
+	// Why it did, for the reply's note.
+	onSteps = "after %d steps"
+	onLost  = "after a call that was too long for its window"
+	onMade  = "after it had used up what one message may have made"
+)
+
+// goesFor is how long after it began a reply may still go on, and goesEnd when one that has gone on is asked for its last word
+// (variables, for tests).
+var goesFor, goesEnd = 90 * time.Minute, 2 * time.Hour
+
+// goesOn says whether a reply goes on where it would have stopped, why saying where that is, and counts it.
+func (l *ollamaLoop) goesOn(why string) bool {
+	if l == nil || l.last || len(l.on) >= goesMost || time.Since(l.began) >= goesFor {
+		return false
+	}
+	if l.newer > 0 {
+		l.lost = 0
+	}
+	switch why {
+	case onLost:
+		if l.lost++; l.lost > lostMost {
+			return false
+		}
+	case onMade:
+		if slices.Contains(l.on, onMade) {
+			return false
+		}
+	default:
+		if l.newer == 0 {
+			return false
+		}
+	}
+	l.on, l.from, l.newer = append(l.on, why), l.rounds, 0
+	l.forget() // a call that one of its limits turned down may be made again as it was
+	if l.anew != nil {
+		l.anew()
+	}
+	return true
+}
+
+// wentOn says whether it did, so far.
+func (l *ollamaLoop) wentOn() bool { return l != nil && len(l.on) > 0 }
+
+// isNew says whether a call that went well brought the work further: it changed a file, other than back to what that had held before
+// in this reply, or had something made. Asking somebody, opening an app and a command that changed no file don't.
+func (l *ollamaLoop) isNew(c ToolCall) bool {
+	switch {
+	case slices.Contains(goBeside, c.Name), c.Name == "computer", c.Name == "run_command" && !strings.Contains(c.Result, "\nFiles: "):
+		return false
+	case c.Sum == "":
+		return true
+	}
+	had := l.sums[c.Sum]
+	l.sums[c.from], l.sums[c.Sum] = true, true
+	return !had
+}
+
+// limitsAnew gives a reply that goes on what a new one would have: its calls, its writes, and its searches and pages on the web.
+// What has graphics chips at work or fills the drive holds for the whole reply: new materials, downloads, and pictures and models but
+// for the once (allowAnew). So do messages, reminders, things opened, and every no of the person's.
+func (ts *toolSet) limitsAnew() {
+	if ts == nil {
+		return
+	}
+	ts.calls, ts.writes, ts.webSearches, ts.webReads, ts.picSearches = 0, 0, 0, 0, 0
+	delete(ts.toldOnce, "few calls left")
+}
+
+// ---------- a call that was cut off ----------
+
+const (
+	// lostMark begins the line that has a model make a call again that was cut off. The page knows it by its start.
+	lostMark = "[Chimera: your last call was cut off"
+	lostSays = "Its call was too long for the room it had left: having it make that in parts…"
+
+	lostLeast  = 256 // tokens that nobody has seen: so many such a call has at the least
+	lineTokens = 25  // about what a line of a page takes
+)
+
+// lostCall says whether a request ended in the middle of a call. All there is to tell by is that it wrote more tokens than there are
+// words: more than one for every two bytes (36 whole replies had 2.6 to 4.4 bytes a token), and more than came. Each token comes in a
+// piece of its own, so a table of figures, where each digit is one, has as many pieces. Only a letter of several bytes may have taken
+// a token for each of them, and comes once it's whole.
+func (p enginePart) lostCall() bool {
+	said := strings.TrimSpace(p.thinking + p.content)
+	came := p.pieces + len(said) - utf8.RuneCountInString(said)
+	return p.finish == "length" && len(p.calls) == 0 && !p.circles && (said == "" || p.completion > len(said)/2+lostLeast && p.completion-came > lostLeast)
+}
+
+// lostLine has a model make that call again: how a long file goes in parts, with write_file among its tools (names), and what it had
+// thought on the way to its call. room is what its window has left.
+func lostLine(thought string, names []string, room int) string {
+	had := ""
+	if strings.TrimSpace(thought) != "" {
+		excerpt := thinkingExcerpt(thought, min(carryOnRead, room/2))
+		fence := tickFence(excerpt)
+		had = "\n\nWhat you had thought:\n" + fence + "\n" + excerpt + "\n" + fence
+		room -= estimateTokens(had)
+	}
+	line := lostMark + ": it was longer than the room you had left in your window. Nothing of it was done. Make it again in smaller parts"
+	if !slices.Contains(names, "write_file") {
+		return line + ", one call after another.]" + had
+	}
+	return line + fmt.Sprintf(`. A long file goes in several calls this time: write_file with its first part, about %d lines at most, then write_file with mode "append" for each part after that, until all of it is there. `+
+		`In a file that's already there, change only what has to change, with edit_file.]`, max(room/2/lineTokens/50*50, 50)) + had
+}
+
+// ---------- what one message may have made, used up ----------
+
+const (
+	// againMark begins the line that has a reply go on with a new allowance. Its answer goes along, since that says what's still to
+	// be made (goneOver). The page knows it by its start.
+	againMark = twinLineMark + "go on with it"
+	againLine = againMark + ": you can have as many pictures and models made again as this reply has had so far. Do what's still to be done, " +
+		"and answer the person once all of it is there. If nothing is left to do, give your answer again as it was.]"
+	againSays = "It had used up what one message may have made. It has as much again, and goes on…"
+)
+
+// asksOn says whether a step's line has the model go on with what it was at: with its answer, a call that was cut off, or all of it.
+func asksOn(line string) bool {
+	return strings.HasPrefix(line, enoughMark) || strings.HasPrefix(line, lostMark) || strings.HasPrefix(line, againMark)
+}
+
+// ---------- a chat with such a reply ----------
+
+// manySteps says whether a chat with a model in Ollama has a reply with more steps than one could have before it went on by itself.
+// Made as small as they go (compactRound) they may still take more than its window, where nothing but its words counted for a
+// summary: the next message would have ended in "too long". Every other chat counts as it always did. (manySteps in web/app.js.)
+func manySteps(sess *Session) bool {
+	return sess.Start.inOllama() && slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool {
+		n := 0
+		for _, r := range m.Rounds {
+			if len(r.Calls) > 0 {
+				n++
+			}
+		}
+		return n > loopRounds
+	})
+}

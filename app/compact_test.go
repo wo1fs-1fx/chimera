@@ -488,6 +488,16 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 	}
 	ended := chat(engine, 60) // of thinking that was ended only the line goes again (think_enough.go)
 	ended.Messages[1].Rounds = []ToolRound{{Thinking: words(2500), PickUp: enoughLine(words(2500), true, false, 8000)}}
+	// A model in Ollama that went on by itself has a reply of more than 60 steps (ollama_goes_on.go). One of 60 is an older chat, and an
+	// engine's had no such limit.
+	steps := func(n int, who string) *Session {
+		s := chat(&ChatStart{Engine: who, Tools: toolSetVersion}, 60)
+		for len(s.Messages[1].Rounds) < n {
+			s.Messages[1].Rounds = append(s.Messages[1].Rounds, s.Messages[1].Rounds[0])
+		}
+		return s
+	}
+	many := steps(61, ollamaEngine+"tiny:4b")
 	jobs := chat(engine, 60)
 	jobs.Messages[1].Rounds[0].Calls[0] = ToolCall{ID: "c1", Name: "job_results", Args: json.RawMessage(`{}`), Result: words(9000)}
 	cases := []pick{
@@ -510,6 +520,9 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 		{"next to nothing before its newest one", chat(engine, 300, 3000), 4},
 		{"jobs' answers, which go whole", jobs, 2},
 		{"a long thought that was ended", ended, 0},
+		{"a reply that went on by itself", many, 0},
+		{"one of as many steps as there were before", steps(60, ollamaEngine+"tiny:4b"), 0},
+		{"an engine's reply of as many", steps(90, "fake"), 2},
 	}
 	for _, c := range cases {
 		upto := 0
@@ -560,7 +573,7 @@ func TestCompactPicksWhatToSumUp(t *testing.T) {
 			t.Fatal(err)
 		}
 		alone := a.compactable(next.ID, "g1") == nil
-		if want := (next.Start == nil || next.Start.Engine == "") && next.Compact == nil || c.Chat == jobs; alone != want {
+		if want := (next.Start == nil || next.Start.Engine == "") && next.Compact == nil || c.Chat == jobs || c.Chat == many; alone != want {
 			t.Errorf("%s: something to sum up by itself: %v, want %v", c.What, alone, want)
 		}
 		tells = append(tells, told{c, alone})

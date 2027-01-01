@@ -3548,6 +3548,8 @@ type engineRun struct {
 	Painting bool
 	// Watch ends its thinking, step by step, for a model in Ollama (think_enough.go; nil: nothing does).
 	Watch *thinkWatch
+	// Step: it's a step of a run (generation.run). One that breaks stays an error, or its run would count it as done.
+	Step bool
 	// Permits is whom its tools ask before they reach past the chat's folder (permit.go; nil: nobody, so
 	// they don't).
 	Permits *permits
@@ -4347,6 +4349,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	if run.Painting && loop != nil {
 		loop.program.asksNothing()
 	}
+	if loop != nil {
+		loop.anew = ts.limitsAnew
+	}
 	over := func() bool { return lastWord || loop.over() } // no more tools in this reply
 	if spec.Ollama != nil {
 		r := *spec.Ollama
@@ -4444,6 +4449,43 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			File: ts.lastFile, Sum: ts.lastSum, Picture: ts.lastPic, Seen: ts.lastSeen, Saved: ts.lastSaved, Past: ts.pastNow, Web: ts.webNow, Undo: ts.lastUndo, from: ts.lastFrom, kept: ts.lastKept, read: ts.readNow, anew: ts.anew, partly: ts.partly}
 		loop.did(call)
 		return call, ctx.Err() == nil
+	}
+	// makeRoom makes what's sent smaller: earlier replies and this reply's rounds but the newest (engine_compact.go). used is
+	// what the window holds. It gives what it holds after that, or how the reply ends when it was stopped meanwhile.
+	makeRoom := func(used int) (int, *genEvent) {
+		small, savedChat := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics)
+		smallExtra, out := compactRounds(rounds, pics) // out: with what went before
+		if saved := savedChat + out - gone; saved > 256 {
+			if out-gone >= selfNotesRoom(window) && !run.Lent {
+				status("Its window is nearly full: having it write down what it needs from here on…")
+				notes, ok := m.writeNotes(rctx, e, place, spec, append(slices.Clone(base), extra...), rounds, toolDefs, run.Sampling, adopted, window, window-used-512, pics)
+				if rctx.Err() != nil {
+					ev := finish(enginePart{})
+					return used, &ev
+				}
+				emit(genEvent{Type: "round", Round: &notes})
+				rounds = append(rounds, notes)
+				smallExtra, out = compactRounds(rounds, pics)
+				saved = savedChat + out - gone - roundTokensWith(notes, pics)
+				if ok {
+					noted++
+				}
+				log.Printf("engines: %d tokens of %s's steps make way (it wrote itself notes first: %v)", saved, spec.Name, ok)
+			}
+			msgs, extra, gone = small, smallExtra, out
+			send := msgs
+			if note != "" {
+				send = withModelNote(msgs, note, line)
+			}
+			base = engineMessages(send, tools, pics)
+			used -= saved
+			sentEst -= saved
+			madeRoom++
+			roomSaved += saved
+			loop.forget()
+			status(fmt.Sprintf("Making room: taking earlier tool results and thinking out of what's sent (about %s tokens)…", fmtNum(saved)))
+		}
+		return used, nil
 	}
 	maxTok := min(budget, room)
 	// sit keeps the reply's place for its next request, which takes that many tokens of the window, and lets others on beside
@@ -4570,6 +4612,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				}
 				base = engineMessages(send, tools, pics)
 				sentEst -= saved
+				takes -= saved
+				maxTok = min(budget-written, window-takes-512)
 				madeRoom++
 				roomSaved += saved
 				loop.forget()
@@ -4583,12 +4627,18 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			extra = append(extra, roundMessagesWith(rec, pics)...)
 			rounds = append(rounds, rec)
 			sentEst += roundTokensWith(rec, pics)
+			takes += roundTokensWith(rec, pics)
 			status("Its call to one of its tools couldn't be read: asking for it again…")
 			continue
 		}
 		if failed != nil {
 			if failed.Type == "cancelled" {
 				failed.Tokens = written // the steps before it count
+			} else if loop.wentOn() && !run.Step {
+				// Later messages leave out a reply that's an error, and with one that has gone on that may be an hour's work: it ends
+				// where it is instead, and says why.
+				addNote("It broke off: " + strings.TrimSuffix(failed.Error, ".") + ".")
+				return finish(enginePart{})
 			}
 			return *failed
 		}
@@ -4616,7 +4666,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			final.WaitSecs = part.waitSecs
 		}
 		if enough = part.enough && rctx.Err() == nil; enough { // it has thought for long enough: it goes on without (think_enough.go)
-			most := min(carryOnRead, (window-sentEst-512)/2)
+			// The room it has goes by what its server had counted of the chat (takes). By Chimera's own count, which is a rough
+			// one, a step had 10,000 tokens left for a file where there were 16,000, and was cut off in it (Dec 31 2026).
+			most := min(carryOnRead, (window-takes-512)/2)
 			// Its thinking may have taken nearly all that the longest reply set in Settings allows, before the person asked for the
 			// answer: that comes all the same, in words and with nothing more done (promptThinking gives as much without tools).
 			if budget = nextBudget(budget, written, budget0, run.MaxTokens); budget-written < answerLeast {
@@ -4627,7 +4679,8 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			extra = append(extra, roundMessagesWith(rec, pics)...)
 			rounds = append(rounds, rec)
 			sentEst += roundTokensWith(rec, pics)
-			takes, maxTok = sentEst, min(budget-written, window-sentEst-512)
+			takes += roundTokensWith(rec, pics)
+			maxTok = min(budget-written, window-takes-512)
 			if maxTok < answerLeast {
 				addNote(fmt.Sprintf("%s's window was full after its thinking, so it never answered. %s, or ask it to go on.", spec.Name, spec.moreRoom()))
 				return finish(enginePart{finish: "length"})
@@ -4688,6 +4741,25 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					continue
 				}
 			}
+			// It ended since it had used up what one message may have made: it goes on with as much again (ollama_goes_on.go). This comes
+			// before whatever else there is at the end of a reply: what that's about isn't all there yet.
+			if tools && !over() && rctx.Err() == nil && part.finish != "length" && strings.TrimSpace(part.content) != "" && ts.assets.ranDry(rounds) {
+				now := part.prompt
+				if now <= 0 {
+					now = takes
+				}
+				rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: againLine}
+				more, next := nextBudget(budget, written, budget0, run.MaxTokens), now+roundTokensWith(rec, pics)
+				if left := min(more-written, window-next-512); left >= 1024 && loop.goesOn(onMade) {
+					ts.assets.allowAnew()
+					emit(genEvent{Type: "round", Round: &rec})
+					extra = append(extra, roundMessagesWith(rec, pics)...)
+					rounds = append(rounds, rec)
+					sentEst, takes, maxTok, budget = next, next, left, more
+					status(againSays)
+					continue
+				}
+			}
 			// Remus goes over what it made before the person gets it, and it goes on from what he found.
 			if run.Twin != nil && !over() && rctx.Err() == nil && part.finish != "length" && strings.TrimSpace(part.content) != "" {
 				folder := ""
@@ -4721,9 +4793,37 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					continue
 				}
 			}
+			// The call it was writing was longer than the room it had left, and is lost: it makes that again, in parts (ollama_goes_on.go).
+			lost := loop != nil && part.lostCall()
+			if lost && tools && !over() && rctx.Err() == nil && nextBudget(budget, written, budget0, run.MaxTokens)-written >= 1024 && loop.goesOn(onLost) {
+				used := part.prompt
+				if used <= 0 {
+					used = takes
+				}
+				if window-used-512 < workRoom(window) || loop.lost > 1 { // what it had looked up for it stays in view the first time, if it can
+					var end *genEvent
+					if used, end = makeRoom(used); end != nil {
+						return *end
+					}
+				}
+				rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: lostLine(part.thinking, kit.list(), window-used-512)}
+				budget = nextBudget(budget, written, budget0, run.MaxTokens)
+				takes = used + roundTokensWith(rec, pics)
+				if maxTok = min(budget-written, window-takes-512); maxTok < 1024 {
+					loop.on = loop.on[:len(loop.on)-1] // it can't after all
+					return finish(part)
+				}
+				emit(genEvent{Type: "round", Round: &rec})
+				extra = append(extra, roundMessagesWith(rec, pics)...)
+				rounds = append(rounds, rec)
+				sentEst += roundTokensWith(rec, pics)
+				enough = true // it has thought about this call already
+				status(lostSays)
+				continue
+			}
 			// It filled the room it had while still thinking: it sums up what it had worked
 			// out and goes on in a new request (pickup.go). Not a lent step: its asker's.
-			if lastWord || pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" ||
+			if lastWord || pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" || lost ||
 				loop != nil && run.MaxTokens > 0 && written >= run.MaxTokens-16 { // the longest reply set in Settings stopped it: the person's to raise
 				return finish(part)
 			}
@@ -4844,38 +4944,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		// Short of working room in the window at its ladder's top: what's sent is made smaller,
 		// earlier replies and this reply's rounds but the newest, and it goes on (engine_compact.go).
 		if left := window - used - 512; left < workRoom(window) && budget-written > left && window >= top {
-			small, savedChat := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics)
-			smallExtra, out := compactRounds(rounds, pics) // out: with what went before
-			if saved := savedChat + out - gone; saved > 256 {
-				if out-gone >= selfNotesRoom(window) && !run.Lent {
-					status("Its window is nearly full: having it write down what it needs from here on…")
-					notes, ok := m.writeNotes(rctx, e, place, spec, append(slices.Clone(base), extra...), rounds, toolDefs, run.Sampling, adopted, window, left, pics)
-					if rctx.Err() != nil {
-						return finish(enginePart{})
-					}
-					emit(genEvent{Type: "round", Round: &notes})
-					rounds = append(rounds, notes)
-					smallExtra, out = compactRounds(rounds, pics)
-					saved = savedChat + out - gone - roundTokensWith(notes, pics)
-					if ok {
-						noted++
-					}
-					log.Printf("engines: %d tokens of %s's steps make way (it wrote itself notes first: %v)", saved, spec.Name, ok)
-				}
-				msgs, extra, gone = small, smallExtra, out
-				send := msgs
-				if note != "" {
-					send = withModelNote(msgs, note, line)
-				}
-				base = engineMessages(send, tools, pics)
-				used -= saved
-				sentEst -= saved
-				madeRoom++
-				roomSaved += saved
-				loop.forget()
-				status(fmt.Sprintf("Making room: taking earlier tool results and thinking out of what's sent (about %s tokens)…", fmtNum(saved)))
-				maxTok = min(budget-written, window-used-512)
+			var end *genEvent
+			if used, end = makeRoom(used); end != nil {
+				return *end
 			}
+			maxTok = min(budget-written, window-used-512)
 		}
 		if room := min(lastWordRoom, window-used-512-estimateTokens(lastWordLine(written))); maxTok < 1024 && room >= 1024 && tools && !run.Lent &&
 			(run.MaxTokens <= 0 || written+1024 < run.MaxTokens) { // not where the person set the end
@@ -4900,13 +4973,14 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			return finish(enginePart{finish: "length"}) // its thinking went with the round
 		}
 		// A model in Ollama that's going in circles is asked for its last word, without tools (ollama_slips.go).
-		if line := loop.after(); line != "" {
+		if line := loop.after(window-used-512 >= workRoom(window)); line != "" {
 			rec := ToolRound{PickUp: line}
 			emit(genEvent{Type: "round", Round: &rec})
 			extra = append(extra, roundMessagesWith(rec, pics)...)
 			rounds = append(rounds, rec)
 			sentEst += roundTokensWith(rec, pics)
-			reading = "It's going in circles: having it answer with what it has…"
+			used += roundTokensWith(rec, pics)
+			reading = loop.says + ": having it answer with what it has…"
 		}
 		takes = used
 		phased(readPhase, reading)
@@ -4963,6 +5037,7 @@ type enginePart struct {
 	crowded             bool // and those had the rest of the window, so it had to stop
 	enough              bool // its thinking was ended, by the person when wanted (think_enough.go)
 	wanted              bool
+	pieces              int // the pieces a model in Ollama's thinking and words came in, a token each (lostCall, ollama_goes_on.go)
 }
 
 type engineCall struct {
