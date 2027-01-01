@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,7 +17,8 @@ import (
 // Hydra's way with several texts that need nothing from each other (hydra_way.go), like ten product texts or a quiz with
 // fifty questions. The chat's own model cuts the message into pieces and says what all of them keep to; whoever is free
 // takes the next (hydra_share.go); a program puts them under one another. Nobody writes all of it out again: that was what
-// made a long task slow.
+// made a long task slow. What a program is sure of in a piece goes back once (hydraSlips), and where pieces answer mails or the
+// like they're gone over as a pile's answers are (answered).
 
 func hydraPiecesWay() *hydraWay {
 	return &hydraWay{id: "pieces", name: "In pieces",
@@ -44,12 +46,20 @@ type hydraCut struct {
 	Keep   string        `json:"keep"`    // what every piece keeps to
 	Form   string        `json:"pattern"` // and how one of its things looks, "" where there's nothing to say
 	Pieces []*hydraPiece `json:"pieces"`
+
+	asked *pile // the mails or the like that the pieces answer, for a pile's checks; nil where they answer none (answered)
 }
 
 func (l *hydraLead) inPieces() hydraEnd {
 	cut, err := l.cutUp()
 	if err != nil {
 		return hydraEnd{Why: "It couldn't be cut into pieces: " + err.Error()}
+	}
+	if cut.asked = answered(l.goal); cut.asked != nil {
+		cut.asked.notes = l.lately // whom all of them may be for
+		if s, err := l.app.sessions.Get(l.run); err == nil {
+			cut.asked.notes += notesBlock(l.app.notesNow(s))
+		}
 	}
 	says := "One computer does all of it."
 	if n := len(cut.Pieces); n > 1 {
@@ -91,7 +101,7 @@ func (l *hydraLead) inPieces() hydraEnd {
 				if ctx.Err() != nil {
 					return "", ctx.Err()
 				}
-				l.says(said.Chat, strings.TrimSuffix(slips[0], "."))
+				l.says(said.Chat, strings.TrimSuffix(onlyWhy(slips[0]), "."))
 			}
 			return linkCites(said.Text, said.Hits), err
 		}, Done: func(text string) {
@@ -128,6 +138,9 @@ func (l *hydraLead) inPieces() hydraEnd {
 	if len(broken) > 0 {
 		end.Note = strings.TrimSpace(end.Note + " Breaks off in the middle: " + andList(broken) + ".")
 	}
+	if cut.asked != nil {
+		end.Note = strings.TrimSpace(end.Note + " " + cut.asked.stillWrong(cut.asked.answersIn(text), &ruleWatch{}))
+	}
 	end.Says = end.Note
 	l.phase("join", 0, "") // also with one missing: what's there is put together
 	return end
@@ -145,6 +158,33 @@ var (
 	// pictures may write it too, and what's found for it would stay with that step's chat.
 	picMark = regexp.MustCompile(`!\[[^\]\n]{1,200}\]\(\s*picture\s*\)[ \t]*`)
 )
+
+// oneMoreRe is a word that several of are called so with an s behind it.
+var oneMoreRe = regexp.MustCompile(`(?:mail|message|ticket|review|comment|letter|question|request|customer|order|note|post|text|case)$`)
+
+// answered is the mails, tickets or the like in a message that its pieces answer, as a pile for its checks alone. Whoever said that it's no pile
+// has the answers written in pieces, and nobody else looks at their language, at whom they greet and at the number that each has to name: of
+// thirty such replies four were in the wrong language, and one went to somebody else (Dec 31 2026). A few things will do where each has its
+// word, "Email 1". nil where there are none, or nothing that a program can check.
+func answered(goal string) *pile {
+	few := slices.DeleteFunc(listsOf(goal, 2), func(l textList) bool {
+		return l.Kind != "numbers" || !strings.ContainsFunc(l.Items[0].Name, unicode.IsLetter)
+	})
+	lists := append(listsIn(goal), few...)
+	slices.SortStableFunc(lists, func(a, b textList) int { return len(b.Items) - len(a.Items) })
+	for _, l := range lists {
+		says := pileSays{Pile: true, List: "A", One: "entry", Many: "entries", Form: pileText}
+		if one := strings.ToLower(strings.TrimRight(l.Items[0].Name, "0123456789 ")); l.callsThem(one) && l.Kind == "numbers" {
+			if says.One, says.Many = one, "of them"; oneMoreRe.MatchString(one) {
+				says.Many = one + "s"
+			}
+		}
+		if p, _ := newPile("", goal, []textList{l}, 0, says); p != nil && (len(p.rules) > 0 && p.written() || len(p.who) > 0) { // the request's own rules have numbers as well
+			return p
+		}
+	}
+	return nil
+}
 
 // linkCites has the numbers a piece cites lead to their pages. Each writer's own search numbers from 1, and the list of them
 // stays in that step's chat: put together, [1] would mean another page in each text, and none of them would be named.
@@ -328,7 +368,7 @@ What every piece keeps to:
 Your piece is number %d of %d, "%s":
 %s
 
-Write your piece alone, ready to stand between the others: no greeting, no word about pieces, nothing that belongs to another one.`, before, l.goal, cut.Keep, form, p.n, len(cut.Pieces), p.Title, p.Ask)
+Write your piece alone, ready to stand between the others: no words to the person who asked, no word about pieces, nothing that belongs to another one. A letter or an email in it has its own greeting.`, before, l.goal, cut.Keep, form, p.n, len(cut.Pieces), p.Title, p.Ask)
 }
 
 // has is whether a title is one of the things that belong in a piece.
@@ -342,6 +382,7 @@ func (p *hydraPiece) has(title string) bool {
 type hydraSlips struct {
 	twice, gone, others []string
 	open                string
+	wrong               []string // what a pile's checks say of its answers (answered)
 }
 
 func (c *hydraCut) slips(p *hydraPiece, text string) []string { return c.look(p, text).say() }
@@ -359,7 +400,7 @@ func (s hydraSlips) say() (slips []string) {
 	if s.open != "" {
 		slips = append(slips, fmt.Sprintf("It stops in the middle of a sentence: “%s”.", s.open))
 	}
-	return slips
+	return append(slips, s.wrong...)
 }
 
 func (c *hydraCut) look(p *hydraPiece, text string) (s hydraSlips) {
@@ -389,6 +430,10 @@ func (c *hydraCut) look(p *hydraPiece, text string) (s hydraSlips) {
 		}
 	}
 	s.open = openEnd(text)
+	if c.asked != nil {
+		got := c.asked.answersIn(text)
+		_, s.wrong = c.asked.faults(slices.Sorted(maps.Keys(got)), got, &ruleWatch{})
+	}
 	return s
 }
 
@@ -400,8 +445,18 @@ func (c *hydraCut) mends(p *hydraPiece, was, now string) bool {
 	switch {
 	case len(old.twice)+len(old.others) > 0:
 		least = len(was) / 3
-	case len(old.gone) > 0:
+	case len(old.gone)+len(old.wrong) > 0:
 		least = len(was) / 2
+	}
+	if c.asked != nil { // and no letter may be missing that was there, unless it's another piece's
+		there := c.asked.answersIn(now)
+		for i := range c.asked.answersIn(was) {
+			if _, ok := there[i]; !ok && !slices.ContainsFunc(c.Pieces, func(o *hydraPiece) bool {
+				return o != p && slices.ContainsFunc(o.Things, func(t string) bool { return c.asked.titledFor(t) == i })
+			}) {
+				return false
+			}
+		}
 	}
 	return len(now) > least && len(c.slips(p, now)) < len(old.say()) && !slices.ContainsFunc(p.Things, func(t string) bool {
 		return amongTitles(titlesIn(was), t) && !amongTitles(all, t)

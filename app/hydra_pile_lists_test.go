@@ -96,6 +96,17 @@ numbers 12 [1 "1" "1. text"] [12 "12" "12. text"]`},
 		{"parted by dashes, with words before and after", "Good or bad? For each review below.\n\n" + strings.TrimSuffix(lots(1, 9, "The one with a @.\n---\n"), "---\n") + "\nIn French, please.", `paragraphs 9 [1 "" "The one with a 1."] [9 "" "The one with a 9."]`},
 		{"JSON", "Translate the names:\n```json\n[" + strings.TrimSuffix(lots(1, 9, "{\"id\": @, \"name\": \"n@\"},\n "), ",\n ") + "]\n```\nKeep the ids.", `objects 9 [1 "1" "{\"id\": 1, \"name\": \"n1\"}"] [9 "9" "{\"id\": 9, \"name\": \"n9\"}"]`},
 		{"a line of JSON each", "Tag them.\n" + lots(1, 8, "{\"text\": \"t@\"}\n"), `objects 8 [1 "" "{\"text\": \"t1\"}"] [8 "" "{\"text\": \"t8\"}"]`},
+		{"rooms with a note, and those of another house", lots(1, 8, "Room @ (north): a bed\n") + "\nAnd in the other house:\n" + lots(1, 12, "Room @: two beds\n"), `numbers 8 [1 "Room 1" "Room 1 (north): a bed"] [8 "Room 8" "Room 8 (north): a bed"]
+numbers 12 [1 "Room 1" "Room 1: two beds"] [12 "Room 12" "Room 12: two beds"]`},
+		{"rooms of two houses, made alike", lots(1, 8, "Room @: a bed\n") + "\nAnd in the other house:\n" + lots(1, 12, "Room @: two beds\n"), `numbers 8 [1 "Room 1" "Room 1: a bed"] [8 "Room 8" "Room 8: a bed"]
+numbers 12 [1 "Room 1" "Room 1: two beds"] [12 "Room 12" "Room 12: two beds"]`},
+		{"only the first has a note", "Write it like this:\nMail 1 (Mia): yes\n\nMail 1 (late): a\n" + lots(2, 12, "Mail @: a\n"), `numbers 12 [1 "Mail 1" "Mail 1 (late): a"] [12 "Mail 12" "Mail 12: a"]`},
+		{"only the last has none", lots(1, 11, "Mail @ (Mia): a\n") + "Mail 12: a\n\nIn French, please.", `numbers 12 [1 "Mail 1" "Mail 1 (Mia): a"] [12 "Mail 12" "Mail 12: a"]`},
+		{"the last two have a note, and the first", "Mail 1 (late): a\n" + lots(2, 9, "Mail @: a\n") + "Mail 10 (again): a\nMail 11 (again): a\n", `numbers 11 [1 "Mail 1" "Mail 1 (late): a"] [11 "Mail 11" "Mail 11 (again): a"]`},
+		{"one is named in the middle of another", lots(1, 5, "Mail @ (Mia):\na\nMail 6: is what I mean\n\n") + lots(7, 12, "Mail @ (Mia):\nb\n\n"), `numbers 11 [1 "Mail 1" "Mail 1 (Mia):\na\nMail 6: is what I mean"] [12 "Mail 12" "Mail 12 (Mia):\nb"]`},
+		{"one with a note holds days, and the sixth has none", lots(1, 5, "Mail @ (Mia):\nDay 5: a\nDay 6: b\nDay 7: c\n") + "Mail 6: d\n" + lots(7, 9, "Mail @ (Mia): e\n"), `numbers 9 [1 "Mail 1" "Mail 1 (Mia):\nDay 5: a\nDay 6: b\nDay 7: c"] [9 "Mail 9" "Mail 9 (Mia): e"]`},
+		{"which is the sixth nobody can tell", lots(1, 5, "Mail @ (Mia):\nMail 5: a\nMail 6: b\n") + lots(7, 12, "Mail @ (Mia): e\n"), ""},
+		{"nor here", lots(1, 5, "Mail @ (Mia):\nMail 6: a\nMail 7: b\n") + lots(7, 12, "Mail @ (Mia): e\n"), ""},
 		{"data in a block", "Tag them.\n```\n" + lots(1, 8, "@. a line\n") + "```\nThanks.", `numbers 8 [1 "1" "1. a line"] [8 "8" "8. a line"]`},
 	} {
 		if got := listsSaid(c.text); got != c.want {
@@ -177,7 +188,7 @@ func TestTheRealRequestsLists(t *testing.T) {
 // lost when the lists are cut out. Three thousand requests put together by chance, each line with a word of its own.
 func TestNoWordOfARequestGetsLost(t *testing.T) {
 	r := rand.New(rand.NewPCG(27, 12))
-	makes := []string{"# head @", "## head @", "### Mail % @", "%. thing @", "%) thing @", "Mail %: @", "[%] @", "**%.** @", "- point @", "  - deeper @", "* star @", "| cell @ | b |", "|---|---|",
+	makes := []string{"# head @", "## head @", "### Mail % @", "%. thing @", "%) thing @", "Mail %: @", "Mail % (Mia): @", "Mail % (@)", "[%] @", "**%.** @", "- point @", "  - deeper @", "* star @", "| cell @ | b |", "|---|---|",
 		"---", "", "", "", "plain @", "Text @ goes on, and", "@ has % legs", "a line @:", "{\"id\": %, \"k\": \"@\"}", "[{\"id\": 1, \"k\": \"@\"},", "```", "```json", "```python", "@,b,c", "    code @", "%", "Übung % – @", "1. @"}
 	word := regexp.MustCompile(`w\d+x`)
 	cuts := 0
@@ -247,8 +258,9 @@ func TestNoWordOfARequestGetsLost(t *testing.T) {
 // the last thing, where nothing shows its end, what isn't in it is noted as what may belong to it.
 func TestAListIsCutRightOrNotAtAll(t *testing.T) {
 	r := rand.New(rand.NewPCG(12, 27))
-	heads := []string{"From: w\nSubject: w", "Q: w", "@. Thing w", "@) w", "[@] w", "Mail @: w", "## Mail @", "## @. Shop w", "**Text @**", "=== Text @ ===", "#@ w", "Question @", "- @. w", "### Shop w"}
-	inner := []string{"@. step w", "@) step w", "- point w", "  @. step w", "(@) w", "| w | @ |", "@ w", "* w", "Mail @: w", "# w", "**@.** w"}
+	heads := []string{"From: w\nSubject: w", "Q: w", "@. Thing w", "@) w", "[@] w", "Mail @: w", "## Mail @", "## @. Shop w", "**Text @**", "=== Text @ ===", "#@ w", "Question @", "- @. w", "### Shop w",
+		"Mail @ (w): w", "**Mail @ (w):** w", "Mail @ (w)", "Mail @ (w): w|Mail @: w", "Mail @: w|Mail @ (w): w"} // behind a |: how some of them are made
+	inner := []string{"@. step w", "@) step w", "- point w", "  @. step w", "(@) w", "| w | @ |", "@ w", "* w", "Mail @: w", "# w", "**@.** w", "Day @ (w): w"}
 	made := 0
 	word := func() string { made++; return fmt.Sprintf("w%dx", made) }
 	fill := func(s string, n int) string {
@@ -263,8 +275,14 @@ func TestAListIsCutRightOrNotAtAll(t *testing.T) {
 		if head == "### Shop w" && in == "# w" {
 			continue // sections with names under titles above them: nobody could tell
 		}
+		if strings.Contains(head, "|") && in == "Mail @: w" {
+			continue // nor here which of them are made otherwise, and which are lines in one
+		}
 		if r.IntN(3) == 0 { // rules before them
 			kind := inner[r.IntN(len(inner))]
+			if strings.Contains(head, "|") && kind == "Mail @: w" {
+				kind = "Rule @: w"
+			}
 			for k := range 1 + r.IntN(12) {
 				b.WriteString(fill(kind, k+1) + "\n")
 			}
@@ -275,7 +293,11 @@ func TestAListIsCutRightOrNotAtAll(t *testing.T) {
 		long := map[int]bool{} // how many paragraphs the things before the last have
 		for k := range n {
 			from = append(from, b.Len())
-			b.WriteString(fill(head, k+1))
+			its, other, _ := strings.Cut(head, "|")
+			if other != "" && r.IntN(4) == 0 {
+				its = other
+			}
+			b.WriteString(fill(its, k+1))
 			has, more := 1, r.IntN(parts+1)
 			if k == n-1 && r.IntN(5) == 0 {
 				more += 3 // the last one is the longest
@@ -616,7 +638,7 @@ func TestALongFileOfFieldsIsQuick(t *testing.T) {
 // paste, whose things are known, and a model that says the right things. A thousand of them were wrong on Dec 29 2026.
 func TestEveryThingKeepsItsOwnWords(t *testing.T) {
 	makes := []struct{ sep, above, make string }{ // sep: what stands between two of them, "" for an empty line or none. w is a word of its own, @ its number, # one that jumps
-		{"", "", "@. Is it w w?"}, {"", "", "@. The w broke, and I want w.\nIt was new."}, {"", "", "Mail @\nHello,\nmy w broke.\nBest, W"}, {"", "", "Order #: a w and a w."},
+		{"", "", "@. Is it w w?"}, {"", "", "@. The w broke, and I want w.\nIt was new."}, {"", "", "Mail @\nHello,\nmy w broke.\nBest, W"}, {"", "", "Mail @ (W): my w broke, and I want w."}, {"", "", "Mail @ (W)\nHello,\nmy w broke.\nBest, W"}, {"", "", "**Mail @ (W):** my w broke."}, {"", "", "Order #: a w and a w."},
 		{"", "", "From: W\nSubject: w\nMy w broke.\nBest, W"}, {"", "", "Name: W\nPrice: 3 €\nColor: w"}, {"", "", "- W w"}, {"", "", "- W w\n  it's w"}, {"\n", "", "- W w\n  Price: 3 €\n  Color: w"}, {"", "", "### W w\nIt sells w."},
 		{"", "", "W w\nPrice: 3 €\nColor: w"}, {"", "", "W night\nMarch @, 7 pm\nTown hall w"}, {"", "", "W w\nRooms: @\nIt's w."}, {"", "", "My w broke, and nobody answers w.\nStars: 4"},
 		{"", "", "Hello,\nmy w broke.\nThanks, W\nOrder #"}, {"", "", "A w is better than a w.\n- W W"}, {"", "", "W w\nMy w broke, and I want w."}, {"", "", "W w\n@,50 €"},

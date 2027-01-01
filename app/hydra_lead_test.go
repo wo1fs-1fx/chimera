@@ -911,6 +911,112 @@ func TestAPieceWithASlipGoesBack(t *testing.T) {
 	}
 }
 
+// Mails that a model takes for no pile are answered in pieces, and a program goes over each piece as it does over a pile's answers: one goes back
+// for an answer to somebody else, one for an answer in another language. What stays wrong is named under the reply.
+func TestPiecesThatAnswerSomebodyAreGoneOver(t *testing.T) {
+	a, o := switchApp(t)
+	names := []string{"Anna Keller", "Carlos Ruiz", "Ben Lund", "Sophie Moreau", "Tobias Hahn", "Anna Lake", "David Reed", "Amélie Petit", "Ida Berg"}
+	piece := func(from, to int, change ...string) string {
+		var all []string
+		for n := from; n <= to; n++ {
+			all = append(all, fmt.Sprintf("## Email %d (%s)\n\n%s\n\nMia", n, names[n-1], bagAnswers[n-1]))
+		}
+		return strings.NewReplacer(change...).Replace(strings.Join(all, "\n\n"))
+	}
+	var things []string
+	for i, who := range names {
+		things = append(things, fmt.Sprintf(`"Email %d (%s)"`, i+1, who))
+	}
+	cut := fmt.Sprintf(`{"title": "Nine replies", "keep": "k", "pattern": "## Email 1 (…)", "pieces": [{"title": "Emails 1 to 3", "things": [%s], "ask": "Answer 1 to 3."}, {"title": "Emails 4 to 6", "things": [%s], "ask": "Answer 4 to 6."}, {"title": "Emails 7 to 9", "things": [%s], "ask": "Answer 7 to 9."}]}`,
+		strings.Join(things[:3], ", "), strings.Join(things[3:6], ", "), strings.Join(things[6:], ", "))
+	for _, stubborn := range []bool{false, true} {
+		var mu sync.Mutex
+		var told []string
+		o.next(toolsSay(`{"why": "the rules are read for each", "pile": false}`), toolsSay(inPieces), toolsSay(cut))
+		o.answers = func(said string) string {
+			first := []string{"Hallo Tobias, das tut uns leid! Für die Bestellung #AB-4172 schicken wir Ihnen gleich eine neue Tasche, und die alte können Sie behalten.", "Hi Tobias, we're sorry about that! For order #AB-4172 we'll send you a new bag today, and you can keep the other one."}
+			last := []string{"Bonjour Amélie", "Bonjour Sophie"}
+			back := strings.HasPrefix(said, "A program went over your piece. ")
+			if back {
+				mu.Lock()
+				told = append(told, said)
+				mu.Unlock()
+				if !stubborn {
+					first, last = nil, nil
+				}
+			}
+			switch {
+			case strings.Contains(said, "Answer 1 to 3."):
+				return piece(1, 3)
+			case strings.Contains(said, "Answer 4 to 6.") || back && strings.Contains(said, "Email 5: "):
+				return piece(4, 6, first...)
+			}
+			return piece(7, 9, last...)
+		}
+		gen := hydraSends(t, a, chatReq{Message: bagOrder + "\n" + bagMails})
+		s, r := hydraDone(t, a, gen.sessionID)
+		if r == nil || r.Kind != "hydra-pieces" || r.State != "done" || len(r.Steps) != 4 {
+			t.Fatalf("%+v, %+v", r, s.Messages[1])
+		}
+		const sophie = "Email 8: it greets “Sophie”, a name from another email; the name in this one is Amélie Petit."
+		const english = "Email 5: it is in English, and the email is in German: the request wants it in the email's own language."
+		slices.Sort(told)
+		if len(told) != 2 || !strings.HasPrefix(told[0], "A program went over your piece. "+strings.TrimSuffix(english, ".")+`. Write it in German, as the email is: "`) || !strings.HasPrefix(told[1], "A program went over your piece. "+sophie+"\n\nSend the whole piece again") {
+			t.Errorf("stubborn %v: what went back is %q", stubborn, told)
+		}
+		rows := map[string]string{}
+		for _, st := range r.Steps {
+			rows[st.Title] = st.Says
+		}
+		want, note := map[string]string{"Emails 1 to 3": "", "Emails 4 to 6": "mended", "Emails 7 to 9": "mended"}, ""
+		if stubborn {
+			want["Emails 4 to 6"], want["Emails 7 to 9"] = strings.TrimSuffix(english, "."), strings.TrimSuffix(sophie, ".")
+			note = "2 emails still break a rule: 5 and 8. The first: " + strings.TrimPrefix(english, "Email 5: ")
+		}
+		for title, says := range want {
+			if rows[title] != says {
+				t.Errorf("stubborn %v: the row of %s says %q", stubborn, title, rows[title])
+			}
+		}
+		if m := s.Messages[1]; m.Note != note || !stubborn && m.Content != piece(1, 9) || stubborn && r.Says != note {
+			t.Errorf("stubborn %v: the note is %q, the block says %q, and the reply is\n%s", stubborn, m.Note, r.Says, m.Content)
+		}
+	}
+	// Somebody whom the chat has spoken of, or the notes, may be the one all of them are for, though one of the mails is from somebody called so.
+	for i, earlier := range []chatReq{{Message: "Sophie answers the phone here. Say hello to her."}, {Message: "Say hello to everybody."}} {
+		o.answers = nil
+		o.next(toolsSay("Hello!"))
+		gen := hydraSends(t, a, earlier)
+		if i == 1 {
+			if _, _, err := a.memory.Add("Sophie answers the phone in their shop.", "you", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		o.next(toolsSay(`{"why": "the rules are read for each", "pile": false}`), toolsSay(inPieces), toolsSay(cut))
+		o.answers = func(said string) string {
+			switch {
+			case strings.Contains(said, "A program went over"):
+				t.Errorf("it goes back:\n%s", said)
+			case strings.Contains(said, "Answer 1 to 3."):
+				return piece(1, 3)
+			case strings.Contains(said, "Answer 4 to 6."):
+				return piece(4, 6)
+			}
+			return piece(7, 9, "Bonjour Amélie", "Bonjour Sophie")
+		}
+		hydraSends(t, a, chatReq{SessionID: gen.sessionID, Message: bagOrder + "\n" + bagMails})
+		if s, r := hydraDone(t, a, gen.sessionID); r == nil || r.State != "done" || s.Messages[3].Note != "" {
+			t.Errorf("%q: %+v, %q", earlier.Message, r, s.Messages[len(s.Messages)-1].Note)
+		}
+	}
+	asked, _, _ := o.got()
+	for _, req := range asked[3:] {
+		if said := lastOf(req); strings.Contains(said, "Your piece is number") && !strings.Contains(said, "no words to the person who asked, no word about pieces, nothing that belongs to another one. A letter or an email in it has its own greeting.") {
+			t.Errorf("whoever writes a piece is told\n%s", said)
+		}
+	}
+}
+
 // Whoever rewrites something the chat has sees all of it, not its first lines.
 func TestHydraRewritesWhatItHasSeenWhole(t *testing.T) {
 	a, o := switchApp(t)

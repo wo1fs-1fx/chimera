@@ -79,6 +79,7 @@ type pileThing struct {
 	id    string     // what it goes by where that isn't its number alone: "A-17", "20b", "Mains 3" (hydra_pile_names.go)
 	own   string     // its number or code as it stands in the text, which two may have; "" when it's n
 	name  string     // what it's called, "" when it's only a number
+	by    string     // what stands in brackets behind its number, mostly who it's from: "Mia Berg"
 	under string     // the heading it stands under, where the pile is made of several lists
 	over  []pileOver // the headings halfway that it may stand under as well
 	text  string
@@ -86,6 +87,7 @@ type pileThing struct {
 	ai    bool                       // a line of it speaks to AI models (speaksToAI)
 
 	tongue string // the language it's written in, where its answer is held against that (hydra_pile_tongue.go)
+	author string // who it's from, where its text says so (hydra_pile_whose.go)
 }
 
 // pile is a request that is one, sized up.
@@ -137,6 +139,12 @@ type pile struct {
 	ids map[string]bool // what those go by that have more than a number (hydra_pile_names.go)
 
 	said []saying // the request's own sentences, each with what it's about (hydra_pile_rules.go)
+
+	who     map[string]bool // the names of those the things are from (hydra_pile_whose.go)
+	numbers struct {        // and of which kind the numbers they give are, and how they're made, for Number
+		kind int
+		made string
+	}
 }
 
 // tells is what whoever does something of it is told first, with the person's notes behind it, as in a chat.
@@ -164,8 +172,9 @@ type pileRule struct {
 	nearly bool // the request says "80 words" and not "at most"
 	Has    string
 	Names  string
-	Tongue bool // an answer is in its thing's own language (hydra_pile_tongue.go)
-	Stray  bool // it hasn't strayed into one that nobody uses or asked for (chatTongues)
+	Tongue bool   // an answer is in its thing's own language (hydra_pile_tongue.go)
+	Stray  bool   // it hasn't strayed into one that nobody uses or asked for (chatTongues)
+	Number string // it names the number its thing gives, which the request calls so: "order number" (hydra_pile_whose.go)
 }
 
 // pileMark is the field that holds a thing's number where the answers' own form has none: a program takes it out again.
@@ -537,7 +546,7 @@ func pileFrom(earlier, goal string, taken []textList, says pileSays, end thingEn
 	}
 	p.takeSaid()
 	p.also = p.aboutAll(says.Also)
-	p.rules, p.told = append(pileRules(says.Rules, p.common, p.fields, p.number), p.tongueRules()...), fieldLines(p.common, p.fields)
+	p.rules, p.told = append(pileRules(says.Rules, p.common, p.fields, p.number), p.sureRules()...), fieldLines(p.common, p.fields)
 	return p, ""
 }
 
@@ -675,6 +684,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 	}
 	if l.Kind == "numbers" {
 		p.nameByText()
+		p.nameInBrackets()
 	}
 	for k, it := range items { // "Mia Berg" says more than the whole of her row
 		if it.Title != "" {
@@ -682,6 +692,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		}
 	}
 	p.knowsMarks()
+	p.who = p.theirNames()
 	var b, asked strings.Builder // what every part gets, and the person's own words in it
 	says := func(s string) { b.WriteString(s); asked.WriteString(s) }
 	says(goal[:items[0].From])
@@ -732,12 +743,27 @@ func (p *pile) nameByText() {
 		if m == nil || more && m[2] == "" {
 			return
 		}
+		if in := namedRe.FindString(m[7]); in != "" && in != m[7] { // "(Mia Berg): Hi, …" is who it's from, and then its own words
+			return
+		}
 		if names[k] = strings.Trim(m[7], " \t*_#-–—:|"); names[k] == "" || utf8.RuneCountInString(names[k]) > pileNameMost {
 			return
 		}
 	}
 	for k := range names {
 		p.things[k].name = names[k]
+	}
+}
+
+// nameInBrackets notes what stands in brackets behind the numbers: "Email 1 (Mia Berg): Hi, …".
+func (p *pile) nameInBrackets() {
+	for k := range p.things {
+		line, _, _ := strings.Cut(p.things[k].text, "\n")
+		if m := pileNumberRe.FindStringSubmatch(line); m != nil {
+			if in := namedRe.FindStringSubmatch(m[7]); in != nil && utf8.RuneCountInString(in[1]+in[2]) <= pileNameMost {
+				p.things[k].by = strings.TrimSpace(in[1] + in[2])
+			}
+		}
 	}
 }
 

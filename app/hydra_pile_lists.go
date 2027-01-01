@@ -80,9 +80,9 @@ var (
 	// dataFences are the languages of a block that holds texts or data and no program.
 	dataFences    = map[string]bool{"": true, "text": true, "txt": true, "plain": true, "csv": true, "tsv": true, "json": true, "jsonl": true, "md": true, "markdown": true, "yaml": true}
 	pileHeadingRe = regexp.MustCompile(`^ {0,3}(#{1,6})[ \t]+(\S.*)$`)
-	// pileNumberRe is a line that begins with a number, as "17.", "Mail 17:", "## Mail 17", "[17]", "**Text 17**" or "17" alone
+	// pileNumberRe is a line that begins with a number, as "17.", "Mail 17:", "E-Mail 17:", "## Mail 17", "[17]", "**Text 17**" or "17" alone
 	// do: the spaces before it, a heading's marks, other marks, words, the number, marks, and what comes after.
-	pileNumberRe = regexp.MustCompile(`^( {0,3})(#{1,6}[ \t]+)?([^\p{L}\p{N}\s|]{0,6})[ \t]?((?:\p{L}[\p{L}'’]*[ .] ?){0,3}?)#?(\d{1,4})([^\p{L}\p{N}\s|]{0,6})(?:[ \t]+|$)(.*)$`)
+	pileNumberRe = regexp.MustCompile(`^( {0,3})(#{1,6}[ \t]+)?([^\p{L}\p{N}\s|]{0,6})[ \t]?((?:\p{L}[\p{L}'’-]*[ .] ?){0,3}?)#?(\d{1,4})([^\p{L}\p{N}\s|]{0,6})(?:[ \t]+|$)(.*)$`)
 	pileLabelRe  = regexp.MustCompile(`^ {0,3}(?:\*\*|__)?(\p{L}[\p{L}'’ -]{0,24}?)(?:\*\*|__)?:(?:\*\*|__)?(?:[ \t]+(.*))?$`)
 	pointRe      = regexp.MustCompile(`^( {0,3})([-*•·▪◦‣–—+])[ \t]+(\S.*)$`)
 	tableCutRe   = regexp.MustCompile(`^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$`)
@@ -119,14 +119,17 @@ func linesOfText(s string) []textLine {
 
 // listsIn is the lists of a text that hold pileLeast equal things or more, as they stand in it. One within a thing of
 // another isn't given.
-func listsIn(s string) []textList {
+func listsIn(s string) []textList { return listsOf(s, pileLeast) }
+
+// listsOf is those with so many things or more, as far as something shows them: lines and paragraphs that nothing marks count from pileLeast on.
+func listsOf(s string, least int) []textList {
 	lines := linesOfText(s)
 	held := make([]bool, len(lines)) // the lines that a list has already
 	var found, unsure []textList
 	add := func(lists []textList) {
 		for _, l := range lists {
 			if !l.unsure {
-				if len(l.Items) < pileLeast || len(l.Items) > pileMost || !equalThings(s, l) || l.torn(s) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
+				if len(l.Items) < least || len(l.Items) > pileMost || !equalThings(s, l) || l.torn(s) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
 					continue
 				}
 				if from, late, parted := l.late(lines); late && parted {
@@ -148,17 +151,17 @@ func listsIn(s string) []textList {
 			}
 		}
 	}
-	add(rowLists(s, lines, pileLeast))
-	add(objectLists(s, pileLeast))
-	add(slices.DeleteFunc(numberLists(lines, pileLeast), func(l textList) bool { return l.ofPoints(lines) }))
-	add(headingLists(lines, held, pileLeast))
-	points := pointLists(lines, held, pileLeast)
+	add(rowLists(s, lines, least))
+	add(objectLists(s, least))
+	add(slices.DeleteFunc(numberLists(lines, least), func(l textList) bool { return l.ofPoints(lines) }))
+	add(headingLists(lines, held, least))
+	points := pointLists(lines, held, least)
 	if l, ok := labelList(lines); ok && (l.unsure || equalThings(s, l)) && !slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) && f.from() < l.from() }) &&
 		!slices.ContainsFunc(points, func(p textList) bool { return p.hasIn(l) }) {
 		found = slices.DeleteFunc(found, func(f textList) bool { return f.crosses(l) }) // one within it has taken the line that begins the next of them
 		add([]textList{l})
 	}
-	add(pointLists(lines, held, pileLeast))
+	add(pointLists(lines, held, least))
 	add(plainLists(lines, held))
 	found = slices.DeleteFunc(slices.Clone(found), func(f textList) bool {
 		return slices.ContainsFunc(found, func(l textList) bool { return f.isFrameOf(l) })
@@ -435,12 +438,19 @@ func numberLists(lines []textLine, least int) []textList {
 		kind[key] = level
 	}
 	runs = inAnyOrder(lines, runs, all, alike, left)
+	var others []otherLine
+	for i, l := range lines {
+		if m := otherNumberRe.FindStringSubmatch(l.s); m != nil && l.fence >= 0 {
+			o := otherLine{line: i, level: len(m[1]), word: strings.ToLower(strings.TrimSpace(m[2]))}
+			o.n, _ = strconv.Atoi(m[3])
+			others = append(others, o)
+		}
+	}
 	var out []textList
 	for _, r := range runs {
-		if len(r.lines) < least {
+		if r.fill(lines, others, least); len(r.lines) < least {
 			continue
 		}
-		r.fill(lines)
 		end, last := len(lines), r.lines[len(r.lines)-1] // or where a list goes on in which this one stands: "2. The texts: 1. …" and then "3."
 		for _, o := range runs {
 			if k, _ := slices.BinarySearch(o.lines, last+1); o.lines[0] < r.lines[0] && k < len(o.lines) {
@@ -509,27 +519,95 @@ func (x numberLine) jumps(all []numberLine, alike []int, r *numberRun) bool {
 // mostApart is whether most things of a list stand after an empty line, the first left out: the request stands before that.
 func (r *numberRun) mostApart() bool { return 2*r.apart > len(r.lines)-1 }
 
-// otherNumberRe is a number at the beginning of a line with any word before it and any mark behind it: "SMS 6:", "7)", "7.Why".
-var otherNumberRe = regexp.MustCompile(`^ {0,3}(#{0,6})[ \t]*[^\p{L}\p{N}\s|#]{0,6}((?:\p{L}[\p{L}'’]*[ .] ?){0,3}?)#?(\d{1,4})[.:)\]*](?:[^\d]|$)`)
+// otherNumberRe is a number at the beginning of a line with any word before it and any mark behind it: "SMS 6:", "7)", "7.Why", or a note
+// in brackets: "Mail 6 (urgent):".
+var otherNumberRe = regexp.MustCompile(`^ {0,3}(#{0,6})[ \t]*[^\p{L}\p{N}\s|#]{0,6}((?:\p{L}[\p{L}'’-]*[ .] ?){0,3}?)#?(\d{1,4})(?:[.:)\]*](?:[^\d]|$)|[ \t]+` + bracketName + `)`)
+
+// otherLine is a line that begins with a number, made in any way (otherNumberRe).
+type otherLine struct {
+	line, level, n int
+	word           string
+}
 
 // fill takes in the things whose numbers are missing in the list since they're made a little otherwise: the "SMS 6" between the mails 5
-// and 7, "7)" or "7.Why" between "6." and "8.". They stand where they should, as the others do. The sixth point in a mail is none.
-func (r *numberRun) fill(lines []textLine) {
+// and 7, "7)" or "7.Why" between "6." and "8.". They stand where they should, as the others do. The sixth point in a mail is none. At either
+// end only the list's own word shows it: "Mail 9:" below "Mail 8 (Mia Berg):" would be a piece of that one, and nobody would answer it.
+func (r *numberRun) fill(lines []textLine, others []otherLine, least int) {
 	apart, made := r.mostApart(), strings.Split(r.key, "\x00")
+	finds := func(n, from, to int) int { // the line between those two with that number, -1 for none
+		at, _ := slices.BinarySearchFunc(others, from+1, func(o otherLine, line int) int { return o.line - line })
+		var in []otherLine
+		for _, o := range others[at:min(len(others), at+pileFar)] {
+			if o.line >= to {
+				break
+			}
+			if lines[o.line].fence == lines[r.lines[0]].fence && strconv.Itoa(o.level) == made[1] && (o.word == "") == (made[3] == "") {
+				in = append(in, o)
+			}
+		}
+		own, another, pieces := []int{}, -1, false
+		for k, o := range in {
+			if o.n != n || from >= 0 && lines[o.line-1].blank() != apart {
+				continue
+			}
+			before, after := 0, 0 // the numbers of its like around it: where the list has those already, it's a piece of another one
+			for _, x := range in[:k] {
+				if x.word == o.word {
+					before = x.n
+				}
+			}
+			for _, x := range slices.Backward(in[k+1:]) {
+				if x.word == o.word {
+					after = x.n
+				}
+			}
+			switch piece := before == n-1 && slices.Contains(r.ns, before) || after == n+1 && slices.Contains(r.ns, after); {
+			case o.word == made[3] && piece:
+				pieces = true
+			case o.word == made[3]:
+				own = append(own, o.line)
+			case !piece && another < 0:
+				another = o.line
+			}
+		}
+		switch inside := from >= 0 && to < len(lines); {
+		case inside && (len(own) > 1 || len(own) == 0 && pieces):
+			r.lost = true // it's one of those, or none
+			return -1
+		case len(own) > 0 && from < 0: // the nearest
+			return own[len(own)-1]
+		case len(own) > 0:
+			return own[0]
+		case inside:
+			return another
+		}
+		return -1
+	}
 	for k := 0; k+1 < len(r.ns); k++ {
 		if r.ns[k+1] <= r.ns[k]+1 {
 			continue
 		}
-		for i := r.lines[k] + 1; i < r.lines[k+1]; i++ {
-			m := otherNumberRe.FindStringSubmatch(lines[i].s)
-			if m == nil || lines[i].fence != lines[r.lines[k]].fence || lines[i-1].blank() != apart || strconv.Itoa(len(m[1])) != made[1] || (m[2] == "") != (made[3] == "") {
-				continue
-			}
-			if n, _ := strconv.Atoi(m[3]); n == r.ns[k]+1 {
-				r.lines, r.ns = slices.Insert(r.lines, k+1, i), slices.Insert(r.ns, k+1, n)
-				break
-			}
+		if i := finds(r.ns[k]+1, r.lines[k], r.lines[k+1]); i >= 0 {
+			r.lines, r.ns = slices.Insert(r.lines, k+1, i), slices.Insert(r.ns, k+1, r.ns[k]+1)
 		}
+	}
+	if made[3] == "" || 2*len(r.ns) < least { // the steps of a recipe, of which a text may have thousands
+		return
+	}
+	for {
+		last := len(r.ns) - 1
+		i := finds(r.ns[last]+1, r.lines[last], len(lines))
+		if i < 0 {
+			break
+		}
+		r.lines, r.ns = append(r.lines, i), append(r.ns, r.ns[last]+1)
+	}
+	for r.ns[0] > 1 && r.lines[0] > 0 && lines[r.lines[0]-1].blank() == apart { // above the first of all stands the request
+		i := finds(r.ns[0]-1, -1, r.lines[0])
+		if i < 0 {
+			break
+		}
+		r.lines, r.ns = slices.Insert(r.lines, 0, i), slices.Insert(r.ns, 0, r.ns[0]-1)
 	}
 }
 
@@ -592,11 +670,26 @@ func inAnyOrder(lines []textLine, runs []*numberRun, all []numberLine, alike map
 	return out
 }
 
-// startsWithMark says whether what comes after a number is parted from it by a mark: "Text 3 – On the hill".
+// startsWithMark says whether what comes after a number is parted from it by a mark, "Text 3 – On the hill", or is a name in brackets
+// (namedRe).
 func startsWithMark(s string) bool {
 	r, _ := utf8.DecodeRuneInString(s)
-	return strings.ContainsRune("-–—:|=*~>", r)
+	return strings.ContainsRune("-–—:|=*~>", r) || namedRe.MatchString(s)
 }
+
+// bracketName is a name or a note in brackets that are closed, with a colon, a dash or the end of the line right behind them. It may be
+// as long as it likes: a thing that isn't seen is swallowed by the one before it.
+const bracketName = `(?:\(((?:[^()]|\([^()]*\))+)\)|\[((?:[^\[\]]|\[[^\[\]]*\])+)\])[*_]{0,3}(?:\s*[:–—-]|\s*$)`
+
+// namedRe is that behind a thing's number: "Email 1 (Mia Berg): Hi, …". In "In 2024 (the first good year) we …" the sentence goes on.
+var namedRe = regexp.MustCompile(`^` + bracketName)
+
+// personName is what somebody is called, each word with a capital: "Mia Berg", also "Anna van der Berg" and "Dr. Lena Roth".
+const personName = `\p{Lu}[\p{L}'’.-]*(?: (?:(?:van|von|de|der|den|del|della|di|da|do|dos|das|du|la|le|el|al|bin|ten|ter|zu|y|e|af|av) ){0,2}\p{Lu}[\p{L}'’.-]*){0,3}`
+
+// fromFirstRe is who a thing is from, where it begins with that: "(Mia Berg): Hi, …" behind its number, "Mia Berg: Hi", "from Mia Berg: Hi",
+// "Mia Berg <mia@…>".
+var fromFirstRe = regexp.MustCompile(`^[\s*_"“>-]*(?:(?i:from|von|de|da|van) )?(?:[(\[](` + personName + `)(?:\s*[)\],;<]|\s+[–—-]\s)|(` + personName + `)[*_]{0,3}(?:\s*[:<(]|\s+[–—-]\s))`)
 
 // headingLists finds headings of one level with nothing above them in between: sections that have names and no numbers.
 // When most of that level stand in twos and threes, what's above them is a piece of theirs, and they are none. Neither
@@ -1196,7 +1289,7 @@ func plainIn(lines []textLine) []textList {
 	}
 	var out []textList
 	for _, b := range blocks {
-		if b = afterColon(b); len(b) < pileLeast || wrappedProse(b) || slices.ContainsFunc(b, func(l textLine) bool { return utf8.RuneCountInString(l.s) > pileLineIs }) {
+		if b = afterOrder(afterColon(b)); len(b) < pileLeast || wrappedProse(b) || slices.ContainsFunc(b, func(l textLine) bool { return utf8.RuneCountInString(l.s) > pileLineIs }) {
 			continue
 		}
 		l := textList{Kind: "lines"}
@@ -1427,6 +1520,19 @@ func afterColon(b []textLine) []textLine {
 		}
 	}
 	return b
+}
+
+// afterOrder leaves out the first line of a request that's too long for a thing, where each of those right below it begins with who it's from,
+// a number or a code, "Mia Berg: Hi, …" or "Mail 1 from Mia: Hi, …", and it doesn't: that's what is to be done with them. Any other long one
+// may be a thing itself, which nobody would answer.
+func afterOrder(b []textLine) []textLine {
+	its := func(l textLine) bool {
+		return fromFirstRe.MatchString(l.s) || pileNumberRe.MatchString(l.s) || leadID(l.s) != ""
+	}
+	if len(b) < 2 || b[0].from > 0 || utf8.RuneCountInString(b[0].s) <= pileLineIs || its(b[0]) || slices.ContainsFunc(b[1:], func(l textLine) bool { return !its(l) }) {
+		return b
+	}
+	return b[1:]
 }
 
 // partingLine is a line of dashes, stars or the like that parts what stands above it from what comes after.

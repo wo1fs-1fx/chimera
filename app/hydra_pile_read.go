@@ -581,8 +581,11 @@ func valueWords(v json.RawMessage) string {
 
 // breaks says which of the rules an answer breaks, each as a model is told of it.
 func (r pileRule) breaks(p *pile, a pileAnswer) string {
-	if r.Tongue || r.Stray {
+	switch {
+	case r.Tongue || r.Stray:
 		return r.otherTongue(p, a)
+	case r.Number != "":
+		return p.withoutNumber(r.Number, a)
 	}
 	said, what := a.text, "it"
 	var v json.RawMessage
@@ -816,6 +819,9 @@ func (p *pile) faults(things []int, got map[int]pileAnswer, w *ruleWatch) (bad [
 			why = []string{"is missing"}
 		default:
 			why = append(slices.Clone(a.broken), a.lacks...)
+			if b := p.wrongName(a); b != "" {
+				why = append(why, b)
+			}
 			for k, r := range p.rules {
 				if b := r.breaks(p, a); b != "" && w.holds(p, k) && w.slip(p, i, r, a) {
 					if r.Tongue || r.Stray {
@@ -884,6 +890,9 @@ func better(now, was pileAnswer, had bool, p *pile) bool {
 			}
 		}
 		if a.fails != "" {
+			n++
+		}
+		if p.wrongName(a) != "" {
 			n++
 		}
 		return n

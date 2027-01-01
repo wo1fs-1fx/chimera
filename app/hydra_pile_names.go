@@ -46,10 +46,12 @@ func (p *pile) here(i int) string {
 func (p *pile) callHere(i int) string { return upperFirst(p.one) + " " + p.here(i) }
 
 // heads is how a thing's answer is headed: "Customer 4711: Mia Berg", in a list "4711, Mia Berg", or its name alone where that
-// says all.
+// says all. What stands in brackets behind its number goes into a heading only: in a table "Claim 3" says more than "Dec 14, 2026".
 func (p *pile) heads(i int, listed bool) string {
 	th := p.things[i]
 	switch {
+	case th.name == "" && th.by != "" && !listed:
+		return p.callHere(i) + ": " + th.by
 	case th.name == "":
 		return p.callHere(i)
 	case th.own == "" || p.byPlace || containsWord(alikeText(th.name), alikeText(th.own)):

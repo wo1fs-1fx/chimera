@@ -134,16 +134,18 @@ var noItsTongueRe = regexp.MustCompile(`(?:^|[^\p{L}])(?:(?:all|all of them|ever
 // ofPeople is whether that wish is about what people speak, and the things are notes on them: "a card for each guest in their own
 // language". Where the things are mails it's what those are written in, "in the customer's language" as well.
 func (p *pile) ofPeople() bool {
-	if !ofPeopleRe.MatchString(alikeText(p.asked)) || writtenRe.MatchString(p.one) {
-		return false
-	}
+	return ofPeopleRe.MatchString(alikeText(p.asked)) && !p.written()
+}
+
+// written is whether the things are what people have written themselves.
+func (p *pile) written() bool {
 	own := 0
 	for _, th := range p.things {
 		if speaksRe.MatchString(th.text) {
 			own++
 		}
 	}
-	return 2*own < len(p.things)
+	return writtenRe.MatchString(p.one) || 2*own >= len(p.things)
 }
 
 // speaksRe is whoever writes themselves: they say "I", or ask. A customer's complaint does, and "Luis, my cousin from Madrid" doesn't.
