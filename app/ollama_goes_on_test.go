@@ -155,8 +155,8 @@ func TestWhenAReplyGoesOn(t *testing.T) {
 	if told := steps(l, 299, true); told != "" || anew != goesMost || len(l.on) != goesMost || l.on[3] != "after 240 steps" {
 		t.Errorf("299 steps: %q, its limits anew %d times, %v", told, anew, l.on)
 	}
-	if told := steps(l, 1, true); !strings.Contains(told, "you've gone back to them 300 times") || !l.over() {
-		t.Errorf("the 300th step: %q", told)
+	if told := steps(l, 1, true); !strings.Contains(told, "you've gone back to them 300 times") || !l.over() || l.says != "It's going in circles" {
+		t.Errorf("the 300th step: %q, %q", told, l.says)
 	}
 	if l = loop(); steps(l, 60, false) == "" {
 		t.Error("it goes on with no working room left in its window")
@@ -172,7 +172,7 @@ func TestWhenAReplyGoesOn(t *testing.T) {
 	l = loop()
 	steps(l, 60, true)
 	l.began = time.Now().Add(-goesEnd)
-	if told := steps(l, 1, true); !strings.Contains(told, "you've worked at it for two hours") || !l.over() || !strings.HasPrefix(strings.Join(l.notes(enginePart{}, 0, 0), " "), "Chimera had it go on once where it would have stopped: after 60 steps. tiny:4b had worked at it for two hours, so Chimera had it stop") {
+	if told := steps(l, 1, true); !strings.HasPrefix(told, lastWordMark+": you've worked at it for two hours. ") || l.says != "It has worked at it for two hours" || !l.over() || !strings.HasPrefix(strings.Join(l.notes(enginePart{}, 0, 0), " "), "Chimera had it go on once where it would have stopped: after 60 steps. tiny:4b had worked at it for two hours, so Chimera had it stop") {
 		t.Errorf("after two hours: %q, %q", told, l.notes(enginePart{}, 0, 0))
 	}
 	l = loop()
@@ -303,7 +303,7 @@ func TestACallThatIsCutOffAgainAndAgain(t *testing.T) {
 }
 
 // An answer in words that fills the window is no lost call, and ends as it did: one of ordinary words, also when several tokens come in one
-// piece, one full of figures, each digit of which is a token, and thinking.
+// piece, one full of figures, each digit of which is a token, one of letters that are several tokens each, and thinking.
 func TestAnAnswerThatFillsItsWindowIsNoLostCall(t *testing.T) {
 	o := newToolsOllama(t)
 	a, _ := toolsApp(t, o)
@@ -323,12 +323,15 @@ func TestAnAnswerThatFillsItsWindowIsNoLostCall(t *testing.T) {
 	word := func(i int) string { return fmt.Sprintf("w%d ", i) }
 	big := pieces(900, func(i int) string { return fmt.Sprintf("w%d x%d y%d ", i, i, i) }, false)
 	big.lines[900] = endLineOf("length", 100, 2700)
+	faces := pieces(800, func(i int) string { return string(rune(0x1F600 + i*i%61)) }, false)
+	faces.lines[800] = endLineOf("length", 100, 3200)
 	for name, c := range map[string]struct {
 		next toolsReply
 		note string
 	}{
 		"words":    {pieces(3000, word, false), "It stopped where its window filled up. Ask it to go on."},
 		"pieces":   {big, "It stopped where its window filled up. Ask it to go on."},
+		"letters":  {faces, "It stopped where its window filled up. Ask it to go on."},
 		"figures":  {pieces(3000, digit, false), "It stopped where its window filled up. Ask it to go on."},
 		"thinking": {pieces(900, digit, true), "It was still thinking when its window filled up, so it never answered. Turn Thinking off for this model and send it again."},
 	} {

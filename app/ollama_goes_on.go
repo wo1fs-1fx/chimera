@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -109,15 +110,17 @@ const (
 )
 
 // lostCall says whether a request ended in the middle of a call. All there is to tell by is that it wrote more tokens than there are
-// words: more than one for every two bytes (36 whole replies had 2.6 to 4.4 bytes a token), and more than came in pieces, which is
-// one for each token. A table of figures, where each digit is a token, comes in as many pieces.
+// words: more than one for every two bytes (36 whole replies had 2.6 to 4.4 bytes a token), and more than came. Each token comes in a
+// piece of its own, so a table of figures, where each digit is one, has as many pieces. Only a letter of several bytes may have taken
+// a token for each of them, and comes once it's whole.
 func (p enginePart) lostCall() bool {
-	n := len(strings.TrimSpace(p.thinking + p.content))
-	return p.finish == "length" && len(p.calls) == 0 && !p.circles && (n == 0 || p.completion > n/2+lostLeast && p.completion-p.pieces > lostLeast)
+	said := strings.TrimSpace(p.thinking + p.content)
+	came := p.pieces + len(said) - utf8.RuneCountInString(said)
+	return p.finish == "length" && len(p.calls) == 0 && !p.circles && (said == "" || p.completion > len(said)/2+lostLeast && p.completion-came > lostLeast)
 }
 
-// lostLine has a model make that call again: what it had thought on the way to it, and with write_file among its tools (names) how a long file goes in parts.
-// room is what its window has left.
+// lostLine has a model make that call again: how a long file goes in parts, with write_file among its tools (names), and what it had
+// thought on the way to its call. room is what its window has left.
 func lostLine(thought string, names []string, room int) string {
 	had := ""
 	if strings.TrimSpace(thought) != "" {

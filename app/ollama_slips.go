@@ -39,7 +39,8 @@ type ollamaLoop struct {
 	fresh   bool     // this round had a call that was run
 	good    bool     // and one that went well
 	last    bool     // it was asked for its last word: no more tools
-	why     string   // for the person: why it was
+	why     string   // for the person: why it was,
+	says    string   // and how the status line begins then
 	cutAt   int      // how many rounds there were when what's sent was last cut
 	asked   string   // the person's newest message
 	web     bool     // it can look things up on the web
@@ -294,7 +295,7 @@ func (l *ollamaLoop) after(roomy bool) string {
 	} else {
 		l.errors++
 	}
-	l.fresh, l.good = false, false
+	l.fresh, l.good, l.says = false, false, "It's going in circles"
 	told := ""
 	switch {
 	case l.last:
@@ -305,7 +306,7 @@ func (l *ollamaLoop) after(roomy bool) string {
 		l.why = fmt.Sprintf("The last %d things %s tried all went wrong", loopErrors, l.name)
 		told = fmt.Sprintf("the last %d things you tried all went wrong", loopErrors)
 	case l.wentOn() && time.Since(l.began) >= goesEnd:
-		l.why, told = l.name+" had worked at it for two hours", "you've worked at it for two hours"
+		l.why, l.says, told = l.name+" had worked at it for two hours", "It has worked at it for two hours", "you've worked at it for two hours"
 	case l.rounds-l.from >= loopRounds:
 		if roomy && l.goesOn(fmt.Sprintf(onSteps, l.rounds)) {
 			return ""

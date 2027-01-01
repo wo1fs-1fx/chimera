@@ -4980,7 +4980,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			rounds = append(rounds, rec)
 			sentEst += roundTokensWith(rec, pics)
 			used += roundTokensWith(rec, pics)
-			reading = "It's going in circles: having it answer with what it has…"
+			reading = loop.says + ": having it answer with what it has…"
 		}
 		takes = used
 		phased(readPhase, reading)
