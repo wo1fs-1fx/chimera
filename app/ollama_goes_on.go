@@ -145,6 +145,9 @@ const (
 
 	lostLeast  = 256 // tokens that nobody has seen: so many such a call has at the least
 	lineTokens = 25  // about what a line of a page takes
+	// lostRoom is the most that call may take the next time. It's to come in parts then, and one that never ends, in a model that writes
+	// the same line over and over, would have the computer for another hour each time, with nothing to see (124,000 tokens on a Mac Studio).
+	lostRoom = 32_768
 )
 
 // lostCall says whether a request ended in the middle of a call. All there is to tell by is that it wrote more tokens than there are
@@ -182,6 +185,30 @@ func lostLine(thought string, names []string, room int) string {
 		`In a file that's already there, change only what has to change, with edit_file.]`, max(room/2/lineTokens/50*50, 50)) + had
 }
 
+// ---------- its window full, and no answer yet ----------
+
+const (
+	// fullMark begins the line that asks a reply for its last word whose window filled up before it had answered (asksLast in engines.go).
+	// The page knows it by its start.
+	fullMark = lastWordMark + ": your window filled up"
+	fullSays = "Its window filled up before it had answered: having it finish with what it has…"
+)
+
+// whenFullLine asks for that: it was thinking, or in the middle of a call, which is lost.
+func whenFullLine(lost bool) string {
+	return fullMark + map[bool]string{true: " in the middle of a call, so nothing of that one was done", false: " while you were still thinking"}[lost] +
+		". Answer the person now, in words, with what there is: what you made and where it is, what you found, and plainly what's left to do. " +
+		"Don't say anything was done unless a result above says it was. They can ask you to go on.]"
+}
+
+// fullNote is the reply's note on that.
+func fullNote(name string, lost bool) string {
+	if lost {
+		return name + " ran out of room in the middle of a call to one of its tools, so nothing of that call was done, and Chimera asked it to finish with what it had. Ask it to go on, in smaller steps."
+	}
+	return name + "'s window filled up while it was still thinking, so Chimera asked it to finish with what it had. Ask it to go on if there's more to do."
+}
+
 // ---------- what one message may have made, used up ----------
 
 const (
@@ -212,29 +239,33 @@ func (gen *generation) answerStands(final genEvent) {
 	}
 }
 
-// asksOn says whether a step's line has the model go on with what it was at: with its answer, a call that was cut off, or all of it.
+// asksOn says whether a step's line has the model go on with what it was at: with its answer, a call that was cut off, or all of it. So does
+// the one that asks for its last word: over the next message it would forbid the tools for that one, too.
 func asksOn(line string) bool {
-	return strings.HasPrefix(line, enoughMark) || strings.HasPrefix(line, lostMark) || strings.HasPrefix(line, againMark)
+	return strings.HasPrefix(line, enoughMark) || strings.HasPrefix(line, lostMark) || strings.HasPrefix(line, againMark) || strings.HasPrefix(line, lastWordMark)
 }
 
 // ---------- a chat with such a reply ----------
 
-// manySteps says whether a chat with a model in Ollama has a reply with more steps than one could have before it went on by itself.
-// Made as small as they go (compactRound) they may still take more than its window, where nothing but its words counted for a
-// summary: the next message would have ended in "too long". Every other chat counts as it always did, also one that an engine wrote
-// such a reply in: those steps aren't sent to another model (keepsReplyWork). (sumsAlone in web/app.js.)
+// manySteps says whether a chat with a model in Ollama has more steps than one reply could have before it went on by itself, in one reply
+// or in all of them. Made as small as they go (compactRound) they may still take more than its window, where nothing but its words counted
+// for a summary: the next message, and each one after it, would have ended in "too long" (in a 32K window that was so after 72 steps in
+// three replies, Jan 1 2027). Every other chat counts as it always did, also one that an engine wrote those in: its steps aren't sent to
+// another model (keepsReplyWork). (sumsAlone in web/app.js.)
 func manySteps(sess *Session) bool {
-	st := sess.Start
-	return st.inOllama() && slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool {
+	st, n := sess.Start, 0
+	if !st.inOllama() {
+		return false
+	}
+	for _, m := range sess.Messages {
 		if !keepsReplyWork(m, []string{strings.TrimPrefix(st.Engine, ollamaEngine)}, st.ToolsSince) {
-			return false
+			continue
 		}
-		n := 0
 		for _, r := range m.Rounds {
 			if len(r.Calls) > 0 {
 				n++
 			}
 		}
-		return n > loopRounds
-	})
+	}
+	return n > loopRounds
 }

@@ -253,6 +253,13 @@ check(page.chatParts(true, true).thinking === Math.floor(lostLine.length / 3) + 
 put([user("go"), reply("", { status: "cancelled", rounds: [lostRound] })]);
 p = page.chatParts(true, true);
 check(p.thinking === 0 && p.replies === 0, `nothing of a reply that was stopped there either: ${JSON.stringify(p)}`);
+// Nor does the line that asks for its last word, which would forbid the tools over the next message. With that word there it goes along.
+const lastRound = { pick_up: "[Chimera: no more tools in this reply: you've gone back to them 60 times. Answer the person now, in words.]", calls: [] };
+put([user("go"), reply("", { status: "cancelled", rounds: [lastRound] })]);
+p = page.chatParts(true, true);
+check(p.thinking === 0 && p.replies === 0, `nothing of a reply that was stopped at its last word: ${JSON.stringify(p)}`);
+put([user("go"), reply("Half of it.", { rounds: [lastRound] })]);
+check(page.chatParts(true, true).thinking === Math.floor(lastRound.pick_up.length / 3) + 64, `with its last word the line goes along: ${page.chatParts(true, true).thinking}`);
 // An answer that was gone over goes again with the line about it, till room is made of an earlier one's (twins_tools.go).
 const overRound = { thinking: "Hm. ".repeat(30), text: "The boat leaves at nine. ".repeat(20), pick_up: "[Chimera: before the person gets this, Remus has gone over it. He found one thing.]", calls: [] };
 const overTokens = Math.floor((overRound.thinking.length + overRound.text.length) / 3) + 64;

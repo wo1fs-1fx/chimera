@@ -4014,6 +4014,7 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: your reply was empty") ? "Its reply came back empty, so Chimera asked it once more" // a model in Ollama with its tools (ollama_slips.go)
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply: it has written") ? "It had written as much as one reply can, so Chimera had it finish and answer" // engines.go's lastWordLine
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply: you've worked at it for two hours") ? "It had worked at it for two hours, so Chimera had it stop and answer" // ollama_goes_on.go
+      : String(r.pick_up).startsWith("[Chimera: no more tools in this reply: your window filled up") ? "Its window filled up before it had answered, so Chimera had it finish with what it had" // ollama_goes_on.go
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply") ? "It was going in circles with its tools, so Chimera had it stop and answer"
       : String(r.pick_up).startsWith("[Chimera: your window was nearly full") ? "Its window was nearly full, so it wrote down what it needed before Chimera made room" // engine_notes.go
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
@@ -7744,7 +7745,7 @@ const argsLen = ((seen) => (a) => { if (!a || typeof a !== "object") return JSON
 const goneOver = (r) => !!r.text && String(r.pick_up || "").startsWith("[Chimera: before the person gets this, ");
 // Of thinking that was ended, and of a call that was cut off, only the line goes again, without what it had thought. When the reply was
 // stopped right after a line that has it go on, not even that goes: an answer before it does (enoughAlone and sentRounds in think_enough.go).
-const wasEnough = (r) => /^\[Chimera: (?:that was enough thinking for this step|your last call was cut off|before the person gets this, go on with it)/.test(r.pick_up || "");
+const wasEnough = (r) => /^\[Chimera: (?:that was enough thinking for this step|your last call was cut off|no more tools in this reply|before the person gets this, go on with it)/.test(r.pick_up || "");
 const pickUpSent = (r) => (wasEnough(r) ? r.pick_up.replace(/\]\n\n[^]*$/, "]") : r.pick_up);
 // (What a stopped reply's last step says of the facts that were being looked up for it asks for nothing: that goes.)
 const sentRounds = (m) => { const all = m.rounds || []; let n = all.length; if ((m.content || "").trim() || !n) return all; if (/^\[Chimera: that reply ended before you heard/.test(all[n - 1].pick_up || "")) return [...sentRounds({ ...m, rounds: all.slice(0, -1) }), all[n - 1]]; while (n && wasEnough(all[n - 1])) if (goneOver(all[--n])) return [...all.slice(0, n), { ...all[n], pick_up: "" }]; return all.slice(0, n); };
@@ -8065,13 +8066,14 @@ function compactPlan(k) {
 const manySteps = (m) => (m.rounds || []).filter((r) => (r.calls || []).length).length > 60;
 // sumsAlone says whether there's something for Chimera to sum up by itself before your next message, once a chat no
 // longer fits (compact.go's compactable): 2,000 tokens or more after its first message, without the replies' work, but
-// for results that go whole, and for the steps of its own model in Ollama when that made very many (another model's aren't
-// sent: keepsReplyWork in chat_notes.go). A shorter chat goes as it is.
+// for results that go whole, and for the steps of its own model in Ollama when those are very many, in one reply or in all of them
+// (manySteps in ollama_goes_on.go; another model's aren't sent: keepsReplyWork in chat_notes.go). A shorter chat goes as it is.
 function sumsAlone() {
   const els = $$("#messages .msg").filter((el) => el._m && el._m.status !== "pending"), plan = compactPlan(0), cs = railSess();
   if (!plan || plan.done) return false;
   const since = Date.parse(((cs && cs.start) || {}).tools_since);
-  if (cs && els.some((el) => manySteps(el._m) && cs.note_for === `ollama:${el._m.model}` && !(Date.parse(el._m.at) < since))) return true;
+  const own = els.filter((el) => cs && cs.note_for === `ollama:${el._m.model}` && !(Date.parse(el._m.at) < since)).flatMap((el) => el._m.rounds || []);
+  if (own.filter((r) => (r.calls || []).length).length > 60) return true;
   const whole = els.slice(1).flatMap((el) => el._m.rounds || []).flatMap((r) => r.calls || []).filter((c) => !c.error && STAYS_WHOLE.includes(c.name));
   return spanTokens(els, 1, plan.upto, false) + whole.reduce((n, c) => n + Math.floor((c.result || "").length / 3), 0) >= 2 * COMPACT_LEAST;
 }

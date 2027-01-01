@@ -343,10 +343,16 @@ func (l *ollamaLoop) notes(part enginePart, most, written int) []string {
 	}
 	if part.finish == "length" && part.prompt+part.completion > 0 {
 		lost := part.lostCall() // a call that's cut off is thrown away, without a word
-		if lost && (most <= 0 || written < most-16) {
+		none := !lost && strings.TrimSpace(part.content) == ""
+		switch byWindow := most <= 0 || written < most-16; {
+		case lost && byWindow:
 			out = append(out, l.name+" ran out of room while it was writing a call to one of its tools, so that call was lost. Ask it to go on, in smaller steps.")
-		} else {
-			out = append(out, cutNote(!lost && strings.TrimSpace(part.content) == "", most, written))
+		case none && byWindow && (l.mending || slices.Contains(l.on, onMade)): // the person has the answer it gave before (answerStands)
+			out = append(out, "Its window filled up while it was still going over its answer, so you have the one it had given before that.")
+		case none && byWindow && l.rounds > 0: // (sent again, all its steps did would be done anew)
+			out = append(out, "It was still thinking when its window filled up, so it never answered. What it did with its tools is above: ask it to go on, and it carries on from there.")
+		default:
+			out = append(out, cutNote(none, most, written))
 		}
 	}
 	if l.program.claimsStill(part.content, l.made > 0) {

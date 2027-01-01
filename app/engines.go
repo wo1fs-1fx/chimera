@@ -4562,10 +4562,13 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	enough := false                 // it goes on from thinking that was ended, and thinks no more in this step (think_enough.go)
 	bare := false                   // its last word is asked for without its tools. (An engine has them still: so its server keeps what it has read.)
 	// finishes asks a reply that has written as much as one can for its last word, when its window has room for that. rec is the step
-	// that ends with the line which says so, used what the window holds, and steps how many there were.
-	finishes := func(rec ToolRound, used, steps int) bool {
+	// that ends with the line which says so, used what the window holds, and steps how many there were. wraps does it for any reason.
+	wraps := func(rec ToolRound, used int, note, says string) bool {
 		room := min(lastWordRoom, window-used-512-estimateTokens(rec.PickUp))
-		if room < 1024 || !tools || run.Lent || run.MaxTokens > 0 && written+1024 >= run.MaxTokens { // (not where the person set the end)
+		if run.MaxTokens > 0 {
+			room = min(room, run.MaxTokens-written-1) // (not where the person set the end)
+		}
+		if room < 1024 || !tools || run.Lent {
 			return false
 		}
 		emit(genEvent{Type: "round", Round: &rec})
@@ -4573,10 +4576,35 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		rounds = append(rounds, rec)
 		sentEst += roundTokensWith(rec, pics)
 		lastWord, bare, budget, maxTok, takes = true, loop != nil, written+room, room, used+roundTokensWith(rec, pics)
-		addNote(fmt.Sprintf("%s had written as much as one reply can (%s tokens in %s), so Chimera asked it to finish with what it had. Ask it to go on if there's more to do.",
-			spec.Name, fmtNum(written), countOf(steps, "step", "steps")))
-		phased("", "It has written as much as one reply can: having it finish with what it has…")
+		addNote(note)
+		phased("", says)
 		return true
+	}
+	finishes := func(rec ToolRound, used, steps int) bool {
+		return wraps(rec, used, fmt.Sprintf("%s had written as much as one reply can (%s tokens in %s), so Chimera asked it to finish with what it had. Ask it to go on if there's more to do.",
+			spec.Name, fmtNum(written), countOf(steps, "step", "steps")), "It has written as much as one reply can: having it finish with what it has…")
+	}
+	// asksLast asks a model in Ollama for its last word where its window filled up before it had answered, in its thinking or in a call
+	// (lost), and its steps did something: such a reply had ended without a word, an hour's work behind it (Jan 1 2027). Room is made for
+	// that once more, and it doesn't think about it. An answer it had given before stands instead. It says whether it's asked, and gives
+	// how the reply ends when it was stopped meanwhile.
+	asksLast := func(part enginePart, lost bool) (bool, *genEvent) {
+		if loop == nil || loop.rounds == 0 || over() || rctx.Err() != nil || part.finish != "length" || !lost && strings.TrimSpace(part.content) != "" ||
+			run.MaxTokens > 0 && written+1024 >= run.MaxTokens || slices.ContainsFunc(rounds, ToolRound.goneOver) {
+			return false, nil
+		}
+		used := part.prompt
+		if used <= 0 {
+			used = takes
+		}
+		if window-used-512 < lastWordRoom {
+			var end *genEvent
+			if used, end = makeRoom(used); end != nil {
+				return false, end
+			}
+		}
+		enough = wraps(ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: whenFullLine(lost)}, used, fullNote(spec.Name, lost), fullSays)
+		return enough, nil
 	}
 	for round := 0; ; round++ {
 		if end := sit(takes, crowded); end != nil {
@@ -4661,9 +4689,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if failed != nil {
 			if failed.Type == "cancelled" {
 				failed.Tokens = written // the steps before it count
-			} else if loop.wentOn() && !run.Step {
-				// Later messages leave out a reply that's an error, and with one that has gone on that may be an hour's work: it ends
-				// where it is instead, and says why.
+			} else if (loop.wentOn() || loop != nil && lastWord) && !run.Step {
+				// Later messages leave out a reply that's an error, and with one that has gone on, or was asked for its last word, that
+				// may be an hour's work: it ends where it is instead, and says why.
 				addNote("It broke off: " + strings.TrimSuffix(failed.Error, ".") + ".")
 				final.broke = true
 				return finish(enginePart{})
@@ -4845,11 +4873,16 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 						return *end
 					}
 				}
-				rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: lostLine(part.thinking, kit.list(), window-used-512)}
+				rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: lostLine(part.thinking, kit.list(), min(window-used-512, lostRoom))}
 				budget = nextBudget(budget, written, budget0, run.MaxTokens)
 				takes = used + roundTokensWith(rec, pics)
-				if maxTok = min(budget-written, window-takes-512); maxTok < 1024 {
+				if maxTok = min(budget-written, window-takes-512, lostRoom); maxTok < 1024 {
 					loop.on = loop.on[:len(loop.on)-1] // it can't after all
+					if asked, end := asksLast(part, true); end != nil {
+						return *end
+					} else if asked {
+						continue
+					}
 					return finish(part)
 				}
 				emit(genEvent{Type: "round", Round: &rec})
@@ -4864,6 +4897,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			// out and goes on in a new request (pickup.go). Not a lent step: its asker's.
 			if lastWord || pickUps >= pickUpMax || run.Lent || part.finish != "length" || rctx.Err() != nil || strings.TrimSpace(part.content) != "" || lost ||
 				loop != nil && run.MaxTokens > 0 && written >= run.MaxTokens-16 { // the longest reply set in Settings stopped it: the person's to raise
+				if asked, end := asksLast(part, lost); end != nil {
+					return *end
+				} else if asked {
+					continue
+				}
 				return finish(part)
 			}
 			now := part.prompt // what was sent, as its server counts it
@@ -4879,6 +4917,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			read := min(pickUpRead, window-now-512-pickUpSum)
 			if read < pickUpLeast || estimateTokens(part.thinking) < pickUpLeast {
+				if asked, end := asksLast(part, false); end != nil {
+					return *end
+				} else if asked {
+					continue
+				}
 				return finish(part)
 			}
 			status("It filled the room it had while still thinking: having it sum up what it had worked out, to go on from there…")
@@ -4888,6 +4931,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				return finish(enginePart{})
 			}
 			if failed != "" || summary == "" {
+				if asked, end := asksLast(part, false); end != nil {
+					return *end
+				} else if asked {
+					continue
+				}
 				if failed == "" {
 					failed = "its summary came back empty"
 				}

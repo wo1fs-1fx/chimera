@@ -658,8 +658,8 @@ func (a *App) compactPartOf(sess *Session, keep int, by compactBy) (compactPart,
 
 // sentWhole is about what the tool rounds of messages 1 to upto still take once room is made for a
 // reply: results that go whole however long (staysWhole, such as jobs' answers), which a summary
-// then stands for. An engine's chat with tools has them; compactBefore counts the words alone. In one with a
-// reply of very many steps (manySteps) each of its steps counts, as small as it goes by then.
+// then stands for. An engine's chat with tools has them; compactBefore counts the words alone. In one with
+// very many steps (manySteps) each of them counts, as small as it goes by then.
 func sentWhole(sess *Session, upto int) int {
 	if st := sess.Start; st == nil || st.Engine == "" || st.Tools == 0 {
 		return 0

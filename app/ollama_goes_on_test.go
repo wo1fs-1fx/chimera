@@ -415,8 +415,12 @@ func TestACallThatWasCutOffIsMadeInParts(t *testing.T) {
 		!strings.HasSuffix(told, "]\n\nWhat you had thought:\n```\nPlan: a page with a fox on it.\n```") || !hasTools(reqs[1]) || toldToThink(reqs) != "<nil> false <nil> <nil>" {
 		t.Errorf("what it's told, thinking %s: %s", toldToThink(reqs), told)
 	}
-	if was, is := int(optNum(reqs[0], "num_predict")), int(optNum(reqs[1], "num_predict")); is != was-estimateTokens(told) { // what was lost takes none of it
-		t.Errorf("room for %d tokens, and then for %d", was, is)
+	was, is, after := int(optNum(reqs[0], "num_predict")), int(optNum(reqs[1], "num_predict")), int(optNum(reqs[2], "num_predict"))
+	if is != lostRoom || !strings.Contains(told, "about 650 lines at most") { // a part, and not its whole window once more
+		t.Errorf("room for %d tokens to make the call again, and told %.400s", is, told)
+	}
+	if after < was-estimateTokens(told)-500 { // what was lost takes none of it
+		t.Errorf("room for %d tokens, and for %d once the call was made", was, after)
 	}
 	if r := reply.Rounds[0]; len(reply.Rounds) != 3 || r.Text != "Now I write the page." || r.Thinking != "Plan: a page with a fox on it." || r.PickUp != told {
 		t.Errorf("its steps: %s", shortened1500(mustJSON(reply.Rounds)))
@@ -768,10 +772,12 @@ func TestStopAsMoreIsMade(t *testing.T) {
 		m    SessionMessage
 		want []ToolRound
 	}{
-		"with an answer after it": {SessionMessage{Content: "Eight.", Rounds: []ToolRound{read, more}}, []ToolRound{read, more}},
-		"stopped right there":     {SessionMessage{Rounds: []ToolRound{read, more}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
-		"stopped as it thought":   {SessionMessage{Rounds: []ToolRound{read, more, enough, lost}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
-		"stopped after a call":    {SessionMessage{Rounds: []ToolRound{more, read}}, []ToolRound{more, read}},
+		"with an answer after it":  {SessionMessage{Content: "Eight.", Rounds: []ToolRound{read, more}}, []ToolRound{read, more}},
+		"stopped right there":      {SessionMessage{Rounds: []ToolRound{read, more}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
+		"stopped as it thought":    {SessionMessage{Rounds: []ToolRound{read, more, enough, lost}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
+		"stopped after a call":     {SessionMessage{Rounds: []ToolRound{more, read}}, []ToolRound{more, read}},
+		"stopped at its last word": {SessionMessage{Rounds: []ToolRound{read, {PickUp: lastWordLine(9000, false)}}}, []ToolRound{read}},
+		"with its last word":       {SessionMessage{Content: "Half of it.", Rounds: []ToolRound{read, {PickUp: lastWordLine(9000, false)}}}, []ToolRound{read, {PickUp: lastWordLine(9000, false)}}},
 		// What it says last of its facts asks for nothing, and stays (factsOver).
 		"its facts to come":           {SessionMessage{Rounds: []ToolRound{read, enough, lost, left}}, []ToolRound{read, left}},
 		"and with an answer":          {SessionMessage{Rounds: []ToolRound{read, more, lost, left}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}, left}},
@@ -1001,5 +1007,90 @@ func TestThePageOnALongJob(t *testing.T) {
 	out, err := exec.Command(node, "testdata/web_goes_on_test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// A reply whose window fills up before it has answered says what there is, once its steps have done something: it's asked for its last word,
+// without tools and without thinking. On Jan 1 2027 a game of 80 KB was there after 26 steps and an hour, Ollama took no more of that chat, not
+// even the request to sum up its thinking, and the reply ended without a word, with a note to turn Thinking off and send it all again.
+func TestAReplyWhoseWindowIsFullSaysWhatThereIs(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	page := func(n int) toolsReply {
+		return callsTool("write_file", toolArgsOf(map[string]any{"path": "zombies.html", "content": fmt.Sprintf("<!-- %d -->\n", n) + strings.Repeat("<p>A zombie walks to the door, and it's hungry.</p>\n", 400)}))
+	}
+	thinks := func(prompt int) toolsReply {
+		r := thinksThenSays(strings.Repeat("Then the door opens, and a zombie comes in. ", 120), "")
+		r.lines[1] = endLineOf("length", prompt, 2000)
+		return r
+	}
+	var long strings.Builder
+	for i := 0; long.Len() < 345_000; i++ {
+		fmt.Fprintf(&long, "Line %d of a long letter, %d.\n", i, i*7919%10007)
+	}
+	refuses := toolsReply{status: 400, err: "request (65714 tokens) exceeds the available context size (65536 tokens), try increasing it"}
+	cut, list := cutCall("", "Now I write the sound.", 9000), callsTool("list_files", `{}`)
+	notes := toolsSay("The page is there, with a door and its zombies. Still to do: the sound.") // it writes those before room is made
+	const answer, again = "The game is in zombies.html. It has no sound yet.", "Turn Thinking off for this model and send it again."
+	for name, c := range map[string]struct {
+		says string
+		next []toolsReply
+		line string // what it's asked at the end ("": nothing)
+		note string
+	}{
+		"Ollama takes no more of it":  {"Write a zombie game", []toolsReply{page(1), page(2), thinks(63_441), refuses, refuses}, whenFullLine(false), fullNote("eyes:12b", false)},
+		"its summary came back empty": {"Write a zombie game", []toolsReply{page(1), thinks(20_000), toolsSay("")}, whenFullLine(false), fullNote("eyes:12b", false)},
+		"full by Chimera's own count": {"Write a zombie game", []toolsReply{page(1), page(2), thinks(128_000), notes}, whenFullLine(false), fullNote("eyes:12b", false)},
+		"its calls are all too long":  {"Write a zombie game", []toolsReply{page(1), page(2), cut, cut, notes, cut}, whenFullLine(true), fullNote("eyes:12b", true)},
+		"no room can be made":         {long.String(), []toolsReply{list, thinks(129_500)}, "", "It was still thinking when its window filled up, so it never answered. What it did with its tools is above: ask it to go on, and it carries on from there."},
+		"with nothing done yet":       {"Write a zombie game", []toolsReply{thinks(128_000)}, "", again},
+	} {
+		next := c.next
+		if c.line != "" {
+			next = append(next, toolsSay(answer))
+		}
+		o.next(append(next, toolsSay("not asked for"))...)
+		sess, reply := sayAndKeep(t, a, chatReq{Message: c.says, Model: "eyes:12b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true, Thinking: "high"})
+		reqs, bodies, left := o.got()
+		if left != 1 || reply.Status != "" || !strings.Contains(reply.Note, c.note) || strings.Contains(reply.Note, again) != (c.note == again) {
+			t.Errorf("%s: %d left, %q, note %q", name, left, reply.Status, reply.Note)
+			continue
+		}
+		if c.line == "" {
+			if !reply.Cut || reply.Content != "" {
+				t.Errorf("%s: cut %v, %q", name, reply.Cut, reply.Content)
+			}
+			continue
+		}
+		last := reqs[len(reqs)-1]
+		if reply.Cut || reply.Content != answer || lastOf(last) != c.line || hasTools(last) || last["think"] != false || optNum(last, "num_predict") < 1024 || optNum(last, "num_predict") > lastWordRoom {
+			t.Errorf("%s: cut %v, %q, asked %q, with tools %v, thinking %v, room for %v", name, reply.Cut, reply.Content, lastOf(last), hasTools(last), last["think"], optNum(last, "num_predict"))
+		}
+		if b := bodies[len(bodies)-1]; (name != "its summary came back empty") != strings.Contains(b, "taken out of the chat to make room]") && !strings.HasPrefix(name, "its") {
+			t.Errorf("%s: room was made: %v", name, strings.Contains(b, "taken out of the chat to make room]"))
+		}
+		// And it goes on from there.
+		o.next(toolsSay("The sound is in."))
+		sayAndKeep(t, a, chatReq{SessionID: sess.ID, Message: "Go on.", Model: "eyes:12b", Here: true})
+		if _, bodies, _ = o.got(); !strings.Contains(bodies[0], answer) || !strings.Contains(bodies[0], `"path":"zombies.html"`) {
+			t.Errorf("%s: the next message is sent %s", name, shortened1500(bodies[0]))
+		}
+	}
+	// Where Ollama won't take even that, it ends there all the same and keeps what it did: later messages leave out a reply that's an error.
+	o.next(page(1), page(2), thinks(63_441), refuses, refuses, refuses, toolsSay("not asked for"))
+	sess, reply := sayAndKeep(t, a, chatReq{Message: "Write a zombie game", Model: "eyes:12b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true, Thinking: "high"})
+	if _, _, left := o.got(); left != 1 || reply.Status != "" || reply.Error != "" || !strings.Contains(reply.Note, "It broke off: This chat is too long for eyes:12b's 128K-token window.") {
+		t.Errorf("refused once more: %d left, %q, %q, note %q", left, reply.Status, reply.Error, reply.Note)
+	}
+	o.next(toolsSay("The sound is in."))
+	sayAndKeep(t, a, chatReq{SessionID: sess.ID, Message: "Go on.", Model: "eyes:12b", Here: true})
+	if _, bodies, _ := o.got(); !strings.Contains(bodies[0], `"path":"zombies.html"`) {
+		t.Errorf("refused once more: the next message is sent %s", shortened1500(bodies[0]))
+	}
+	// Where it was only going over its answer by then, the person has that one, and the note doesn't say that it never answered.
+	o.next(writesFile("average.js", twinAverage[strings.Index(twinAverage, "// the"):strings.Index(twinAverage, "\n```\n")]+strings.Repeat("\n// more of it, so that it's one to test", 20)+"\n"), toolsSay("It's there."), toolsSay(twinFinding), thinks(128_000), toolsSay("not asked for"))
+	_, reply = sayAndKeep(t, a, chatReq{Message: twinAsk, Model: "eyes:12b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true, Twins: true})
+	if _, _, left := o.got(); left != 1 || reply.Content != "It's there." || reply.Note != "Its window filled up while it was still going over its answer, so you have the one it had given before that." {
+		t.Errorf("as it went over its answer: %d left, %q, note %q", left, reply.Content, reply.Note)
 	}
 }
