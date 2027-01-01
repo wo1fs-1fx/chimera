@@ -227,3 +227,206 @@ func TestAGreetingWithoutAName(t *testing.T) {
 		}
 	}
 }
+
+// Who wants the number of the order in each reply gets it, where a mail gives one: a program reads the wish in the request and the number in
+// the mail, and no model has to think of it.
+func TestTheNumberThatAMailGives(t *testing.T) {
+	p, _ := hydraPile(bagOrder+"\n"+bagMails, "A", "email", "", "")
+	got, all := map[int]pileAnswer{}, []int{}
+	for i, th := range p.things {
+		got[i], all = pileAnswer{text: "Thanks, we'll see to it.", of: th.text}, append(all, i)
+	}
+	got[3], got[4], got[7] = pileAnswer{text: "Oui, la commande AB4144.", of: p.things[3].text}, pileAnswer{text: "Ja, #AB-4172.", of: p.things[4].text}, pileAnswer{text: "Bonjour Sophie, oui.", of: p.things[7].text}
+	w := &ruleWatch{}
+	w.saw(p, got)
+	bad, said := p.faults(all, got, w)
+	if fmt.Sprint(bad) != "[0 1 5 7 8]" || said[0] != "Email 1: it doesn't name the order number, AB-4102." {
+		t.Errorf("%v go back: %q", bad, said)
+	}
+	const greets = "Email 8 still breaks a rule: it greets “Sophie”, a name from another email; the name in this one is Amélie Petit. "
+	if note, want := p.stillWrong(got, w), greets+"5 emails don't name the order number, though the customer gave it: 1, 2, 6, 8 and 9."; note != want {
+		t.Errorf("the note says %q", note)
+	}
+	if p := madePile(t, bagOrder+"\n"+bagMails, `{"pile": true, "list": "A", "one": "email", "many": "emails", "form": "text", "words": 60}`); len(p.rules) != 2 || p.rules[1].Number != "order number" { // a long task has it too
+		t.Errorf("the rules are %+v", p.rules)
+	}
+	if p, _ := hydraPile(bagOrder+"\n"+bagMails, "A", "email", "", `, "checks": [{"has": "Mia"}, {"has": "RIDE15"}]`); len(p.rules) != 4 || p.rules[3].Number != "order number" { // and beside what a model names
+		t.Errorf("with a model's own the rules are %+v", p.rules)
+	}
+	// Where models stand by their answers nobody is sent back for it any more, as with any rule: it may be a wish that was misread. But that the
+	// number isn't there anybody can see, so the person hears of it.
+	for range pileStands {
+		w.cameBack(p, got[0], got[0])
+	}
+	if bad, said := p.faults(all, got, w); fmt.Sprint(bad) != "[7]" || len(said) != 1 {
+		t.Errorf("after four that stood as they were %v go back: %q", bad, said)
+	}
+	if note := p.stillWrong(got, w); !strings.Contains(note, " 5 emails don't name the order number, though the customer gave it: ") {
+		t.Errorf("and the note says %q", note)
+	}
+	if note := p.stillWrong(map[int]pileAnswer{0: got[0], 3: got[3]}, w); note != "Email 1 doesn't name the order number, AB-4102, though the customer gave it." {
+		t.Errorf("of one it says %q", note)
+	}
+	// In other words, in other languages, and with what a mail may have beside it: a product's code, an invoice's number, how many somebody wants.
+	for _, c := range []struct{ ask, mails, called, gives string }{
+		{"Beantworte jede dieser Mails, und nenne die Bestellnummer.", "Mail @: Wo bleibt meine Bestellung Nr. 471@?|Mail 3: Meine Rechnung 4712 ist falsch.|Mail 5: Ich möchte 1500 davon.", "Bestellnummer", "1 2 4 6 7 8 9"},
+		{"Answer each of these and include the order number.", "Email @: My order 471@ is late.|Email 2: I'd like to order 4712 mugs.|Email 4: The invoice #4714 is wrong.|Email 7: Order #4717 and order #4718 came together.", "order number", "1 3 5 6 7 8 9"},
+		{"Answer each of these and include the order number.", "Email @: My order #AB-410@ is late.|Email 5: Order 4715 was quicker than #AB-4105.|Email 6: My order 4716 at another shop came at once.", "order number", "1 2 3 4 5 7 8 9"},
+		{"Answer each of these and include the order number.", "Email @: The RB-20@ is broken.|Email 2: The RB-202 of order #4712 is broken.|Email 7: The RB-207 of order #4717 is broken.", "order number", "2 7"},
+		{"Reply to each of these, and mention the ticket number.", "Ticket #204@: it leaks.|Ticket #2043: order 4711 leaks.", "ticket number", "1 2 3 4 5 6 7 8 9"},
+		{"Answer each of these and include the order number.", "Email @: Does the RB-20@ fit a frame of 26 inches? I'd like 150 of them for 1299 euros.", "", ""},
+		{"Answer each of these and include the order number.", "Email @: Is the bag with 2@ liters in stock?|Email 4: Where's my order 4711?", "", ""},
+	} {
+		makes := strings.Split(c.mails, "|")
+		var mails []string
+		for n := 1; n <= 9; n++ {
+			m := strings.ReplaceAll(makes[0], "@", fmt.Sprint(n))
+			for _, other := range makes[1:] {
+				if head, _, _ := strings.Cut(m, ": "); strings.HasPrefix(other, head+": ") {
+					m = other
+				}
+			}
+			mails = append(mails, m)
+		}
+		p, why := hydraPile(c.ask+"\n\n"+strings.Join(mails, "\n"), "A", "mail", "", "")
+		if p == nil {
+			t.Fatal(why)
+		}
+		called, gives := "", []string{}
+		for _, r := range p.rules {
+			if r.Number == "" {
+				continue
+			}
+			called = r.Number
+			for i, th := range p.things {
+				if r.breaks(p, pileAnswer{text: "Yes.", of: th.text}) != "" {
+					gives = append(gives, fmt.Sprint(i+1))
+				}
+			}
+		}
+		if got := strings.Join(gives, " "); called != c.called || got != c.gives {
+			t.Errorf("%q: it's called %q, and %q give one, in\n%s", c.ask, called, got, strings.Join(mails, "\n"))
+		}
+	}
+}
+
+// How people write such a number, and what's none of an order's.
+func TestANumberInAMail(t *testing.T) {
+	for text, want := range map[string]string{
+		"I ordered the bag (#AB-4102, $65) 12 days ago": "AB-4102", "Order 1042 still says packed": "1042", "my order number is 20417": "20417", "Order No. 20417": "20417", "Order-ID: 20417": "20417", "order id AB4102": "AB4102", "about order #8841—I need": "8841",
+		"meine Bestellnummer 20417": "20417", "Bestellung Nr. 20417": "20417", "Bestell-Nr. 20417": "20417", "die letzte Bestellung (Nr. 2024-1201), da": "2024-1201", "ma commande n° 5498": "5498", "commande N°5498": "5498", "mi pedido nº 5550": "5550", "Pedido número 5550": "5550",
+		"ordine n. 5498": "5498", "encomenda n.º 5498": "5498", "bestelling nummer 48291": "48291", "orders #AB-4340 and #AB-4341": "AB-4340 AB-4341", "I got AB-4102 yesterday": "AB-4102?", "Ticket: order 4711 is late": "4711", "Email #101: my order #4711": "4711",
+		"I'd like to order 1500 mugs": "", "je commande 1500 sacs": "", "is the model RB-200 in stock": "", "item #8823": "", "(Artikelnummer 8823)": "", "Rechnung Nr. 2024-1187": "", "invoice #8841": "", "tracking #9400111899": "", "my order of 2026-03-14": "", "order 2026-03-14": "", "for 1299 euros in 2026, call 0151 2345678": "",
+	} {
+		var got []string
+		for _, g := range numbersGiven(text, 0) {
+			got = append(got, g.code+map[bool]string{true: "", false: "?"}[g.sure])
+		}
+		if s := strings.Join(got, " "); s != want {
+			t.Errorf("%q: %q, not %q", text, s, want)
+		}
+	}
+}
+
+// Every right answer goes back for a wish that was misread, so it's one only where nothing in the sentence can turn it round or narrow it down.
+// Of 17 sentences that don't want the number 11 were read as if they did, four of them into their opposite, as long as anything might stand
+// between the verb and the number (Dec 31 2026).
+func TestAWishForTheNumber(t *testing.T) {
+	lines := func(s string) []string { return strings.Split(strings.TrimSpace(s), "\n") }
+	for _, s := range lines(`
+Keep each reply friendly and under 4 sentences, sign off as Mia, reply in whatever language the customer wrote in, and include their order number whenever they gave one.
+Reply in whatever language they wrote in, include their order number whenever they gave one, sign off as Mia, and keep each reply under 4 sentences.
+Draft a reply to each of these. Include the order number in each reply.
+Write a friendly reply to each customer (under 80 words) and include the order number if they gave one.
+Each reply should name the order number and when we call back.
+Quote the order number in each reply, so they know which one is meant.
+Include the order number in each reply so that they know which one is meant.
+Please don't forget to include the order number in each reply.
+For each mail, write a reply and include the order number.
+- Always repeat the order number
+Antworte freundlich und nenne dabei die Bestellnummer.
+Antworte jedem Kunden in seiner Sprache und nenne die Bestellnummer, wenn eine angegeben ist.
+Réponds en deux phrases et mentionne le numéro de commande.
+Responde en dos frases e incluye el número de pedido.
+Rispondi in due frasi e cita il numero d'ordine.
+Beantwoord elke mail en vermeld het ordernummer.
+Responda a cada um e mencione o número do pedido.`) {
+		if numberWanted(s) == "" {
+			t.Errorf("it wants the number: %q", s)
+		}
+	}
+	for _, s := range lines(`
+Draft a reply to each of these. Customers need to send the bag back; include the order number on the parcel.
+Draft a reply to each of these. Ask them to write back and mention the order number in the subject.
+Draft a reply to each of these. Tell them: please include your order number when you call us.
+Draft a reply to each of these. If a photo is needed, ask for it and ask them to add the order number to the photo's name.
+Draft a reply to each of these. For returns they fill in the form, sign it, and add the order number.
+Draft a reply to each of these. Returns: pack the bag, put the order number on the box, and bring it to the post office.
+Draft a reply to each of these. Keep it short; refer to our return page for the order number form.
+Draft a reply to each of these. Our return steps are: 1) print the label, 2) include the order number, 3) ship it within 14 days.
+Draft a reply to each of these, and never ask for or repeat the order number.
+Draft a reply to each of these. Do not under any circumstances mention the order number.
+Draft a reply to each of these. Please avoid personal data: no names, no addresses, and mention no order numbers.
+Draft a reply to each of these. Mention no order number.
+Draft a reply to each of these. Use the customer's name instead of the order number.
+Draft a reply to each of these. Use their first name, not the order number.
+Draft a reply to each of these. Give a discount code, which replaces the order number field in the shop.
+Draft a reply to each of these. Include a link to the page where they find their order number.
+Draft a reply to each of these and add a line that says where to find the order number.
+If they didn't include their order number, ask for it in the reply.
+Reply first to customers who include their order number.
+The emails mention the order number, so reply with it.
+Before you reply, check the table and add the order number to it.
+Sum all of these up in a table, and include the order number.
+Reply to each, and give the order number and the date to the warehouse.
+Reply to each, and use the order number.
+In your reply, explain how to find the invoice and include the order number on the bank transfer.
+Antworte auf jede Mail, nenne die Bestellnummer aber nicht.
+Erwähne die Bestellnummer in der Antwort nur bei Reklamationen.
+Réponds à chaque mail et ne mentionne pas le numéro de commande.
+Dans la réponse, n'indique jamais le numéro de commande.
+Responde a cada correo, pero no incluir el número de pedido.
+Si el cliente está enfadado, responde con calma y menciona el número de pedido.
+Rispondi a ogni mail e non citare il numero d'ordine.
+Vermeld het ordernummer niet in je antwoord.
+Não mencione o número do pedido na resposta.
+Sort these by order number. Include the price and a friendly closing in each reply.`) {
+		if n := numberWanted(s); n != "" {
+			t.Errorf("%q, and it doesn't want the %s", s, n)
+		}
+	}
+	// Each of these with each way to say it.
+	for frame, wants := range map[string]bool{
+		"Reply to each, and W.": true, "Always W.": true, "W in every reply, please.": true, "Answer each one; W.": true, "Reply in their language, W whenever they gave one, and be kind.": true, "- W in the reply": true, "Every answer must W.": true,
+		"No emojis, and W in each reply.": true, "Our rules: W in each reply.": true, "Reply briefly (two sentences) and W.": true,
+		"Don't W in the reply.": false, "Reply to each, but don't W.": false, "Reply to each and never W.": false, "Please do not, under any circumstances, W in a reply.": false, "Please don't ever W in your replies.": false, "Don't always W in the reply.": false, "Don't promise anything and W in the reply.": false,
+		"Don't apologize, W or promise anything in the replies.": false, "Don't apologize, W, or promise anything in the replies.": false, "Avoid the following in replies: W, promise a date.": false, "There's no need to W in the reply.": false, "You could W in the reply.": false,
+		"If it's broken, W in the reply.": false, "When something is late, apologize and W in the reply.": false, "For returns, W in the reply.": false, "Returns: W in the reply.": false, "W in the reply if it's broken.": false, "W in the reply, but only for returns.": false, "W in the reply unless it's a return.": false,
+		"Reply to each, and if they're angry W.": false, "W or the name in each reply.": false, "W in the reply to Ben.": false, "W in the first reply.": false, "W in some replies.": false, "Reply to each, W to the warehouse.": false, "W in the subject, not in the reply.": false,
+		"Ask them to W in their reply.": false, "They W in their emails.": false, "Most customers W in their emails, so reply to that.": false, "In the reply say that they fill in the form, and W.": false, "Explain how to W in an email.": false, "Should we W in the reply?": false, "Reply to those who W.": false,
+	} {
+		for _, say := range []string{"include the order number", "mention their order number", "quote the customer's booking number", "name the ticket number", "refer to the order number", "include order numbers"} {
+			if strings.HasPrefix(strings.TrimPrefix(frame, "- "), "W") {
+				say = upperFirst(say)
+			}
+			if s := strings.Replace(frame, "W", say, 1); (numberWanted(s) != "") != wants {
+				t.Errorf("%q: it wants the number: %v", s, !wants)
+			}
+		}
+	}
+	// What a point or a sentence stands under says what it's for.
+	for s, wants := range map[string]bool{
+		"Do:\n- mention the order number in the reply\n\nDon't:\n- promise a date": true, "Don't:\n- mention the order number in the reply\n- promise a date": false, "Never:\n* Include the order number in a reply.": false,
+		"Rules:\n1. Be kind.\n2. Include the order number in each reply.": true, "Each reply should:\n- include the order number\n- be short": true, "# The rules\n\nInclude the order number in the reply.": true,
+		"Returns:\n- Free within 30 days\n- Include the order number in the reply": false, "**Returns**\n1. Free within 30 days\n2. Include the order number in the reply": false, "Returns\n- Free within 30 days. Include the order number in the reply.": false,
+		"Returns: free within 30 days. Include the order number in the reply.": false, "Two sentences each.\n\n# Returns\n\nInclude the order number in the reply.": false, "What I don't want in the replies:\n- include the order number": false,
+		"I run a small shop.\n- Include the order number in each reply.": true, "Bei Reklamationen:\n- Nenne die Bestellnummer in der Antwort.": false,
+	} {
+		if got := numberWanted("Draft a reply to each of these.\n\n"+s) != ""; got != wants {
+			t.Errorf("%q: it wants the number: %v", s, got)
+		}
+	}
+	if numberWanted("# Mails to my shop\n\nReply to each and include the order number.") == "" {
+		t.Error("what the whole message is called narrows nothing down")
+	}
+}

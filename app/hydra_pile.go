@@ -139,7 +139,11 @@ type pile struct {
 
 	said []saying // the request's own sentences, each with what it's about (hydra_pile_rules.go)
 
-	who map[string]bool // the names of those the things are from (hydra_pile_whose.go)
+	who     map[string]bool // the names of those the things are from (hydra_pile_whose.go)
+	numbers struct {        // and of which kind the numbers they give are, and how they're made, for Number
+		kind int
+		made string
+	}
 }
 
 // tells is what whoever does something of it is told first, with the person's notes behind it, as in a chat.
@@ -167,8 +171,9 @@ type pileRule struct {
 	nearly bool // the request says "80 words" and not "at most"
 	Has    string
 	Names  string
-	Tongue bool // an answer is in its thing's own language (hydra_pile_tongue.go)
-	Stray  bool // it hasn't strayed into one that nobody uses or asked for (chatTongues)
+	Tongue bool   // an answer is in its thing's own language (hydra_pile_tongue.go)
+	Stray  bool   // it hasn't strayed into one that nobody uses or asked for (chatTongues)
+	Number string // it names the number its thing gives, which the request calls so: "order number" (hydra_pile_whose.go)
 }
 
 // pileMark is the field that holds a thing's number where the answers' own form has none: a program takes it out again.
@@ -540,7 +545,7 @@ func pileFrom(earlier, goal string, taken []textList, says pileSays, end thingEn
 	}
 	p.takeSaid()
 	p.also = p.aboutAll(says.Also)
-	p.rules, p.told = append(pileRules(says.Rules, p.common, p.fields, p.number), p.tongueRules()...), fieldLines(p.common, p.fields)
+	p.rules, p.told = append(pileRules(says.Rules, p.common, p.fields, p.number), p.sureRules()...), fieldLines(p.common, p.fields)
 	return p, ""
 }
 

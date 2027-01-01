@@ -304,7 +304,7 @@ func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (str
 		return nil, "some of its things stand within others"
 	}
 	if says, ok := readPileSays(fmt.Sprintf(`{"pile": true, "checks": %s}`, raw["checks"])); ok {
-		if rules := append(pileRules(says.Rules, p.common, p.fields, p.number), p.tongueRules()...); len(rules) > len(p.rules) {
+		if rules := append(pileRules(says.Rules, p.common, p.fields, p.number), p.sureRules()...); len(rules) > len(p.rules) {
 			p.rules = rules
 		}
 	}
@@ -404,19 +404,45 @@ func (l *hydraLead) withFile(asked SessionMessage) string {
 
 // ---------- what's wrong in the end ----------
 
-// wrongLocked is the answers that are there and still break a rule a program can test, with what's to be said of each.
-// Programs that stop when they're run and answers that lack a field are told of by themselves (stillStops).
-func (r *pileRun) wrongLocked() (bad []int, said []string) {
-	for i := range r.p.things {
-		a, ok := r.got[i]
+// stillWrong says for the person which of the answers still break a rule that a program can test, and which don't name the number that their
+// thing gives: those also where nobody was sent back for it any more (ruleWatch), since that's a fact that can be seen. Programs that stop
+// when they're run and answers that lack a field are told of by themselves (stillStops).
+func (p *pile) stillWrong(got map[int]pileAnswer, w *ruleWatch) string {
+	var bad, without []int
+	var said, note []string
+	first := ""
+	number := slices.IndexFunc(p.rules, func(r pileRule) bool { return r.Number != "" })
+	for i := range p.things {
+		a, ok := got[i]
 		if !ok || a.fails != "" || len(a.lacks) > 0 {
 			continue
 		}
-		if b, s := r.p.faults([]int{i}, map[int]pileAnswer{i: a}, &r.watch); len(b) > 0 {
-			bad, said = append(bad, i), append(said, onlyWhy(s[0]))
+		_, all := p.faults([]int{i}, map[int]pileAnswer{i: a}, w)
+		if number >= 0 {
+			if lacks := p.rules[number].breaks(p, a); lacks != "" {
+				without, first = append(without, i), firstOf(first, lacks)
+				all = slices.DeleteFunc(all, func(s string) bool { return strings.Contains(s, lacks) })
+			}
+		}
+		if len(all) > 0 {
+			bad, said = append(bad, i), append(said, onlyWhy(all[0]))
 		}
 	}
-	return bad, said
+	switch len(bad) {
+	case 0:
+	case 1:
+		note = append(note, strings.Replace(said[0], ":", " still breaks a rule:", 1))
+	default:
+		note = append(note, fmt.Sprintf("%s %s still break a rule: %s. The first: %s", fmtNum(len(bad)), p.many, p.which(bad), strings.TrimPrefix(said[0], p.call(bad[0])+": ")))
+	}
+	switch len(without) {
+	case 0:
+	case 1:
+		note = append(note, p.call(without[0])+strings.TrimPrefix(first, "it")+", though the customer gave it.")
+	default:
+		note = append(note, fmt.Sprintf("%s %s don't name the %s, though the customer gave it: %s.", fmtNum(len(without)), p.many, p.rules[number].Number, p.which(without)))
+	}
+	return strings.Join(note, " ")
 }
 
 // ---------- the run ----------
@@ -479,16 +505,9 @@ func (h *alikeRun) work(l *hydraLead) hydraEnd {
 func (h *alikeRun) amiss(end pileEnd) string {
 	p, note := h.r.p, end.note
 	h.r.mu.Lock()
-	bad, said := h.r.wrongLocked()
-	unasked := h.r.unaskedLocked()
+	wrong, unasked := p.stillWrong(h.r.got, &h.r.watch), h.r.unaskedLocked()
 	h.r.mu.Unlock()
-	switch {
-	case len(bad) == 1:
-		note += " " + strings.Replace(said[0], ":", " still breaks a rule:", 1)
-	case len(bad) > 1:
-		note += fmt.Sprintf(" %s %s still break a rule: %s. The first: %s", fmtNum(len(bad)), p.many, p.which(bad), strings.TrimPrefix(said[0], p.call(bad[0])+": "))
-	}
-	return strings.TrimSpace(note + " " + unasked)
+	return strings.TrimSpace(strings.TrimSpace(note+" "+wrong) + " " + unasked)
 }
 
 // saves has the reply show the first answers while the others are still written, as many as stand there without a gap

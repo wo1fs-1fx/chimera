@@ -581,8 +581,11 @@ func valueWords(v json.RawMessage) string {
 
 // breaks says which of the rules an answer breaks, each as a model is told of it.
 func (r pileRule) breaks(p *pile, a pileAnswer) string {
-	if r.Tongue || r.Stray {
+	switch {
+	case r.Tongue || r.Stray:
 		return r.otherTongue(p, a)
+	case r.Number != "":
+		return p.withoutNumber(r.Number, a)
 	}
 	said, what := a.text, "it"
 	var v json.RawMessage
