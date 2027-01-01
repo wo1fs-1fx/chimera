@@ -333,6 +333,7 @@ func (g *GenManager) runTools(ctx context.Context, gen *generation, history []Ch
 		made.ctx = ctx // Stop stops what it asked for, too
 	}
 	gen.tools.run.Watch, gen.tools.run.Step = gen.thinks, gen.run != ""
+	gen.tools.run.GoesOn = func() bool { return g.mayGoOn(gen) }
 	history = g.orchestrate(ctx, gen, gen.tools.engine, history, &gen.tools.run) // its pieces first, when it has any (orchestra_chat.go)
 	history = g.factsBegin(ctx, gen, history, &gen.tools.run)                    // or what the other computers look up meanwhile (hydra_facts_reply.go)
 	final := g.app.engines.RunWith(ctx, gen.tools.engine, history, gen.tools.run, emit)

@@ -14,9 +14,11 @@ package main
 // nothing in it. A call that was cut off twice in a row, with nothing of that kind in between, has room made for it first, and a
 // third time it's over.
 //
-// What "Go on." gave a reply anew it has anew (limitsAnew). The reply's note says how often it went on, and after what. It happens
-// goesMost times at most, never later than goesFor, and a reply that has gone on is over after goesEnd. One that goes in circles
-// still ends at once (after, in ollama_slips.go).
+// What "Go on." gave a reply anew it has anew (limitsAnew), its calls also as they run out within its 60 steps (toolSet.more). The
+// reply's note says how often it went on, and after what. It happens goesMost times at most, never later than goesFor, and a reply that
+// has gone on is over after the step it's at once goesEnd has passed. One that goes in circles still ends at once (after, in
+// ollama_slips.go). A script's step makes a call again that was cut off, but doesn't go on past its steps and its allowance, and nor
+// does a reply whose answer is there, and that's only sent back to put something right (stays).
 
 import (
 	"fmt"
@@ -63,12 +65,46 @@ func (l *ollamaLoop) goesOn(why string) bool {
 			return false
 		}
 	}
-	l.on, l.from, l.newer = append(l.on, why), l.rounds, 0
+	stays := l.stays()
+	if stays && why != onLost {
+		return false
+	}
+	if l.on, l.newer = append(l.on, why), 0; !stays { // else it makes that call again with the steps and the calls it has left
+		l.renews()
+	}
+	return true
+}
+
+// renews has its steps and its limits begin anew.
+func (l *ollamaLoop) renews() {
+	l.from = l.rounds
 	l.forget() // a call that one of its limits turned down may be made again as it was
 	if l.anew != nil {
 		l.anew()
 	}
-	return true
+}
+
+// stays says whether it has to end where its steps and its allowance do: a script's step, one in a chat whose tools the person has
+// switched off meanwhile (may), and a reply that only puts something right any more (mends).
+func (l *ollamaLoop) stays() bool { return l.mending || l.may != nil && !l.may() }
+
+// mends is told that the reply's answer is there, and that it's sent back to put something right, or to take in what was looked up for
+// it. For all of that together it has the steps of one reply, and it doesn't go on after them: the person waits for an answer that's ready.
+func (l *ollamaLoop) mends() {
+	if l != nil && !l.stays() {
+		l.mending = true
+		l.renews()
+	}
+}
+
+// mayGoOn says whether a reply may go on by itself where it would have stopped. A script's step may not: whoever leads its run says how long
+// that is, and may have given it a time. Nor may one whose chat has lost its tools since it began (Let it use this computer).
+func (g *GenManager) mayGoOn(gen *generation) bool {
+	if gen.led {
+		return false
+	}
+	s, err := g.app.sessions.Get(gen.sessionID)
+	return err == nil && (s.ToolsOn || gen.tools.run.OnlyPrograms && len(s.WorkIn) > 0)
 }
 
 // wentOn says whether it did, so far.
@@ -78,7 +114,8 @@ func (l *ollamaLoop) wentOn() bool { return l != nil && len(l.on) > 0 }
 // in this reply, or had something made. Asking somebody, opening an app and a command that changed no file don't.
 func (l *ollamaLoop) isNew(c ToolCall) bool {
 	switch {
-	case slices.Contains(goBeside, c.Name), c.Name == "computer", c.Name == "run_command" && !strings.Contains(c.Result, "\nFiles: "):
+	case slices.Contains(goBeside, c.Name), c.Name == "computer", c.Name == "run_command" && !strings.Contains(c.Result, "\nFiles: "),
+		c.Name == "organize_files" && c.Undo == "": // (it was all in place)
 		return false
 	case c.Sum == "":
 		return true

@@ -469,6 +469,7 @@ type toolSet struct {
 	offline bool   // the chat is Offline: this computer only
 	private bool   // only the person's own computers may be asked (engineRun.Private)
 	calls   int
+	more    func() bool     // gives it its calls anew as they run out, if it may have them (ollama_goes_on.go; nil: it can't)
 	writes  int             // write_file and edit_file calls in this reply
 	looker  string          // a vision model this reply loaded into Ollama, to let go of after
 	eyes    string          // the model in Ollama that looks, when it's to be another than describeModel's ("")
@@ -836,7 +837,7 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 		result = ts.cap(result)
 	}
 	result += fromMemory
-	if left := toolCallsMax - ts.calls; left <= toolCallsNear && left > 0 && ts.tellOnce("few calls left") {
+	if left := toolCallsMax - ts.calls; left <= toolCallsNear && left > 0 && (ts.more == nil || !ts.more()) && ts.tellOnce("few calls left") {
 		result += fmt.Sprintf("\n[Chimera: this reply can make %d more tool calls. Keep them for what matters most, a last look at what you made among them.]", left)
 	}
 	if ts.set >= toolSetSite && ts.calls <= toolCallsMax {

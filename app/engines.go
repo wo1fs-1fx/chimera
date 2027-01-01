@@ -3550,6 +3550,8 @@ type engineRun struct {
 	Watch *thinkWatch
 	// Step: it's a step of a run (generation.run). One that breaks stays an error, or its run would count it as done.
 	Step bool
+	// GoesOn says whether a model in Ollama may go on by itself where its reply would have stopped (mayGoOn, ollama_goes_on.go).
+	GoesOn func() bool
 	// Permits is whom its tools ask before they reach past the chat's folder (permit.go; nil: nobody, so
 	// they don't).
 	Permits *permits
@@ -4351,8 +4353,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	if run.Painting && loop != nil {
 		loop.program.asksNothing()
 	}
-	if loop != nil {
-		loop.anew = ts.limitsAnew
+	if loop != nil && ts != nil {
+		loop.anew, loop.may = ts.limitsAnew, run.GoesOn
+		ts.more = func() bool { return ts.room >= workRoom(window) && loop.goesOn(fmt.Sprintf(onSteps, loop.rounds+1)) } // in the step it's at
 	}
 	over := func() bool { return lastWord || loop.over() } // no more tools in this reply
 	if spec.Ollama != nil {
@@ -4791,6 +4794,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					rounds = append(rounds, rec)
 					sentEst, takes, maxTok = next, next, left
 					budget = written + budget0 // the room a reply has, again
+					loop.mends()
 					says := firstOf(run.TwinSays, "Remus went over it, and Romulus is putting right what he's right about…")
 					if strings.HasPrefix(line, factsLineMark) {
 						says = factsSays

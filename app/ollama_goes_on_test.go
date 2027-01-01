@@ -103,6 +103,133 @@ func TestALongJobThatGetsNowhereEnds(t *testing.T) {
 	}
 }
 
+// A job with several calls in a step has used those up before its 60 steps. It gets them anew as they run out, and isn't told to finish. One that
+// gets nowhere is, and ends where it did.
+func TestALongJobWithSeveralCallsInAStepGoesOn(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	three := func(n int, tool string, args func(i int) string) (out []toolsReply) {
+		for i := range n {
+			out = append(out, callsTool(tool, args(3*i), tool, args(3*i+1), tool, args(3*i+2)))
+		}
+		return out
+	}
+	const few = "[Chimera: this reply can make 10 more tool calls."
+	folder := chatFolderWith(t, map[string]string{"log.txt": strings.Repeat("A line of the log.\n", 400)})
+	ask := chatReq{Message: "Write the 240 parts", Model: "tiny:4b", Here: true, Folder: folder, ToolsOn: true}
+	o.next(append(three(80, "write_file", func(i int) string { return fmt.Sprintf(`{"path":"part-%03d.txt","content":"Part %d."}`, i, i) }), toolsSay("All 240 are written."))...)
+	_, reply := sayAndKeep(t, a, ask)
+	reqs, bodies, left := o.got()
+	written, _ := filepath.Glob(filepath.Join(folder, "part-*.txt"))
+	if left != 0 || len(reqs) != 81 || len(written) != 240 || reply.Content != "All 240 are written." || strings.Contains(bodies[80], few) || slices.ContainsFunc(reqs, func(r map[string]any) bool { return !hasTools(r) }) {
+		t.Errorf("%d left, %d requests, %d parts, told that few are left: %v, %q", left, len(reqs), len(written), strings.Contains(bodies[80], few), reply.Content)
+	}
+	if reply.Note != "Chimera had it go on 2 times where it would have stopped: after 37 steps and after 74 steps." {
+		t.Errorf("the note: %q", reply.Note)
+	}
+	o.next(append(three(43, "read_file", func(i int) string { return fmt.Sprintf(`{"path":"log.txt","start_line":%d,"max_lines":2}`, i+1) }), toolsSay("Nothing in it."), toolsSay("not asked for"))...)
+	_, reply = sayAndKeep(t, a, ask)
+	if reqs, bodies, left = o.got(); left != 1 || len(reqs) != 44 || !strings.Contains(bodies[43], few) || !toldToEnd(reqs[43]) || strings.Contains(reply.Note, "go on") {
+		t.Errorf("only reads: %d left, %d requests, told that few are left: %v, note %q", left, len(reqs), strings.Contains(bodies[43], few), reply.Note)
+	}
+}
+
+// callsForJugs is a call for pictures of jugs, one for each letter, and jugsApp an app with a computer beside it that paints them at once.
+func callsForJugs(names string) toolsReply {
+	var all []string
+	for _, n := range names {
+		all = append(all, mustJSON(map[string]string{"name": string(n), "kind": "picture", "look": "a jug, number " + string(n)}))
+	}
+	return callsTool("make_assets", `{"style":"Oils","assets":[`+strings.Join(all, ",")+`]}`)
+}
+
+func jugsApp(t *testing.T, o *toolsOllama) *App {
+	t.Helper()
+	a, _ := reachApp(t, o, func(context.Context, string) ([]byte, error) { return aPicture(64, 64), nil })
+	was := othersFirst
+	t.Cleanup(func() { othersFirst = was })
+	othersFirst = 20 * time.Millisecond
+	return a
+}
+
+// A script's step ends where its 60 steps do: whoever leads its run says how long that is, and may have given it a time. It isn't given another
+// allowance either. A call that was cut off it makes again, with the steps it has left. What the person writes on in its chat goes on.
+func TestAScriptsStepDoesntGoOnByItself(t *testing.T) {
+	o := newToolsOllama(t)
+	a := jugsApp(t, o)
+	run := aRun(t, a, "", RunPhase{ID: "parts", Name: "Parts"})
+	ask := chatReq{Message: "Write the parts", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true, Detail: "low", Step: &runStepReq{Run: run, Phase: "parts"}}
+	o.next(append(append(append(writesParts(1, 20), cutCall("", "", 9000)), writesParts(21, 40)...), toolsSay("60 are written."), toolsSay("not asked for"))...)
+	sess, reply := sayAndKeep(t, a, ask)
+	reqs, _, left := o.got()
+	if left != 1 || len(reqs) != 62 || !toldToEnd(reqs[61]) || reply.Content != "60 are written." || reply.Note != wentOnLost+" tiny:4b had gone back to its tools 60 times, so Chimera had it stop and answer with what it had. Look at what it did before you count on it." {
+		t.Errorf("%d left, %d requests, %q, note %q", left, len(reqs), reply.Content, reply.Note)
+	}
+	o.next(callsForJugs("abcdef"), callsForJugs("gh"), toolsSay("Six are there."), toolsSay("not asked for"))
+	_, reply = sayAndKeep(t, a, ask)
+	if _, _, left = o.got(); left != 1 || reply.Content != "Six are there." || strings.Contains(reply.Note, "go on") {
+		t.Errorf("its pictures: %d left, %q, note %q", left, reply.Content, reply.Note)
+	}
+	o.next(append(writesParts(61, 70), toolsSay("All are written."))...)
+	_, reply = sayAndKeep(t, a, chatReq{SessionID: sess.ID, Message: "Write the other 70", Model: "tiny:4b", Here: true})
+	if _, _, left = o.got(); left != 0 || reply.Content != "All are written." || reply.Note != "Chimera had it go on once where it would have stopped: after 60 steps." {
+		t.Errorf("the person in its chat: %d left, %q, note %q", left, reply.Content, reply.Note)
+	}
+}
+
+// With Hydra on a page is tried out once its answer is there, and what breaks goes back to the model. For that it has 60 steps, however many it
+// took to build, and it doesn't go on after them: the person waits for an answer that's ready.
+func TestAMendDoesntGoOnByItself(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", os.Args[0]) // there is one, and it's never started
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	was := triesPage
+	defer func() { triesPage = was }()
+	broke := &triedFault{Kind: "broke", Key: "broke x", What: "script error: x", Short: "a script error when “Buy” was pressed", Steps: []triedStep{{Do: "press", Css: "#buy", Words: "Buy"}}}
+	triesPage = func(_ context.Context, p triedPage, _ *triedRound) *triedRound {
+		return &triedRound{page: p, Used: map[string]bool{"button x|buy": true}, Faults: []*triedFault{broke},
+			Walks: []*triedWalk{{Steps: broke.Steps, Marks: make([]triedMarks, 1), Broke: true, Found: []string{broke.Key}, FoundAt: []int{1}}}}
+	}
+	shop := func(n int) toolsReply {
+		return callsTool("write_file", toolArgsOf(map[string]any{"path": "index.html", "content": strings.Replace(triedShop, "</body>", fmt.Sprintf("<!-- %d --></body>", n), 1)}))
+	}
+	for mends, ended := range map[int]bool{20: false, 60: true} {
+		next := append(append([]toolsReply{shop(0)}, writesParts(1, 54)...), toolsSay("The shop is open."))
+		for i := range mends {
+			next = append(next, shop(i+1))
+		}
+		o.next(append(next, toolsSay("I changed the button."), toolsSay("not asked for"))...)
+		_, reply := sayAndKeep(t, a, chatReq{Message: triedAskShop, Model: "eyes:12b", Here: true, Hydra: true, ToolsOn: true, Folder: triedFolderChat(t)})
+		reqs, _, left := o.got()
+		if left != 1 || toldToEnd(reqs[len(reqs)-1]) != ended || reply.Content != "The shop is open." || strings.Contains(reply.Note, "had it go on") || strings.Contains(reply.Note, "had gone back to its tools 115 times") != ended {
+			t.Errorf("%d steps to mend it: %d left, asked for its last word %v, %q, note %q", mends, left, toldToEnd(reqs[len(reqs)-1]), reply.Content, reply.Note)
+		}
+	}
+}
+
+// Somebody who takes a model's tools away while it works (Let it use this computer) doesn't want it to go on by itself: it ends after its 60 steps.
+func TestAJobWhoseToolsAreSwitchedOffDoesntGoOn(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	next := writesParts(1, 60)
+	ids := make(chan string, 1)
+	next[20].then = func(map[string]any) {
+		if _, err := a.sessions.Edit(<-ids, func(s *Session) { s.ToolsOn = false; s.Start.dropTools() }); err != nil { // as the page has it done (api_chat.go)
+			t.Error(err)
+		}
+	}
+	o.next(append(next, toolsSay("60 are written."), toolsSay("not asked for"))...)
+	gen, err := a.gens.Start(chatReq{Message: "Write the parts", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids <- gen.sessionID
+	_, reply := whenKept(t, a, gen)
+	if reqs, _, left := o.got(); left != 1 || !toldToEnd(reqs[60]) || reply.Content != "60 are written." || strings.Contains(reply.Note, "had it go on") {
+		t.Errorf("%d left, %q, note %q", left, reply.Content, reply.Note)
+	}
+}
+
 // What counts as getting somewhere, and where it ends: by how often it went on, by the clock, and when its window has no working room.
 func TestWhenAReplyGoesOn(t *testing.T) {
 	loop := func() *ollamaLoop { return newOllamaLoop(EngineSpec{Name: "tiny:4b", Ollama: &ollamaChatRun{}}, "") }
@@ -116,6 +243,7 @@ func TestWhenAReplyGoesOn(t *testing.T) {
 		"a file":                         {wrote("1", ""), true},
 		"a file as it was at first":      {wrote("0", ""), false},
 		"files moved":                    {ToolCall{Name: "organize_files", Undo: "u1"}, true},
+		"files that were in place":       {ToolCall{Name: "organize_files", Result: "Nothing to do: everything is already where you want it."}, false},
 		"a picture made":                 {ToolCall{Name: "make_assets"}, true},
 		"a picture that wasn't":          {ToolCall{Name: "make_assets", Error: true}, false},
 		"a script":                       {ToolCall{Name: "run_script", File: "runs/script-1.py", Sum: "2", Result: "It printed 3. " + scriptMadeFiles + " 1 file."}, false},
