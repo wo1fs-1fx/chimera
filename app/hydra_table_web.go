@@ -546,6 +546,7 @@ func (w *tableWeb) unlooked(ctx context.Context) string {
 const (
 	tableNoPage   = "no page about it was found"
 	tableNoTime   = "there was no time to read about it"
+	tableNoAnswer = "nobody gave an answer about it"
 	tableUnlooked = "it was never searched for"
 )
 

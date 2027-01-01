@@ -498,6 +498,74 @@ func TestStopWithFacts(t *testing.T) {
 	})
 }
 
+// "All national parks", and time to read about two of them: its model hears which others there may be, and so does the person. Nothing else would say that some are missing.
+func TestAListThatMayNotBeWhole(t *testing.T) {
+	was := factsTime
+	t.Cleanup(func() { factsTime = was })
+	factsTime = 40 * time.Second // (at nine seconds each: most in hydra_table.go)
+	b := newFactsChat(t)
+	look := callsTool("list_files", `{}`)
+	look.then = func(map[string]any) { b.facts().wait(context.Background()) }
+	s, m := b.says(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), writesFile("index.html", parksOnMap), look, toolsSay("Here is your map, with two of the parks."))
+	if rowsIn(s, "parks") != 2 {
+		t.Fatalf("%d parks are there", rowsIn(s, "parks"))
+	}
+	if got := cameBack(m); !regexp.MustCompile(`\nThe list of the parks may not be whole: \d more came up for it that nobody got to read about \(.*Pine Hollow National Park.*\)\. Look those up yourself and give each that belongs there a row, or have the page say that it may not show all of them\.\n`).MatchString(got) || strings.Contains(got, "all its rows") {
+		t.Errorf("its model is told %s", got)
+	}
+	if !regexp.MustCompile(` 6 of 6 values, each with the page it stands on\. \d more things came up for the parks that nobody got to read about, so that list may not be whole\. The page takes them from facts\.js`).MatchString(m.Note) {
+		t.Errorf("the note says %s", m.Note)
+	}
+	if p := m.Orchestra.Pieces[0]; p.State != "done" || !regexp.MustCompile(`^6 of 6 values, \d more not looked up$`).MatchString(p.Says) {
+		t.Errorf("the panel says %s", mustJSON(p))
+	}
+}
+
+// Its model puts right what it was told of, or writes the file anew. The note goes by the file as it is then: it names no figure that isn't there any more, no gap that's filled, and
+// still says what nobody has touched.
+func TestTheNoteGoesByTheFile(t *testing.T) {
+	b := newFactsChat(t)
+	const elk, cedar = "Elk Canyon National Park", "Cedar Ridge National Park"
+	look := callsTool("list_files", `{}`)
+	look.then = func(map[string]any) {
+		f := b.facts()
+		f.wait(context.Background())
+		f.mu.Lock() // as it had been in the real try: gaps, one fewer than were asked for, and what looks odd
+		x := f.lists[0]
+		x.full, x.most, x.first = x.full-2, 6, []string{"Look at " + cedar + " again, since this may be said of an earlier time: Size (593.26, from words about 1883).", "Check these first, since they're far from what a model knows by heart: " + elk + ", Size: 145.02 km² (it knows 9000); " + cedar + ", Founded: 1932 (it knows 1832); and 2 more."}
+		f.mu.Unlock()
+	}
+	const begins, ends = ": 13 of 15 values, each with the page it stands on. ", " The page takes what it shows from facts.js, so it needs that file beside it: send or move the two together."
+	const cedarOdd = "Look at " + cedar + " again, since this may be said of an earlier time: Size (593.26, from words about 1883). "
+	edit := func(was, is string) toolsReply {
+		return callsTool("edit_file", mustJSON(map[string]string{"path": "facts.js", "old_string": was, "new_string": is}))
+	}
+	for name, x := range map[string]struct {
+		does toolsReply
+		note string // between the two
+	}{
+		"it puts a figure right": {edit(`"size": 145.02`, `"size": 8983`), "The model that built the page has gone over them since: there are 5 things now, with 15 of 15 values. Of the 6 parks that were asked for 5 are there. " + cedarOdd +
+			"Check these first, since they're far from what a model knows by heart: " + cedar + ", Founded: 1932 (it knows 1832); and 2 more."},
+		"it adds the one that's missing, with a gap": {edit(`{"name": "`+elk+`"`, `{"name": "Moor Bay", "size": 5, "founded": null, "visitors": 7},`+"\n"+`{"name": "`+elk+`"`), "The model that built the page has gone over them since: there are 6 things now, with 17 of 18 values. " + cedarOdd +
+			"Check these first, since they're far from what a model knows by heart: " + elk + ", Size: 145.02 km² (it knows 9000); " + cedar + ", Founded: 1932 (it knows 1832); and 2 more."},
+		"it takes out the one that's odd": {edit(`{"name": "`+cedar+`"`, `{"name": "Cedar"`), "The model that built the page has gone over them since: there are 5 things now, with 15 of 15 values. Of the 6 parks that were asked for 5 are there. " +
+			"Check these first, since they're far from what a model knows by heart: " + elk + ", Size: 145.02 km² (it knows 9000); and 2 more."},
+		"it writes as a script does": {edit(`"rows": [`, `"rows": [ // five of them`), "The model that built the page has worked on their file since. " + cedarOdd +
+			"Check these first, since they're far from what a model knows by heart: " + elk + ", Size: 145.02 km² (it knows 9000); " + cedar + ", Founded: 1932 (it knows 1832); and 2 more."},
+		"it writes its own in its place": {callsTool("write_file", mustJSON(map[string]string{"path": "facts.js", "mode": "replace", "content": "window.FACTS = {parks: {rows: [{name: \"Elk\", size: 5}]}};"})),
+			"The model that built the page has worked on their file since, and 5 of them aren't in it any more."},
+	} {
+		b.anew()
+		_, m := b.says(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), writesFile("index.html", parksOnMap), look, x.does, toolsSay("Here is your map."))
+		if c := m.Rounds[2].Calls[0]; c.Error {
+			t.Fatalf("%s: %s", name, c.Result)
+		}
+		if got := m.Note; !strings.HasSuffix(got, begins+x.note+ends) {
+			t.Errorf("%s: the note says %s", name, got)
+		}
+	}
+}
+
 // However a reply ends, nobody is waited for unless it ended by itself with an answer. What its model hasn't heard goes with the chat's next message: as
 // the last of its steps, or, where those don't go along, with the message it answered.
 func TestFactsAtEveryEnd(t *testing.T) {

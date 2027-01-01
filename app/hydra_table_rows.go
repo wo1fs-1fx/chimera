@@ -1367,7 +1367,7 @@ func (r *tableRun) rows() (in []*tableThing, out []tableLeft) {
 			case t.got && len(t.pages) == 0 && len(t.facts) == 0:
 				left(t, firstOf(t.unread, tableNoPage))
 			case r.through:
-				left(t, "nobody gave an answer about it")
+				left(t, tableNoAnswer)
 			default:
 				left(t, tableNoTime)
 			}

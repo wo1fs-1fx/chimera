@@ -814,7 +814,7 @@ func TestFactsEndWithTheirReply(t *testing.T) {
 
 	// Nothing goes into the file after that, and the list stands as it did, whatever its table still brings.
 	p, _ := readTablePlan(parkPlan, parkMessage)
-	f.lists[1].brings(&tableRun{l: f.lists[1].l, p: p}, []*tableThing{{name: "Too Late National Park", tableRead: tableRead{cells: make([]tableCell, len(p.Columns))}}})
+	f.lists[1].brings(&tableRun{l: f.lists[1].l, p: p}, []*tableThing{{name: "Too Late National Park", tableRead: tableRead{cells: make([]tableCell, len(p.Columns))}}}, nil)
 	if n := f.now()[1]; n.Says != "it was stopped" || len(f.lists[1].rows) != 0 {
 		t.Errorf("after its end it stands like this: %+v", n)
 	}
@@ -1068,7 +1068,7 @@ func TestTheFactsAsAScriptReadsThem(t *testing.T) {
 		{name: "Nothing known", tableRead: tableRead{cells: make([]tableCell, 7)}},
 	}
 	r := &tableRun{l: l, p: p}
-	x.brings(r, in)
+	x.brings(r, in, nil)
 	got := b.file(f, "old_towers")
 	row, bare := got.By[odd], got.By["Nothing known"]
 	if row["hohe_uber_nn"] != 1366.2 || row["notes_2"] != -44.0 || row["day_it_opened"] != "2025-03" || row["open"] != false || row["field"] != "A. Keller" || row["field_2"] != nil || row["_2024_visitors"] != "many" || row["notes"] != "Höhe über NN: to 1,400" {

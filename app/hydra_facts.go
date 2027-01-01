@@ -198,6 +198,7 @@ type factsList struct {
 	cols      []factCol
 	rows      []factRow
 	full, all int            // values that are there, and that there could be
+	late      []string       // what else came up for it, and nobody got to read about
 	first     []string       // which of them to hold against another page, and what's missing for want of a figure
 	who       map[string]int // the computers that worked for it, and how often each was asked
 
@@ -563,18 +564,27 @@ func (x *factsList) time() time.Duration {
 	return max(left-tableSaysTime, left/2)
 }
 
-// brings takes the rows that are there by now, each time a version of the table is written, and puts them into the file.
-func (x *factsList) brings(r *tableRun, in []*tableThing) {
+// brings takes the rows that are there by now, each time a version of the table is written, and puts them into the file. out is what isn't in the table: where not so many were asked
+// for, or not so many are there, its page has to hear of those nobody got to read about. The list looks whole without them.
+func (x *factsList) brings(r *tableRun, in []*tableThing, out []tableLeft) {
 	f := x.f
 	in = r.sorted(in)
-	rows := x.rowsOf(r, in)
-	full, all := cellsOf(in)
+	rows, late := x.rowsOf(r, in), []string{}
+	full, all := 0, len(rows)*len(x.cols)
+	for _, row := range rows {
+		full += len(x.cols) - len(row.not)
+	}
+	for _, t := range out {
+		if (r.p.many == 0 || len(in) < r.p.many) && (t.why == tableNoTime || t.why == tableNoAnswer || strings.HasPrefix(t.why, tableUnlooked)) {
+			late = append(late, t.name)
+		}
+	}
 	f.mu.Lock()
 	if f.shut { // it was ended, and this one took too long over its end
 		f.mu.Unlock()
 		return
 	}
-	x.about, x.rows, x.full, x.all, x.first = r.p.Row, rows, full, all, slices.Clone(r.first)
+	x.about, x.rows, x.full, x.all, x.first, x.late = r.p.Row, rows, full, all, slices.Clone(r.first), late
 	f.mu.Unlock()
 	if err := f.write(); err != nil {
 		log.Printf("hydra: the facts for a page couldn't be written: %v", err) // the next version may be, and back says what isn't in it
@@ -732,6 +742,9 @@ func (f *hydraFacts) now() (all []factNow) {
 	for _, x := range f.lists {
 		n := factNow{Key: x.key, Name: x.name, Chat: x.chat, Who: x.whoLocked(), Began: x.began, Ended: x.at}
 		values := fmt.Sprintf("%s of %s", fmtNum(x.full), countOf(x.all, "value", "values"))
+		if len(x.late) > 0 {
+			values += fmt.Sprintf(", %s more not looked up", fmtNum(len(x.late)))
+		}
 		switch {
 		case x.over && len(x.rows) == 0:
 			n.State, n.Says = map[bool]string{true: "stopped", false: "nothing"}[x.stopped], x.naught

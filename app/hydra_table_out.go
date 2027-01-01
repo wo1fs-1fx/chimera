@@ -468,7 +468,7 @@ func (r *tableRun) bring(says []string, final bool) (rows int, reply string) {
 		return 0, ""
 	}
 	if r.l.waits != nil {
-		r.l.waits.brings(r, in)
+		r.l.waits.brings(r, in, out)
 	}
 	page, err := r.page(in, out, says, final)
 	if err != nil {
