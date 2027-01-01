@@ -20,47 +20,51 @@ import (
 // ---------- what an event is ----------
 
 // eventWords are what one event is called in seven languages, as nameTokens writes them: small letters without marks.
-var eventWords = eventSet(
+var eventWords = eventSet(strings.Join(slices.Collect(maps.Keys(latinEvents)), " "),
 	// English
-	`earthquake quake aftershock tremor tsunami eruption landslide mudslide avalanche flood flooding hurricane typhoon cyclone tornado storm blizzard wildfire bushfire fire heatwave drought famine epidemic pandemic outbreak
-	disaster catastrophe accident crash collision derailment shipwreck sinking explosion spill blackout outage incident attack bombing shooting massacre assassination murder killing robbery heist theft breach hack kidnapping hijacking
+	`earthquake quake aftershock tremor tsunami eruption landslide mudslide avalanche flood flooding hurricane typhoon cyclone tornado storm snowstorm thunderstorm blizzard wildfire bushfire fire heatwave drought famine epidemic pandemic outbreak
+	disaster catastrophe accident crash collision collapse derailment sinking explosion spill blackout outage incident attack cyberattack airstrike bombing shooting massacre assassination murder killing robbery heist theft breach kidnapping hijacking
 	battle siege war invasion raid coup revolution uprising revolt riot protest demonstration strike election referendum
-	launch liftoff landing spacewalk flyby eclipse concert gig match bout fight auction merger acquisition takeover bankruptcy transfer wedding funeral coronation expedition`,
+	launch liftoff landing spacewalk flyby eclipse gig match bout fight auction merger acquisition takeover bankruptcy transfer wedding funeral coronation expedition`,
 	// German, also as the end of a longer word (eventTails)
-	`erdbeben beben ausbruch eruption tsunami flutwelle uberschwemmung hochwasser sturmflut erdrutsch lawine sturm orkan hurrikan taifun zyklon tornado waldbrand grossbrand durre hungersnot seuche epidemie pandemie
-	katastrophe ungluck unfall absturz zusammenstoss entgleisung explosion anschlag attentat angriff massaker mord uberfall schlacht krieg belagerung invasion putsch revolution aufstand protest demonstration streik
-	wahl referendum volksabstimmung raketenstart landung finsternis konzert begegnung auktion fusion ubernahme vorfall`,
-	// French
-	`seisme tremblement eruption inondation crue ouragan typhon cyclone tornade tempete incendie glissement avalanche secheresse famine epidemie pandemie catastrophe accident naufrage collision deraillement explosion
-	attentat attaque massacre assassinat meurtre braquage bataille guerre invasion revolution soulevement emeute manifestation greve election referendum lancement atterrissage eclipse concert match rencontre enchere fusion acquisition incident`,
-	// Spanish and Portuguese
-	`terremoto sismo seismo temblor erupcion maremoto inundacion huracan tifon ciclon tornado tormenta incendio deslizamiento avalancha sequia hambruna epidemia pandemia catastrofe desastre accidente naufragio choque explosion
-	atentado ataque masacre asesinato robo batalla guerra invasion golpe revolucion levantamiento disturbio protesta huelga eleccion referendum lanzamiento aterrizaje eclipse concierto encuentro subasta adquisicion suceso incidente
-	erupcao inundacao enchente furacao tufao ciclone tempestade deslizamento seca acidente colisao explosao massacre assassinato roubo batalha invasao revolucao protesto greve eleicao referendo lancamento pouso leilao`,
-	// Italian
-	`terremoto sisma scossa eruzione maremoto alluvione inondazione uragano tifone ciclone tempesta incendio frana valanga carestia epidemia catastrofe disastro incidente naufragio collisione deragliamento esplosione attentato attacco massacro
-	omicidio rapina furto battaglia guerra assedio invasione colpo rivoluzione rivolta protesta sciopero elezione lancio atterraggio eclissi asta fusione acquisizione`,
+	`erdbeben beben ausbruch eruption tsunami flutwelle uberschwemmung hochwasser sturmflut erdrutsch lawine sturm orkan hurrikan taifun zyklon tornado waldbrand grossbrand durre hungersnot hitzewelle kaltewelle seuche epidemie pandemie
+	katastrophe ungluck unfall absturz einsturz zusammenstoss entgleisung explosion anschlag attentat angriff massaker mord uberfall schlacht krieg belagerung invasion putsch revolution aufstand protest demonstration streik
+	wahl referendum volksabstimmung raketenstart landung finsternis begegnung auktion fusion ubernahme vorfall`,
 	// Dutch
 	`aardbeving beving uitbarsting overstroming orkaan tyfoon cycloon storm bosbrand natuurbrand aardverschuiving lawine droogte hongersnood epidemie ongeluk ongeval botsing ontsporing schipbreuk explosie aanslag aanval moord overval
-	veldslag oorlog beleg invasie staatsgreep revolutie opstand protest staking verkiezing lancering landing verduistering concert wedstrijd veiling fusie overname incident`)
+	veldslag oorlog beleg invasie staatsgreep revolutie opstand protest staking verkiezing lancering landing verduistering wedstrijd veiling fusie overname incident`)
+
+// latinEvents are those of them in French, Spanish, Portuguese and Italian, which have what kind it was behind them: "erupción volcánica". A war memorial is no
+// war.
+var latinEvents = eventSet(
+	// French
+	`seisme tremblement eruption inondation ouragan typhon cyclone tornade tempete incendie glissement avalanche secheresse famine epidemie pandemie catastrophe accident naufrage collision deraillement explosion
+	attentat attaque massacre assassinat meurtre braquage bataille guerre invasion revolution soulevement emeute manifestation greve election referendum lancement atterrissage eclipse match rencontre enchere fusion acquisition incident`,
+	// Spanish and Portuguese
+	`terremoto sismo seismo temblor erupcion maremoto inundacion huracan tifon ciclon tornado tormenta incendio deslizamiento avalancha sequia hambruna epidemia pandemia catastrofe desastre accidente naufragio choque explosion
+	atentado ataque masacre asesinato robo batalla guerra invasion golpe revolucion levantamiento disturbio protesta huelga eleccion referendum lanzamiento aterrizaje eclipse encuentro subasta adquisicion suceso incidente
+	erupcao inundacao enchente furacao tufao ciclone tempestade deslizamento acidente colisao explosao massacre assassinato roubo batalha invasao revolucao protesto greve eleicao referendo lancamento pouso leilao`,
+	// Italian
+	`terremoto sisma scossa eruzione maremoto alluvione inondazione uragano tifone ciclone tempesta incendio frana valanga carestia epidemia catastrofe disastro incidente naufragio collisione deragliamento esplosione attentato attacco massacro
+	omicidio rapina furto battaglia guerra assedio invasione colpo rivoluzione rivolta protesta sciopero elezione lancio atterraggio eclissi asta fusione acquisizione`)
 
 // eventTails are those of them that end a longer word of German or Dutch: Vulkanausbruch, Flugzeugabsturz, vliegramp.
-var eventTails = strings.Fields(`beben ausbruch uberschwemmung hochwasser flut erdrutsch lawine sturm orkan katastrophe ungluck unfall absturz zusammenstoss entgleisung explosion anschlag attentat angriff massaker uberfall schlacht krieg belagerung
-	aufstand protest demonstration streik referendum abstimmung raketenstart landung finsternis konzert auktion ubernahme epidemie
-	beving uitbarsting overstroming orkaan storm ramp ongeluk ongeval botsing aanslag aanval overval oorlog opstand staking verkiezing lancering landing verduistering concert wedstrijd veiling`)
+var eventTails = strings.Fields(`beben ausbruch uberschwemmung hochwasser flut erdrutsch lawine sturm orkan katastrophe ungluck unfall absturz einsturz zusammenstoss entgleisung explosion anschlag attentat angriff massaker uberfall schlacht krieg belagerung
+	aufstand protest demonstration streik referendum abstimmung raketenstart landung finsternis auktion ubernahme epidemie
+	beving uitbarsting overstroming orkaan storm ramp ongeluk ongeval botsing aanslag aanval overval oorlog opstand staking verkiezing lancering landing verduistering wedstrijd veiling`)
 
-// eventsOfADay are what comes again every year, or is as often a thing: only with a day of its own is it one event. A festival has visitors a
-// year, and that of June 20, 2026 has its own.
-var eventsOfADay = eventSet(`game fixture race final tournament championship cup regatta marathon festival fair parade tour premiere performance gala conference summit meeting visit trip flight mission sale debate trial hearing moment milestone
-	spiel rennen finale turnier meisterschaft pokal messe umzug auffuhrung vorstellung konferenz gipfel treffen besuch flug verkauf debatte prozess augenblick
-	jeu course tournoi championnat coupe foire defile tournee spectacle conference sommet reunion visite vol vente debat proces
-	concerto partido carrera torneo campeonato copa feria desfile gira estreno espectaculo conferencia cumbre visita vuelo mision venta juicio momento
-	jogo partida corrida torneio taca estreia espetaculo cupula reuniao voo missao venda julgamento
-	partita gara campionato coppa fiera sfilata prima spettacolo conferenza vertice riunione volo missione vendita dibattito processo
-	race toernooi kampioenschap beker beurs optocht voorstelling conferentie bijeenkomst bezoek vlucht missie verkoop`)
+// eventsOfADay are what is as often a thing, like a Konzert by Mozart: only with a day of its own is it one event. What's held again and again under one name isn't among them, for of
+// a festival or a marathon last year's visitors are better than none.
+var eventsOfADay = eventSet(`game fixture race final concert premiere performance meeting visit trip flight mission sale debate trial hearing moment milestone hack shipwreck
+	spiel rennen finale konzert auffuhrung vorstellung treffen besuch flug verkauf debatte prozess augenblick
+	jeu spectacle reunion visite vol vente debat proces
+	concerto concierto partido carrera estreno espectaculo visita vuelo mision venta juicio momento
+	jogo partida corrida estreia espetaculo reuniao voo missao venda julgamento
+	partita gara prima spettacolo riunione volo missione vendita dibattito processo
+	race voorstelling bijeenkomst bezoek vlucht missie verkoop`)
 
 // eventsOfAYear are what says only that something happened, and that may be every year: with its own day or year it's one of them.
-var eventsOfAYear = eventSet(`event happening ereignis evenement evento acontecimiento acontecimento avvenimento gebeurtenis`)
+var eventsOfAYear = eventSet(`event happening ereignis evenement evento acontecimiento acontecimento avvenimento gebeurtenis crue seca`)
 
 func eventSet(words ...string) map[string]bool {
 	all := map[string]bool{}
@@ -75,22 +79,35 @@ var (
 	eventOfRe = regexp.MustCompile(`(?i)\s(?:(?:of|in|at|on|for|by|de|du|des|del|della|delle|dei|degli|di|da|do|dos|das|von|van|im|am|en)\s|(?:d|l|dell|dall|nell)['’])`)
 	// eventAdjectiveRe is the end of a word that only says more of the one before it, as the languages from Latin have it: "erupción volcánica".
 	eventAdjectiveRe = regexp.MustCompile(`(?:iques?|ic[oaie]s?|aires?|ar(?:es)?|ari[oae]s?|al(?:es|i|e)?|aux|ai[s]?|ifs?|ives?|iv[oaie]s?|ien(?:ne)?s?|e[oa]s?|istes?|istas?|euses?|eux|os[oaie]s?)$`)
-	// happenedRe says that something took place.
-	happenedRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:happen(?:ed|s)?|occur(?:red|s|ring)?|(?:took|takes?|taking) place|broke out|(?:was|were) (?:held|fought|played|staged)|ereignet\w*|stattfand\w*|fand(?:en)? statt|stattgefunden|geschah\w*|geschehen|passiert\w*` +
-		`|a(?:vaient)? eu lieu|ont eu lieu|eut lieu|eurent lieu|survenu\w*|produit\w*|ocurri\w*|tuv(?:o|ieron) lugar|sucedi\w*|ocorr\w*|acontec\w*|te(?:ve|iveram) lugar|avvenut\w*|accadut\w*|svolt[oaie]|verificat[oaie]|plaatsvond\w*|vond(?:en)? plaats|plaatsgevonden|gebeurd\w*)(?:\PL|$)`)
+	// heatWaveRe is one that's called by two words.
+	heatWaveRe = regexp.MustCompile(`(?i)(?:^|\s)(?:heat|cold)[- ]waves?$|^(?:olas?|oleadas?) de (?:calor|frío)|^ondat[ae] di (?:caldo|calore|gelo|freddo)|^ondas? de (?:calor|frio)|^canicules?$|^vagues? de (?:chaleur|froid)`)
+	// itHappenedRe says of a row that it took place.
+	itHappenedRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:(?:it|they|the (?:event|game|match|fight|show)) (?:(?:was |were |is |are )?(?:held|fought|played|staged)|happen(?:ed|s)?|occur(?:red|s)?|(?:took|takes?) place)|es (?:geschah|passierte|stattfand|sich ereignete)|(?:il|elle) (?:a eu|eut) lieu)(?:\PL|$)`)
+	// boughtRe is what somebody can buy as well, cameOutRe says that they can since a day, and beganRe is a column that says since when there is one: a race of
+	// every spring.
+	boughtRe  = regexp.MustCompile(`^(?:games?|spiele?|jeux?|jogos?)$`)
+	cameOutRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:releas\pL*|publish\pL*|c[ao]mes? out|on sale|erschien\pL*|veröffentlich\pL*|sorti\pL*|parue?s?|lançad\pL*)(?:\PL|$)`)
+	beganRe   = regexp.MustCompile(`(?i)(?:^|\PL)(?:founded|established|first (?:held|run|edition)|since|gegründet|gründung\pL*|fondée?|(?:année de )?(?:fondation|création)|fundad\pL*|fundaci\pL*|fundação|fondat\pL*|fondazione|opgericht\pL*)(?:\PL|$)`)
 )
 
 // happen is whether each row is something that happened at a certain time. What one of them is called says so, or the sentence that says what a row
 // is. Where the word alone may mean a thing as well, a day of its own among the columns does, and where no word is known, that and the plan's
 // saying that it took place. A model "released since September" has a day, too, and is none.
+//
+// Where that's in doubt they're things, as every table was before: whoever reads about one is sent to what they passed over, and nobody looks for a
+// museum with the year it opened in the search. Of 25 plans for tables of things a first version of this had taken 11 for events on Jan 1 2027,
+// films about the Vietnam War among them.
 func (p *tablePlan) happen() bool {
 	what := eventHead(p.One)
-	if anEvent(what, eventWords) || endsAsEvent(what) || anEvent(eventHead(rowSubject(p.Row)), eventWords) {
+	if anEvent(what, eventWords) || endsAsEvent(what) || heatWaveRe.MatchString(p.One) || anEvent(eventHead(rowSubject(p.Row)), eventWords) {
 		return true
 	}
 	day := slices.IndexFunc(p.Columns, func(c *tableColumn) bool { return c.Kind == tableDate && p.ownTime(c) })
 	if day >= 0 {
-		return anEvent(what, eventsOfADay) || anEvent(what, eventsOfAYear) || happenedRe.MatchString(strings.Join(append([]string{p.Row, p.Columns[day].Counts}, p.Belongs...), "\n"))
+		says := p.Row + "\n" + p.Columns[day].Counts
+		once := anEvent(what, eventsOfADay) || strings.Contains(what, "konzert") || strings.HasSuffix(what, "concert")
+		return once && !(boughtRe.MatchString(what) && cameOutRe.MatchString(says)) && !slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return beganRe.MatchString(c.Name) }) ||
+			anEvent(what, eventsOfAYear) || itHappenedRe.MatchString(says)
 	}
 	return anEvent(what, eventsOfAYear) && slices.ContainsFunc(p.Columns, func(c *tableColumn) bool { return c.Kind == tableYear && p.ownTime(c) })
 }
@@ -98,7 +115,7 @@ func (p *tablePlan) happen() bool {
 var (
 	rowSubjectRe = regexp.MustCompile(`(?i)\bis (?:an?|one|a single)\b(?: of (?:the |these |those )?)?(.*)$`)
 	rowSoManyRe  = regexp.MustCompile(`(?i)^(?:(?:the|\d+|` + strings.Join(slices.Sorted(maps.Keys(countNames)), "|") + `)\b\s*)+(?:of\b\s*(?:the\b\s*)?)?`)
-	rowGoesOnRe  = regexp.MustCompile(`(?i)[,;:(]|\s(?:that|which|who|whose|with|from|to|during|since|between|before|after|and|or|as|given|held|played)\s`)
+	rowGoesOnRe  = regexp.MustCompile(`(?i)[,;:(]|\s[–—-]\s|\s(?:that|which|who|whose|with|from|to|during|since|between|before|after|and|or|as|given|held|played|about|around|against|near|under|over|without|into|among|inside|outside|behind|the|an?|its|their|his|her)\s`)
 )
 
 // rowSubject is what a row is by the sentence that says it: "most notable volcanic eruptions" of "Each row is one of eight of the most notable
@@ -112,8 +129,16 @@ func rowSubject(row string) string {
 	for range 2 { // "the 8 most notable", "eight of the most notable"
 		s = rowSoManyRe.ReplaceAllString(strings.TrimSpace(s), "")
 	}
-	if at := rowGoesOnRe.FindStringIndex(s); at != nil {
-		s = s[:at[0]]
+	for _, re := range []*regexp.Regexp{eventOfRe, rowGoesOnRe} { // a film about the war is no war
+		if at := re.FindStringIndex(s); at != nil {
+			s = s[:at[0]]
+		}
+	}
+	ws := strings.Fields(s)
+	for i, w := range ws[:max(len(ws)-1, 0)] { // nor is a film showing one
+		if i > 0 && strings.HasSuffix(w, "ing") && !anEvent(w, eventWords) {
+			return strings.Join(ws[:i], " ")
+		}
 	}
 	return s
 }
@@ -129,7 +154,7 @@ func eventHead(one string) string {
 	if len(ws) == 0 {
 		return ""
 	}
-	if last := ws[len(ws)-1]; len(ws) > 1 && !anEvent(last, eventWords) && !anEvent(last, eventsOfADay) && eventAdjectiveRe.MatchString(last) {
+	if last := ws[len(ws)-1]; len(ws) > 1 && (anEvent(ws[0], latinEvents) || anEvent(ws[0], eventsOfADay)) && !anEvent(last, eventWords) && !anEvent(last, eventsOfADay) && eventAdjectiveRe.MatchString(last) {
 		return ws[0]
 	}
 	return ws[len(ws)-1]
@@ -140,7 +165,7 @@ func anEvent(w string, words map[string]bool) bool {
 	w = strings.ReplaceAll(w, "ß", "ss")
 	return slices.ContainsFunc([]string{"", "s", "es", "e", "en", "n"}, func(end string) bool {
 		s, ok := strings.CutSuffix(w, end)
-		return ok && words[s]
+		return ok && words[s] && (len(s) > 3 || len(end) == 0 || end == "s") // Waren are goods, and no wars
 	})
 }
 
@@ -303,7 +328,7 @@ func (p *tablePlan) sameEvent(a, b *tableThing) bool {
 	if a.twoOf(b) || a.aside != "" && b.aside != "" && a.aside != b.aside || p.otherFigures(a.name, b.name) {
 		return false
 	}
-	days, figures := 0, 0
+	days, figures, telling := 0, 0, false
 	for k, c := range p.Columns {
 		x, y := a.cells[k], b.cells[k]
 		if x.empty() || y.empty() {
@@ -322,14 +347,24 @@ func (p *tablePlan) sameEvent(a, b *tableThing) bool {
 			if math.Abs(x.Num-y.Num) > 1e-6*math.Abs(x.Num) {
 				return false
 			}
-			figures++
+			figures, telling = figures+1, telling || len(strings.Trim(squashed(x.Value), "0")) > 1
 		case tableYear, tableOne, tableYesNo:
 			if x.Value != y.Value {
 				return false
 			}
+		case tableWords: // two launch sites, or two who won that day's elections
+			if namedLike(x.Value) && namedLike(y.Value) && !shareAWord(x.Value, y.Value) {
+				return false
+			}
 		}
 	}
-	return days > 0 && figures > 0 && p.onePlace(a, b) && !p.farApart(a, b)
+	return days > 0 && (telling || figures > 1) && p.onePlace(a, b) && !p.farApart(a, b) // two volcanoes of one land may both have had a 2 that day
+}
+
+// shareAWord is whether some words have one of some others in them, besides the small ones.
+func shareAWord(a, b string) bool {
+	in := squashed(b)
+	return slices.ContainsFunc(nameTokens(a), func(w string) bool { return len(w) > 2 && !docStop[w] && strings.Contains(in, squashed(w)) })
 }
 
 // onePlace is whether two events have a name in common that says where: of one of them it may stand in what the row says, "Ambae, Vanuatu".
