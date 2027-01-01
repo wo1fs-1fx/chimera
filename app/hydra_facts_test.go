@@ -410,13 +410,17 @@ func TestWhatWantsNoPage(t *testing.T) {
 		"Build a Unity scene with the ten largest dinosaurs in their real sizes, side by side.",
 		"Create a 3D print of the 10 tallest buildings in the world on one plate, all in the same scale with their real heights.",
 		"Write a game in Python about twelve real castles, with the year each was built.",
+		"Create a single HTML page that compares the 10 longest bridges in the world by length, year and cost.", // all of it in one: it goes by mail
+		"A standalone HTML map of the 12 tallest lighthouses with their real heights, please.",
+		"Build one HTML5 page with the ten largest lakes and a chart of how deep they are.",
 	} {
 		if wantsFacts(say) {
 			t.Errorf("%q is asked about", say)
 		}
 	}
 	for _, say := range []string{parksPage, "Make a museum of the 12 oldest cars, one hall each.", "I want a website that compares ten real lighthouses by height and age.", "Baue eine Webseite, die zehn echte Leuchttürme nach Höhe und Alter vergleicht, mit Bild.",
-		"Une carte interactive des vingt plus hauts sommets, avec leur altitude.", "An app for the twelve largest lakes: how deep and how long each is."} {
+		"Une carte interactive des vingt plus hauts sommets, avec leur altitude.", "An app for the twelve largest lakes: how deep and how long each is.",
+		"Build an HTML page that compares the ten longest bridges, one card for each.", "A single-page app that compares the twelve longest rivers by length and by the countries they cross."} {
 		if !wantsFacts(say) {
 			t.Errorf("%q isn't asked about", say)
 		}
