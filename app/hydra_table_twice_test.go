@@ -10,15 +10,16 @@ import (
 
 // A page that waits for a list gives it fifteen minutes and takes eleven itself. So as long as there's time another computer reads every figure of
 // the list once more (figuresTwice in hydra_table_rows.go), and where two differ a third decides. Near the end each is read once, as in any table, and so
-// it is where nobody else is there who could.
+// it is where nobody else is there who could, and where the page is there already and waits for its rows.
 func TestAPagesFiguresAreReadTwice(t *testing.T) {
 	newTableWorld(t)
 	three := []hydraLane{{device: "a", name: "Desk"}, {device: "b", name: "Travel"}, {device: "c", name: "Attic"}}
 	for _, x := range []struct {
 		left  time.Duration // of the list's time; 0: no page waits for it
 		lanes []hydraLane
+		stood bool // the page is there already
 		twice bool
-	}{{12 * time.Minute, three, true}, {5 * time.Minute, three, false}, {0, three, false}, {12 * time.Minute, three[:1], false}} {
+	}{{12 * time.Minute, three, false, true}, {5 * time.Minute, three, false, false}, {0, three, false, false}, {12 * time.Minute, three[:1], false, false}, {12 * time.Minute, three, true, false}} {
 		l, m := tableLead(t, x.lanes...)
 		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
 			if q.Title == "Cedar Ridge National Park" { // the first one takes the year of the visitors for it
@@ -27,7 +28,7 @@ func TestAPagesFiguresAreReadTwice(t *testing.T) {
 			return "", nil, false
 		}
 		if x.left > 0 {
-			f := &hydraFacts{g: l.app.gens, gen: &generation{}, until: time.Now().Add(x.left), has: map[string]*factsList{}, out: map[string]int{}, folder: func() (string, error) { return t.TempDir(), nil }}
+			f := &hydraFacts{g: l.app.gens, gen: &generation{}, until: time.Now().Add(x.left), stood: x.stood, has: map[string]*factsList{}, out: map[string]int{}, folder: func() (string, error) { return t.TempDir(), nil }}
 			l.waits = &factsList{f: f, l: l, key: "parks", ready: make(chan struct{}), done: make(chan struct{}), who: map[string]int{}, where: map[string]*factPlace{}}
 			f.lists = []*factsList{l.waits}
 		}

@@ -179,6 +179,7 @@ type hydraFacts struct {
 	late  bool                  // the time was up before all of it was there,
 	gone  bool                  // or none of the others had been there for too long,
 	alone time.Time             // which has been so since then (zero: one is there)
+	stood bool                  // the page is there, and its reply waits for the rows (waits)
 	shut  bool                  // nothing goes into the file any more
 	heard bool                  // the model that builds has been told that all of it is there,
 	gave  bool                  // its tools know the links and the file,

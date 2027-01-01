@@ -1248,10 +1248,10 @@ func (r *tableRun) odd() {
 const tableTwiceLeft = 7 * time.Minute
 
 // figuresTwice puts every figure that one computer read before another one, as "Keep improving" does with all of a table, where a page waits for the
-// rows and there's time: the list is there after two to eight minutes, and the page isn't written before eleven (Jan 1 2027). Of a hundred figures
+// rows and there's time: the list is there after two to eight minutes, and the page isn't written before eleven (Jan 1 2027). A page that's there already isn't held up for it. Of a hundred figures
 // read a second time five came out otherwise, a park founded in 1933 or in 1994, and then a third computer decides.
 func (r *tableRun) figuresTwice(things []*tableThing) (some bool) {
-	if r.l.waits == nil || r.l.req.Better || time.Until(r.l.waits.f.until) < tableTwiceLeft {
+	if r.l.waits == nil || r.l.req.Better || time.Until(r.l.waits.f.until) < tableTwiceLeft || r.l.waits.f.standsBy() {
 		return false
 	}
 	r.mu.Lock()

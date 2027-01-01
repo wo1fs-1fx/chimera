@@ -81,7 +81,23 @@ func (f *hydraFacts) waits(ctx context.Context) {
 	f.gen.emit(genEvent{Type: "status", Reason: "Waiting for what your other computers are still looking up…"})
 	f.gen.standBy(true)
 	defer f.gen.standBy(false)
+	f.stands(true)
+	defer f.stands(false)
 	f.wait(ctx)
+}
+
+// stands says that the page is there and waits for its rows, or no longer does.
+func (f *hydraFacts) stands(by bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stood = by
+}
+
+// standsBy is whether it does: then nobody is held up for what only makes sure of what's there (figuresTwice).
+func (f *hydraFacts) standsBy() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stood
 }
 
 // looksAgain is whether a call is made although it was made before, with nothing changed since (ollamaLoop.again): its model has its page, and looks whether the facts are there. Told that nothing
