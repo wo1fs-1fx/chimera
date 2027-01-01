@@ -1027,6 +1027,38 @@ func TestFactsGoWithTheirReply(t *testing.T) {
 	waitFinal(t, gen)
 }
 
+// Each list is a hidden chat, and so is each of its steps, with the words of the pages that were read. The search finds the chat that's in the list by all of them, and shows none of them beside it.
+func TestTheSearchShowsNoHiddenChat(t *testing.T) {
+	b := newFactsChat(t)
+	b.real = true
+	others := b.m.speaks()
+	b.o.reply = func(said string) toolsReply {
+		switch {
+		case strings.HasPrefix(said, parksPage):
+			return writesFile("index.html", parksOnMap)
+		case strings.Contains(said, "`index.html` in this chat's folder"):
+			look := callsTool("list_files", `{}`)
+			look.then = func(map[string]any) { b.facts().wait(context.Background()) }
+			return look
+		case strings.HasPrefix(said, "This chat's folder ("):
+			return toolsSay("Here is your map.")
+		}
+		return toolsSay(others(said))
+	}
+	s, _ := b.says(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked))
+	if all := b.a.sessions.ListAll(); len(all) < 10 {
+		t.Fatalf("there are %v", titlesOf(all))
+	}
+	for q, in := range map[string]string{"national": "Build an interactive map of all national parks", "Cedar Ridge": "In its step “Facts: parks”", "belongs when": "In its step “", "Facts: parks": "In its step “Facts: parks”"} {
+		if got := b.a.sessions.Search(q); len(got) != 1 || got[0].ID != s.ID || !strings.HasPrefix(got[0].Snippet, in) {
+			t.Errorf("%q finds %s", q, mustJSON(got))
+		}
+	}
+	if got := b.a.sessions.Search("no such words anywhere"); len(got) != 0 {
+		t.Errorf("it finds %v", titlesOf(got))
+	}
+}
+
 // A message that a Head takes after all: no page comes that would use them, so nothing of them stays, and nobody works on for it.
 func TestAHeadMakesItAfterAll(t *testing.T) {
 	b := newFactsChat(t)

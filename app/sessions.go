@@ -5,11 +5,13 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -561,7 +563,8 @@ func (s *SessionStore) ListAll() []SessionSummary {
 }
 
 // Search finds the chats whose title or messages hold q (any case), newest first. A long run is found by what its steps
-// hold: it's in the list, and they aren't.
+// hold: it's in the list, and they aren't. Nor is a step that's a run itself, as what's looked up for a reply is (hydra_facts.go): its steps are
+// found in the chat above it.
 func (s *SessionStore) Search(q string) []SessionSummary {
 	q = strings.ToLower(strings.TrimSpace(q))
 	out := []SessionSummary{}
@@ -572,6 +575,7 @@ func (s *SessionStore) Search(q string) []SessionSummary {
 	entries, _ := os.ReadDir(s.dir)
 	s.mu.Unlock()
 	inStep := map[string]string{} // what was found in a run's steps, by the run
+	stepOf := map[string]string{} // and which step is whose
 	for _, e := range entries {
 		if e.IsDir() || !isChatFile(e.Name()) {
 			continue
@@ -579,6 +583,9 @@ func (s *SessionStore) Search(q string) []SessionSummary {
 		sess, err := s.Get(strings.TrimSuffix(e.Name(), ".json"))
 		if err != nil {
 			continue
+		}
+		if sess.StepOf != "" {
+			stepOf[sess.ID] = sess.StepOf
 		}
 		snippet, hit := "", strings.Contains(strings.ToLower(sess.Title), q)
 		for _, m := range sess.Messages {
@@ -604,7 +611,13 @@ func (s *SessionStore) Search(q string) []SessionSummary {
 		sum.Snippet = snippet
 		out = append(out, sum)
 	}
-	for id, said := range inStep {
+	for _, id := range slices.SortedFunc(maps.Keys(inStep), func(a, b string) int { return cmp.Or(cmp.Compare(stepOf[a], stepOf[b]), cmp.Compare(a, b)) }) { // what's nearest to that one first
+		said := inStep[id]
+		for range 4 { // up to the chat that's in the list
+			if up := stepOf[id]; up != "" {
+				id = up
+			}
+		}
 		if i := slices.IndexFunc(out, func(c SessionSummary) bool { return c.ID == id }); i >= 0 {
 			out[i].Snippet = firstOf(out[i].Snippet, said)
 		} else if run, err := s.Get(id); err == nil {
