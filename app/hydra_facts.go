@@ -357,6 +357,9 @@ func (x *factsList) begins(lead *hydraLead, s *Session) error {
 func (f *hydraFacts) pageBegins() (some bool) {
 	for _, x := range f.lists {
 		f.mu.Lock()
+		if f.file == "" { // the chat's folder isn't there yet (macOS may be asking about it), so nobody can say where the page finds them
+			x.planned = false
+		}
 		late := !x.planned && x.endsLocked(hydraEnd{Why: "nobody could say in time what goes into it"}) // at once: its columns may come this very moment
 		some = some || x.planned
 		f.mu.Unlock()
@@ -503,15 +506,33 @@ func (x *factsList) gives(on hydraLane) {
 	f.turns()
 }
 
-// waitsTurn waits until a computer is there for the list.
+// factsGone is why nothing came of a list that nobody was there for.
+const factsGone = "no other computer was there for it any more"
+
+// waitsTurn waits until a computer is there for the list. Once none has been there for a while, for the other list neither, it's over, as all else of Hydra's is then: its page would be held up for
+// nobody.
 func (x *factsList) waitsTurn() {
-	for len(x.l.lanes()) == 0 && !x.l.stopped() {
+	for since := time.Now(); len(x.l.lanes()) == 0 && !x.l.stopped(); {
+		if x.f.somebody() {
+			since = time.Now()
+		} else if time.Since(since) > hydraNobody {
+			x.ends(hydraEnd{Why: factsGone})
+			x.l.stop()
+			return
+		}
 		select {
 		case <-x.turn.C():
 		case <-time.After(hydraLook): // one may have come
 		case <-x.l.ctx.Done():
 		}
 	}
+}
+
+// somebody is whether a list has a computer, as last looked.
+func (f *hydraFacts) somebody() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.has) > 0
 }
 
 // turns tells the lists that a computer may be free for them.
@@ -770,8 +791,10 @@ func (f *hydraFacts) now() (all []factNow) {
 			n.State, n.Says = "working", countOf(len(x.rows), "row", "rows")+" so far"
 		case some[x]:
 			n.State, n.Says = "working", "looking things up"
-		default:
+		case len(some) > 0:
 			n.State, n.Says = "waiting", "its turn comes after the other list"
+		default:
+			n.State, n.Says = "waiting", "no other computer is there for it just now"
 		}
 		all = append(all, n)
 	}

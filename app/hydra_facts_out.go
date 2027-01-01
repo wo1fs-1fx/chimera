@@ -887,8 +887,11 @@ func (f *hydraFacts) note() string {
 		odd = append(odd, x.first...)
 	}
 	if things == 0 {
-		if stopped {
+		switch {
+		case stopped:
 			return "It ended before your other computers had found any facts for it on the web."
+		case !slices.ContainsFunc(f.lists, func(x *factsList) bool { return x.naught != factsGone }):
+			return "Your other computers were gone before they had found any facts for it on the web."
 		}
 		return "Your other computers looked for facts for it on the web and found nothing they could show a page for."
 	}

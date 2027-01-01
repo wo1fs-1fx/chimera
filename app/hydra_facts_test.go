@@ -975,6 +975,78 @@ func TestAListThatNobodyCanPlan(t *testing.T) {
 	}
 }
 
+// The chat's folder can't be made in time: macOS asks whether Chimera may use Documents, and nobody answers. A page can't be told of a file without a name, so it's written as without them.
+func TestFactsWithoutAFolder(t *testing.T) {
+	b := newFactsBench(t)
+	lets, dir := make(chan bool), t.TempDir()
+	f := &hydraFacts{g: b.a.gens, gen: &generation{}, began: time.Now(), until: time.Now().Add(time.Minute), has: map[string]*factsList{}, out: map[string]int{}, names: []string{"Desk"}, folder: func() (string, error) { <-lets; return dir, nil }}
+	x := &factsList{f: f, key: "parks", name: "parks", chat: "none", ready: make(chan struct{}), done: make(chan struct{}), who: map[string]int{}}
+	x.l = b.a.newHydraLead("none", chatReq{}, "parks")
+	f.lists = []*factsList{x}
+	p, _ := readTablePlan(parkPlan, parkMessage)
+	over := make(chan bool)
+	go func() { x.plans(p); close(over) }()
+	waitFor(t, "its columns", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return x.planned })
+	if f.pageBegins() || !f.over() {
+		t.Errorf("the page is begun: %s", f.line())
+	}
+	x.l.stop() // (as stopRun does with a list that has a chat)
+	close(lets)
+	<-over
+}
+
+// The only other computer leaves for good, and a list waits for it: right after its columns are said, or for its turn behind the other list. Its page isn't held up for the whole time there is, and
+// the panel doesn't say that somebody else is at work.
+func TestNobodyIsThereAnyMore(t *testing.T) {
+	no := hydraNobody
+	t.Cleanup(func() { hydraNobody = no })
+	hydraNobody = 300 * time.Millisecond // in place of 3 minutes
+	for _, lists := range []string{parksAsked, bothAsked} {
+		b := newFactsBench(t, "Desk")
+		leaves := func() {
+			b.mu.Lock()
+			b.lanes = b.lanes[:1]
+			b.mu.Unlock()
+		}
+		if lists == parksAsked { // as it says what goes into it
+			b.hook = func(_ context.Context, _ int, _ hydraLane, q hydraPrompt) (string, error, bool) {
+				if q.Title == "What goes into the table" {
+					leaves()
+				}
+				return "", nil, false
+			}
+		} else { // as it reads for the first one
+			b.hook = func(_ context.Context, _ int, _ hydraLane, q hydraPrompt) (string, error, bool) {
+				if q.Phase != "rows" {
+					return "", nil, false
+				}
+				leaves()
+				return "", errHydraAway, true
+			}
+		}
+		_, f := b.begins(lists)
+		last := f.lists[len(f.lists)-1]
+		waitFor(t, "the last list to wait for somebody", func() bool {
+			n := f.now()[len(f.lists)-1]
+			return n.State == "waiting" && n.Says == "no other computer is there for it just now"
+		})
+		soon, stop := context.WithTimeout(t.Context(), 8*time.Second)
+		if !f.wait(soon) {
+			t.Errorf("%d lists: nobody is there any more, and the page still waits", len(f.lists))
+		}
+		stop()
+		if n := f.now()[len(f.lists)-1]; n.State != "nothing" || n.Says != factsGone {
+			t.Errorf("%d lists: the last stands like this: %+v", len(f.lists), n)
+		}
+		if words := f.all(); !strings.Contains(words, "Of the "+last.name+" nothing was found (no other computer was there for it any more). Look these up yourself, and put them into `facts.js` in the same form.") {
+			t.Errorf("%d lists: its model is told %s", len(f.lists), words)
+		}
+		if got := f.note(); len(f.lists) == 1 && got != "Your other computers were gone before they had found any facts for it on the web." {
+			t.Errorf("the note: %s", got)
+		}
+	}
+}
+
 // Nothing that's found: whoever builds hears why, and the person too. And a time that's up ends it with what's there.
 func TestFactsThatNobodyFinds(t *testing.T) {
 	b := newFactsBench(t)
