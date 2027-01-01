@@ -9,7 +9,7 @@ Most nights Chimera gets something to do on five computers that one person owns.
 - Every number was measured. Most tests ran once, so a point or a few minutes may be chance.
 - The judges who gave points are AI models (Claude). They saw the results side by side and didn't know who had made which. Where it says "a person", a person looked, without names too.
 - **Yes** means it works and we use it; where Chimera can't do it by itself yet, the row says so. **Sort of** means it helps in some cases, or costs about what it gives. **No** means we stopped.
-- Last updated on December 31, 2026, with Chimera 1.6.4. By December 27 it was 4,413 test chats with 5,828 replies. Where a mistake has a fix, that version has it, unless it says otherwise.
+- Last updated on January 1, 2027, with Chimera 1.6.4. By December 27 it was 4,413 test chats with 5,828 replies. Where a mistake has a fix, that version has it, unless it says otherwise.
 
 | What we call it | What it is |
 |---|---|
@@ -283,7 +283,7 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Reading, facts and documents</b> (9)</summary>
+<summary><b>Reading, facts and documents</b> (10)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
@@ -295,6 +295,7 @@ The questions had one right answer each, and the code checks came with five smal
 | Scripts that started from nothing | Each ran in a fresh copy of the folder and couldn't open what the one before had made. | Carry over what earlier scripts made. |
 | A lead that lost its plan | Fourteen corrections it had just worked out made way when its memory was full. In the next step it made up others. | Have it write itself notes first, while everything is still there. |
 | Web pages that talk to your model | A page can hide instructions meant for AI. Our first rule against that dropped 64% of the text of a NASA page. | Leave out only what no visitor could ever see, and lines addressed to AI models. That dropped nothing on 30 real pages. |
+| The right page, the wrong eruption | A table of volcanic eruptions from 2025 and 2026 gave one of them the 36,417 dead of 1883. The figure stands on its page word for word, so every check let it pass. Its readers had been told to take an older year's figure rather than none, which is right for how many people live somewhere. | Where each row is something that happened, tell readers its day, and to take only what's said of that one. Something of another event was in 12 of 46 answers before and in 1 of 69 after. |
 | Manual pages found, but not first | 20 everyday questions about a 720-page manual: the right page came first for 8. | Have a small model sort the 20 best finds. Then it was 15. |
 
 </details>
@@ -320,11 +321,12 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 <details>
-<summary><b>Testing itself</b> (7)</summary>
+<summary><b>Testing itself</b> (8)</summary>
 
 | Mistake | What happened | What fixed it |
 |---|---|---|
 | Two graphics programs at once | A video test took 88 GB. A second copy was started beside it, the drive's swap filled up, and the Mac restarted in the middle of the night. | One program on the graphics chip at a time, and Chimera now stops whatever fills a Mac's memory. |
+| One model, two windows | A test asked Qwen 4 with a window of 131,072 tokens while another one was still using it with 65,536. Ollama had the first wait until nobody was left in the small window: 20 minutes without a word, and the test gave up. | One window for everybody who tests on a computer, and begin only once the model is really unloaded. (Chimera itself has lined its own requests up for this since 1.6.2.) |
 | Hidden browsers that left themselves behind | On a Mac, each headless Chrome copies its whole app to a hidden folder and leaves it. A day of tests made 26,800 copies. | Start it with `--disable-features=MacAppCodeSignClone`. |
 | A form that's explained far above | Mails were answered in small parts, each with the shop's rules first. The lines on what goes into which field stood 14,000 characters before the end. In parts where a store credit was the exception, 8 of 72 replies promised the right one and had a 0 in its field. | Repeat those lines where the model begins to write: 1 of 72, and 68 entirely right instead of 63, for a sixth more time. |
 | The later save that knew less | Two parts of a task ended at almost the same moment. The chat was saved twice, and the second time with the state from just before. In 1 of 36 test runs on a crowded computer the finished reply lacked 3 of 24 mails. | One save at a time, and none after the end. And run every test dozens of times side by side: alone it passed every time. |
@@ -335,6 +337,19 @@ The questions had one right answer each, and the code checks came with five smal
 </details>
 
 ## Every test, by date
+
+<details>
+<summary><b>January 2027</b></summary>
+
+| Date | Test | What came of it |
+|---|---|---|
+| Jan 1 | Facts for a page, looked up by four computers while a fifth builds it | The globe of 16 earthquakes and eruptions from the day before once more, with Chimera 1.6.4 (one Mac Studio stood in for all five). Alone, the model had made up 6 of the 16 events, and 59 of 85 values were right. With the facts looked up, every event was real. The first version had 108 of 118 values right; the last one, with everything mended that the first had shown, 129 of 133, and no event twice. It took 32 minutes, ten of them for the lookup, and two AI readers then checked each value on the web without knowing how the page was made. Of the four that are wrong one matters: an eruption of 2026 has the strength of the one in 1883. |
+| Jan 1 | The 30 customer mails from the day before, with 1.6.3 and with 1.6.4 | Qwen 4 35B at 8 bits on the Mac Studio. With 1.6.3: 218 seconds, three letters in the wrong language, 12 without the order number. With 1.6.4, four times: 37 to 78 seconds, and none of the 120 letters in the wrong language, to the wrong person or without its number. A program had sent 3 to 11 of them back each time. It doesn't watch their length, though: 9 to 22 of the 30 had four sentences or more where fewer than four were asked for, against 6 with 1.6.3. |
+| Jan 1 | A long job that goes on by itself | The same globe. In 65 steps the model found that an earthquake of 2025 had the 24,000 dead of one in 1939 and put that right, added the six events that were missing, and mended three faults of its page. After 60 of them, where a reply used to stop, it went on by itself to its answer. |
+| Jan 1 | Ten faults in programs and twelve claims, by one computer and shared out | No difference in what came back: all ten faults mended and 11 of 12 claims judged rightly, both ways. Shared out, the faults took 31 seconds instead of 96, the claims 50 instead of 58. |
+| Jan 1 | Is a row of a table an event or a thing? | Our first version went by the words in the plan and took 15 of 42 tables of things for events: films about a war, museums about a war, festivals. Now it's none of the 42, and 24 of 29 tables of events are seen. World Cups and Olympic Games aren't. |
+
+</details>
 
 <details>
 <summary><b>December 2026</b></summary>
