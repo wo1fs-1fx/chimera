@@ -87,6 +87,7 @@ func TestTheRowsThatAreEvents(t *testing.T) {
 		{"bridge collapse", "Each row is one collapse of a bridge.", []string{"Date|date", "Deaths|number|deaths"}, true},
 		{"heat wave", "Each row is one heat wave in Europe since 2000.", []string{"Year|year", "Deaths|number|deaths"}, true},
 		{"ola de calor", "Each row is one period of very hot weather.", []string{"Año|year", "Muertos|number|deaths"}, true},
+		{"Geiselkrise", "Each row is one hostage crisis.", []string{"Beginn|date", "Ort|words"}, true},
 		{"cyberattack", "Each row is one cyberattack.", []string{"Date|date", "Damage|number|billion US dollars"}, true},
 		{"shipwreck", "Each row is one shipwreck.", []string{"Date|date", "Deaths|number|deaths"}, true},
 		{"race", "Each row is one race of the 2026 season.", []string{"Date|date", "Winner|words"}, true},
@@ -138,6 +139,8 @@ func TestTheRowsThatAreEvents(t *testing.T) {
 		{"marathon", "Each row is one World Marathon Majors marathon.", []string{"Date|date", "Runners|number|runners", "Founded|year"}, false},
 		{"conference", "Each row is one AI conference held in 2027.", []string{"Dates|date", "Participants|number|participants"}, false},
 		{"race", "Each row is one horse race.", []string{"Date|date", "Prize money|number|US dollars", "First run|year"}, false},
+		{"fair", "Each row is one fair in Norland.", []string{"Date|date||the day it took place", "Visitors|number|visitors a year"}, false},
+		{"fair", "Each row is one fair in Norland.", []string{"Date|date||the day it takes place in 2027", "Visitors|number|visitors"}, false},
 		{"online course", "Each row is one online course.", []string{"Start date|date", "Price|number|US dollars"}, false},
 	} {
 		p := aPlanOf(t, "A table of them with "+strings.Join(x.columns, ", "), x.one, x.row, []string{"it is one"}, x.columns...)
