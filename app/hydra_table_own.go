@@ -36,12 +36,13 @@ var (
 	ownCommaRe      = regexp.MustCompile(`\s*[,、，]\s*(?:(?:` + ownAnds + `|` + ownPlus + `)\s+)?`)
 	ownAndRe        = regexp.MustCompile(`\s+` + ownAnds + `\s+`)
 	ownPlusRe       = regexp.MustCompile(`(?:\s+|\s*[–—]\s*)(?:` + ownAnds + `\s+)?` + ownPlus + `\s+`)
-	ownMayPartRe    = regexp.MustCompile(`\s+` + ownAnds + `\s+|\s*—\s*`)                                                                       // what stands between two names, and in one as well
-	ownTwoNamesRe   = regexp.MustCompile(`\s+/\s+|/|\s+(?:a\.?k\.?a\.?|also (?:known as|called)|alias)\s+`)                                     // one thing by two names
-	ownArticleRe    = regexp.MustCompile(`^(?:the|an?|der|die|das|den|dem|le|la|les|el|los|las|il|lo|gli|i|o|os|as|de|het)\s+|^(?:l|dell)['’]`) // before a name
-	ownGoesOnRe     = regexp.MustCompile(`(?:,|\s(?:` + ownAnds + `|` + ownPlus + `))\s*$`)                                                     // a line that goes on in the next
-	ownAndFirstRe   = regexp.MustCompile(`^\s*` + ownAnds + `\s+$`)                                                                             // or the next one with it
-	ownGroupRe      = regexp.MustCompile(`^\W*\pL[^:,\n]*:\s*`)                                                                                 // "Utah: Arches, Zion", a line for each state
+	ownMayPartRe    = regexp.MustCompile(`\s+` + ownAnds + `\s+|\s*—\s*`)                                                                        // what stands between two names, and in one as well
+	ownTwoNamesRe   = regexp.MustCompile(`\s+/\s+|/|\s+(?:a\.?k\.?a\.?|also (?:known as|called)|alias)\s+`)                                      // one thing by two names
+	ownArticleRe    = regexp.MustCompile(`^(?:the|an?|der|die|das|den|dem|le|la|les|el|los|las|il|lo|gli|i|o|os|as|de|het)\s+|^(?:l|dell)['’]`)  // before a name
+	ownSizeRe       = regexp.MustCompile(`(?i)^[(\[]|^\d+(?:[.,]\d+)?[ -]?(?:[gtmk]b|g|mm|cm|in(?:ch)?|zoll|["″]|m?hz|mp|wh?|kg|ml|x)(?:\PL|$)`) // behind the plus of a Harbor S8 plus
+	ownGoesOnRe     = regexp.MustCompile(`(?:,|\s` + ownAnds + `|[^\d\s]\s+` + ownPlus + `)\s*$`)                                                // a line that goes on in the next
+	ownAndFirstRe   = regexp.MustCompile(`^\s*` + ownAnds + `\s+$`)                                                                              // or the next one with it
+	ownGroupRe      = regexp.MustCompile(`^\W*\pL[^:,\n]*:\s*`)                                                                                  // "Utah: Arches, Zion", a line for each state
 	ownHeadingRe    = regexp.MustCompile(`^#+\s|:$`)
 	ownFirmRe       = regexp.MustCompile(`(?i)^(?:inc|incorporated|corp|co|ltd|llc|llp|lp|plc|gmbh|ag|s\.?a|n\.?v|jr|sr|d\.c)\.?\s*(?:$|[,;|(]|[–—-]\s|` + ownAnds + `\s)`) // of "Moors, Inc."
 	ownThousandRe   = regexp.MustCompile(`^\d{3}(?:\D|$)`)
@@ -58,8 +59,8 @@ var (
 
 const ownAnds = `(?:and|or|und|oder|sowie|et|y|e|&|as well as|en|og|och|i|и|ve)`
 
-// ownPlus is what joins two names as well and, in small letters, stands in none: "Vinson Massif—plus K2" had been one mountain. A Harbor S8 plus has it
-// behind it, with no name after that.
+// ownPlus is what joins two names as well and, in small letters, stands in hardly any: "Vinson Massif—plus K2" had been one mountain. The plus of a Harbor S8 plus
+// is its own (plusJoins).
 const ownPlus = `(?:plus|as well as|along with|together with|in addition to|sowie auch|zusammen mit|nebst|ainsi que|así como|junto con|además de|assim como|bem como|junto com|além de|così come|nonché|insieme a|oltre a|evenals|alsook|samen met)`
 
 // ownNoteWords are words of somebody who notes something for themselves: of people they know, of money, of what's to be done. Not with
@@ -219,7 +220,8 @@ func partsNames(s string, at []int) bool {
 			return false
 		}
 	}
-	return !strings.Contains(s[at[0]:at[1]], ",") || !ownFirmRe.MatchString(b) && !(at[1]-at[0] == 1 && figureDigit(a[len(a)-1]) && ownThousandRe.MatchString(b))
+	mark := s[at[0]:at[1]]
+	return !strings.Contains(mark, ",") || strings.ContainsFunc(mark, unicode.IsLetter) || !ownFirmRe.MatchString(b) && !(at[1]-at[0] == 1 && figureDigit(a[len(a)-1]) && ownThousandRe.MatchString(b)) // but ", and D.C." is the next one
 }
 
 // upToMark is some words up to the first mark that parts them.
@@ -248,13 +250,19 @@ func (p *tablePlan) partsOf(text string) (parts []string) {
 		})
 	}
 	cuts, ands := marks(ownCommaRe), marks(ownAndRe)
+	for i, at := range cuts { // "plus belle la vie" is the name of a series
+		if k := strings.LastIndex(text[at[0]:at[1]], "plus"); k >= 0 && !plusJoins(text[:at[0]], text[at[1]:]) {
+			cuts[i] = []int{at[0], at[0] + k}
+		}
+	}
 	if n := len(cuts); n > 0 {
 		ands = slices.DeleteFunc(ands, func(at []int) bool { return at[0] < cuts[n-1][1] })
 		ands = ands[max(len(ands)-1, 0):]
 	}
 	cuts = append(cuts, ands...)
 	plus := slices.DeleteFunc(marks(ownPlusRe), func(at []int) bool {
-		return slices.ContainsFunc(cuts, func(x []int) bool { return at[0] < x[1] && x[0] < at[1] }) || !namesMeet(text[:at[0]], text[at[1]:])
+		a, b := text[:at[0]], text[at[1]:]
+		return slices.ContainsFunc(cuts, func(x []int) bool { return at[0] < x[1] && x[0] < at[1] }) || !namesMeet(a, b) || strings.Contains(text[at[0]:at[1]], "plus") && !plusJoins(a, b)
 	})
 	cuts = append(cuts, plus...)
 	slices.SortFunc(cuts, func(a, b []int) int { return a[0] - b[0] })
@@ -279,6 +287,17 @@ func namesMeet(a, b string) bool {
 		return false
 	}
 	return up(first) && slices.ContainsFunc(strings.Fields(a), up) || strings.ToLower(a+b) == a+b && !ownAndRe.MatchString(" "+first+" ")
+}
+
+// plusJoins is whether a "plus" stands between two names and isn't the end of the first one or the beginning of the second. Behind "Harbor S8 plus" may stand how big it
+// is, and who writes all in small letters has it in "harbor s8 plus vs harbor s9" and "disney plus hotstar" as well: there only the one before the last name
+// joins, and none behind a figure.
+func plusJoins(a, b string) bool {
+	if ownSizeRe.MatchString(b) {
+		return false
+	}
+	before, _ := utf8.DecodeLastRuneInString(strings.TrimRight(a, " "))
+	return strings.ToLower(a+b) != a+b && namesMeet(a, b) || strings.ToLower(a+b) == a+b && !unicode.IsDigit(before) && !strings.ContainsAny(b, ",;、，")
 }
 
 // cutApart parts what stands in one piece in a list and is two names, "K2 and Lhotse" before its last comma, or "Vinson Massif—K2". Trinidad and
@@ -319,17 +338,18 @@ func (r *tableRun) cutApart(names []string) (out []string) {
 }
 
 // twoNamesOf is the names of a thing that the person calls by two at once: "Puncak Jaya / Carstensz Pyramid". Under the two together no page has it. None
-// for AC/DC, TCP/IP and 9/11.
+// for AC/DC, TCP/IP and 9/11, but "K2 / Godwin-Austen", where the slash stands by itself.
 func twoNamesOf(s string) (names []string) {
-	from := 0
-	for _, at := range append(ownTwoNamesRe.FindAllStringIndex(s, 3), []int{len(s), len(s)}) {
+	from, marks := 0, ownTwoNamesRe.FindAllStringIndex(s, 3)
+	apart := !slices.ContainsFunc(marks, func(at []int) bool { return at[1]-at[0] == 1 })
+	for _, at := range append(marks, []int{len(s), len(s)}) {
 		n, letters := strings.Trim(s[from:at[0]], "\"“”„«»*_ "), 0
 		for _, r := range n {
 			if unicode.IsLetter(r) {
 				letters++
 			}
 		}
-		if letters < 3 || !namesMeet(n, n) {
+		if letters < 3 && !(letters > 0 && hasDigit(n) && apart) || !namesMeet(n, n) {
 			return nil
 		}
 		names, from = append(names, n), at[1]
@@ -653,8 +673,8 @@ func (r *tableRun) ownList() []*tableThing {
 		if t.also = twoNamesOf(t.names[0]); len(t.also) == 0 && r.also[t.names[0]] != "" {
 			t.also = []string{r.also[t.names[0]]}
 		}
-		if len(t.also) > 0 { // the row has the person's own words, and it's looked up by each
-			t.own, t.names = t.names[0], append(t.names, t.also...)
+		if len(t.also) > 0 { // the row has the person's own words, and it's looked up by each (known)
+			t.own = t.names[0]
 		}
 		r.p.settle(t)
 		if ps := ownPieces(0, t.name); len(t.also) == 0 && len(ps) > 0 && len(squashed(ps[0].before)) > 3 { // "Michelin, Clermont-Ferrand": nobody calls it that

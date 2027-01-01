@@ -44,7 +44,7 @@ type tableThing struct {
 	short   string          // as its tokens, "michelin",
 	with    string          // and what a line about it has as well, "clermont ferrand"; "" once its article is found
 	own     string          // there, of one that the message calls by two names at once, its words for it: "Puncak Jaya / Carstensz Pyramid",
-	also    []string        // and each of the two
+	also    []string        // and each of the two, or what stands in brackets behind its name and may be another one for it
 
 	tableRead // hydra_table_rows.go
 }
@@ -532,7 +532,7 @@ func (p *tablePlan) settle(t *tableThing) {
 		}
 		if named(ws) {
 			put(ws)
-			if len(ws) == 1 && len(whole) > 1 && !hasDigit(ws[0]) {
+			if len(ws) == 1 && (len(whole) > 1 || t.article == "" && slices.Contains(t.also, s)) && !hasDigit(ws[0]) {
 				t.bare[ws[0]] = true
 			}
 		}
@@ -1382,13 +1382,6 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 		if t.repo != nil && t.repo.models && t.repo.made != "" || len(names) >= 5*wikiTitlesAtOnce { // GitHub doesn't know when a program came out
 			continue
 		}
-		if len(t.also) > 0 { // by the person's words for it, then by the name they put first, then by the other: Istanbul, and not Constantinople
-			for _, s := range slices.Backward(append([]string{t.own, strings.TrimSpace(namesAsideRe.ReplaceAllString(t.own, ""))}, t.also...)) {
-				if !slices.Contains(ask[t], s) {
-					ask[t] = append(ask[t], s)
-				}
-			}
-		}
 		for _, s := range t.leadTo() {
 			if m := oneSideRe.FindStringSubmatch(s); m != nil && !oneSideRe.MatchString(t.names[0]) { // "Demographics of India" says little of what else is asked, and its own page says it all
 				s = m[1]
@@ -1423,6 +1416,11 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 				ask[t] = append(ask[t], made[t])
 			}
 		}
+		for _, s := range t.also { // by the person's words for it, then by the name they put first, then by the other: Istanbul, and not Constantinople
+			if !slices.Contains(ask[t], s) {
+				ask[t] = append([]string{s}, ask[t]...)
+			}
+		}
 		names = append(names, ask[t]...)
 	}
 	ctx, stop := context.WithDeadline(r.l.ctx, r.until(.4))
@@ -1451,6 +1449,16 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 		return p.kin(a) || called[noun] > 2 && !slices.ContainsFunc(share[noun], func(w string) bool { return !slices.Contains(says, w) })
 	}
 	for t, ns := range ask {
+		each := map[string]bool{} // the articles of its two names
+		for _, s := range t.also {
+			if a := arts[s]; a != nil && a.Props.Disambiguation == nil && !a.ToSection && kin(a) {
+				each[a.Title] = true
+			}
+		}
+		if len(t.also) > 1 && len(each) > 1 { // JavaScript/TypeScript are two, and no one thing by two names
+			ns = slices.DeleteFunc(ns, func(s string) bool { return slices.Contains(t.also, s) })
+			t.also = nil
+		}
 		for i := len(ns) - 1; i >= 0; i-- { // the fuller name first
 			a := arts[ns[i]]
 			if a == nil || a.Props.Disambiguation != nil || a.ToSection {
@@ -1475,6 +1483,11 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 			t.article, t.guessed = wikiPageURL(a.Title), !slices.Contains(t.leadTo(), ns[i]) && !p.kin(a)
 			t.what, _ = guardWebText(shortLine(a.Description, 140))
 			break
+		}
+		for _, s := range t.also { // a name leads to the same article, or nowhere: a Switch (OLED) isn't called OLED, nor is the film Face/Off a face
+			if a := arts[s]; a != nil && wikiPageURL(a.Title) == t.article || len(t.also) > 1 && (t.article == "" || a == nil && arts[t.own] == nil) {
+				t.names = append(t.names, s)
+			}
 		}
 	}
 	things = p.oneArticle(things)

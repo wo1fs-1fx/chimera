@@ -32,7 +32,16 @@ func TestNamesJoinedByMoreThanAComma(t *testing.T) {
 		{"The size of the Seven Parks (Zion, Moor (the old one)) plus Acadia", "Zion", "Acadia", "Zion; Moor (the old one); Acadia"},
 		{"zion, arches plus acadia", "zion", "acadia", "zion; arches; acadia"},
 
+		{"Size of Maryland, Virginia, plus D.C. and Delaware", "Maryland", "Delaware", "Maryland; Virginia; D.C.; Delaware"},
+		{"height of everest, denali, lhotse plus annapurna", "everest", "annapurna", "everest; denali; lhotse; annapurna"},
+
 		// Never inside a name.
+		{"Price of Harbor S7, Harbor S8 plus 256GB, Harbor S8 plus (5G), Harbor S9", "Harbor S7", "Harbor S9", "Harbor S7; Harbor S8 plus 256GB; Harbor S8 plus (5G); Harbor S9"},
+		{"price of harbor s7, harbor s8 plus 5g, cedar plus sport, harbor s9", "harbor s7", "harbor s9", "harbor s7; harbor s8 plus 5g; cedar plus sport; harbor s9"},
+		{"compare harbor s8 plus vs harbor s9 pro", "harbor s8 plus", "harbor s9 pro", ""}, // no list that a program can read, and so it's planned as any table
+		{"durée de : un si grand soleil, plus belle la vie, demain", "un si grand soleil", "demain", "un si grand soleil; plus belle la vie; demain"},
+		{"Séries : Un si grand soleil, plus belle la vie, Demain", "Un si grand soleil", "Demain", "Un si grand soleil; plus belle la vie; Demain"},
+		{"Weight of:\nHarbor S8 plus,\nHarbor S9,\nHarbor S9 plus\nHarbor Q", "Harbor S8 plus", "Harbor Q", "Harbor S8 plus; Harbor S9; Harbor S9 plus; Harbor Q"},
 		{"Compare Harbor S8, Harbor S8 plus and Harbor S9", "Harbor S8", "Harbor S9", "Harbor S8; Harbor S8 plus; Harbor S9"},
 		{"Compare Canal Plus, Disney Plus, Harbor Plus Two and Harbor TV", "Canal Plus", "Harbor TV", "Canal Plus; Disney Plus; Harbor Plus Two; Harbor TV"},
 		{"Area of Jamaica, Trinidad and Tobago, Saint Kitts and Nevis, Bosnia and Herzegovina, Cuba", "Jamaica", "Cuba", "Jamaica; Trinidad and Tobago; Saint Kitts and Nevis; Bosnia and Herzegovina; Cuba"},
@@ -99,6 +108,7 @@ func TestAThingWithTwoNames(t *testing.T) {
 		"Puncak Jaya/Carstensz Pyramid":       "Puncak Jaya|Carstensz Pyramid",
 		"Denali aka Mount McKinley":           "Denali|Mount McKinley",
 		"Everest / Sagarmatha / Chomolungma":  "Everest|Sagarmatha|Chomolungma",
+		"K2 / Mount Godwin-Austen":            "K2|Mount Godwin-Austen",
 		"AC/DC":                               "",
 		"TCP/IP":                              "",
 		"9/11":                                "",
@@ -108,6 +118,39 @@ func TestAThingWithTwoNames(t *testing.T) {
 	} {
 		if got := strings.Join(twoNamesOf(s), "|"); got != want {
 			t.Errorf("%q has the names %q", s, got)
+		}
+	}
+	// What only says which one it is, or is half a title, is no name of it. The lines of the other rows may well have it in them, and they'd be taken for
+	// this one's: every screen of the Steam Deck for the Nintendo's. And two things with a slash between them are two.
+	for _, x := range []struct{ name, kind, article, want string }{
+		{"Moor Switch (OLED)", "KIND", "Moor_Switch", "moor switch"},
+		{"Life/Time", "", "Life%2FTime", "life time"},
+		{"Moor Script/Fern Script", "", "", "moor script fern script"},
+		{"Cedar Deck / Elk Deck", "", "Cedar_Deck", "cedar deck elk deck|cedar deck|elk deck"}, // one article, or only one of them has any: it's that one
+		{"Tide/Moor", "", "", "tide moor|tide*|moor*"},                                         // (with a capital)
+	} {
+		wikiKnows(t, map[string]string{"Everest": "Device", "Moor Switch": "Device", "OLED": "Device screen", "Life/Time": "Device", "Life": "Device", "Moor Script": "Device", "Fern Script": "Device", "Cedar Deck": "Device", "Lhotse": "Device"}, nil)
+		l, m := tableLead(t)
+		l.goal = "The size and the year of these devices:\n- Everest\n- " + x.name + "\n- Lhotse"
+		ownModels(m, ownPlan("device", "Everest", "Lhotse"), "", func(string) bool { return true })
+		says := m.hook
+		m.hook = func(ctx context.Context, on hydraLane, q hydraPrompt) (string, error, bool) {
+			if strings.HasPrefix(q.Title, "The names in the list") {
+				return "1: " + x.kind, nil, true
+			}
+			return says(ctx, on, q)
+		}
+		p, err := l.tablePlanned("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		own := l.newTable(p).ownList()[1]
+		var marks []string
+		for _, s := range own.marks {
+			marks = append(marks, s+map[bool]string{true: "*"}[own.bare[s]])
+		}
+		if _, title, _ := strings.Cut(own.article, "/wiki/"); own.name != x.name || title != x.article || strings.Join(marks, "|") != x.want {
+			t.Errorf("%s leads to %q and is known by %q", own.name, title, marks)
 		}
 	}
 	w := wikiKnows(t, map[string]string{"Everest": "Highest mountain on Earth", "Puncak Jaya": "Mountain in Indonesia", "Denali": "Highest mountain in North America", "Vinson": "Mountain in Antarctica", "Utah": "State with many a mountain",
