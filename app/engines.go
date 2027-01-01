@@ -4445,6 +4445,43 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		loop.did(call)
 		return call, ctx.Err() == nil
 	}
+	// makeRoom makes what's sent smaller: earlier replies and this reply's rounds but the newest (engine_compact.go). used is
+	// what the window holds. It gives what it holds after that, or how the reply ends when it was stopped meanwhile.
+	makeRoom := func(used int) (int, *genEvent) {
+		small, savedChat := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics)
+		smallExtra, out := compactRounds(rounds, pics) // out: with what went before
+		if saved := savedChat + out - gone; saved > 256 {
+			if out-gone >= selfNotesRoom(window) && !run.Lent {
+				status("Its window is nearly full: having it write down what it needs from here on…")
+				notes, ok := m.writeNotes(rctx, e, place, spec, append(slices.Clone(base), extra...), rounds, toolDefs, run.Sampling, adopted, window, window-used-512, pics)
+				if rctx.Err() != nil {
+					ev := finish(enginePart{})
+					return used, &ev
+				}
+				emit(genEvent{Type: "round", Round: &notes})
+				rounds = append(rounds, notes)
+				smallExtra, out = compactRounds(rounds, pics)
+				saved = savedChat + out - gone - roundTokensWith(notes, pics)
+				if ok {
+					noted++
+				}
+				log.Printf("engines: %d tokens of %s's steps make way (it wrote itself notes first: %v)", saved, spec.Name, ok)
+			}
+			msgs, extra, gone = small, smallExtra, out
+			send := msgs
+			if note != "" {
+				send = withModelNote(msgs, note, line)
+			}
+			base = engineMessages(send, tools, pics)
+			used -= saved
+			sentEst -= saved
+			madeRoom++
+			roomSaved += saved
+			loop.forget()
+			status(fmt.Sprintf("Making room: taking earlier tool results and thinking out of what's sent (about %s tokens)…", fmtNum(saved)))
+		}
+		return used, nil
+	}
 	maxTok := min(budget, room)
 	// sit keeps the reply's place for its next request, which takes that many tokens of the window, and lets others on beside
 	// it. When they leave it too little room it waits for its turn again, and goes on with the server as it is by then. solo:
@@ -4850,38 +4887,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		// Short of working room in the window at its ladder's top: what's sent is made smaller,
 		// earlier replies and this reply's rounds but the newest, and it goes on (engine_compact.go).
 		if left := window - used - 512; left < workRoom(window) && budget-written > left && window >= top {
-			small, savedChat := compactChat(msgs, tools, spec.thinkingOn(run.Thinking), pics)
-			smallExtra, out := compactRounds(rounds, pics) // out: with what went before
-			if saved := savedChat + out - gone; saved > 256 {
-				if out-gone >= selfNotesRoom(window) && !run.Lent {
-					status("Its window is nearly full: having it write down what it needs from here on…")
-					notes, ok := m.writeNotes(rctx, e, place, spec, append(slices.Clone(base), extra...), rounds, toolDefs, run.Sampling, adopted, window, left, pics)
-					if rctx.Err() != nil {
-						return finish(enginePart{})
-					}
-					emit(genEvent{Type: "round", Round: &notes})
-					rounds = append(rounds, notes)
-					smallExtra, out = compactRounds(rounds, pics)
-					saved = savedChat + out - gone - roundTokensWith(notes, pics)
-					if ok {
-						noted++
-					}
-					log.Printf("engines: %d tokens of %s's steps make way (it wrote itself notes first: %v)", saved, spec.Name, ok)
-				}
-				msgs, extra, gone = small, smallExtra, out
-				send := msgs
-				if note != "" {
-					send = withModelNote(msgs, note, line)
-				}
-				base = engineMessages(send, tools, pics)
-				used -= saved
-				sentEst -= saved
-				madeRoom++
-				roomSaved += saved
-				loop.forget()
-				status(fmt.Sprintf("Making room: taking earlier tool results and thinking out of what's sent (about %s tokens)…", fmtNum(saved)))
-				maxTok = min(budget-written, window-used-512)
+			var end *genEvent
+			if used, end = makeRoom(used); end != nil {
+				return *end
 			}
+			maxTok = min(budget-written, window-used-512)
 		}
 		if room := min(lastWordRoom, window-used-512-estimateTokens(lastWordLine(written))); maxTok < 1024 && room >= 1024 && tools && !run.Lent &&
 			(run.MaxTokens <= 0 || written+1024 < run.MaxTokens) { // not where the person set the end
