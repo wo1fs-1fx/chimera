@@ -285,6 +285,7 @@ const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)
   check(a.more.includes("In <code>facts.js</code>, beside the page") && a.more.includes('<button type="button" class="link small" data-lr-run="c9">Open all of it, with the words each value was taken from</button>') && b.more.includes('data-lr-run="c10"'), "and where all of it is: " + a.more);
   check(said(h).includes("2 lists of facts on Desk, Attic · 1 working, 1 waiting"), "the panel's head: " + said(h).slice(0, 200));
   check(h.slice(h.indexOf('data-helper="facts:parks"')).split(">")[0].includes(`--h:${mixHue(helperHue("Desk", ""), 0)};`), "in the color of the one that did most");
+  check(["Desk", "Attic"].every((d) => h.slice(0, h.indexOf("data-helper=")).includes(`<span class="hl-who" style="--h:${mixHue(helperHue(d, ""), 0)};`)) && helperHue("Desk", "") !== helperHue("Attic", ""), "and each computer in its own in the head: " + h.slice(0, 500));
   h = t([list({ says: "9 rows so far" })]);
   check(rowOf(h, "facts:parks").top.includes('<span class="hl-fact">9 rows so far</span>') && state(h, "facts:parks") === "looking things up · 1 min", "how far it is: " + rowOf(h, "facts:parks").top);
   const over = [list({ state: "done", says: "67 of 80 values", began: 0, secs: 372 }), list({ id: "kings", title: "kings", state: "nothing", says: "no page was found for <any> of them", began: 0, secs: 60 }), list({ id: "towers", title: "towers", state: "stopped", says: "15 of 25 values, then it was stopped", began: 0, secs: 30 })];
