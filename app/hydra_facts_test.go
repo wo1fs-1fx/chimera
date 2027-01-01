@@ -1408,6 +1408,7 @@ func TestAPageIsHeldAgainstItsFacts(t *testing.T) {
 		"a script of its own reads them":       {page: strings.Replace(own, "const parks", "/* */ const parks", 1), heard: true, room: 9000, note: "send or move the two together.", beside: map[string]string{"main.js": "const all = window.FACTS;"}},
 		"there's no room for another go":       {page: own, room: 900, note: "The page doesn't use them."},
 		"only its notes speak of facts.js":     {page: own, heard: true, room: 9000, has: []string{unused}, note: "The page doesn't use them.", beside: map[string]string{"notes.txt": "see facts.js and FACTS"}},
+		"only a heading has the word":          {page: strings.Replace(own, "<canvas", "<h2>KEY FACTS. Norland, FACTS: all</h2><canvas", 1), heard: true, room: 9000, has: []string{unused}, note: "The page doesn't use them."},
 		"it made no page, and nobody waits":    {room: 9000, note: " All of it is in facts.js in this chat's folder."},
 		"a page in its answer that has none":   {room: 9000, heard: true, has: []string{unused}, note: "The page doesn't use them."},
 		"a page in its answer that loads them": {room: 9000, heard: true, note: "send or move the two together."},
@@ -1466,6 +1467,20 @@ func TestAPageIsHeldAgainstItsFacts(t *testing.T) {
 	}
 	if got := f.before(t.Context(), rounds, "Here is your map.", triedRoomLeast+2000); got == "" || f.left() != "" {
 		t.Errorf("with enough of it: %q, and then %q", got, f.left())
+	}
+}
+
+// How a script of a page may speak of them.
+func TestWhatReadsTheFacts(t *testing.T) {
+	for _, code := range []string{`const all = window.FACTS;`, `window["FACTS"].parks`, `FACTS.parks.rows`, `FACTS?.parks`, `FACTS["parks"]`, `FACTS[key]`, `Object.keys(FACTS)`, `const { parks } = FACTS;`} {
+		if !factsSaidRe.MatchString(code) {
+			t.Errorf("%s doesn't read them", code)
+		}
+	}
+	for _, words := range []string{"<h2>KEY FACTS</h2>", "FACTS. The ten parks", "FIGURES, FACTS and names", "const FACTSHEET = 1", "QUICK: FACTS"} {
+		if factsSaidRe.MatchString(words) {
+			t.Errorf("%s reads them", words)
+		}
 	}
 }
 

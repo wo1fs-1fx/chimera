@@ -747,7 +747,8 @@ func (f *hydraFacts) page(rounds []ToolRound, answer string) string {
 	return ""
 }
 
-var factsSaidRe = regexp.MustCompile(`\bFACTS\b`)
+// factsSaidRe is FACTS as code has it, and not as the heading "KEY FACTS" does.
+var factsSaidRe = regexp.MustCompile(`\bwindow(?:\.|\[["'])FACTS\b|\bFACTS(?:\?\.|\.|\[)\w|\bFACTS\[["']|[=(]\s*FACTS\b`)
 
 // used is whether a page takes the facts from the file, as far as a program can tell: the file or FACTS stands in its code. holds: it may have them in itself,
 // since half of the rows' names or more stand there, or in a list of its own. Only what does neither surely has none of them.
