@@ -330,6 +330,9 @@ func TestTheNumberThatAMailGives(t *testing.T) {
 		{"Answer each of these and include the order number.", "Email @: My order #AB-410@ is late.|Email 5: Order 4715 was quicker than #AB-4105.|Email 6: My order 4716 at another shop came at once.", "order number", "1 2 3 4 5 7 8 9"},
 		{"Answer each of these and include the order number.", "Email @: The RB-20@ is broken.|Email 2: The RB-202 of order #4712 is broken.|Email 7: The RB-207 of order #4717 is broken.", "order number", "2 7"},
 		{"Reply to each of these, and mention the ticket number.", "Ticket #204@: it leaks.|Ticket #2043: order 4711 leaks.", "ticket number", "1 2 3 4 5 6 7 8 9"},
+		// What's made like the orders' numbers and is none: a product by itself, an amount, how many, a year, a flat, a customer's number, a store.
+		{"Answer each of these and include the order number.", "Email @: My order #AB-410@ is late.|Email 5: Is the AB-2000 in stock?|Email 7: I got AB-4107 yesterday.", "order number", "1 2 3 4 6 8 9"},
+		{"Answer each of these and include the order number.", "Email @: My order #104@ is late.|Email 2: My order was 1299 € and I need an invoice.|Email 3: New order: 1200 flyers in A5, please.|Email 4: We've moved to Apt #412.|Email 5: My customer number is #20417.|Email 6: Is store #2041 open on Sunday?|Email 7: I still have the form of order 2019.|Email 8: Order 1048 arrived broken.", "order number", "1 8 9"},
 		{"Answer each of these and include the order number.", "Email @: Does the RB-20@ fit a frame of 26 inches? I'd like 150 of them for 1299 euros.", "", ""},
 		{"Answer each of these and include the order number.", "Email @: Is the bag with 2@ liters in stock?|Email 4: Where's my order 4711?", "", ""},
 	} {
@@ -371,14 +374,10 @@ func TestANumberInAMail(t *testing.T) {
 	for text, want := range map[string]string{
 		"I ordered the bag (#AB-4102, $65) 12 days ago": "AB-4102", "Order 1042 still says packed": "1042", "my order number is 20417": "20417", "Order No. 20417": "20417", "Order-ID: 20417": "20417", "order id AB4102": "AB4102", "about order #8841—I need": "8841",
 		"meine Bestellnummer 20417": "20417", "Bestellung Nr. 20417": "20417", "Bestell-Nr. 20417": "20417", "die letzte Bestellung (Nr. 2024-1201), da": "2024-1201", "ma commande n° 5498": "5498", "commande N°5498": "5498", "mi pedido nº 5550": "5550", "Pedido número 5550": "5550",
-		"ordine n. 5498": "5498", "encomenda n.º 5498": "5498", "bestelling nummer 48291": "48291", "orders #AB-4340 and #AB-4341": "AB-4340 AB-4341", "I got AB-4102 yesterday": "AB-4102?", "Ticket: order 4711 is late": "4711", "Email #101: my order #4711": "4711",
+		"ordine n. 5498": "5498", "encomenda n.º 5498": "5498", "bestelling nummer 48291": "48291", "orders #AB-4340 and #AB-4341": "AB-4340 AB-4341", "I got AB-4102 yesterday": "", "Ticket: order 4711 is late": "4711", "Email #101: my order #4711": "4711",
 		"I'd like to order 1500 mugs": "", "je commande 1500 sacs": "", "is the model RB-200 in stock": "", "item #8823": "", "(Artikelnummer 8823)": "", "Rechnung Nr. 2024-1187": "", "invoice #8841": "", "tracking #9400111899": "", "my order of 2026-03-14": "", "order 2026-03-14": "", "for 1299 euros in 2026, call 0151 2345678": "",
 	} {
-		var got []string
-		for _, g := range numbersGiven(text, 0) {
-			got = append(got, g.code+map[bool]string{true: "", false: "?"}[g.sure])
-		}
-		if s := strings.Join(got, " "); s != want {
+		if s := strings.Join(numbersGiven(text, 0), " "); s != want {
 			t.Errorf("%q: %q, not %q", text, s, want)
 		}
 	}

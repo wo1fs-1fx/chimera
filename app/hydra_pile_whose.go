@@ -421,44 +421,59 @@ var (
 		}
 		return given, elsewhere
 	}()
-	hashRe      = regexp.MustCompile(`#\s?((?:\p{L}{1,5}[-/]?)?\d{3,}(?:[-/]\d+)*)\b`)
-	codeAloneRe = regexp.MustCompile(`\b([A-Z]{1,5}-\d{3,}(?:-\d+)*)\b`) // may be a product's as well
+	hashRe = regexp.MustCompile(`#\s?((?:\p{L}{1,5}[-/]?)?\d{3,}(?:[-/]\d+)*)\b`)
 	// ordersRe is somebody who orders so many: "We'd like to order 1500 of them".
 	ordersRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:to|i|we|you|they|please|je|ik)\s*$`)
+	// calledNumberRe is that it's called a number: "order no. 4711", "Bestellnummer 4711", "order #4711".
+	calledNumberRe = regexp.MustCompile(`(?i)#|[°º]|n[uúù]m|(?:^|[^\p{L}])n[ro]?(?:[^\p{L}]|$)|nr|(?:^|[^\p{L}])id(?:[^\p{L}]|$)`)
 )
 
-// givenNumber is a number that a text gives. sure: it stands behind a # or a word for its kind.
-type givenNumber struct {
-	at   int
-	code string
-	sure bool
-}
-
-// made is how it's made: "sb-" for SB-4102, "" for 4711.
-func (g givenNumber) made() string { return strings.ToLower(digitsRe.ReplaceAllString(g.code, "")) }
-
-// numbersGiven is the numbers in a text that may be of a kind, in their order.
-func numbersGiven(text string, kind int) (out []givenNumber) {
-	for _, x := range []struct {
-		re, not *regexp.Regexp // not: what may not stand before it
-		sure    bool
-	}{{givenRes[kind], ordersRe, true}, {hashRe, elsewhereRes[kind], true}, {codeAloneRe, elsewhereRes[kind], false}} {
-		for _, m := range x.re.FindAllStringSubmatchIndex(text, -1) {
-			code := text[m[2]:m[3]]
-			if !x.not.MatchString(text[max(0, m[0]-40):m[0]]) && !inFiguresRe.MatchString(code) && !slices.ContainsFunc(out, func(g givenNumber) bool { return g.at == m[2] }) {
-				out = append(out, givenNumber{m[2], code, x.sure})
+// numbersGiven is the numbers in a text that are surely of a kind, in their order: behind a # or a word for it. "RB-200" by itself may be a
+// product's, and digits alone may be how many somebody wants, a year or a shop's: "New order: 1200 flyers", "order 2019", "store #2041".
+func numbersGiven(text string, kind int) (out []string) {
+	known := func(w string) bool { return w == "" || len(tongueWords[w]) > 0 || arrivedRe.MatchString(w) }
+	at := map[int]string{}
+	for k, re := range []*regexp.Regexp{givenRes[kind], hashRe} {
+		not := []*regexp.Regexp{ordersRe, elsewhereRes[kind]}[k] // what may not stand before it
+		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
+			code, before, behind := text[m[2]:m[3]], text[max(0, m[0]-40):m[0]], text[m[3]:]
+			if not.MatchString(before) || inFiguresRe.MatchString(code) || muchRe.MatchString(strings.TrimLeft(behind, " ")) {
+				continue
 			}
+			if strings.Trim(code, "0123456789") == "" {
+				switch next, last := nextWordRe.FindStringSubmatch(behind), lastWordRe.FindStringSubmatch(before); {
+				case k == 1 && last != nil && !known(strings.ToLower(last[1])):
+					continue
+				case k == 0 && !calledNumberRe.MatchString(text[m[0]:m[2]]) && (onlyYearRe.MatchString(code) || next != nil && (!known(strings.ToLower(next[1])) || ofThemRe.MatchString(behind))):
+					continue
+				}
+			}
+			at[m[2]] = code
 		}
 	}
-	slices.SortFunc(out, func(a, b givenNumber) int { return a.at - b.at })
+	for _, i := range slices.Sorted(maps.Keys(at)) {
+		out = append(out, at[i])
+	}
 	return out
+}
+
+var (
+	nextWordRe = regexp.MustCompile(`^ (\p{L}+)`)
+	lastWordRe = regexp.MustCompile(`(\p{L}+) ?$`)
+	ofThemRe   = regexp.MustCompile(`(?i)^ (?:of|von|de|di|van) `)
+	arrivedRe  = regexp.MustCompile(`^(?:came|arrived|arrives|broke|never|says|shows|didn|doesn|hasn|isn|wasn|kam|kommt|fehlt|arrivée?)$`)
+)
+
+// madeLike is how a number is made, with how many digits: "sb-4" for SB-4102, "4" for 4711. A flat's #412 is none of an order's then.
+func madeLike(code string) string {
+	return strings.ToLower(digitsRe.ReplaceAllStringFunc(code, func(d string) string { return fmt.Sprint(len(d)) }))
 }
 
 // sureRules are the rules that a program reads out of a request by itself, and the number in each thing: no model has to think of them.
 func (p *pile) sureRules() []pileRule { return append(p.tongueRules(), p.numberRules()...) }
 
-// numberRules is that an answer names the number its thing gives, where the request wants that in each. Of the codes in a mail the order's is
-// the one that's made like those most of the mails have, as long as one of them is surely one: "RB-200" is a product's.
+// numberRules is that an answer names the number its thing gives, where the request wants that in each. Of the numbers in a mail the order's is
+// the one that's made like those most of the mails have.
 func (p *pile) numberRules() []pileRule {
 	called := numberWanted(p.asked)
 	if p.made || called == "" {
@@ -470,23 +485,22 @@ func (p *pile) numberRules() []pileRule {
 			kind = k
 		}
 	}
-	often, known := map[string]int{}, map[string]bool{}
+	often, most := map[string]int{}, ""
 	for _, th := range p.things {
 		its := map[string]bool{}
-		for _, g := range numbersGiven(th.text, kind) {
-			its[g.made()], known[g.made()] = true, known[g.made()] || g.sure
+		for _, code := range numbersGiven(th.text, kind) {
+			its[madeLike(code)] = true
 		}
 		for made := range its {
 			often[made]++
 		}
 	}
-	most := ""
 	for _, made := range slices.Sorted(maps.Keys(often)) {
-		if known[made] && (!known[most] || often[made] > often[most]) {
+		if often[made] > often[most] {
 			most = made
 		}
 	}
-	if !known[most] || often[most] < 2 {
+	if often[most] < 2 {
 		return nil
 	}
 	p.numbers.kind, p.numbers.made = kind, most
@@ -495,14 +509,14 @@ func (p *pile) numberRules() []pileRule {
 
 // withoutNumber says that an answer doesn't name the number that its thing gives, whichever where it gives several. SB4102 and 4102 will do.
 func (p *pile) withoutNumber(called string, a pileAnswer) string {
-	its := slices.DeleteFunc(numbersGiven(a.of, p.numbers.kind), func(g givenNumber) bool { return g.made() != p.numbers.made })
-	if len(its) == 0 || slices.ContainsFunc(its, func(g givenNumber) bool {
-		digits := slices.DeleteFunc(digitsRe.FindAllString(g.code, -1), func(d string) bool { return len(d) < 3 })
+	its := slices.DeleteFunc(numbersGiven(a.of, p.numbers.kind), func(code string) bool { return madeLike(code) != p.numbers.made })
+	if len(its) == 0 || slices.ContainsFunc(its, func(code string) bool {
+		digits := slices.DeleteFunc(digitsRe.FindAllString(code, -1), func(d string) bool { return len(d) < 3 })
 		return strings.Contains(a.text, digits[len(digits)-1])
 	}) {
 		return ""
 	}
-	return fmt.Sprintf("it doesn't name the %s, %s", called, its[0].code)
+	return fmt.Sprintf("it doesn't name the %s, %s", called, its[0])
 }
 
 // ---------- answers under titles ----------
