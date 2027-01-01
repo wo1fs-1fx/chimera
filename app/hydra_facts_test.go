@@ -659,6 +659,7 @@ func TestFactsGoByTheReplysChat(t *testing.T) {
 		if l := f.lists[0].l; l.noNote != closed || l.req.Private != closed || l.req.Model != "eyes:12b" || !l.req.Here || l.req.Better || l.noWeb {
 			t.Errorf("closed %v: %+v, no notes %v", closed, l.req, l.noNote)
 		}
+		f.ends()
 	}
 	// Stop that comes at the last moment, when it's known what comes: then nobody takes it, and nothing of it stays.
 	var gen *generation
@@ -1013,49 +1014,53 @@ func TestNobodyIsThereAnyMore(t *testing.T) {
 	no := hydraNobody
 	t.Cleanup(func() { hydraNobody = no })
 	hydraNobody = 300 * time.Millisecond // in place of 3 minutes
-	for _, lists := range []string{parksAsked, bothAsked} {
-		b := newFactsBench(t, "Desk")
-		leaves := func() {
-			b.mu.Lock()
-			b.lanes = b.lanes[:1]
-			b.mu.Unlock()
+	for name, lists := range map[string]string{"one list": parksAsked, "two lists": bothAsked} {
+		t.Run(name, func(t *testing.T) { nobodyIsThere(t, lists) })
+	}
+}
+
+func nobodyIsThere(t *testing.T, lists string) {
+	b := newFactsBench(t, "Desk")
+	leaves := func() {
+		b.mu.Lock()
+		b.lanes = b.lanes[:1]
+		b.mu.Unlock()
+	}
+	if lists == parksAsked { // as it says what goes into it
+		b.hook = func(_ context.Context, _ int, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			if q.Title == "What goes into the table" {
+				leaves()
+			}
+			return "", nil, false
 		}
-		if lists == parksAsked { // as it says what goes into it
-			b.hook = func(_ context.Context, _ int, _ hydraLane, q hydraPrompt) (string, error, bool) {
-				if q.Title == "What goes into the table" {
-					leaves()
-				}
+	} else { // as it reads for the first one
+		b.hook = func(_ context.Context, _ int, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			if q.Phase != "rows" {
 				return "", nil, false
 			}
-		} else { // as it reads for the first one
-			b.hook = func(_ context.Context, _ int, _ hydraLane, q hydraPrompt) (string, error, bool) {
-				if q.Phase != "rows" {
-					return "", nil, false
-				}
-				leaves()
-				return "", errHydraAway, true
-			}
+			leaves()
+			return "", errHydraAway, true
 		}
-		_, f := b.begins(lists)
-		last := f.lists[len(f.lists)-1]
-		waitFor(t, "the last list to wait for somebody", func() bool {
-			n := f.now()[len(f.lists)-1]
-			return n.State == "waiting" && n.Says == "no other computer is there for it just now"
-		})
-		soon, stop := context.WithTimeout(t.Context(), 8*time.Second)
-		if !f.wait(soon) {
-			t.Errorf("%d lists: nobody is there any more, and the page still waits", len(f.lists))
-		}
-		stop()
-		if n := f.now()[len(f.lists)-1]; n.State != "nothing" || n.Says != factsGone {
-			t.Errorf("%d lists: the last stands like this: %+v", len(f.lists), n)
-		}
-		if words := f.all(); !strings.Contains(words, "Of the "+last.name+" nothing was found (no other computer was there for it any more). Look these up yourself, and put them into `facts.js` in the same form.") {
-			t.Errorf("%d lists: its model is told %s", len(f.lists), words)
-		}
-		if got := f.note(); len(f.lists) == 1 && got != "Your other computers were gone before they had found any facts for it on the web." {
-			t.Errorf("the note: %s", got)
-		}
+	}
+	_, f := b.begins(lists)
+	last := f.lists[len(f.lists)-1]
+	waitFor(t, "the last list to wait for somebody", func() bool {
+		n := f.now()[len(f.lists)-1]
+		return n.State == "waiting" && n.Says == "no other computer is there for it just now"
+	})
+	soon, stop := context.WithTimeout(t.Context(), 8*time.Second)
+	if !f.wait(soon) {
+		t.Error("nobody is there any more, and the page still waits")
+	}
+	stop()
+	if n := f.now()[len(f.lists)-1]; n.State != "nothing" || n.Says != factsGone {
+		t.Errorf("the last stands like this: %+v", n)
+	}
+	if words := f.all(); !strings.Contains(words, "Of the "+last.name+" nothing was found (no other computer was there for it any more). Look these up yourself, and put them into `facts.js` in the same form.") {
+		t.Errorf("its model is told %s", words)
+	}
+	if got := f.note(); len(f.lists) == 1 && got != "Your other computers were gone before they had found any facts for it on the web." {
+		t.Errorf("the note: %s", got)
 	}
 }
 
