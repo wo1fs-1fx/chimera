@@ -4873,10 +4873,10 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 						return *end
 					}
 				}
-				rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: lostLine(part.thinking, kit.list(), window-used-512)}
+				rec := ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: lostLine(part.thinking, kit.list(), min(window-used-512, lostRoom))}
 				budget = nextBudget(budget, written, budget0, run.MaxTokens)
 				takes = used + roundTokensWith(rec, pics)
-				if maxTok = min(budget-written, window-takes-512); maxTok < 1024 {
+				if maxTok = min(budget-written, window-takes-512, lostRoom); maxTok < 1024 {
 					loop.on = loop.on[:len(loop.on)-1] // it can't after all
 					if asked, end := asksLast(part, true); end != nil {
 						return *end

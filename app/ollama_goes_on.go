@@ -145,6 +145,9 @@ const (
 
 	lostLeast  = 256 // tokens that nobody has seen: so many such a call has at the least
 	lineTokens = 25  // about what a line of a page takes
+	// lostRoom is the most that call may take the next time. It's to come in parts then, and one that never ends, in a model that writes
+	// the same line over and over, would have the computer for another hour each time, with nothing to see (124,000 tokens on a Mac Studio).
+	lostRoom = 32_768
 )
 
 // lostCall says whether a request ended in the middle of a call. All there is to tell by is that it wrote more tokens than there are

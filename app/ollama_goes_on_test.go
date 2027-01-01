@@ -415,8 +415,12 @@ func TestACallThatWasCutOffIsMadeInParts(t *testing.T) {
 		!strings.HasSuffix(told, "]\n\nWhat you had thought:\n```\nPlan: a page with a fox on it.\n```") || !hasTools(reqs[1]) || toldToThink(reqs) != "<nil> false <nil> <nil>" {
 		t.Errorf("what it's told, thinking %s: %s", toldToThink(reqs), told)
 	}
-	if was, is := int(optNum(reqs[0], "num_predict")), int(optNum(reqs[1], "num_predict")); is != was-estimateTokens(told) { // what was lost takes none of it
-		t.Errorf("room for %d tokens, and then for %d", was, is)
+	was, is, after := int(optNum(reqs[0], "num_predict")), int(optNum(reqs[1], "num_predict")), int(optNum(reqs[2], "num_predict"))
+	if is != lostRoom || !strings.Contains(told, "about 650 lines at most") { // a part, and not its whole window once more
+		t.Errorf("room for %d tokens to make the call again, and told %.400s", is, told)
+	}
+	if after < was-estimateTokens(told)-500 { // what was lost takes none of it
+		t.Errorf("room for %d tokens, and for %d once the call was made", was, after)
 	}
 	if r := reply.Rounds[0]; len(reply.Rounds) != 3 || r.Text != "Now I write the page." || r.Thinking != "Plan: a page with a fox on it." || r.PickUp != told {
 		t.Errorf("its steps: %s", shortened1500(mustJSON(reply.Rounds)))
