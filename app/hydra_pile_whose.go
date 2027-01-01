@@ -27,10 +27,10 @@ var (
 	onlyNameRe = regexp.MustCompile(`^` + personName + `$`)
 	// besideNames are words that go with a name, and noNames stand in the place of one: "Dear Valued Customer", "Hallo Team".
 	besideNames = strings.Fields(`mr mrs ms miss mx dr prof professor herr herrn frau monsieur madame mademoiselle mme mlle señor señora señorita sr sra srta don doña signor signora signore sig senhor senhora meneer mevrouw
-		hi hey hello dear hallo bonjour hola ciao good family familie famille familia famiglia`)
+		hi hey hello dear hallo bonjour hola ciao good family familie famille familia famiglia von van der den de da di to an`)
 	noNames = strings.Fields(`customer customers client clients cliente clienta clientes clienti kunde kunden kundin kundinnen klant klanten guest guests gast gäste gasten ospite ospiti friend friends freund freunde freundin ami amis amie
 		amigo amigos amiga amico amici vriend sir madam everyone everybody all there team shop store support service folks
-		from von to an subject betreff objet sujet asunto oggetto onderwerp date datum name email mail phone order question frage note text message re fwd`)
+		from subject betreff objet sujet asunto oggetto onderwerp date datum name email mail phone order question frage note text message re fwd`)
 )
 
 // authorOf is who a text is from, "" where nobody can say.
@@ -67,7 +67,7 @@ func personWords(person string) (out []string) {
 	return out
 }
 
-// theirNames is the names of all those the things are from. What a thing is called counts only where all of that is a name: a point's whole
+// theirNames is the names of all those the things are from, and has each thing know who that is. What a thing is called counts only where all of that is a name: a point's whole
 // line has other words with a capital in it, "Ich bin seit Jahren Kundin", and "Liebe Kundin," would have been somebody else. And one word is a
 // name only where people have written the things: a poem about winter may begin with "Hello Autumn," though autumn has one as well.
 func (p *pile) theirNames() map[string]bool {
@@ -136,17 +136,18 @@ var numberKinds = []string{
 var (
 	// numberAskedRe is a wish for such a number: a verb, nothing but small words, and what it's called. The verbs in the second group are said of
 	// other places as well, "add the order number to the table".
-	numberAskedRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}'’])((?:include|including|mention|repeat|quote|cite|state|name|reference|refer to|contain|(add|give|use|put|write|have)|nenne|nennt|nennen|erwähne|erwähnt|erwähnen|wiederhole|` +
+	numberAskedRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}'’])((?:includes?|including|mentions?|repeats?|quotes?|cites?|states?|names?|references?|refers? to|contains?|(add|give|use|put|write|have|has)|nenne|nennt|nennen|erwähne|erwähnt|erwähnen|wiederhole|` +
 		`mentionne[rz]?|indique[rz]?|incluez|inclus|inclure|cite[rz]|rappelle[rz]?|inclu(?:ye|ya|yan|ir)|mencion(?:a|e|ar)|indicar?|cita|repite|inclu(?:di|dete|dere)|menziona(?:re)?|indicare|citare|riporta(?:re)?|vermeld|noem|herhaal|inclua)` +
 		`(?: (?:dabei|auch|immer|stets|toujours|siempre|sempre|altijd|always|also|the|their|his|her|its|any|all|each|every|customer['’]s|die|der|das|ihre|seine|jeweilige|le|la|les|leur|sa|son|el|los|su|sus|il|loro|lo|het|hun|de|o|a|os|seu|sua)){0,4} (?:[ld]['’])?)` +
 		`((?:order|booking|reservation|ticket|case|invoice|reference|confirmation) (?:numbers?|no\.|ids?|codes?)|(?:bestell|auftrags|buchungs|reservierungs|ticket|vorgangs|rechnungs)-?(?:nummern?|nr\.?)|` +
 		`num[ée]ros? de (?:leur |la |sa )?(?:commande|réservation|facture|ticket|dossier)|n[úu]meros? (?:de|do|da) (?:su |la |seu |sua )?(?:pedido|orden|reserva|factura|ticket|encomenda|fatura)|` +
 		`numer[oi] (?:d['’]|dell['’]|di |del |della )(?:loro )?(?:ordine|prenotazione|fattura|ticket)|(?:bestel|order|ticket|factuur|reserverings|boekings)nummers?)(?:[^\p{L}]|$)`)
-	// clauseAtRe is where a clause begins, and beforeVerbRe all that may stand in it before the verb: "please make sure to", "in every answer", or
-	// "each reply should". In "customers who include" and "the emails mention" it's no wish.
+	// clauseAtRe is where a clause begins, and beforeVerbRe all that may stand in it before the verb: "please make sure to", "in every answer",
+	// "each reply should" or "make sure every reply". In "customers who include" and "the emails mention" it's no wish.
 	clauseAtRe   = regexp.MustCompile(`[.,;:()–—!?]|\s(?:and|und|et|y|e|en)\s`)
 	beforeVerbRe = regexp.MustCompile(`(?i)^\W*(?:(?:in|dans|en|em) (?:each|every|all|the|your|our|jeder|allen|deiner|den|chaque|cada|ogni|elk) (?:` + repliesWords + `)\W*)?(?:(?:also|then|please|always|do|make sure to|be sure to|remember to|bitte|immer|auch|dann|stets|toujours|aussi|puis|siempre|también|por favor|sempre|anche|altijd|ook|dan|também)\W*)*$` +
-		`|^\W*(?:each|every|all|the|your|our|any)(?: of)?(?: the| your)? (?:` + repliesWords + `) (?:should|shall|must|ha(?:s|ve) to|needs? to)(?: also| always)?\W*$`)
+		`|^\W*(?:each|every|all|the|your|our|any)(?: of)?(?: the| your)? (?:` + repliesWords + `) (?:should|shall|must|ha(?:s|ve) to|needs? to)(?: also| always)?\W*$` +
+		`|^\W*(?:please )?(?:(?:make sure|ensure|see to it)(?: that)? (?:each|every|all|the|your)(?: of)?(?: the| your)? (?:` + repliesWords + `)|(?:each|every)(?: of)?(?: the| your)? (?:repl(?:y|ies)|answers?|responses?))(?: also| always)?\W*$`)
 	// behindNumber is the words that may follow in the clause, "in every answer whenever they gave one". Any other may narrow the wish down or turn
 	// it round: "on the parcel", "only for returns", "if it's broken", "nicht".
 	behindNumber = strings.Fields(`in into to at of from for each every all the your their its his her an a one any there whenever when if where they it he she is are was has have had customer customers s give gives gave given mention mentions mentioned
@@ -154,8 +155,8 @@ var (
 		bekannt steht nennt nennen hat haben gibt auch immer dabei kunde kunden an dans chaque la le les vos ta votre si quand il elle ils l ont donné indiqué mentionné fourni est client clients aussi toujours en cada las los el tu su cuando lo dan da dio dieron
 		dado indicado mencionan hay tienen tiene cliente clientes también siempre nella ogni se quando hanno ha dato presente anche sempre elk elke het de je als ze hij staat gegeven genoemd klant ook altijd na nas sua derem deram houver tiver`)
 	repliesRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + repliesWords + `)(?:[^\p{L}]|$)`)
-	// ofRepliesRe is a sentence about the answers, toldRe how somebody says what's to be done, beside asksRe and wishBeginsRe.
-	ofRepliesRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + repliesWords + `|always|whenever|respond\w*|immer|antworte\w*|beantwort\w*|toujours|répond\w*|siempre|contesta\w*|sempre|rispond\w*|altijd|beantwoord\w*)(?:[^\p{L}]|$)`)
+	// ofRepliesRe is a sentence about the answers, also by "if they gave one". toldRe how somebody says what's to be done, beside asksRe and wishBeginsRe.
+	ofRepliesRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:` + repliesWords + `|always|whenever|(?:if|when|where) (?:(?:they|one|it|he|she|there|the customer) (?:\p{L}+ )?)?(?:gave|gives?|given|mention\w*|named?|provided|available|is|has|have)|(?:wenn|falls|sofern) [^.,;!?]{0,30}(?:angegeben|genannt|vorhanden)|respond\w*|immer|antworte\w*|beantwort\w*|toujours|répond\w*|siempre|contesta\w*|sempre|rispond\w*|altijd|beantwoord\w*)(?:[^\p{L}]|$)`)
 	toldRe      = regexp.MustCompile(`(?i)^\W*(?:offer|ask|apologi[sz]e|thank|greet|address|suggest|mention|include|limit|halte|bleib|unterschreib|rispond|contesta|beantwoord|antwoord)`)
 	// labelRe is a heading over wishes for all of them: "Our rules: …", "For each reply:". "Returns: …" is one for some.
 	labelRe = regexp.MustCompile(`(?i)^\W*(?:(?:the|our|my|your|some|for|all|each|every|also|please|do|rules?|polic(?:y|ies)|guidelines?|instructions?|notes?|important|style|tone|format|` +
@@ -163,7 +164,7 @@ var (
 	// pointMarkRe is what stands before a point of a list.
 	pointMarkRe = regexp.MustCompile(`^\s*(?:[-*•·▪◦‣–—+]|\(?\d{1,2}[.)])\s+`)
 	// deniesRe is a word that forbids something or narrows it down, which may hold for what comes after a comma as well.
-	deniesRe = regexp.MustCompile(`(?i)n['’]t(?:[^\p{L}]|$)|(?:^|[^\p{L}])(?:not?|never|nor|none|without|avoid|cannot|only|but|nicht|nie|niemals|kein\p{L}*|ohne|nur|aber|ne|pas|jamais|sans|nunca|sin|solo|sólo|non|mai|senza|niet|nooit|geen|zonder|alleen|não|sem|só)(?:[^\p{L}]|$)`)
+	deniesRe = regexp.MustCompile(`(?i)n['’]t(?:[^\p{L}]|$)|(?:^|[^\p{L}])(?:not?|never|nor|none|without|avoid|cannot|only|nicht|nie|niemals|kein\p{L}*|ohne|nur|ne|pas|jamais|sans|nunca|sin|solo|sólo|non|mai|senza|niet|nooit|geen|zonder|alleen|não|sem|só)(?:[^\p{L}]|$)`)
 	// theyDoRe is what customers are to do, or what somebody does already.
 	theyDoRe = regexp.MustCompile(`(?i)\b(?:ask|tell|have|remind|want|need|let) (?:them|him|her|customers?|the customers?|people)\b|\byour (?:order|booking|ticket|invoice)|\b(?:that|as|since|because) (?:they|he|she|customers?|people|you|we|our)\b|\bhow to\b|(?:^|[,;:] ?|\band )(?:our )?(?:they|customers?|people|he|she|we)\b`)
 	// plainlyRe is what only sounds like one of those: "don't forget to", "in no more than three sentences", "so that they know".

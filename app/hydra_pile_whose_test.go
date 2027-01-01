@@ -190,9 +190,10 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 	// From whom it is stands at the end, in a mail program's lines, or in a row of a table.
 	for name, goal := range map[string]string{
 		"signed": potAsk + potMails, "a mail program": "Answer each of these.\n\n" + ofEach("\n\n", "From: NN <n@@example.com>\nSubject: Order QQ\n\nHello,\n\nTT."),
-		"a mail program without names": "Answer each of these.\n\n" + ofEach("\n\n", "From: n@@example.com\nSubject: Order QQ\n\nHello,\n\nTT.\n\nNN"), "a name with small words in it": strings.ReplaceAll("Answer each of these.\n\n"+ofEach("\n", "Mail @ (NN): UU."), "David Reed", "David van der Reed"),
-		"with a closing": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nBest regards,\nNN"),
-		"in front":       "Answer each of these.\n\n" + ofEach("\n", "@. NN – UU."), "in words": "Answer each of these.\n\n" + ofEach("\n", "Mail @ from NN: UU."), "a table": "Answer each of these.\n\n| Name | Mail |\n|---|---|\n" + ofEach("\n", "| NN | UU. |"),
+		"a mail program without names": "Answer each of these.\n\n" + ofEach("\n\n", "From: n@@example.com\nSubject: Order QQ\n\nHello,\n\nTT.\n\nNN"), "in German, without names": "Beantworte jede dieser Mails.\n\n" + ofEach("\n\n", "Von: n@@example.com\nBetreff: Bestellung QQ\n\nHallo,\n\nTT.\n\nNN"), "with a von in it": strings.ReplaceAll("Answer each of these.\n\n"+ofEach("\n", "Mail @ (NN): UU."), "David Reed", "David von Reed"),
+		"a name with small words in it": strings.ReplaceAll("Answer each of these.\n\n"+ofEach("\n", "Mail @ (NN): UU."), "David Reed", "David van der Reed"),
+		"with a closing":                "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nBest regards,\nNN"),
+		"in front":                      "Answer each of these.\n\n" + ofEach("\n", "@. NN – UU."), "in words": "Answer each of these.\n\n" + ofEach("\n", "Mail @ from NN: UU."), "a table": "Answer each of these.\n\n| Name | Mail |\n|---|---|\n" + ofEach("\n", "| NN | UU. |"),
 	} {
 		p, why := hydraPile(goal, "A", "mail", "", "")
 		if p == nil {
@@ -370,6 +371,14 @@ Quote the order number in each reply, so they know which one is meant.
 Include the order number in each reply so that they know which one is meant.
 Please don't forget to include the order number in each reply.
 Reply to each in no more than three sentences and mention the order number.
+Keep each reply short but friendly and include the order number.
+Make sure every reply mentions the order number.
+Ensure that all emails contain the order number if there is one.
+Each reply includes the order number and our phone number.
+Include the order number if they gave one.
+Reference the order number when provided.
+Nenne die Bestellnummer, falls eine angegeben ist.
+Include the order number in each reply, but keep it short.
 For each mail, write a reply and include the order number.
 - Always repeat the order number
 Antworte freundlich und nenne dabei die Bestellnummer.
@@ -404,6 +413,11 @@ Draft a reply to each of these and add a line that says where to find the order 
 If they didn't include their order number, ask for it in the reply.
 Reply first to customers who include their order number.
 The emails mention the order number, so reply with it.
+Each email includes the order number.
+Each customer mentions the order number in the email, so reply quickly.
+Make sure every customer mentions the order number in their reply.
+Include the order number if it is a return.
+If it is broken, include the order number.
 Before you reply, check the table and add the order number to it.
 Sum all of these up in a table, and include the order number.
 Reply to each, and give the order number and the date to the warehouse.
