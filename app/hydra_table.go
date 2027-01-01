@@ -23,6 +23,9 @@ import (
 //	hydra_table_rows.go   a row each: whoever is free reads one thing's pages, a second one what's missing, a third decides
 //	hydra_table_cells.go  what a program checks of every cell: hydra_table_figures.go reads a page's figures, in whatever
 //	                      language it writes them, and hydra_table_units.go knows what they're measured in
+//	hydra_table_events.go where the rows are events: what their readers hear besides, and one event under two names
+//	hydra_table_anothers.go one figure for one column
+//	hydra_table_places.go a latitude and a longitude, as pages write them
 //	hydra_table_web.go    how the web is read: politely, hydra_table_lines.go a page as numbered lines
 //	hydra_table_looks.go  a model goes over the finished figures, and says which to check first
 //	hydra_table_says.go   the few sentences over it, hydra_table_out.go the page, the CSV and the reply

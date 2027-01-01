@@ -135,6 +135,9 @@ const tableRowBack = `A program held your answers against the lines. These don't
 
 Answer only these again, in the same form, each with the number of its line, so that they hold. Where no line says it, write NOT THERE. No remarks and no reasons.`
 
+// tableRowAnothers is said where the figure of one column was taken for another one.
+const tableRowAnothers = `%d (%q): that line says it of "%s", which is another column. Answer with what a line says of "%s", and where none does, write NOT THERE.`
+
 const tableRowForm = `Give the answer in its form alone now, beginning with the word BELONGS, without remarks or reasons.`
 
 // tableRowBroken asks whoever turns a thing away which condition of the message it breaks. The Oka went for being "the longest right
@@ -576,39 +579,10 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 		return told, nil
 	}
 	r.mu.Lock()
-	all := append(slices.Clone(r.things), r.beside...)
+	h := rowHeld{p: r.p, t: t, cols: cols, lines: lines, forms: forms, all: append(slices.Clone(r.things), r.beside...), had: slices.Clone(t.cells), told: &told}
 	r.mu.Unlock()
-	hold := func(answers map[int]tableSaid, only map[int]string) map[int]string {
-		bad := map[int]string{}
-		for i, k := range cols {
-			x, there := answers[i+1]
-			if _, asked := only[i+1]; only != nil && !asked {
-				continue
-			}
-			if !there || tableNothing.MatchString(x.value) {
-				told.cells[k] = tableCell{Why: "The pages that were read don't say it."}
-				if n, says := r.p.Columns[k].passedOver(lines, r.titles(t), t, all, forms); n > 0 && only == nil && !r.p.events { // of an event's page such a line is as often about another one, or about the place: of five that readers were sent to none was right
-					bad[i+1] = fmt.Sprintf("%d (NOT THERE): line %d has the heading of this column and says: %s. When that's about %s, answer with what it says.", i+1, n, cutAtWord(says, 200), t.name)
-				}
-				continue
-			}
-			cell, wrong, doubt := r.p.Columns[k].hold(x, lines, t, all, forms)
-			if wrong != "" {
-				bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), strings.TrimSuffix(wrong, "."))
-				told.cells[k] = tableCell{Why: "What was read for it didn't hold against the page."}
-				continue
-			}
-			told.cells[k] = cell
-			if doubt != "" {
-				told.doubts[k] = doubt
-			}
-			if _, says := r.p.Columns[k].newer(cell, lines, forms); says != "" && only == nil { // once: it may have its reasons
-				bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), says)
-			}
-		}
-		return bad
-	}
-	bad := hold(answers, nil)
+	h.titles = r.titles(t)
+	bad := h.against(answers, nil)
 	r.count("cells asked for", len(cols))
 	if len(bad) > 0 {
 		r.count("cells sent back", len(bad))
@@ -624,9 +598,9 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 			for i := range bad {
 				had[i] = told.cells[cols[i-1]]
 			}
-			still := hold(answers, bad)
+			still := h.against(answers, bad)
 			for i := range bad { // whoever was sent to a line and says NOT THERE once more was right from the start
-				if x, there := first[i]; (!there || tableNothing.MatchString(x.value)) && told.cells[cols[i-1]].empty() && still[i] == "" {
+				if x, there := first[i]; (!there || tableNothing.MatchString(r.p.Columns[cols[i-1]].theRest(x.value))) && told.cells[cols[i-1]].empty() && still[i] == "" {
 					stays++
 				}
 			}
@@ -651,9 +625,83 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 	return told, nil
 }
 
+// rowHeld is what a reader's answers about a thing are held against.
+type rowHeld struct {
+	p      *tablePlan
+	t      *tableThing
+	cols   []int       // the columns it was asked for
+	lines  []tableLine // what it read
+	titles map[string]string
+	forms  map[string]tableForm
+	all    []*tableThing
+	had    []tableCell // the row before
+	told   *tableTold  // what holds goes in here
+}
+
+// now is a cell of the row as it stands with what this one said.
+func (h *rowHeld) now(k int) tableCell {
+	if c := h.told.cells[k]; !c.empty() || k >= len(h.had) {
+		return c
+	}
+	return h.had[k]
+}
+
+// against takes the answers that hold into the row, and gives what's wrong with the others, for whoever wrote them. only is those that were asked for
+// once more, nil the first time.
+func (h *rowHeld) against(answers map[int]tableSaid, only map[int]string) map[int]string {
+	bad, none := map[int]string{}, []int{}
+	asked := func(i int) bool { _, is := only[i+1]; return only == nil || is }
+	for i, k := range h.cols {
+		if !asked(i) {
+			continue
+		}
+		c := h.p.Columns[k]
+		x, there := answers[i+1]
+		if x.value = c.theRest(x.value); !there || tableNothing.MatchString(x.value) {
+			h.told.cells[k] = tableCell{Why: "The pages that were read don't say it."}
+			none = append(none, i)
+			continue
+		}
+		cell, wrong, doubt := c.hold(x, h.lines, h.t, h.all, h.forms)
+		if wrong != "" {
+			bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), strings.TrimSuffix(wrong, "."))
+			h.told.cells[k] = tableCell{Why: "What was read for it didn't hold against the page."}
+			continue
+		}
+		h.told.cells[k] = cell
+		if doubt != "" {
+			h.told.doubts[k] = doubt
+		}
+		if _, says := c.newer(cell, h.lines, h.forms); says != "" && only == nil { // once: it may have its reasons
+			bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), says)
+		}
+	}
+	for i, k := range h.cols { // a figure that's another column's
+		cell := h.told.cells[k]
+		if !asked(i) || cell.empty() {
+			continue
+		}
+		if o := h.p.anothers(k, cell, h.now, h.titles[cell.URL]); o != nil {
+			bad[i+1] = fmt.Sprintf(tableRowAnothers, i+1, shortLine(firstOf(cell.Was, cell.Value), 80), o.Name, h.p.Columns[k].Name)
+			h.told.cells[k] = tableCell{Why: fmt.Sprintf("What was read for it is said of %q.", o.Name)}
+			delete(h.told.doubts, k)
+		}
+	}
+	if only != nil || h.p.events { // of an event's page such a line is as often about another one, or about the place: of five that readers were sent to none was right
+		return bad
+	}
+	for _, i := range none {
+		k := h.cols[i]
+		if n, says := h.p.Columns[k].passedOver(h.lines, h.titles, h.t, h.all, h.forms, func(c tableCell) bool { return h.p.hasAlready(k, c, h.now, h.titles[c.URL]) }); n > 0 {
+			bad[i+1] = fmt.Sprintf("%d (NOT THERE): line %d has the heading of this column and says: %s. When that's about %s, answer with what it says.", i+1, n, cutAtWord(says, 200), h.t.name)
+		}
+	}
+	return bad
+}
+
 // passedOver is a line with the column's own heading and an answer under it, for whoever says that no line has one: two wrote NOT THERE
-// beside "Countries: Kazakhstan, Russia". 0 for none.
-func (c *tableColumn) passedOver(lines []tableLine, titles map[string]string, t *tableThing, all []*tableThing, forms map[string]tableForm) (int, string) {
+// beside "Countries: Kazakhstan, Russia". 0 for none. had is whether another column of the row has that already: then it's that one's.
+func (c *tableColumn) passedOver(lines []tableLine, titles map[string]string, t *tableThing, all []*tableThing, forms map[string]tableForm, had func(tableCell) bool) (int, string) {
 	if c.Kind == tableQuote || c.Kind == tableYesNo || c.Kind == tableOne {
 		return 0, ""
 	}
@@ -664,8 +712,11 @@ func (c *tableColumn) passedOver(lines []tableLine, titles map[string]string, t 
 		}
 		for _, part := range strings.Split(l.text, " | ") {
 			if label, says, ok := strings.Cut(part, ": "); ok && c.ownHeading(label) && squashed(says) != "" && !tableNothing.MatchString(says) && t.strays(l.text, from, all) == "" {
-				if _, bad := c.check(says, part, forms[l.url]); bad == "" {
-					return i + 1, part
+				if h, bad := c.check(says, part, forms[l.url]); bad == "" {
+					h.cell.Words, h.cell.URL, h.cell.head = part, l.url, label
+					if had == nil || !had(h.cell) {
+						return i + 1, part
+					}
 				}
 			}
 			from += len(part) + len(" | ")

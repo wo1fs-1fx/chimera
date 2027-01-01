@@ -62,6 +62,8 @@ type tableCell struct {
 	More  string  // what the page says right with a figure, which others may not have: "in 2024", "including battery"
 	How   string  // tableOnce, tableTwice, tableThird
 	Why   string  // why it's empty
+
+	head string // the heading it stands under there
 }
 
 const (
@@ -82,6 +84,44 @@ type tableSaid struct {
 }
 
 var tableNothing = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known|applicable)|no line says(?: it| so)?|nothing|none(?: given| stated)?|unknown|unclear|unspecified|n/?a|null|-|–|—)?\W*$|^\W*NOT THERE\b`)
+
+// nothingPartRe is a part of an answer that only says that there's nothing for it, and nothingEndRe the mark behind one.
+var (
+	nothingPartRe = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|n/?a)\W*$`)
+	nothingEndRe  = regexp.MustCompile(`[\s,;(–—-]+NOT THERE\W*$`)
+	nothingInRe   = regexp.MustCompile(`\bNOT THERE\b|(?i)[,;]\s*(?:not (?:found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|n/?a)\s*(?:[,;]|$)`)
+)
+
+// theRest is an answer without what only says that a part of it isn't there: for a column that wants the volcano, the place and the country a reader
+// wrote "Ahyi, NOT THERE, United States", and that stood in the table. Of its own heading with nothing behind it nothing is left, nor of a
+// mark with a remark.
+func (c *tableColumn) theRest(value string) string {
+	value = strings.TrimSpace(strings.ReplaceAll(value, "**", ""))
+	if !nothingInRe.MatchString(value) {
+		return value
+	}
+	for _, mark := range []string{":", " — ", " – ", " - "} {
+		if label, rest, ok := strings.Cut(value, mark); ok && squashed(namesAsideRe.ReplaceAllString(label, " ")) == squashed(c.Name) && nothingPartRe.MatchString(rest) {
+			return "NOT THERE"
+		}
+	}
+	if c.Kind != tableWords {
+		return value
+	}
+	var stay []string
+	parts := betweenPartsRe.Split(value, -1)
+	for _, s := range parts {
+		if !nothingPartRe.MatchString(s) {
+			stay = append(stay, strings.TrimSpace(nothingEndRe.ReplaceAllString(s, "")))
+		}
+	}
+	if len(stay) == 0 || nothingPartRe.MatchString(parts[0]) && slices.ContainsFunc(stay, func(s string) bool { return !namedLike(s) }) { // "NOT THERE, the line only praises it"
+		return "NOT THERE"
+	}
+	return strings.Join(stay, ", ")
+}
+
+var betweenPartsRe = regexp.MustCompile(`\s*[,;]\s+`)
 
 // hold holds an answer against the lines. why is what's wrong with it, "" when it may stand. doubt is what looks odd about
 // one that may: a second reader looks at that.
@@ -154,6 +194,9 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 			got.doubt = "its words speak of now, and the column of back then"
 		}
 		got.cell.Words, got.cell.URL, got.cell.How = rowPart(words, got.at), url, tableOnce
+		if got.at >= 0 {
+			got.cell.head = labelOf(words, got.at)
+		}
 		cell, why, doubt = got.cell, "", got.doubt
 		return true
 	}
