@@ -615,6 +615,10 @@ func (x *factsList) brings(r *tableRun, in []*tableThing, out []tableLeft) {
 	for _, row := range rows {
 		full += len(x.cols) - len(row.not)
 	}
+	first := slices.Clone(r.first)
+	for i := range first {
+		first[i] = factSays(first[i]) // (they name the rows as the file does)
+	}
 	for _, t := range out {
 		if (r.p.many == 0 || len(in) < r.p.many) && (t.why == tableNoTime || t.why == tableNoAnswer || strings.HasPrefix(t.why, tableUnlooked)) {
 			late = append(late, t.name)
@@ -625,7 +629,7 @@ func (x *factsList) brings(r *tableRun, in []*tableThing, out []tableLeft) {
 		f.mu.Unlock()
 		return
 	}
-	x.about, x.rows, x.full, x.all, x.first, x.late = r.p.Row, rows, full, all, slices.Clone(r.first), late
+	x.about, x.rows, x.full, x.all, x.first, x.late = r.p.Row, rows, full, all, first, late
 	f.mu.Unlock()
 	if err := f.write(); err != nil {
 		log.Printf("hydra: the facts for a page couldn't be written: %v", err) // the next version may be, and back says what isn't in it

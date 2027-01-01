@@ -1190,9 +1190,9 @@ func TestTheFactsAsAScriptReadsThem(t *testing.T) {
 	in[0].what, in[0].cells[4].Value = `Tower <img src=x onerror="alert(1)"> of 5 < 6`, "A. Keller<svg/onload=alert(1)>"
 	x.brings(r, in, nil)
 	got := b.file(f, "old_towers")
-	odd = strings.NewReplacer("</", "‹/", "<s", "‹s").Replace(odd) // most pages put it in as HTML, and then it would be a tag
+	odd = strings.NewReplacer(`"Old"`, "“Old”", "</", "‹/", "<s", "‹s").Replace(odd) // most pages put it in as HTML, and then it would be a tag, or end a title="…"
 	row, bare := got.By[odd], got.By["Nothing known"]
-	if row["what"] != `Tower ‹img src=x onerror="alert(1)"> of 5 < 6` || row["field"] != "A. Keller‹svg/onload=alert(1)>" || regexp.MustCompile(`\\u003c[a-z/!?]`).MatchString(got.Text) {
+	if row["what"] != `Tower ‹img src=x onerror=”alert(1)”> of 5 < 6` || row["field"] != "A. Keller‹svg/onload=alert(1)>" || regexp.MustCompile(`\\u003c[a-z/!?]|\\"`).MatchString(got.Text) {
 		t.Errorf("a stranger's code is on the page: %s", got.Text)
 	}
 	in[0].cells[4].Value = "A. Keller"

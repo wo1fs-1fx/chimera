@@ -132,10 +132,15 @@ func (c *tableColumn) factValue(cell tableCell) any {
 }
 
 // factSays is words of a web page for somebody's own page. Most pages put them in as HTML, and a "<img src=x onerror=…>" that some page had shown as text would be a stranger's code there: so no
-// tag begins in them.
-func factSays(s string) string { return factTagRe.ReplaceAllString(s, "‹$1") }
+// tag begins in them, and no title="…" ends.
+func factSays(s string) string {
+	return strings.ReplaceAll(factOpensRe.ReplaceAllString(factTagRe.ReplaceAllString(s, "‹$1"), "$1“"), `"`, "”")
+}
 
-var factTagRe = regexp.MustCompile(`<([\pL/!?])`)
+var (
+	factTagRe   = regexp.MustCompile(`<([\pL/!?])`)
+	factOpensRe = regexp.MustCompile(`(^|[\s(\[{–—/-])"`)
+)
 
 // factJSON is a value as it stands in the file. What ends a script, </script> in a name, doesn't there: Go writes its < as \u003c.
 func factJSON(v any) string {
