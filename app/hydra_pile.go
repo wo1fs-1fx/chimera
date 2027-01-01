@@ -138,6 +138,8 @@ type pile struct {
 	ids map[string]bool // what those go by that have more than a number (hydra_pile_names.go)
 
 	said []saying // the request's own sentences, each with what it's about (hydra_pile_rules.go)
+
+	who map[string]bool // the names of those the things are from (hydra_pile_whose.go)
 }
 
 // tells is what whoever does something of it is told first, with the person's notes behind it, as in a chat.
@@ -684,6 +686,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 		}
 	}
 	p.knowsMarks()
+	p.who = p.theirNames()
 	var b, asked strings.Builder // what every part gets, and the person's own words in it
 	says := func(s string) { b.WriteString(s); asked.WriteString(s) }
 	says(goal[:items[0].From])

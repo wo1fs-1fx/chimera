@@ -493,7 +493,7 @@ func TestWhatTheOthersAreIn(t *testing.T) {
 // All mails are in English, and so is the chat. One from Luis was answered in Spanish, in 2 of 21 real piles: it goes back as soon as it's
 // clearly the odd one. Cards for guests from many countries are in many languages, and nobody knows better.
 func TestTheOddOneInALanguageFromNowhere(t *testing.T) {
-	const spanish, italian = "Hola Luis, sí, la tetera también existe en verde, y se la enviamos en cuanto llegue la primera remesa en marzo.", "Ciao Lena, sì, la teiera arriva anche in verde, e te la mandiamo appena è qui da noi a marzo."
+	const spanish, italian = "Hola Luis, sí, la tetera también existe en verde, y se la enviamos en cuanto llegue la primera remesa en marzo.", "Ciao, sì, la teiera arriva anche in verde, e te la mandiamo appena è qui da noi a marzo."
 	p := madePile(t, potAsk+potMails, potSays)
 	p.chatTongues(nil, ChatNotes{})
 	for _, x := range []struct {

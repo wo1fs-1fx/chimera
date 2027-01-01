@@ -684,8 +684,9 @@ var namedRe = regexp.MustCompile(`^` + bracketName)
 // personName is what somebody is called, each word with a capital: "Mia Berg", also "Anna van der Berg" and "Dr. Lena Roth".
 const personName = `\p{Lu}[\p{L}'’.-]*(?: (?:\p{Ll}{1,3} ){0,2}\p{Lu}[\p{L}'’.-]*){0,3}`
 
-// fromFirstRe is who a thing is from, where it begins with that: "(Mia Berg): Hi, …" behind its number, "Mia Berg: Hi", "Mia Berg <mia@…>".
-var fromFirstRe = regexp.MustCompile(`^[\s*_"“>-]*(?:[(\[](` + personName + `)(?:\s*[)\],;<]|\s+[–—-]\s)|(` + personName + `)[*_]{0,3}(?:\s*[:<(]|\s+[–—-]\s))`)
+// fromFirstRe is who a thing is from, where it begins with that: "(Mia Berg): Hi, …" behind its number, "Mia Berg: Hi", "from Mia Berg: Hi",
+// "Mia Berg <mia@…>".
+var fromFirstRe = regexp.MustCompile(`^[\s*_"“>-]*(?:(?i:from|von|de|da|van) )?(?:[(\[](` + personName + `)(?:\s*[)\],;<]|\s+[–—-]\s)|(` + personName + `)[*_]{0,3}(?:\s*[:<(]|\s+[–—-]\s))`)
 
 // headingLists finds headings of one level with nothing above them in between: sections that have names and no numbers.
 // When most of that level stand in twos and threes, what's above them is a piece of theirs, and they are none. Neither

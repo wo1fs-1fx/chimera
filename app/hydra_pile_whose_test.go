@@ -130,3 +130,100 @@ func TestMailsThatAreThereAreNotMadeUp(t *testing.T) {
 		}
 	}
 }
+
+// greetFaults is what a program says of an answer to the n-th thing.
+func greetFaults(p *pile, n int, said string) string {
+	th := p.things[n-1]
+	_, why := p.faults([]int{n - 1}, map[int]pileAnswer{n - 1: {text: said, of: th.text, tongue: th.tongue}}, &ruleWatch{})
+	return strings.Join(why, " ")
+}
+
+// An answer that greets by another customer's name goes back, and nothing that could be right: two have the same first name, one is greeted by
+// how they sign, the request or its notes name somebody, and a word that isn't a name.
+func TestAnAnswerGreetsItsOwn(t *testing.T) {
+	p, _ := hydraPile("Answer each of these emails to our shop. We're Mia and Jo.\n\n"+strings.Replace(bagMails, "Ben Lund", "Dr. Amelie Lund", 1), "A", "email", "", "")
+	for _, c := range []struct {
+		n          int
+		said, want string
+	}{
+		{8, "Bonjour Sophie", "it greets “Sophie”, a name from another email; the name in this one is Amélie Petit."},
+		{8, "## Email 8 (Sophie Moreau)\n\nBonjour Madame Moreau", "it greets “Madame Moreau”, a name from another email; the name in this one is Amélie Petit."},
+		{2, "¡Buenas tardes, Ida", "it greets “Ida”, a name from another email; the name in this one is Carlos Ruiz."},
+		{1, "Hi Anna Lake", "it greets “Anna Lake”, a name from another email; the name in this one is Anna Keller."},
+		{1, "Hi Anna", ""}, {6, "Hi Anna", ""}, {8, "Bonjour Amélie", ""}, {8, "Bonjour Amelie", ""}, {3, "Hi Amélie", ""}, {9, "Hi Mia", ""}, {3, "Hi Mia", ""}, {3, "Hi Jo", ""},
+		{5, "Hallo zusammen", ""}, {5, "Guten Tag Herr Hahn", ""}, {7, "Hi there", ""}, {7, "Dear customer", ""}, {7, "Hi Dave", ""}, {7, "Hi Dr. Reed", ""},
+		{7, "Thanks, and tell Ida", ""}, {7, "Sorry about that", ""}, {7, "We've asked Carlos Ruiz", ""},
+	} {
+		if c.want != "" {
+			c.want = fmt.Sprintf("Email %d: %s", c.n, c.want)
+		}
+		if got := greetFaults(p, c.n, c.said+", thanks for your message! We'll see to it today. Mia"); got != c.want {
+			t.Errorf("%d, %q: %q", c.n, c.said, got)
+		}
+	}
+	p.notes = "Every answer goes to our colleague Ida."
+	if got := greetFaults(p, 2, "Hi Ida, a customer needs a new bag."); got != "" {
+		t.Errorf("the notes name whom they're all for: %q", got)
+	}
+	p.notes = ""
+	right, wrong := pileAnswer{text: "Bonjour Amélie, oui.", of: p.things[7].text}, pileAnswer{text: "Bonjour Sophie, oui.", of: p.things[7].text}
+	if !better(right, wrong, true, p) || better(wrong, right, true, p) {
+		t.Error("the one to somebody else counts as no worse")
+	}
+	// Where a note stands in place of a name, nobody is told that it's the name; and in a table the reply is looked at.
+	p, _ = hydraPile("Answer each of these.\n\n"+strings.Replace(bagMails, "Tobias Hahn", "VIP", 1), "A", "email", `, "form": "table", "fields": ["what they want", "reply"]`, "")
+	got := p.read(`[{"#": 5, "what they want": "a new bag", "reply": "Hallo Anna, wir schicken eine neue."}, {"#": 6, "what they want": "Ida Berg's order", "reply": "Hi Anna, we've changed it."}]`, []int{4, 5}, false)
+	if _, said := p.faults([]int{4, 5}, got, &ruleWatch{}); strings.Join(said, " ") != "Email 5: it greets “Anna”, a name from another email." {
+		t.Errorf("in a table: %q", said)
+	}
+	// From whom it is stands at the end, in a mail program's lines, or in a row of a table.
+	for name, goal := range map[string]string{
+		"signed": potAsk + potMails, "a mail program": "Answer each of these.\n\n" + ofEach("\n\n", "From: NN <n@@example.com>\nSubject: Order QQ\n\nHello,\n\nTT."), "with a closing": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nBest regards,\nNN"),
+		"in front": "Answer each of these.\n\n" + ofEach("\n", "@. NN – UU."), "in words": "Answer each of these.\n\n" + ofEach("\n", "Mail @ from NN: UU."), "a table": "Answer each of these.\n\n| Name | Mail |\n|---|---|\n" + ofEach("\n", "| NN | UU. |"),
+	} {
+		p, why := hydraPile(goal, "A", "mail", "", "")
+		if p == nil {
+			t.Fatal(why)
+		}
+		other := firstOf(p.things[3].from(), p.things[3].name)
+		if got := greetFaults(p, 2, "Hi "+other+", yes."); other == "" || !strings.Contains(got, "it greets “"+other+"”") {
+			t.Errorf("%s: %q greeted in another one's answer: %q", name, other, got)
+		}
+		if got := greetFaults(p, 4, "Hi "+other+", yes."); got != "" {
+			t.Errorf("%s: %q greeted in the own one: %q", name, other, got)
+		}
+	}
+}
+
+// How somebody is greeted whose name nobody knows is no name, though a message has that word with a capital; nor is one teacher whom all notes
+// are for, though only one of them names her. Every answer would go back for it.
+func TestAGreetingWithoutAName(t *testing.T) {
+	for _, c := range []struct{ ask, mails, one, hello string }{
+		{"Beantworte jede dieser Nachrichten freundlich.", "Meine Tasche ist kaputt, was nun?|Wann kommt mein Paket an?|Ich bin seit Jahren Kundin bei Ihnen und warte noch immer.|Gibt es die Tasche auch in Blau?|Der Reißverschluss klemmt.|Kann ich die Farbe tauschen?|Wie wasche ich die Tasche?|Passt ein Laptop hinein?|Ich habe die falsche bekommen. Ihre Kundin", "Nachricht", "Liebe Kundin"},
+		{"Write a friendly reply to each of these messages.", "My bag broke, what now?|When will my parcel arrive?|I've been a Valued Customer for years.|Does it come in blue?|The zipper is stuck. Valued Customer|Can I swap the color?|How do I wash the bag?|Will a laptop fit in it?|I got the wrong one.", "message", "Dear Valued Customer"},
+		{"Responde con amabilidad a cada uno de estos mensajes.", "Mi bolsa se rompió, ¿qué hago?|¿Cuándo llega mi paquete?|Soy Cliente desde hace años y sigo esperando.|¿La hay en azul?|La cremallera se atasca.|¿Puedo cambiar el color?|¿Cómo lavo la bolsa?|¿Cabe un portátil?|Me llegó la equivocada.", "mensaje", "Estimado Cliente"},
+		{"Réponds gentiment à chacun de ces messages.", "Mon sac est cassé, que faire ?|Quand arrive mon colis ?|Je suis Client depuis des années et j'attends toujours.|Existe-t-il en bleu ?|La fermeture est coincée.|Puis-je changer la couleur ?|Comment laver le sac ?|Un ordinateur rentre-t-il dedans ?|J'ai reçu le mauvais.", "message", "Cher Client"},
+		{"Beantworte jede dieser Zuschriften freundlich.", "Der Artikel war gut.|Wann kommt das nächste Heft?|Ich bin seit Jahren Leserin.|Warum wird es teurer?|Mir fehlt das Rätsel.|Darf ich etwas schreiben?|Mein Heft war nass.|Gibt es das auch im Netz?|Ich kündige.", "Zuschrift", "Liebe Leserin"},
+	} {
+		mails := strings.Split(c.mails, "|")
+		for _, marks := range []string{"- ", "@. ", ""} {
+			var all []string
+			for i, m := range mails {
+				all = append(all, strings.Replace(marks, "@", fmt.Sprint(i+1), 1)+m)
+			}
+			p, why := hydraPile(c.ask+"\n\n"+strings.Join(all, "\n"), "A", c.one, "", "")
+			if p == nil {
+				t.Fatal(why)
+			}
+			if got := greetFaults(p, 1, c.hello+",\n\nthank you for your message. We'll see to it right away."); got != "" {
+				t.Errorf("%q, marked %q: %q", c.hello, marks, got)
+			}
+		}
+	}
+	p, _ := hydraPile("Parents have sent us these emails. For each, write a short note to the class teacher that says what the parent wants.\n\n"+strings.Replace(ofEach("\n", "Email @ (NN): UU."), ": ", ": Ms. Weber never answers. ", 1), "A", "email", "", "")
+	for i := range p.things {
+		if got := greetFaults(p, i+1, "Dear Ms. Weber,\n\na parent has written to us and would like to have an answer soon."); got != "" {
+			t.Errorf("one teacher for all: %q", got)
+		}
+	}
+}
