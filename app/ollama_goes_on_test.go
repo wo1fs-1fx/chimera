@@ -353,7 +353,7 @@ func cutCall(thought, words string, wrote int) toolsReply {
 	return r
 }
 
-const wentOnLost = "Chimera had it go on once where it would have stopped: after a call that was too long for its window."
+const wentOnLost = "Chimera had it go on once where it would have stopped: after a step that was too long for its window."
 
 // A call that was longer than the room it had left is made again in the same reply, in parts: the model is told that it's lost and how to
 // write a long file, with what it had thought on the way there, and doesn't think it through again.
@@ -406,7 +406,7 @@ func TestACallThatIsCutOffAgainAndAgain(t *testing.T) {
 	o.next(read, list, cut, cut, page, toolsSay("It's there."))
 	_, reply := sayAndKeep(t, a, ask)
 	reqs, bodies, left := o.got()
-	if left != 0 || len(reqs) != 6 || reply.Content != "It's there." || reply.Cut || !strings.Contains(reply.Note, "Chimera had it go on 2 times where it would have stopped: after a call that was too long for its window.") {
+	if left != 0 || len(reqs) != 6 || reply.Content != "It's there." || reply.Cut || !strings.Contains(reply.Note, "Chimera had it go on 2 times where it would have stopped: after a step that was too long for its window.") {
 		t.Fatalf("%d left, %d requests, %q, note %q", left, len(reqs), reply.Content, reply.Note)
 	}
 	if !strings.Contains(bodies[3], "Fact 120 of the foxes") || strings.Contains(bodies[3], out) || strings.Contains(bodies[4], "Fact 120 of the foxes") || !strings.Contains(bodies[4], out) {
@@ -417,7 +417,7 @@ func TestACallThatIsCutOffAgainAndAgain(t *testing.T) {
 		cut := cutCall("", words, 9000)
 		o.next(cut, cut, cut, toolsSay("not asked for"))
 		_, reply = sayAndKeep(t, a, ask)
-		if _, _, left = o.got(); left != 1 || !reply.Cut || reply.Content != words || !strings.HasSuffix(reply.Note, "after a call that was too long for its window. "+lost) {
+		if _, _, left = o.got(); left != 1 || !reply.Cut || reply.Content != words || !strings.HasSuffix(reply.Note, "after a step that was too long for its window. "+lost) {
 			t.Errorf("three in a row: %d left, cut %v, %q, note %q", left, reply.Cut, reply.Content, reply.Note)
 		}
 	}
@@ -681,13 +681,13 @@ func TestWhatAMessageMayHaveMadeIsRenewedOnce(t *testing.T) {
 		got, _ := os.ReadDir(filepath.Join(folder, "assets"))
 		return len(got) == len(names) && !slices.ContainsFunc(strings.Split(names, ""), func(n string) bool { return !fileExists(filepath.Join(folder, "assets", n+".jpg")) })
 	}
-	const went = "Chimera had it go on once where it would have stopped: after it had used up what one message may have made."
+	const went = "Chimera had it go on once where it would have stopped: after it had used up the pictures or 3D models one message can have."
 
 	reqs, reply, folder := send(makes("abcdef"), makes("gh"), toolsSay("Six are there. Say go on for the other two."), makes("gh"), toolsSay("All eight are there."))
 	if len(reqs) != 5 || reply.Content != "All eight are there." || !there(folder, "abcdefgh") || !strings.Contains(reply.Note, went) {
 		t.Errorf("%d requests, %q, note %q, %v", len(reqs), reply.Content, reply.Note, there(folder, "abcdefgh"))
 	}
-	if r := reply.Rounds; len(r) != 4 || !r[1].Calls[0].Error || r[2].Text != "Six are there. Say go on for the other two." || r[2].PickUp != againLine || r[3].Calls[0].Error {
+	if r := reply.Rounds; len(r) != 4 || !r[1].Calls[0].Error || r[2].Text != "Six are there. Say go on for the other two." || r[2].PickUp != againLine || !strings.Contains(againLine, "give your answer again, whole"+twinOnlyNew) || r[3].Calls[0].Error {
 		t.Errorf("its steps: %s", shortened1500(mustJSON(r)))
 	}
 	if m := msgsOf(reqs[3]); m[len(m)-1]["content"] != againLine || m[len(m)-2]["role"] != "assistant" || m[len(m)-2]["content"] != "Six are there. Say go on for the other two." {

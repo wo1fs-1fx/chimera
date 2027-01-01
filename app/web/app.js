@@ -4016,13 +4016,13 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: your window was nearly full") ? "Its window was nearly full, so it wrote down what it needed before Chimera made room" // engine_notes.go
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
       : String(r.pick_up).startsWith("[Chimera: your last call couldn't be read") ? "Its call to one of its tools couldn't be read, so Chimera asked for it again"
-      : String(r.pick_up).startsWith("[Chimera: your last call was cut off") ? "Its call to one of its tools was too long for its window and was cut off, so Chimera had it make that in parts" // ollama_goes_on.go
+      : String(r.pick_up).startsWith("[Chimera: your last call was cut off") ? "Its step was too long for its window and was cut off, so Chimera had it do that in parts" // ollama_goes_on.go
       : String(r.pick_up).startsWith("[Chimera: that isn't done yet") ? "It answered before doing it, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: nothing was changed in ") ? "It said something was changed there, but nothing was, so Chimera had it answer again" // in an open program (programs_slips.go)
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, your page was") ? "Chimera tried its page out, and had it mend what broke" // hydra_tried.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, your change was") ? "Its change was tried out too, and taken back"
-      : String(r.pick_up).startsWith("[Chimera: before the person gets this, go on with it") ? "It had used up what one message may have made, so Chimera let it have as much again" // ollama_goes_on.go
+      : String(r.pick_up).startsWith("[Chimera: before the person gets this, go on with it") ? "It had used up the pictures or 3D models one message can have, so Chimera gave it as many again" // ollama_goes_on.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, its facts were looked over") ? (r.pick_up.includes("The page doesn't load ") ? "Its page didn't take what your other computers had looked up, so Chimera had it put that right" : "All that your other computers had looked up was there by then, so Chimera had it go over its page with that") // hydra_facts_out.go
       : String(r.pick_up).startsWith("[Chimera: that reply ended before you heard what the other computers had looked up") ? "It ended before it heard what your other computers had looked up, so it hears that with your next message"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, Remus") ? "Remus went over it before you got it, and Romulus went on from what he found" // twins_tools.go

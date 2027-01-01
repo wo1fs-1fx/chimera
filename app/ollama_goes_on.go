@@ -35,8 +35,8 @@ const (
 
 	// Why it did, for the reply's note.
 	onSteps = "after %d steps"
-	onLost  = "after a call that was too long for its window"
-	onMade  = "after it had used up what one message may have made"
+	onLost  = "after a step that was too long for its window"
+	onMade  = "after it had used up the pictures or 3D models one message can have"
 )
 
 // goesFor is how long after it began a reply may still go on, and goesEnd when one that has gone on is asked for its last word
@@ -141,7 +141,7 @@ func (ts *toolSet) limitsAnew() {
 const (
 	// lostMark begins the line that has a model make a call again that was cut off. The page knows it by its start.
 	lostMark = "[Chimera: your last call was cut off"
-	lostSays = "Its call was too long for the room it had left: having it make that in parts…"
+	lostSays = "Its last step was too long for the room it had left: having it do that in parts…"
 
 	lostLeast  = 256 // tokens that nobody has seen: so many such a call has at the least
 	lineTokens = 25  // about what a line of a page takes
@@ -188,9 +188,9 @@ const (
 	// againMark begins the line that has a reply go on with a new allowance. Its answer goes along, since that says what's still to
 	// be made (goneOver). The page knows it by its start.
 	againMark = twinLineMark + "go on with it"
-	againLine = againMark + ": you can have as many pictures and models made again as this reply has had so far. Do what's still to be done, " +
-		"and answer the person once all of it is there. If nothing is left to do, give your answer again as it was.]"
-	againSays = "It had used up what one message may have made. It has as much again, and goes on…"
+	againLine = againMark + ": you can have as many pictures and models made again as this reply has had so far. Do what's still to be done. " +
+		"Once all of it is there, give your answer again, whole" + twinOnlyNew + " If nothing is left to do, give your answer again as it was.]"
+	againSays = "It had used up the pictures or 3D models one message can have. It gets as many again, and goes on…"
 )
 
 // answerStands gives the person the answer that their reply had given before it was sent back, where no whole one came after that: it was

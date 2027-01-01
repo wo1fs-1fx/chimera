@@ -247,7 +247,7 @@ check(p.thinking === 64 && p.calls > 64 && p.replies === 64, `but what it did be
 // A call that was cut off is the same (ollama_goes_on.go): its line goes, without the thought or the words that came before it.
 const lostLine = "[Chimera: your last call was cut off: it was longer than the room you had left in your window.]", lostRound = { text: "Now I write it.", thinking: "Plan: a fox. ".repeat(90), pick_up: `${lostLine}\n\nWhat you had thought:\n\`\`\`\n${"Plan: a fox. ".repeat(90)}\n\`\`\``, calls: [] };
 h = page.roundHTML(lostRound, "c1");
-has(h, ["Its call to one of its tools was too long for its window and was cut off, so Chimera had it make that in parts", '<div class="round-text"><p>Now I write it.</p></div>', "Thought"], "a step whose call was cut off");
+has(h, ["Its step was too long for its window and was cut off, so Chimera had it do that in parts", '<div class="round-text"><p>Now I write it.</p></div>', "Thought"], "a step whose call was cut off");
 put([user("go"), reply("It's there.", { rounds: [lostRound] })]);
 check(page.chatParts(true, true).thinking === Math.floor(lostLine.length / 3) + 64, `a call that was cut off counts as its line: ${page.chatParts(true, true).thinking}`);
 put([user("go"), reply("", { status: "cancelled", rounds: [lostRound] })]);
@@ -262,7 +262,7 @@ check(page.chatLeftOut(undefined, true).thinking === overTokens, `and is left ou
 // So does one that ended since it had used up what one message may have made (ollama_goes_on.go). Stopped right there, it goes without the line.
 const moreRound = { ...overRound, pick_up: "[Chimera: before the person gets this, go on with it: you can have as many pictures and models made again as this reply has had so far.]" };
 h = page.roundHTML(moreRound, "c1");
-has(h, ["It had used up what one message may have made, so Chimera let it have as much again", "The boat leaves at nine."], "a step that had used up what it may have made");
+has(h, ["It had used up the pictures or 3D models one message can have, so Chimera gave it as many again", "The boat leaves at nine."], "a step that had used up what it may have made");
 check(!h.includes("Its page broke"), "not called a page that broke");
 put([user("go"), reply("Done.", { rounds: [moreRound] })]);
 check(page.chatParts(true, true).thinking === overTokens + Math.floor(moreRound.pick_up.length / 3) + 64, "its answer counts with its line");
