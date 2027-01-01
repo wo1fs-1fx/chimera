@@ -690,13 +690,15 @@ func TestAnEarlyStopLeavesNoFolder(t *testing.T) {
 		whenKept(t, b.a, gen)
 		waitFor(t, "the lists to be gone", func() bool { return len(b.lists()) == 0 })
 		b.hook = nil
-		left := func() (all []string) {
-			all, _ = filepath.Glob(filepath.Join(home, "Chimera", "*", "*"))
-			return all
-		}
 		if kept {
-			if s, _ := b.a.sessions.Get(gen.sessionID); s.Folder == "" || len(left()) != 1 {
-				t.Errorf("somebody's file was in it, and the chat has the folder %q with %v", s.Folder, left())
+			var in []string
+			waitFor(t, "the file to be gone", func() bool {
+				s, _ := b.a.sessions.Get(gen.sessionID)
+				in, _ = filepath.Glob(filepath.Join(firstOf(s.Folder, "none"), "*"))
+				return len(in) == 1
+			})
+			if filepath.Base(in[0]) != "mine.txt" {
+				t.Errorf("somebody's file was in it, and the chat's folder has %v", in)
 			}
 			continue
 		}
