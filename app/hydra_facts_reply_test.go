@@ -523,8 +523,8 @@ func TestFactsAtEveryEnd(t *testing.T) {
 		if _, _, left := b.o.got(); left != 0 || time.Since(at) > 4*time.Second || m.Status != x.status || m.Cut != x.cut || m.Content != x.says || m.Orchestra.Pieces[0].State != "stopped" || m.Orchestra.Pieces[0].Says != "it was stopped" || len(b.tried) > 0 {
 			t.Errorf("%s: %d answers left after %v: %s", name, left, time.Since(at), mustJSON(m))
 		}
-		if !strings.Contains(m.Note, "It ended before your other computers had found any facts for it on the web.") || strings.Contains(mustJSON(m.Rounds), factsLineMark) {
-			t.Errorf("%s: the note says %s", name, m.Note)
+		if steps := mustJSON(m.Rounds); !strings.Contains(m.Note, "It ended before your other computers had found any facts for it on the web.") || strings.Contains(steps, factsLineMark) || strings.Contains(steps, factsLeftMark) != (x.status == "") {
+			t.Errorf("%s: the note says %s, and its steps are %s", name, m.Note, steps)
 		}
 		// What its model is sent with the next message.
 		b.says(chatReq{SessionID: s.ID, Message: "Go on with the map, please.", Model: "eyes:12b", Here: true, Hydra: true}, toolsSay("It's done."))
