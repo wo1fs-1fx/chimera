@@ -49,28 +49,10 @@ type factRow struct {
 // factOwn is what every row has besides its columns.
 var factOwn = []string{"name", "what", "notes", "lat", "lon", "sources"}
 
-// factPlaceRe is a column that says where on a map something is. Whoever asks for a list is told to leave that out, and does ask for it now and then.
+// factPlaceRe is a column that says where on a map something is. Whoever asks for a list is told to leave that out, and does ask for it now and then. The list's table has it then, and
+// its page doesn't: that has each thing's place once, as lat and lon (placesOf). The globe of Jan 1 2027 took the other ones, in which "8.31°S" was 8.31, and had an earthquake
+// 1,848 km north of where it was.
 var factPlaceRe = regexp.MustCompile(`(?i)^(?:(?:geo\pL*|gps|exact|decimal|epicent(?:er|re))\s+)*(?:(?:latitude|longitude|coordinates|(?:breiten|längen)grad|geogra(?:f|ph)ische (?:breite|länge)|koordinaten|coordonnées|latitud|longitud|coordenadas|latitudine|longitudine|(?:breedte|lengte)graad|coördinaten)(?:\PL.*)?|(?:lat|long?|lng|coords?)\.?(?:\s*[(/,&].*)?)$|^coordinate(?: geografiche)?\PL*$`)
-
-// withoutPlaces takes such columns out of a list's plan: a program looks up where its things are (placesOf). Nobody has to read about it then, and nothing stands
-// there twice: of "8.31°S" on a page a table has 8.31, and the globe of Jan 1 2027 had an earthquake 1,848 km north of its place. One that decides which
-// things come first, or that's all there is, stays with the table, and the page doesn't get it (factCols).
-func (p *tablePlan) withoutPlaces() {
-	at, cols := map[int]int{-1: -1}, []*tableColumn{}
-	for k, c := range p.Columns {
-		if at[k] = -1; !factPlaceRe.MatchString(c.Name) || k == p.rank || slices.ContainsFunc(p.Limits, func(x *tableLimit) bool { return x.col == k }) {
-			at[k], cols = len(cols), append(cols, c)
-		}
-	}
-	if len(cols) == 0 {
-		return
-	}
-	p.Columns, p.order, p.rank = cols, at[p.order], at[p.rank]
-	p.up = p.up || p.order < 0
-	for _, x := range p.Limits {
-		x.col = at[x.col]
-	}
-}
 
 // factCols is a plan's columns as the page gets them.
 func factCols(p *tablePlan) (cols []factCol) {
@@ -206,7 +188,7 @@ func (r *tableRun) mixedUp(in []*tableThing) (says []string) {
 		var which []string
 		for k, c := range t.cells {
 			col := r.p.Columns[k]
-			if kind := col.Kind; from == 0 || c.empty() || kind == tableDate || kind == tableYear || kind == tableOne || kind == tableYesNo {
+			if kind := col.Kind; from == 0 || c.empty() || kind == tableDate || kind == tableYear || kind == tableOne || kind == tableYesNo || factPlaceRe.MatchString(col.Name) {
 				continue
 			}
 			measures := figuresOf(c.Words, col.unit, wordsForm(c.Words))

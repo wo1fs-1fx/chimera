@@ -1269,44 +1269,17 @@ func TestWhereTheThingsAre(t *testing.T) {
 	}
 }
 
-// Where a thing is a program says, under lat and lon, and nothing else does: a list that asks for the latitude and the longitude all the same has no column for them, since of
-// "8.31°S" on a page a table has 8.31. What decides which come first stays with the table, and the page doesn't get it.
+// Where a thing is a program says, under lat and lon, and nothing else does: a list that asks for the latitude and the longitude all the same has them in its table, and its page doesn't get
+// them, since of "8.31°S" on a page a table had 8.31.
 func TestAListHasItsPlacesOnce(t *testing.T) {
 	b := newFactsBench(t)
 	b.w.places = map[string]string{"Flores earthquake": `{"lat": -8.31, "lon": 121.352, "globe": "earth"}`, "Harland": `{"lat": -54.8, "lon": -68.3, "globe": "earth"}`}
-	quakes := func(message, first, order string) *tablePlan {
-		p, bad := readTablePlan(`{"title": "Notable earthquakes", "row": "Each row is one notable earthquake of 2025 or 2026", "one": "earthquake", "belongs": ["an earthquake"], "many": 8, "columns": [
-			{"name": "Latitude", "asked": "latitude", "kind": "number", "unit": "degrees", "counts": "that of its center"}, {"name": "Date", "asked": "date", "kind": "date", "counts": "the day"}, {"name": "Epicenter coordinates", "asked": "coordinates", "kind": "words", "counts": "both"},
-			{"name": "Magnitude", "asked": "magnitude", "kind": "number", "unit": "points", "counts": "the final one"}, {"name": "Longitude (degrees)", "asked": "longitude", "kind": "number", "unit": "degrees", "counts": "that of its center"}],
-			"limits": [{"column": "Date", "least": "2025-01-01", "most": null, "asked": "of 2025 and 2026"}], "first": {"column": "`+first+`", "by": "least"}, "order": "`+order+`"}`, message)
-		if p == nil {
-			t.Fatal(bad)
-		}
-		return p
-	}
-	names := func(p *tablePlan) (out []string) {
-		for _, c := range p.Columns {
-			out = append(out, c.Name)
-		}
-		return out
-	}
-	const asks = "A table of the 8 most notable earthquakes of 2025 and 2026: date, magnitude, latitude, longitude and coordinates."
-	p := quakes(asks, "", "Magnitude")
-	if p.withoutPlaces(); !slices.Equal(names(p), []string{"Date", "Magnitude"}) || p.order != 1 || p.rank != -1 || len(p.Limits) != 1 || p.Limits[0].col != 0 {
-		t.Errorf("its columns are %v, sorted by %d, the first by %d, limits %+v", names(p), p.order, p.rank, p.Limits)
-	}
-	if p = quakes(asks, "", "Longitude (degrees)"); p.order != 4 {
-		t.Fatalf("sorted by %d", p.order)
-	}
-	if p.withoutPlaces(); p.order != -1 || !p.up { // by their names then
-		t.Errorf("sorted by %d, up %v", p.order, p.up)
-	}
-
-	// The southernmost of them: the table needs it, and its page has the place alone.
-	p = quakes("A table of the 8 southernmost earthquakes of 2025 and 2026 by latitude: date, magnitude, latitude, longitude and coordinates.", "Latitude", "")
-	p.withoutPlaces()
-	if !slices.Equal(names(p), []string{"Latitude", "Date", "Magnitude"}) || p.rank != 0 || p.order != 0 || p.Limits[0].col != 1 {
-		t.Errorf("its columns are %v, the first by %d, limits %+v", names(p), p.rank, p.Limits)
+	p, bad := readTablePlan(`{"title": "Notable earthquakes", "row": "Each row is one notable earthquake of 2025 or 2026", "one": "earthquake", "belongs": ["an earthquake"], "many": 8, "columns": [
+		{"name": "Latitude", "asked": "latitude", "kind": "number", "unit": "degrees", "counts": "that of its center"}, {"name": "Date", "asked": "date", "kind": "date", "counts": "the day"}, {"name": "Epicenter coordinates", "asked": "coordinates", "kind": "words", "counts": "both"},
+		{"name": "Magnitude", "asked": "magnitude", "kind": "number", "unit": "points", "counts": "the final one"}, {"name": "Longitude (degrees)", "asked": "longitude", "kind": "number", "unit": "degrees", "counts": "that of its center"}],
+		"limits": [{"column": "Date", "least": "2025-01-01", "most": null, "asked": "of 2025 and 2026"}], "first": {"column": "Latitude", "by": "least"}, "order": ""}`, "A table of the 8 southernmost earthquakes of 2025 and 2026 by latitude: date, magnitude, latitude, longitude and coordinates.")
+	if p == nil || len(p.Columns) != 5 {
+		t.Fatal(bad)
 	}
 	l := b.a.newHydraLead("x", chatReq{}, "quakes")
 	f := &hydraFacts{g: b.a.gens, gen: &generation{}, began: time.Now(), names: []string{"Desk"}, has: map[string]*factsList{}, folder: func() (string, error) { return t.TempDir(), nil }}
@@ -1316,13 +1289,13 @@ func TestAListHasItsPlacesOnce(t *testing.T) {
 		return tableCell{Value: v, Num: n, URL: "https://quakes.example/"}
 	}
 	x.brings(&tableRun{l: l, p: p}, []*tableThing{
-		{name: "Flores earthquake", article: wikiPageURL("Flores earthquake"), tableRead: tableRead{cells: []tableCell{cell("8.31", 8.31), {}, cell("7.8", 7.8)}}},
-		{name: "Harland", article: wikiPageURL("Harland"), tableRead: tableRead{cells: []tableCell{cell("54.8", 54.8), cell("2026-08-15", 0), cell("6.1", 6.1)}}}}, nil)
+		{name: "Flores earthquake", article: wikiPageURL("Flores earthquake"), tableRead: tableRead{cells: []tableCell{cell("8.31", 8.31), {}, cell("8.31°S, 121.35°E", 0), cell("7.8", 7.8), cell("121.35", 121.35)}}},
+		{name: "Harland", article: wikiPageURL("Harland"), tableRead: tableRead{cells: []tableCell{cell("54.8", 54.8), cell("2026-08-15", 0), {}, cell("6.1", 6.1), {}}}}}, nil)
 	got := b.file(f, "quakes")
 	if row := got.By["Flores earthquake"]; row["lat"] != -8.31 || row["lon"] != 121.352 || row["magnitude"] != 7.8 || row["date"] != nil || got.By["Harland"]["date"] != "2026-08-15" || got.By["Harland"]["lon"] != -68.3 {
 		t.Errorf("its rows: %s", got.Text)
 	}
-	if line := f.line(); strings.Contains(strings.ToLower(got.Text), "latitude") || strings.Contains(line, "latitude") || !strings.Contains(line, "lat and lon (its place on a map, where it has one)") {
+	if line := f.line(); regexp.MustCompile(`(?i)latitude|longitude|coordinates|\b121\.35\b`).MatchString(got.Text) || strings.Contains(line, "latitude") || !strings.Contains(line, "lat and lon (its place on a map, where it has one)") {
 		t.Errorf("it has two places: %s\n%s", got.Text, line)
 	}
 	if n := f.now(); x.full != 3 || x.all != 4 {
@@ -1644,9 +1617,9 @@ func TestValuesThatAreAnotherOnes(t *testing.T) {
 		return tableCell{Value: fmt.Sprint(n), Num: n, Words: from}
 	}
 	day := tableCell{Value: "2026-03-01", Words: "March 1, 2026"}
-	r := &tableRun{p: &tablePlan{Columns: []*tableColumn{column(tableDate, "Date", ""), column(tableNumber, "VEI", "VEI"), column(tableWords, "Impact", ""), column(tableNumber, "Height", "meters")}, Limits: []*tableLimit{{col: 0, least: "2025-01-01", most: "2026-12-31"}}}}
+	r := &tableRun{p: &tablePlan{Columns: []*tableColumn{column(tableDate, "Date", ""), column(tableNumber, "VEI", "VEI"), column(tableWords, "Impact", ""), column(tableNumber, "Height", "meters"), column(tableWords, "Coordinates", "")}, Limits: []*tableLimit{{col: 0, least: "2025-01-01", most: "2026-12-31"}}}}
 	now := []tableCell{day, number(2, "VEI 2, in March 2026"), words("Two flights were put off", "Two flights were put off."), number(1722, "Height: 1722 m")}
-	old := []tableCell{day, number(6, "The eruption of 1883 measured a 6 on the scale."), words("At least 36,417 people died.", "On August 27, 1883, at least 36,417 people died."), number(813, "Height: 813 m, in 2025")}
+	old := []tableCell{day, number(6, "The eruption of 1883 measured a 6 on the scale."), words("At least 36,417 people died.", "On August 27, 1883, at least 36,417 people died."), number(813, "Height: 813 m, in 2025"), words("6.1°S 105.4°E", "Since 1883 it lies at 6.1°S 105.4°E.")}
 	got := r.mixedUp(rows(old, now, now))
 	if want := "Look at Moor Peak again, since this may be said of an earlier time: VEI (6, from words about 1883); Impact (At least 36,417 people died, from words about 1883)."; !slices.Equal(got, []string{want}) {
 		t.Errorf("what looks odd: %q", got)
@@ -1678,7 +1651,7 @@ func TestValuesThatAreAnotherOnes(t *testing.T) {
 	}
 }
 
-// A whole list, from its plan to the file: nobody has to read about a place, which a program looks up, and what a program finds mixed up in the end is said to its page's model and to the person.
+// A whole list, from its plan to the file: its page has each park's place once, and what a program finds mixed up in the end is said to its page's model and to the person.
 func TestAWholeListIsLookedOver(t *testing.T) {
 	b := newFactsBench(t)
 	b.w.places = map[string]string{"Cedar Ridge National Park": `{"lat": 61.5, "lon": 8.25, "globe": "earth"}`}
@@ -1686,23 +1659,28 @@ func TestAWholeListIsLookedOver(t *testing.T) {
 	if plan == parkPlan {
 		t.Fatal("the plan is as it was")
 	}
+	looked := false
 	b.hook = func(ctx context.Context, _ int, on hydraLane, q hydraPrompt) (string, error, bool) {
-		if q.Title == "What goes into the table" {
+		switch {
+		case q.Title == "What goes into the table":
 			return plan, nil, true
-		}
-		if q.Phase != "rows" {
+		case q.Phase != "rows":
 			return "", nil, false
-		}
-		if strings.Contains(strings.ToLower(q.Words), "latitude") {
-			t.Errorf("%s: somebody has to read where it is", q.Title)
+		case q.Title == tableLooksTitle:
+			if looked = true; strings.Contains(q.Words, "Latitude") || !strings.Contains(q.Words, " = Forest (km²)") {
+				t.Errorf("who goes over its figures is asked for %s", q.Words)
+			}
 		}
 		said, err := b.m.send(ctx, on, q)
 		b.m.mu.Lock()
 		first := b.m.said[said.Chat][0].Words
 		b.m.mu.Unlock()
-		forest, size := regexp.MustCompile(`(?m)^(\d+)\. Forest \(`).FindStringSubmatch(first), regexp.MustCompile(`(?m)^(\d+)(: .*acres.*)$`).FindStringSubmatch(said.Text)
-		if strings.HasPrefix(q.Title, "Cedar Ridge") && forest != nil && size != nil { // a park that's all forest, by the line that has its size
-			said.Text += "\n" + forest[1] + size[2]
+		own := regexp.MustCompile(`(?m)^(\d+)\. (Forest|Latitude) \(`).FindAllStringSubmatch(first, -1)
+		size := regexp.MustCompile(`(?m)^(\d+)(: .*acres.*)$`).FindStringSubmatch(said.Text)
+		if strings.HasPrefix(q.Title, "Cedar Ridge") && size != nil { // a park that's all forest, by the line that has its size
+			for _, x := range own {
+				said.Text += "\n" + x[1] + map[string]string{"Forest": size[2], "Latitude": ": NOT THERE"}[x[2]]
+			}
 		}
 		return said.Text, err, true
 	}
@@ -1711,6 +1689,9 @@ func TestAWholeListIsLookedOver(t *testing.T) {
 	got := b.file(f, "parks")
 	if row := got.By["Cedar Ridge National Park"]; row["size"] != 593.26 || row["forest"] != 593.26 || row["lat"] != 61.5 || row["latitude"] != nil || strings.Contains(strings.ToLower(got.Text), "latitude") {
 		t.Errorf("its row: %v\n%s", row, got.Text)
+	}
+	if !looked {
+		t.Error("nobody went over its figures")
 	}
 	const odd = "Look at Cedar Ridge National Park again, since one of these is most likely the other's: Size and Forest are both 593.26 km²."
 	if words, note := f.all(), f.note(); !strings.Contains(words, "\nOf the parks: "+odd+"\n") || !strings.Contains(note, " "+odd+" ") {

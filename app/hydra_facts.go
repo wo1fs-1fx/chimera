@@ -562,7 +562,6 @@ func (x *factsList) plans(p *tablePlan) {
 		x.l.stop()
 		return
 	}
-	p.withoutPlaces()
 	x.about, x.most, x.cols = p.Row, p.many, factCols(p)
 	if x.most == 0 && len(p.Listed) > 1 {
 		x.most = len(p.ownThings())
