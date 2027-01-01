@@ -178,6 +178,55 @@ func (x *factsList) rowsOf(r *tableRun, in []*tableThing) (rows []factRow) {
 	return rows
 }
 
+// mixedUp is what else a program finds odd in the rows of a list for a page. Each value stands on its web page, and may be another one's all the same: a volcano that erupted in 2026 had
+// the dead of 1883, and three mountains had their summits for their base camps (Jan 1 2027). Where that's so for more than a third of the rows, it has its reasons.
+func (r *tableRun) mixedUp(in []*tableThing) (says []string) {
+	from := 0 // the year that the message wants them to be of, or a later one
+	for _, x := range r.p.Limits {
+		if k := r.p.Columns[x.col].Kind; k == tableDate || k == tableYear {
+			if y := yearsIn(x.least); len(y) > 0 {
+				from = max(from, y[0].n)
+			}
+		}
+	}
+	var earlier, twice []string
+	for _, t := range in {
+		var which []string
+		for k, c := range t.cells {
+			col := r.p.Columns[k]
+			if kind := col.Kind; from == 0 || c.empty() || kind == tableDate || kind == tableYear || kind == tableOne || kind == tableYesNo {
+				continue
+			}
+			measures := figuresOf(c.Words, col.unit, wordsForm(c.Words))
+			years := slices.DeleteFunc(yearsIn(c.Words), func(y yearAt) bool { // (1246 is as often an hour, and 1722 m is a height)
+				return y.n < 1500 || slices.ContainsFunc(measures, func(a tableAmount) bool {
+					return a.at <= y.at && y.at < a.end && (a.unit.known() || col.Kind == tableNumber && a.n == c.Num)
+				})
+			})
+			if len(years) > 0 && !slices.ContainsFunc(years, func(y yearAt) bool { return y.n >= from }) {
+				which = append(which, fmt.Sprintf("%s (%s, from words about %s)", col.Name, strings.TrimRight(shortLine(c.Value, 60), ".;"), years[0]))
+			}
+		}
+		if len(which) > 0 {
+			earlier = append(earlier, fmt.Sprintf("Look at %s again, since this may be said of an earlier time: %s.", t.name, strings.Join(which, "; ")))
+		}
+		for k, c := range t.cells {
+			b := r.p.Columns[k]
+			if i := slices.IndexFunc(t.cells[:k], func(o tableCell) bool { return !o.empty() && o.Num == c.Num }); i >= 0 && !c.empty() && c.Num != 0 && b.Kind == tableNumber && b.unit.known() {
+				if a := r.p.Columns[i]; a.Kind == tableNumber && a.unit == b.unit {
+					twice = append(twice, fmt.Sprintf("Look at %s again, since one of these is most likely the other's: %s and %s are both %s.", t.name, a.Name, b.Name, b.withUnit(c.Value)))
+				}
+			}
+		}
+	}
+	for _, all := range [][]string{earlier, twice} {
+		if 3*len(all) <= len(in) {
+			says = append(says, all[:min(len(all), tableLooksShown)]...)
+		}
+	}
+	return says
+}
+
 // ---------- places on the map ----------
 
 // factPlace is where something is.
@@ -545,6 +594,9 @@ func (f *hydraFacts) all() string {
 	if len(missing) > 0 {
 		rows, _ := guardWebText(strings.Join(missing, "\n"))
 		says += "\nThe file was changed while more was still being looked up, so these rows aren't in it as they were found last. Put them in with edit_file, each into its list:\n" + rows
+	}
+	if some {
+		says += "\nLook the rows over as well: one that isn't what was asked for, that's there twice, or that has something of another thing or another time in it, you put right from a page, or take out."
 	}
 	if some && f.kit.has("check_page") {
 		says += "\nThen open the page with check_page, now that its rows are there."

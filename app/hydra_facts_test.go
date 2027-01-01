@@ -1483,6 +1483,59 @@ func TestFactsWithWhatToCheckFirst(t *testing.T) {
 	}
 }
 
+// Values that stand on their pages and are another one's all the same: the dead of 1883 in an eruption of 2026, and the summit's height for the base camp's. (Both as in the tries of
+// Jan 1 2027.) They're named as what to look at first. Where many rows are like that it's no sign of anything.
+func TestValuesThatAreAnotherOnes(t *testing.T) {
+	column := func(kind, name, unit string) *tableColumn {
+		c := aColumn(kind, name, unit)
+		c.unit, c.scale, c.per = columnMeasure(unit)
+		return c
+	}
+	rows := func(all ...[]tableCell) (in []*tableThing) {
+		for i, cells := range all {
+			in = append(in, &tableThing{name: []string{"Moor Peak", "Elk Peak", "Fern Peak", "Tide Peak", "Vale Peak", "Reed Peak"}[i], tableRead: tableRead{cells: cells}})
+		}
+		return in
+	}
+	words := func(v, from string) tableCell { return tableCell{Value: v, Words: from} }
+	number := func(n float64, from string) tableCell {
+		return tableCell{Value: fmt.Sprint(n), Num: n, Words: from}
+	}
+	day := tableCell{Value: "2026-03-01", Words: "March 1, 2026"}
+	r := &tableRun{p: &tablePlan{Columns: []*tableColumn{column(tableDate, "Date", ""), column(tableNumber, "VEI", "VEI"), column(tableWords, "Impact", ""), column(tableNumber, "Height", "meters")}, Limits: []*tableLimit{{col: 0, least: "2025-01-01", most: "2026-12-31"}}}}
+	now := []tableCell{day, number(2, "VEI 2, in March 2026"), words("Two flights were put off", "Two flights were put off."), number(1722, "Height: 1722 m")}
+	old := []tableCell{day, number(6, "The eruption of 1883 measured a 6 on the scale."), words("At least 36,417 people died.", "On August 27, 1883, at least 36,417 people died."), number(813, "Height: 813 m, in 2025")}
+	got := r.mixedUp(rows(old, now, now))
+	if want := "Look at Moor Peak again, since this may be said of an earlier time: VEI (6, from words about 1883); Impact (At least 36,417 people died, from words about 1883)."; !slices.Equal(got, []string{want}) {
+		t.Errorf("what looks odd: %q", got)
+	}
+	if got := r.mixedUp(rows(old, old, now)); len(got) > 0 {
+		t.Errorf("with most of them like that: %q", got)
+	}
+	r.p.Limits = nil // mountains are of no year
+	if got := r.mixedUp(rows(old, now, now)); len(got) > 0 {
+		t.Errorf("where no year is asked for: %q", got)
+	}
+
+	r.p.Columns = []*tableColumn{column(tableNumber, "Elevation", "meters"), column(tableNumber, "Base-Camp Altitude", "meters"), column(tableNumber, "Camps", "camps"), column(tableNumber, "Huts", "camps")}
+	camp := func(a, b float64) []tableCell {
+		return []tableCell{number(a, "x"), number(b, "x"), number(3, "x"), number(3, "x")}
+	}
+	got = r.mixedUp(rows(camp(5895, 5895), camp(8848, 5364), camp(6961, 4370), append(camp(0, 0)[:2:2], tableCell{}, tableCell{})))
+	if want := "Look at Moor Peak again, since one of these is most likely the other's: Elevation and Base-Camp Altitude are both 5895 meters."; !slices.Equal(got, []string{want}) {
+		t.Errorf("one figure twice: %q", got)
+	}
+	if got := r.mixedUp(rows(camp(1, 1), camp(2, 2), camp(3, 4))); len(got) > 0 {
+		t.Errorf("with most of them like that: %q", got)
+	}
+
+	// And its model hears of rows that it may take out.
+	f := &hydraFacts{g: nil, gen: &generation{}, file: "facts.js", lists: []*factsList{{key: "peaks", name: "peaks", planned: true, rows: []factRow{{name: "Moor Peak", placed: true}}, first: r.mixedUp(rows(camp(5895, 5895), camp(8848, 5364), camp(6961, 4370)))}}}
+	if said := f.all(); !strings.Contains(said, "\nOf the peaks: Look at Moor Peak again, since one of these is most likely the other's: ") || !strings.Contains(said, "\nLook the rows over as well: one that isn't what was asked for, that's there twice, or that has something of another thing or another time in it, you put right from a page, or take out.") {
+		t.Errorf("its model is told %s", said)
+	}
+}
+
 // With everything of the app's own between: the lists' prompts are steps with chats of their own, and all of it goes with the list's chat.
 func TestFactsAsStepsOfARun(t *testing.T) {
 	b := newFactsBench(t)

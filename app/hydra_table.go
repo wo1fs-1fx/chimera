@@ -276,6 +276,9 @@ func (r *tableRun) finish() hydraEnd {
 			says = r.says(in)
 		}
 	}
+	if l.waits != nil {
+		r.first = append(r.first, r.mixedUp(in)...)
+	}
 	_, reply := r.bring(says, true)
 	full, all := cellsOf(in)
 	return hydraEnd{Text: reply, Says: r.p.Row + " " + countOf(len(in), "row", "rows") + ", " + countOf(full, "cell", "cells") + " of " + fmtNum(all) + " filled."}
