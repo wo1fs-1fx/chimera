@@ -50,7 +50,7 @@ type factRow struct {
 var factOwn = []string{"name", "what", "notes", "lat", "lon", "sources"}
 
 // factPlaceRe is a column that says where on a map something is. Whoever asks for a list is told to leave that out, and does ask for it now and then.
-var factPlaceRe = regexp.MustCompile(`(?i)^(?:(?:geo\pL*|gps|exact|decimal|epicent(?:er|re))\s+)*(?:lat(?:itude)?|lon(?:g(?:itude)?)?|lng|coordinates|coords?|(?:breiten|längen)grad|geogra(?:f|ph)ische (?:breite|länge)|koordinaten|coordonnées|latitud|longitud|coordenadas|latitudine|longitudine|(?:breedte|lengte)graad|coördinaten)(?:\PL.*)?$|^coordinate(?: geografiche)?\PL*$`)
+var factPlaceRe = regexp.MustCompile(`(?i)^(?:(?:geo\pL*|gps|exact|decimal|epicent(?:er|re))\s+)*(?:(?:latitude|longitude|coordinates|(?:breiten|längen)grad|geogra(?:f|ph)ische (?:breite|länge)|koordinaten|coordonnées|latitud|longitud|coordenadas|latitudine|longitudine|(?:breedte|lengte)graad|coördinaten)(?:\PL.*)?|(?:lat|long?|lng|coords?)\.?(?:\s*[(/,&].*)?)$|^coordinate(?: geografiche)?\PL*$`)
 
 // withoutPlaces takes such columns out of a list's plan: a program looks up where its things are (placesOf). Nobody has to read about it then, and nothing stands
 // there twice: of "8.31°S" on a page a table has 8.31, and the globe of Jan 1 2027 had an earthquake 1,848 km north of its place. One that decides which
@@ -566,15 +566,19 @@ func (f *hydraFacts) all() string {
 		}
 		some = true
 		says += " " + x.key + ": " + x.rowsLocked() + " (" + factNames(names, 20) + ")."
+		late := factNames(x.late, 20)
+		if late != "" {
+			late = " (" + late + ")"
+		}
 		switch n := x.most - len(x.rows); {
 		case n > 0:
 			s := fmt.Sprintf("Of the %s %d more were asked for. Find them yourself, and give each a row there.", x.name, n)
 			if len(x.late) > 0 {
-				s += " Nobody got to read about these: " + factNames(x.late, 20) + "."
+				s += fmt.Sprintf(" %d more came up for it that nobody got to read about%s.", len(x.late), late)
 			}
 			odd = append(odd, s)
 		case len(x.late) > 0: // the table looks whole without them
-			odd = append(odd, fmt.Sprintf("The list of the %s may not be whole: %d more came up for it that nobody got to read about (%s). Look those up yourself and give each that belongs there a row, or have the page say that it may not show all of them.", x.name, len(x.late), factNames(x.late, 20)))
+			odd = append(odd, fmt.Sprintf("The list of the %s may not be whole: %d more came up for it that nobody got to read about%s. Look those up yourself and give each that belongs there a row, or have the page say that it may not show all of them.", x.name, len(x.late), late))
 		}
 		gap := func(what string, of []string) {
 			if len(of) == len(x.rows) {
@@ -808,7 +812,7 @@ func (f *hydraFacts) since() *factsSince {
 		return nil
 	}
 	now := &factsSince{text: string(b)}
-	if _, all, ok := strings.Cut(now.text, "window.FACTS ="); !ok || json.NewDecoder(strings.NewReader(all)).Decode(&now.lists) != nil {
+	if _, all, ok := strings.Cut(now.text, "window.FACTS"); !ok || json.NewDecoder(strings.NewReader(strings.TrimLeft(all, " \t\r\n="))).Decode(&now.lists) != nil {
 		now.lists = nil
 	}
 	f.mu.Lock()
@@ -948,7 +952,7 @@ func (now *factsSince) says(lists []*factsList) string {
 	}
 	switch {
 	case now.lists != nil:
-		return fmt.Sprintf("The model that built the page has gone over them since: there are %s now, with %s of %s.", countOf(rows, "thing", "things"), fmtNum(full), countOf(all, "value", "values"))
+		return fmt.Sprintf("The model that built the page has gone over them since. Now it's %s, with %s of %s.", countOf(rows, "thing", "things"), fmtNum(full), countOf(all, "value", "values"))
 	case gone > 0:
 		return fmt.Sprintf("The model that built the page has worked on their file since, and %s in it any more.", countOf(gone, "of them isn't", "of them aren't"))
 	}

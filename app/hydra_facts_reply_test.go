@@ -544,11 +544,11 @@ func TestTheNoteGoesByTheFile(t *testing.T) {
 		does toolsReply
 		note string // between the two
 	}{
-		"it puts a figure right": {edit(`"size": 145.02`, `"size": 8983`), "The model that built the page has gone over them since: there are 5 things now, with 15 of 15 values. Of the 6 parks that were asked for 5 are there. " + cedarOdd +
+		"it puts a figure right": {edit(`"size": 145.02`, `"size": 8983`), "The model that built the page has gone over them since. Now it's 5 things, with 15 of 15 values. Of the 6 parks that were asked for 5 are there. " + cedarOdd +
 			"Check these first, since they're far from what a model knows by heart: " + cedar + ", Founded: 1932 (it knows 1832); and 2 more."},
-		"it adds the one that's missing, with a gap": {edit(`{"name": "`+elk+`"`, `{"name": "Moor Bay", "size": 5, "founded": null, "visitors": 7},`+"\n"+`{"name": "`+elk+`"`), "The model that built the page has gone over them since: there are 6 things now, with 17 of 18 values. " + cedarOdd +
+		"it adds the one that's missing, with a gap": {edit(`{"name": "`+elk+`"`, `{"name": "Moor Bay", "size": 5, "founded": null, "visitors": 7},`+"\n"+`{"name": "`+elk+`"`), "The model that built the page has gone over them since. Now it's 6 things, with 17 of 18 values. " + cedarOdd +
 			"Check these first, since they're far from what a model knows by heart: " + elk + ", Size: 145.02 km² (it knows 9000); " + cedar + ", Founded: 1932 (it knows 1832); and 2 more."},
-		"it takes out the one that's odd": {edit(`{"name": "`+cedar+`"`, `{"name": "Cedar"`), "The model that built the page has gone over them since: there are 5 things now, with 15 of 15 values. Of the 6 parks that were asked for 5 are there. " +
+		"it takes out the one that's odd": {edit(`{"name": "`+cedar+`"`, `{"name": "Cedar"`), "The model that built the page has gone over them since. Now it's 5 things, with 15 of 15 values. Of the 6 parks that were asked for 5 are there. " +
 			"Check these first, since they're far from what a model knows by heart: " + elk + ", Size: 145.02 km² (it knows 9000); and 2 more."},
 		"it writes as a script does": {edit(`"rows": [`, `"rows": [ // five of them`), "The model that built the page has worked on their file since. " + cedarOdd +
 			"Check these first, since they're far from what a model knows by heart: " + elk + ", Size: 145.02 km² (it knows 9000); " + cedar + ", Founded: 1932 (it knows 1832); and 2 more."},
