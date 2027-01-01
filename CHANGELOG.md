@@ -54,15 +54,29 @@ Newest first. Dates are given where the project's history records them. Every re
 
 ### 1.6.4: long jobs go on, and facts are looked up meanwhile
 
-- **A long job goes on by itself.** You no longer have to type "go on" when a model that may use this computer has made 60 steps, when a file it was writing was too long for the room it had left, or when it had used up the pictures and 3D models one message may have made. It goes on in the same reply while it gets somewhere, up to four times and for two hours at the longest. **Stop** ends it at once and keeps what's there.
+- **A long job goes on by itself.** You no longer have to type "go on" when a model that may use this computer has made 60 steps, when a file it was writing was too long for the room it had left, or when it had used up the pictures or 3D models one message can have. It goes on in the same reply while it gets somewhere, up to four times and for about two hours at the longest. **Stop** ends it at once and keeps what's there, also an answer it had given before it went on.
   - **Open the page so far.** Once a reply has gone on by itself, a link beside its status line opens the page it's working on.
   - **Long files come out whole more often.** After a longer thought, Chimera took a model's room for smaller than it was and cut off files that would have fitted.
-  - **After a very long reply the chat goes on.** When its steps no longer fit, they're summed up before your next message. Such a chat could end in "too long" before.
+  - **A long chat goes on.** When its many steps no longer fit, they're summed up before your next message. Such a chat could end in "too long" for good before.
   - **An error late in a long job takes nothing away.** The reply stays as it is and says what broke.
-- **Facts for a page, from your other computers.** With Hydra on, while one computer builds a page, an app or a game about real things, the others look up the facts for it on the web, each value with the page it stands on. Your page takes them from a file beside it, `facts.js`, and you get it once they're there. The **Helpers** panel shows who is at it and opens the whole table.
-- **A list of emails is seen as one,** also when the customer's name stands in brackets behind the number, like `Email 1 (Anna Keller): …`. Until now nobody checked the replies to such a list, and in one of our tests 4 of 30 came in the wrong language. Now a program goes over each one: the right language, the right customer, and the order number when you asked for it. What's wrong goes back to be put right.
+  - **What you wrote yourself isn't lost in a long job.** Of every file a model changes, Chimera always keeps the first version, and the one from before the reply that's at it.
+  - **A job that has written as much as one reply can** finishes with an answer, also when that comes in the middle of a file.
+  - **A job whose window fills up says what it has made,** and "Go on" carries on from there. Until now it could end without a word, with the advice to send everything again.
+- **A chat that's too long goes once more, shorter,** with models that don't see pictures too. It had ended in an error there.
+- **Facts for a page, from your other computers.** With Hydra on, while one computer builds a page, an app or a game about real things, the others look up the facts for it on the web, each value with the page it stands on. Your page takes them from a file beside it, `facts.js`, and you get it once they're there; until then a link opens it as it is. The **Helpers** panel shows who is at it and opens the whole table. What nobody got to look up is said, to the model and to you, and values that most likely belong to another thing or another time are named as the first to check.
+- **A list of emails is seen as one,** also when the customer's name stands in brackets behind the number, like `Email 1 (Anna Keller): …`. Until now nobody checked the replies to such a list, and in one of our tests 4 of 30 came in the wrong language. When your computers share such a list out, a program now goes over each reply: the right language, the right customer, and the order number when you say outright that each reply is to have it. What's wrong goes back to be put right.
+  - **More ways to paste mails are understood.** `Email 5, Tobias Hahn:`, or a `Mail 5` among emails, is a mail of its own now. It had been taken for a part of the one above it, and nobody answered it.
+  - **Stop** keeps the letters that are already written.
+- **Big tables from the web, and the lists for a page, are more exact.**
+  - **An event keeps its own figures.** When each row is an earthquake, an eruption, a match or a launch, your computers are told when it was and take only what's said of that one. Before, an eruption of 2026 could stand there with the dead of 1883.
+  - **One event, one row,** also when two lists call it by two names.
+  - **A figure stands in one column.** Three mountains had their summit's height for their base camp's as well. What no page says stays empty.
+  - **Every name in your list gets its row,** also after "plus", "as well as" or a dash. A thing with two names, like "Puncak Jaya / Carstensz Pyramid" or "Denali (Mount McKinley)", is looked up by both.
+  - **South and west are on the right side of a map,** however a page writes them: "8.31° S", "S8.31" or "30 00 S". The first had become 8.31.
+  - **Figures for a page are read twice while there's time,** by two computers, and a third decides where they differ.
+  - **A table that stops looking for pages** no longer leaves somebody behind who is still reading one.
 - **Half a page isn't tried out.** With Hydra on, a page that a script still has to fill in is left alone.
-- **A big table from the web** that stops looking for pages no longer leaves somebody behind who is still reading one.
+- **The search shows the chat itself,** and none of the hidden ones that belong to a long run or a table.
 
 ### 1.6.3: several computers asked at once
 
