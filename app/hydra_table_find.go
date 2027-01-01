@@ -43,6 +43,8 @@ type tableThing struct {
 	alone   string          // there, of a name with something behind it, the name by itself, "Michelin",
 	short   string          // as its tokens, "michelin",
 	with    string          // and what a line about it has as well, "clermont ferrand"; "" once its article is found
+	own     string          // there, of one that the message calls by two names at once, its words for it: "Puncak Jaya / Carstensz Pyramid",
+	also    []string        // and each of the two
 
 	tableRead // hydra_table_rows.go
 }
@@ -481,6 +483,7 @@ next:
 
 // settle gives a thing its name in the table, and the marks a line is searched for it by.
 func (p *tablePlan) settle(t *tableThing) {
+	defer func() { t.name = firstOf(t.own, t.name) }()
 	n, forms := map[string]int{}, []string{}
 	for _, s := range t.names {
 		if n[s]++; n[s] == 1 {
@@ -1378,6 +1381,13 @@ func (r *tableRun) known(things []*tableThing) []*tableThing {
 	for _, t := range things {
 		if t.repo != nil && t.repo.models && t.repo.made != "" || len(names) >= 5*wikiTitlesAtOnce { // GitHub doesn't know when a program came out
 			continue
+		}
+		if len(t.also) > 0 { // by the person's words for it, then by the name they put first, then by the other: Istanbul, and not Constantinople
+			for _, s := range slices.Backward(append([]string{t.own, strings.TrimSpace(namesAsideRe.ReplaceAllString(t.own, ""))}, t.also...)) {
+				if !slices.Contains(ask[t], s) {
+					ask[t] = append(ask[t], s)
+				}
+			}
 		}
 		for _, s := range t.leadTo() {
 			if m := oneSideRe.FindStringSubmatch(s); m != nil && !oneSideRe.MatchString(t.names[0]) { // "Demographics of India" says little of what else is asked, and its own page says it all

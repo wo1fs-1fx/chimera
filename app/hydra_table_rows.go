@@ -43,6 +43,8 @@ type tableRun struct {
 	fetched chan struct{}  // closed when every thing's own pages have been looked for
 	told    time.Time      // when the block last heard how it goes
 
+	also map[string]string // another name that stands in brackets behind one of the message's own (hydra_table_own.go)
+
 	lanes   []hydraLane // who's there, as last looked
 	lanesAt time.Time
 
@@ -223,7 +225,13 @@ func (r *tableRun) pagesFor(ctx context.Context, t *tableThing) (pages []*tableP
 	if len(pages) > 0 {
 		return pages, true
 	}
-	if pages, went = r.searched(ctx, t, t.name+" "+r.p.One+r.itsYear(t), nil); len(pages) == 0 && t.maybe != "" { // whoever reads it says whether it's that one
+	pages, went = r.searched(ctx, t, t.name+" "+r.p.One+r.itsYear(t), nil)
+	for _, n := range t.also { // what nobody has under both names is looked for under each
+		if len(pages) == 0 && went {
+			pages, went = r.searched(ctx, t, n+" "+r.p.One+r.itsYear(t), nil)
+		}
+	}
+	if len(pages) == 0 && t.maybe != "" { // whoever reads it says whether it's that one
 		if p, err := r.web.read(ctx, t.maybe); err == nil {
 			return []*tablePage{p}, true
 		}
