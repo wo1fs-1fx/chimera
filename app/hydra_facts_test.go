@@ -1142,6 +1142,77 @@ func TestWhereTheThingsAre(t *testing.T) {
 	}
 }
 
+// Where a thing is a program says, under lat and lon, and nothing else does: a list that asks for the latitude and the longitude all the same has no column for them, since of
+// "8.31°S" on a page a table has 8.31. What decides which come first stays with the table, and the page doesn't get it.
+func TestAListHasItsPlacesOnce(t *testing.T) {
+	b := newFactsBench(t)
+	b.w.places = map[string]string{"Flores earthquake": `{"lat": -8.31, "lon": 121.352, "globe": "earth"}`, "Harland": `{"lat": -54.8, "lon": -68.3, "globe": "earth"}`}
+	quakes := func(message, first, order string) *tablePlan {
+		p, bad := readTablePlan(`{"title": "Notable earthquakes", "row": "Each row is one notable earthquake of 2025 or 2026", "one": "earthquake", "belongs": ["an earthquake"], "many": 8, "columns": [
+			{"name": "Latitude", "asked": "latitude", "kind": "number", "unit": "degrees", "counts": "that of its center"}, {"name": "Date", "asked": "date", "kind": "date", "counts": "the day"}, {"name": "Epicenter coordinates", "asked": "coordinates", "kind": "words", "counts": "both"},
+			{"name": "Magnitude", "asked": "magnitude", "kind": "number", "unit": "points", "counts": "the final one"}, {"name": "Longitude (degrees)", "asked": "longitude", "kind": "number", "unit": "degrees", "counts": "that of its center"}],
+			"limits": [{"column": "Date", "least": "2025-01-01", "most": null, "asked": "of 2025 and 2026"}], "first": {"column": "`+first+`", "by": "least"}, "order": "`+order+`"}`, message)
+		if p == nil {
+			t.Fatal(bad)
+		}
+		return p
+	}
+	names := func(p *tablePlan) (out []string) {
+		for _, c := range p.Columns {
+			out = append(out, c.Name)
+		}
+		return out
+	}
+	const asks = "A table of the 8 most notable earthquakes of 2025 and 2026: date, magnitude, latitude, longitude and coordinates."
+	p := quakes(asks, "", "Magnitude")
+	if p.withoutPlaces(); !slices.Equal(names(p), []string{"Date", "Magnitude"}) || p.order != 1 || p.rank != -1 || len(p.Limits) != 1 || p.Limits[0].col != 0 {
+		t.Errorf("its columns are %v, sorted by %d, the first by %d, limits %+v", names(p), p.order, p.rank, p.Limits)
+	}
+	if p = quakes(asks, "", "Longitude (degrees)"); p.order != 4 {
+		t.Fatalf("sorted by %d", p.order)
+	}
+	if p.withoutPlaces(); p.order != -1 || !p.up { // by their names then
+		t.Errorf("sorted by %d, up %v", p.order, p.up)
+	}
+
+	// The southernmost of them: the table needs it, and its page has the place alone.
+	p = quakes("A table of the 8 southernmost earthquakes of 2025 and 2026 by latitude: date, magnitude, latitude, longitude and coordinates.", "Latitude", "")
+	p.withoutPlaces()
+	if !slices.Equal(names(p), []string{"Latitude", "Date", "Magnitude"}) || p.rank != 0 || p.order != 0 || p.Limits[0].col != 1 {
+		t.Errorf("its columns are %v, the first by %d, limits %+v", names(p), p.rank, p.Limits)
+	}
+	l := b.a.newHydraLead("x", chatReq{}, "quakes")
+	f := &hydraFacts{g: b.a.gens, gen: &generation{}, began: time.Now(), names: []string{"Desk"}, has: map[string]*factsList{}, folder: func() (string, error) { return t.TempDir(), nil }}
+	x := &factsList{f: f, l: l, planned: true, about: p.Row, key: "quakes", name: "quakes", most: 2, cols: factCols(p), where: map[string]*factPlace{}}
+	f.lists = []*factsList{x}
+	cell := func(v string, n float64) tableCell {
+		return tableCell{Value: v, Num: n, URL: "https://quakes.example/"}
+	}
+	x.brings(&tableRun{l: l, p: p}, []*tableThing{
+		{name: "Flores earthquake", article: wikiPageURL("Flores earthquake"), tableRead: tableRead{cells: []tableCell{cell("8.31", 8.31), {}, cell("7.8", 7.8)}}},
+		{name: "Harland", article: wikiPageURL("Harland"), tableRead: tableRead{cells: []tableCell{cell("54.8", 54.8), cell("2026-08-15", 0), cell("6.1", 6.1)}}}}, nil)
+	got := b.file(f, "quakes")
+	if row := got.By["Flores earthquake"]; row["lat"] != -8.31 || row["lon"] != 121.352 || row["magnitude"] != 7.8 || row["date"] != nil || got.By["Harland"]["date"] != "2026-08-15" || got.By["Harland"]["lon"] != -68.3 {
+		t.Errorf("its rows: %s", got.Text)
+	}
+	if line := f.line(); strings.Contains(strings.ToLower(got.Text), "latitude") || strings.Contains(line, "latitude") || !strings.Contains(line, "lat and lon (its place on a map, where it has one)") {
+		t.Errorf("it has two places: %s\n%s", got.Text, line)
+	}
+	if n := f.now(); x.full != 3 || x.all != 4 {
+		t.Errorf("it stands like this: %+v", n)
+	}
+	if words := f.all(); strings.Contains(words, "latitude") || !strings.Contains(words, "`date` for 1 of the quakes (Flores earthquake)") {
+		t.Errorf("its model is told %s", words)
+	}
+
+	for name, place := range map[string]bool{"Latitude": true, "Lat/Lon": true, "Epicentre latitude": true, "Coordinates (lat, lon)": true, "Latitude and longitude": true, "GPS coordinates": true, "Breitengrad": true, "Geografische Länge": true, "Coordonnées GPS": true, "Longitud": true,
+		"Coordinate geografiche": true, "Lengtegraad": true, "Long.": true, "Location": false, "Length": false, "Länge": false, "Longest span": false, "Latest eruption": false, "GPS": false, "Coordinate systems": false, "Longevity": false, "Coordinates": true} {
+		if factPlaceRe.MatchString(name) != place {
+			t.Errorf("%q says where it is: %v", name, !place)
+		}
+	}
+}
+
 // The file is never written over what somebody else made of it. Whatever isn't in it then, its model is told.
 func TestTheFactsFileOfSomebodyElse(t *testing.T) {
 	b := newFactsBench(t)

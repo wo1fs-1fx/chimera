@@ -49,12 +49,39 @@ type factRow struct {
 // factOwn is what every row has besides its columns.
 var factOwn = []string{"name", "what", "notes", "lat", "lon", "sources"}
 
+// factPlaceRe is a column that says where on a map something is. Whoever asks for a list is told to leave that out, and does ask for it now and then.
+var factPlaceRe = regexp.MustCompile(`(?i)^(?:(?:geo\pL*|gps|exact|decimal|epicent(?:er|re))\s+)*(?:lat(?:itude)?|lon(?:g(?:itude)?)?|lng|coordinates|coords?|(?:breiten|längen)grad|geogra(?:f|ph)ische (?:breite|länge)|koordinaten|coordonnées|latitud|longitud|coordenadas|latitudine|longitudine|(?:breedte|lengte)graad|coördinaten)(?:\PL.*)?$|^coordinate(?: geografiche)?\PL*$`)
+
+// withoutPlaces takes such columns out of a list's plan: a program looks up where its things are (placesOf). Nobody has to read about it then, and nothing stands
+// there twice: of "8.31°S" on a page a table has 8.31, and the globe of Jan 1 2027 had an earthquake 1,848 km north of its place. One that decides which
+// things come first, or that's all there is, stays with the table, and the page doesn't get it (factCols).
+func (p *tablePlan) withoutPlaces() {
+	at, cols := map[int]int{-1: -1}, []*tableColumn{}
+	for k, c := range p.Columns {
+		if at[k] = -1; !factPlaceRe.MatchString(c.Name) || k == p.rank || slices.ContainsFunc(p.Limits, func(x *tableLimit) bool { return x.col == k }) {
+			at[k], cols = len(cols), append(cols, c)
+		}
+	}
+	if len(cols) == 0 {
+		return
+	}
+	p.Columns, p.order, p.rank = cols, at[p.order], at[p.rank]
+	p.up = p.up || p.order < 0
+	for _, x := range p.Limits {
+		x.col = at[x.col]
+	}
+}
+
+// factCols is a plan's columns as the page gets them.
 func factCols(p *tablePlan) (cols []factCol) {
 	taken := map[string]bool{}
 	for _, k := range factOwn {
 		taken[k] = true
 	}
 	for _, c := range p.Columns {
+		if factPlaceRe.MatchString(c.Name) {
+			continue
+		}
 		says := map[string]string{tableNumber: "a number, " + firstOf(c.Unit, "as it stands there"), tableYear: "a year, like 1953, or -44 for 44 BC", tableDate: `a day, like "2025-03-28", or only its month or year`,
 			tableYesNo: "true or false", tableOne: "one of: " + strings.Join(c.Of, ", "), tableQuote: "one sentence"}[c.Kind]
 		cols = append(cols, factCol{factKey(c.Name, "field", taken), c.head(), firstOf(says, "a few words")})
@@ -124,15 +151,17 @@ func (x *factsList) rowsOf(r *tableRun, in []*tableThing) (rows []factRow) {
 			}
 		}
 		link(t.source())
-		for k, c := range t.cells[:min(len(t.cells), len(x.cols))] {
-			vs = append(vs, factJSON(x.cols[k].key)+": "+factJSON(r.p.Columns[k].factValue(c)))
-			if c.empty() {
-				row.not = append(row.not, k)
+		for k, n := 0, 0; k < len(t.cells) && n < len(x.cols); k++ {
+			c, col := t.cells[k], r.p.Columns[k]
+			if factPlaceRe.MatchString(col.Name) { // (factCols)
 				continue
 			}
-			if link(c.URL); c.More != "" { // "in 2024", "to 5": said right with the figure, and wrong without it
-				notes = append(notes, r.p.Columns[k].Name+": "+c.More)
+			if vs = append(vs, factJSON(x.cols[n].key)+": "+factJSON(col.factValue(c))); c.empty() {
+				row.not = append(row.not, n)
+			} else if link(c.URL); c.More != "" { // "in 2024", "to 5": said right with the figure, and wrong without it
+				notes = append(notes, col.Name+": "+c.More)
 			}
+			n++
 		}
 		var lat, lon, says any
 		if p := at[t.article]; p != nil {
