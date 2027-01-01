@@ -210,6 +210,8 @@ type factsList struct {
 	over      bool
 	at        time.Time // when that was
 	stopped   bool      // it ended before its table was done
+	asked     bool      // another computer was asked about its things, and not only about its columns,
+	heard     bool      // and one has answered
 	naught    string    // why nothing came of it
 	about     string    // what a row is, as a sentence
 	most      int       // how many were asked for, 0: nobody said
@@ -332,7 +334,12 @@ func (x *factsList) begins(lead *hydraLead, s *Session) error {
 			return hydraSaid{Chat: q.Chat}, errHydraAway // it works for the other list now
 		}
 		defer x.gives(on)
-		return send(ctx, on, q)
+		x.hears(on, q, false)
+		said, err := send(ctx, on, q)
+		if err == nil {
+			x.hears(on, q, true)
+		}
+		return said, err
 	}
 	x.l, x.chat = l, chat.ID
 	way.work = func(l *hydraLead) (end hydraEnd) {
@@ -506,6 +513,16 @@ func (x *factsList) takes(on hydraLane) bool {
 	return true
 }
 
+// hears takes that another computer is asked about the list's things, or has answered.
+func (x *factsList) hears(on hydraLane, q hydraPrompt, answered bool) {
+	if q.Phase == "columns" || x.l.idOf(on) == x.f.g.app.config().DeviceID {
+		return
+	}
+	x.f.mu.Lock()
+	defer x.f.mu.Unlock()
+	x.asked, x.heard = true, x.heard || answered
+}
+
 func (x *factsList) gives(on hydraLane) {
 	f := x.f
 	f.mu.Lock()
@@ -514,8 +531,11 @@ func (x *factsList) gives(on hydraLane) {
 	f.turns()
 }
 
-// factsGone is why nothing came of a list that nobody was there for.
-const factsGone = "no other computer was there for it any more"
+// factsGone is why nothing came of a list that nobody was there for, factsBusy of one that they were asked about and never answered.
+const (
+	factsGone = "no other computer was there for it any more"
+	factsBusy = "none of the other computers got to answer"
+)
 
 // waitsTurn waits until a computer is there for the list. Once none has been there for a while, for the other list neither, it's over, as all else of Hydra's is then: its page would be held up for
 // nobody.
@@ -657,6 +677,8 @@ func (x *factsList) endsLocked(end hydraEnd) bool {
 		x.naught = lowerFirstWord(strings.TrimSuffix(strings.TrimPrefix(firstOf(end.Why, "nothing came of it"), "There's no table: "), "."))
 		if x.stopped {
 			x.naught = map[bool]string{true: "the time was up", false: "it was stopped"}[x.f.late]
+		} else if x.asked && !x.heard && end.Why != factsGone {
+			x.naught = factsBusy
 		}
 	}
 	close(x.done)

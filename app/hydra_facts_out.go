@@ -916,6 +916,8 @@ func (f *hydraFacts) note() string {
 			return "It ended before your other computers had found any facts for it on the web."
 		case !slices.ContainsFunc(f.lists, func(x *factsList) bool { return x.naught != factsGone }):
 			return "Your other computers were gone before they had found any facts for it on the web."
+		case !slices.ContainsFunc(f.lists, func(x *factsList) bool { return x.naught != factsBusy }):
+			return "None of your other computers got to look up facts for it: they were busy with something else, or didn't answer."
 		}
 		return "Your other computers looked for facts for it on the web and found nothing they could show a page for."
 	}
