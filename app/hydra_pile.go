@@ -79,6 +79,7 @@ type pileThing struct {
 	id    string     // what it goes by where that isn't its number alone: "A-17", "20b", "Mains 3" (hydra_pile_names.go)
 	own   string     // its number or code as it stands in the text, which two may have; "" when it's n
 	name  string     // what it's called, "" when it's only a number
+	by    string     // what stands in brackets behind its number, mostly who it's from: "Mia Berg"
 	under string     // the heading it stands under, where the pile is made of several lists
 	over  []pileOver // the headings halfway that it may stand under as well
 	text  string
@@ -675,6 +676,7 @@ func (p *pile) takeThings(earlier, goal string, l textList, after string, end th
 	}
 	if l.Kind == "numbers" {
 		p.nameByText()
+		p.nameInBrackets()
 	}
 	for k, it := range items { // "Mia Berg" says more than the whole of her row
 		if it.Title != "" {
@@ -732,12 +734,27 @@ func (p *pile) nameByText() {
 		if m == nil || more && m[2] == "" {
 			return
 		}
+		if in := namedRe.FindString(m[7]); in != "" && in != m[7] { // "(Mia Berg): Hi, …" is who it's from, and then its own words
+			return
+		}
 		if names[k] = strings.Trim(m[7], " \t*_#-–—:|"); names[k] == "" || utf8.RuneCountInString(names[k]) > pileNameMost {
 			return
 		}
 	}
 	for k := range names {
 		p.things[k].name = names[k]
+	}
+}
+
+// nameInBrackets notes what stands in brackets behind the numbers: "Email 1 (Mia Berg): Hi, …".
+func (p *pile) nameInBrackets() {
+	for k := range p.things {
+		line, _, _ := strings.Cut(p.things[k].text, "\n")
+		if m := pileNumberRe.FindStringSubmatch(line); m != nil {
+			if in := namedRe.FindStringSubmatch(m[7]); in != nil && utf8.RuneCountInString(in[1]+in[2]) <= pileNameMost {
+				p.things[k].by = strings.TrimSpace(in[1] + in[2])
+			}
+		}
 	}
 }
 

@@ -258,6 +258,9 @@ func (p *pile) mostAre(only func(string) bool) bool {
 // of things that are there, and whose answers only have to be written. Else why it isn't.
 func alikeOf(req taskReq, lists []textList, web bool, ask func(q submitReq) (string, error)) (*pile, string) {
 	n, asked := countAsked(req.Goal)
+	if slices.ContainsFunc(lists, func(l textList) bool { return len(l.Items) == n }) { // "draft replies to these 30 mails": they're there, and nobody has to make them up
+		asked = ""
+	}
 	q, said := pileQuestionOf(req, lists, asked, pileOutlineOf(req.Goal, lists, alikeWhole)), ""
 	p, why, err := pileOf(req, lists, n, asked, q, func(q submitReq) (string, error) {
 		text, err := ask(q)
