@@ -4347,6 +4347,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	if run.Painting && loop != nil {
 		loop.program.asksNothing()
 	}
+	if loop != nil {
+		loop.anew = ts.limitsAnew
+	}
 	over := func() bool { return lastWord || loop.over() } // no more tools in this reply
 	if spec.Ollama != nil {
 		r := *spec.Ollama
@@ -4916,7 +4919,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			return finish(enginePart{finish: "length"}) // its thinking went with the round
 		}
 		// A model in Ollama that's going in circles is asked for its last word, without tools (ollama_slips.go).
-		if line := loop.after(); line != "" {
+		if line := loop.after(window-used-512 >= workRoom(window)); line != "" {
 			rec := ToolRound{PickUp: line}
 			emit(genEvent{Type: "round", Round: &rec})
 			extra = append(extra, roundMessagesWith(rec, pics)...)
