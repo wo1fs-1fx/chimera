@@ -165,12 +165,11 @@ func (b *factsBench) holdRows(lists ...int) (lets func()) {
 }
 
 type factsSaid struct {
-	About  string                      `json:"about"`
-	Fields map[string]string           `json:"fields"`
-	Rows   []map[string]any            `json:"rows"`
-	By     map[string]map[string]any   `json:"-"` // by their names
-	Text   string                      `json:"-"`
-	All    map[string]*json.RawMessage `json:"-"`
+	About  string                    `json:"about"`
+	Fields map[string]string         `json:"fields"`
+	Rows   []map[string]any          `json:"rows"`
+	By     map[string]map[string]any `json:"-"` // by their names
+	Text   string                    `json:"-"`
 }
 
 // file is a list of the facts as the page would read it.
@@ -1135,28 +1134,25 @@ func TestAPageIsHeldAgainstItsFacts(t *testing.T) {
 		note   string
 		beside map[string]string
 	}{
-		"it loads them, and knows of them":    {page: loads, heard: true, room: 9000, note: " The page takes them from facts.js, so it needs that file beside it: send or move the two together."},
-		"it loads them, and hasn't heard":     {page: loads, room: 9000, has: []string{" by a program.\n\nWhat the other computers looked up is all in `facts.js` now. parks: 5 rows"}, note: "send or move the two together."},
-		"it has its own instead":              {page: own, heard: true, room: 9000, has: []string{" by a program.\n\n" + unused}, note: " The page doesn't use them. They're in facts.js in this chat's folder."},
-		"its own, and it hasn't heard":        {page: own, room: 9000, has: []string{"\n\n1. " + unused, "\n\n2. What the other computers looked up is all in"}, note: "The page doesn't use them."},
-		"half of the rows stand in it":        {page: inside, heard: true, room: 9000, note: " All of it is in facts.js in this chat's folder."},
-		"they stand in a list of its own":     {page: own, heard: true, room: 9000, note: " All of it is in facts.js in this chat's folder.", beside: map[string]string{"data.json": `["Red Canyon National Park", "Cedar Ridge National Park", "Pine Hollow National Park"]`}},
-		"a script of its own reads them":      {page: strings.Replace(own, "const parks", "/* */ const parks", 1), heard: true, room: 9000, note: "send or move the two together.", beside: map[string]string{"main.js": "const all = window.FACTS;"}},
-		"there's no room for another go":      {page: own, room: 900, note: "The page doesn't use them."},
-		"only its notes speak of facts.js":    {page: own, heard: true, room: 9000, has: []string{unused}, note: "The page doesn't use them.", beside: map[string]string{"notes.txt": "see facts.js and FACTS"}},
-		"it made no page, and nobody waits":   {room: 9000, note: " All of it is in facts.js in this chat's folder."},
-		"the page is its answer, not a file":  {page: "", room: 9000, heard: true, has: nil, note: "", beside: nil},
-		"a page in its answer that has none":  {page: "", room: 9000, heard: true, has: []string{unused}, note: "The page doesn't use them."},
-		"a page in its answer that loads the": {page: "", room: 9000, heard: true, note: "send or move the two together."},
+		"it loads them, and knows of them":     {page: loads, heard: true, room: 9000, note: " The page takes them from facts.js, so it needs that file beside it: send or move the two together."},
+		"it loads them, and hasn't heard":      {page: loads, room: 9000, has: []string{" by a program.\n\nWhat the other computers looked up is all in `facts.js` now. parks: 5 rows"}, note: "send or move the two together."},
+		"it has its own instead":               {page: own, heard: true, room: 9000, has: []string{" by a program.\n\n" + unused}, note: " The page doesn't use them. They're in facts.js in this chat's folder."},
+		"its own, and it hasn't heard":         {page: own, room: 9000, has: []string{"\n\n1. " + unused, "\n\n2. What the other computers looked up is all in"}, note: "The page doesn't use them."},
+		"half of the rows stand in it":         {page: inside, heard: true, room: 9000, note: " All of it is in facts.js in this chat's folder."},
+		"they stand in a list of its own":      {page: own, heard: true, room: 9000, note: " All of it is in facts.js in this chat's folder.", beside: map[string]string{"data.json": `["Red Canyon National Park", "Cedar Ridge National Park", "Pine Hollow National Park"]`}},
+		"a script of its own reads them":       {page: strings.Replace(own, "const parks", "/* */ const parks", 1), heard: true, room: 9000, note: "send or move the two together.", beside: map[string]string{"main.js": "const all = window.FACTS;"}},
+		"there's no room for another go":       {page: own, room: 900, note: "The page doesn't use them."},
+		"only its notes speak of facts.js":     {page: own, heard: true, room: 9000, has: []string{unused}, note: "The page doesn't use them.", beside: map[string]string{"notes.txt": "see facts.js and FACTS"}},
+		"it made no page, and nobody waits":    {room: 9000, note: " All of it is in facts.js in this chat's folder."},
+		"a page in its answer that has none":   {room: 9000, heard: true, has: []string{unused}, note: "The page doesn't use them."},
+		"a page in its answer that loads them": {room: 9000, heard: true, note: "send or move the two together."},
 	} {
 		gen, f := b.begins(parksAsked)
 		answer := "Here is your map."
 		switch name {
-		case "the page is its answer, not a file":
-			continue
 		case "a page in its answer that has none":
 			answer = "```html\n" + own + "\n```"
-		case "a page in its answer that loads the":
+		case "a page in its answer that loads them":
 			answer = "```html\n" + loads + "\n```"
 		}
 		var rounds []ToolRound
