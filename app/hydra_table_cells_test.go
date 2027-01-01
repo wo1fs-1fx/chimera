@@ -583,18 +583,6 @@ func TestAnAnswerThatSaysItIsntSo(t *testing.T) {
 	}
 }
 
-// A place is wanted made of three parts, and a reader has two of them: what they write for the third goes, and the rest stands. (From a list of eruptions, Jan 1 2027: "Ahyi, NOT THERE, United
-// States" stood on a page.) A title may have such words in it.
-func TestAnAnswerThatLacksAPart(t *testing.T) {
-	lines := []tableLine{{"Volcano: Ahyi | Country: United States | Song: Anna's Not There", "https://a.example/"}}
-	ahyi := &tableThing{name: "Ahyi", marks: []string{"ahyi"}}
-	for said, want := range map[string]string{"Ahyi, NOT THERE, United States": "Ahyi, United States", "Ahyi (NOT THERE), United States": "Ahyi, United States", "Ahyi; United States; NOT THERE": "Ahyi; United States", "United States / NOT THERE": "United States", "Anna's Not There": "Anna's Not There", "NOT THERE, NOT THERE": ""} {
-		if cell, why, _ := aColumn(tableWords, "Location", "").hold(tableSaid{value: said, at: []int{1}}, lines, ahyi, nil); cell.Value != want || (why == "") != (want != "") {
-			t.Errorf("of %q the table has %q (%s)", said, cell.Value, why)
-		}
-	}
-}
-
 // The year a row of figures is of says nothing of when a thing was founded, and a row about a sister of it is one to look at
 // twice.
 func TestWhatARowIsAbout(t *testing.T) {

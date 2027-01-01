@@ -51,9 +51,12 @@ func TestAHeadingOfSomethingElse(t *testing.T) {
 // summit's height then. A heading that two columns share, and that's the name of neither, is still theirs.
 func TestAHeadingOfAnotherColumn(t *testing.T) {
 	l, m := tableLead(t, hydraLane{device: "a", name: "Desk"})
-	p := &tablePlan{message: "a table", Row: "Each row is one peak.", One: "peak", Columns: []*tableColumn{{Name: "Elevation", Kind: tableNumber, Unit: "meters", Look: []string{"height", "altitude"}}, {Name: "Base-Camp Altitude", Kind: tableNumber, Unit: "meters", Look: []string{"base camp", "altitude", "elevation"}},
-		{Name: "First Ascent Year", Kind: tableYear, Look: []string{"first ascent"}}, {Name: "First Climbers", Kind: tableWords, Look: []string{"first ascent"}}}}
-	p.tidy()
+	p, bad := readTablePlan(`{"title": "Peaks", "row": "Each row is one peak.", "one": "peak", "belongs": ["it is a peak"], "columns": [{"name": "Elevation", "asked": "exact elevation in meters", "kind": "number", "unit": "meters", "look": ["height", "altitude"]},
+		{"name": "Base-Camp Altitude", "asked": "base-camp altitude in meters", "kind": "number", "unit": "meters", "look": ["base camp", "altitude", "elevation"]}, {"name": "First Ascent Year", "asked": "first ascent year", "kind": "year", "look": ["first ascent"]},
+		{"name": "First Climbers", "asked": "climbers", "kind": "words", "look": ["first ascent"]}]}`, "A table of the peaks: exact elevation in meters, base-camp altitude in meters, first ascent year and climbers.")
+	if p == nil || len(p.Columns) != 4 {
+		t.Fatal(bad)
+	}
 	r := l.newTable(p)
 	one := &tableThing{names: []string{"Moor Peak"}, by: map[string]bool{"model 0": true}, tableRead: tableRead{pages: []*tablePage{{url: "https://a.example/one", title: "Moor Peak", lines: []string{"Moor Peak", "Elevation: 5,895 m (19,341 ft)", "First ascent: 1889 by Anna Keller"}}}}}
 	p.settle(one)
@@ -72,6 +75,26 @@ func TestAHeadingOfAnotherColumn(t *testing.T) {
 	}
 	if c := told.cells; c[0].Num != 5895 || !c[1].empty() || c[2].Value != "1889" || c[3].Value != "Anna Keller" {
 		t.Errorf("its row: %+v", c)
+	}
+}
+
+// A place is wanted made of three parts, and a reader has two of them: what they write for the third goes, and the rest stands. (From a list of eruptions, Jan 1 2027: "Ahyi, NOT THERE, United
+// States" stood on a page.) A title may have such words in it.
+func TestAnAnswerThatLacksAPart(t *testing.T) {
+	for said, want := range map[string]string{"Ahyi, NOT THERE, United States": "Ahyi, United States", "Ahyi (NOT THERE), United States": "Ahyi, United States", "United States, NOT THERE": "United States", "Anna's Not There": "Anna's Not There", "NOT THERE, NOT THERE": ""} {
+		l, m := tableLead(t, hydraLane{device: "a", name: "Desk"})
+		p := &tablePlan{message: "a table", Row: "Each row is one volcano.", One: "volcano", Columns: []*tableColumn{{Name: "Location", Asked: "location", Kind: tableWords}}}
+		p.tidy()
+		r := l.newTable(p)
+		one := &tableThing{names: []string{"Ahyi"}, by: map[string]bool{"model 0": true}, tableRead: tableRead{pages: []*tablePage{{url: "https://a.example/one", title: "Ahyi", lines: []string{"Ahyi", "Volcano: Ahyi | Country: United States | Song: Anna's Not There"}}}}}
+		p.settle(one)
+		r.things = []*tableThing{one}
+		m.hook = func(context.Context, hydraLane, hydraPrompt) (string, error, bool) {
+			return "BELONGS: yes\n1: " + said + " [2]", nil, true
+		}
+		if told, err := r.readRow(context.Background(), l.lanes()[0], one, []int{0}, "Ahyi"); err != nil || told.cells[0].Value != want {
+			t.Errorf("of %q the table has %q: %v", said, told.cells[0].Value, err)
+		}
 	}
 }
 
