@@ -13,7 +13,7 @@ let refuse = false, gone = false;
 const ctx = vm.createContext({ $: (q, el) => el[q], chat: { current: "c1" }, afterWeb: (el, m) => m._held || "", heldTip: (held) => `It has read the ${held}.`,
   fetch: async (url, how) => { looks.push([how.method, url]); return { ok: !gone }; },
   api: async (method, url, body) => { posts.push([method, url, body]); if (refuse) throw new Error("`fox.html` isn't in this chat's folder any more."); return { url: `/preview/t${posts.length}/${body.path}` }; } });
-vm.runInContext(awake.match(/^function set(?:Text|Prop|Attr)\(.*$/gm).join("\n") + "\n" + [line("const manySteps = "), line("const wentOn = "), fn("pagesWritten"), fn("pageSoFar"), fn("syncSoFar")].join("\n")
+vm.runInContext(awake.match(/^function set(?:Text|Prop|Attr)\(.*$/gm).join("\n") + "\n" + [line("const manySteps = "), line("const wentOn = "), line("const waitsFacts = "), fn("pagesWritten"), fn("pageSoFar"), fn("syncSoFar")].join("\n")
   + "\nObject.assign(this, { wentOn, pageSoFar, syncSoFar });", ctx);
 
 const wrote = (file, name = "write_file") => ({ calls: [{ name, args: { path: file }, file, result: "ok" }] });
@@ -41,6 +41,11 @@ for (const [rounds, want, what] of [
   [[lost, { calls: [{ ...wrote("x").calls[0], file: "/Users/alex/fox.html" }] }], "", "nor one past the chat's folder"],
 ]) eq(ctx.pageSoFar(live(rounds)), want, what);
 eq(ctx.pageSoFar(live([wrote("fox.html"), lost], { status: "" })), "", "once it's done the page is under the reply");
+const list = { id: "parks", chat: "c2", state: "working" };
+eq(ctx.pageSoFar(live([wrote("fox.html")], { orchestra: { pieces: [list] } })), "fox.html", "while its facts are being looked up, from when it's written");
+eq(ctx.pageSoFar(live([read], { orchestra: { pieces: [list] } })), "", "and not before");
+eq(ctx.pageSoFar(live([wrote("fox.html")], { orchestra: { pieces: [{ id: "door", state: "done" }] } })), "", "an orchestrator's pieces aren't that");
+eq(ctx.pageSoFar(live([wrote("fox.html")], { status: "", orchestra: { pieces: [{ ...list, state: "done" }] } })), "", "nor once it's done");
 
 // ---------- the link ----------
 const link = () => ({ hidden: true, href: "", getAttribute(k) { return this[k]; }, setAttribute(k, v) { this[k] = v; } });

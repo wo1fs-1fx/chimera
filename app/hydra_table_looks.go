@@ -85,7 +85,7 @@ func (r *tableRun) looksOver() {
 	in, _ := r.rows()
 	var cols []int
 	for k, c := range r.p.Columns {
-		if c.Kind == tableNumber || c.Kind == tableYear {
+		if (c.Kind == tableNumber || c.Kind == tableYear) && (r.l.waits == nil || !factPlaceRe.MatchString(c.Name)) { // (a page doesn't get those: factCols)
 			cols = append(cols, k)
 		}
 	}

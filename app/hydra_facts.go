@@ -33,8 +33,7 @@ import (
 //	                                     end, ends whatever became of it; and now for the panel under it
 
 // hydraFactsWords asks what to look up. It was tried with 115 real messages on Dec 31 2026: lists came for 19 of the 20 pages that needed some, and for
-// none of 86 that didn't. That holds for these words and with the three things a program sees to: factsShownRe before it's asked, and
-// factsIn with the answer.
+// none of 86 that didn't. That holds for these words and with what a program sees to: wantsFacts before it's asked, and factsIn with the answer.
 const hydraFactsWords = `Somebody's request is below. When it asks for a web page, an app, a game or a 3D scene, one computer builds that, and several others can look up facts for it on the web meanwhile, each value with the page it stands on. Say what they should look up.
 
 It's for lists of things that really exist, with the same few facts about each, which will be shown, drawn, sorted or compared in what's built: places, people, events, machines, buildings, works, animals, companies, and also the gods and creatures of old myths.
@@ -59,26 +58,43 @@ const (
 	factsLists  = 2   // at most: one answer had four
 )
 
-// factsShownRe is a word for something that's shown or played, in the seven languages that Chimera knows by their words (hydra_pile_tongue.go).
-// Without one nobody is asked, so a letter or a report doesn't wait for one more question.
-var factsShownRe = gameWords(
-	// in several of them
-	`3[- ]?d|(?:three|3)[- ]dimensional|three[-. ]?js|web-?gl|html5?|(?:web[- ]?)?apps?|browsers?|dashboards?|globes?|atlas(?:es)?|simulators?|viewers?|showrooms?|museums?|web[- ]?sites?|sites?|scenes?|interacti(?:ve|ves|f|fs)|interaktiv\pL*|interactiv[oa]s?|interattiv[oaei]|interativ[oa]s?`,
-	// English
-	`(?:(?:web|home|landing|start)[- ]?)?pages?|games?|maps?|explorers?|simulations?|visuali[sz](?:ations?|ers?)|exhibitions?|exhibits?`,
-	// German
-	`(?:(?:web|internet|start)[- ]?)?seiten?|homepages?|(?:(?:browser|video|computer|lern|quiz|karten|brett|strategie|rate)[- ]?)?spiele?n?|(?:(?:welt|land|stadt|stern|sternen|see)[- ]?)?karten?|(?:welt|erd)kugel|glob(?:us|en)|szenen?|simulation(?:en)?|simulatoren|betrachter|muse(?:um|en)|ausstellung(?:en)?|visualisierung(?:en)?`,
-	// French
-	`applis?|applications?|jeux?|cartes?|mappemondes?|planisphères?|tableaux? de bord|explorateurs?|simulateurs?|musées?|visionneuses?|scènes?|navigateurs?|expositions?|visualisations?`,
-	// Spanish and Portuguese
-	`p[aá]ginas?|webs?|s[ií]tios?|aplicaci[oó]n(?:es)?|aplicativos?|aplica(?:ção|ções)|(?:v[ií]deo)?(?:juego|jogo)s?|globos?|mapas?|mapamundis?|mapa-?m[uú]ndi|paneles|panel|pain[eé](?:l|is)|explorador(?:es)?|simulador(?:es)?|simulaci[oó]n(?:es)?|simula(?:ção|ções)|museos?|museus?|visor(?:es)?|visualizador(?:es)?|escenas?|cenas?|navegador(?:es)?|exposici[oó]n(?:es)?|exposi(?:ção|ções)`,
-	// Italian
-	`pagin[ae]|sit[oi]|applicazion[ei]|(?:video)?gioc(?:o|hi)|mapp[ae]|mappamond[oi]|cruscott[oi]|esplorator[ei]|simulator[ei]|simulazion[ei]|atlant[ei]|muse[oi]|visualizzator[ei]|scen[ae]`,
-	// Dutch
-	`(?:(?:web|home)[- ]?)?pagina(?:['’]s)?|spel(?:len|letjes?)?|(?:(?:wereld|land)[- ]?)?kaart(?:en)?|wereldbol(?:len)?|verkenners?|simulaties?|musea|sc[eè]nes?|tentoonstelling(?:en)?`)
+// What's shown or played, in the seven languages that Chimera knows by their words (hydra_pile_tongue.go): a page, what only a page or the like can be, and the rest.
+// Only what means one of them: "a museum" is built, and "the ten most visited museums" are asked about.
+const (
+	factsPages = `(?:(?:web|home|landing|start|internet)[- ]?)?page|(?:web[- ]?)?site|(?:(?:web|internet|start)[- ]?)?seite|homepage|p[aá]gina|s[ií]tio|una web|sito|(?:(?:web|home)[- ]?)?pagina`
+	factsSure  = `three[-. ]?js|web-?gl|html5?|interacti(?:ve|f|fs)|interaktiv\pL*|interactiv[oa]s?|interattiv[oaei]|interativ[oa]s?`
+	factsElse  = `3[- ]?d|(?:three|3)[- ]dimensional|(?:web[- ]?)?app|browser|dashboard|globe|atlas|simulator|viewer|showroom|museum|scene|game|map|explorer|simulation|visuali[sz](?:ation|er)|exhibition|exhibit` +
+		`|(?:(?:browser|video|computer|lern|quiz|karten|brett|strategie|rate)[- ]?)?spiel|(?:(?:welt|land|stadt|stern|sternen|see)[- ]?)?karte|(?:welt|erd)kugel|globus|szene|betrachter|ausstellung|visualisierung` +
+		`|appli|application|jeu|carte|mappemonde|planisphère|tableau de bord|explorateur|simulateur|musée|visionneuse|scène|navigateur|exposition` +
+		`|aplicaci[oó]n|aplicativo|aplicação|(?:v[ií]deo)?(?:juego|jogo)|globo|mapa|mapamundi|mapa-?m[uú]ndi|panel|painel|explorador|simulador|simulaci[oó]n|simulação|museo|museu|visor|visualizador|escena|cena|navegador|exposici[oó]n|exposição` +
+		`|applicazione|(?:video)?gioco|mappa|mappamondo|cruscotto|esploratore|simulatore|simulazione|atlante|visualizzatore|scena` +
+		`|spel(?:letje)?|(?:(?:wereld|land)[- ]?)?kaart|wereldbol|verkenner|simulatie|sc[eè]ne|tentoonstelling`
+)
+
+// factsShownRe is a word for any of it. Without one nobody is asked, so a letter or a report doesn't wait for one more question.
+var factsPageRe, factsSureRe, factsShownRe = gameWords(factsPages), gameWords(factsSure), gameWords(factsPages, factsSure, factsElse)
+
+// factsAskedRe is how a question begins, which wants an answer and no page.
+var factsAskedRe = regexp.MustCompile(`(?i)^[^\pL\pN]*(?:how|what|why|which|when|where|who|whose|is|are|was|were|does|did|wie|warum|welche[nmrs]?|wann|wo|wer|ist|sind|gibt|comment|pourquoi|quel(?:le)?s?|est-ce|combien|qui|où` +
+	`|c[oó]mo|por qu[eé]|cu[aá]l(?:es)?|qu[eé]|cu[aá]nt[oa]s|quién|dónde|qual|quais|quant[oa]s|quem|onde|perché|quale|quali|quant[ie]|chi|dove|hoe|wat|welke?|waarom|wanneer|waar)(?:$|[^\pL\pN])`)
 
 // factsFileRe is a wish for all in one file, which a page with its facts beside it isn't. (What's said of files in English fromOneHand knows.)
 var factsFileRe = gameWords(`self[- ]?contained`, `datei(?:en)?|fichiers?|archivos?|ficheros?|arquivos?|ficheiros?|bestand(?:en)?`)
+
+// factsApartRe is what no browser shows: a scene in Blender, a print. (Games for other programs gameElsewhereRe knows.)
+var factsApartRe = gameWords(`blender|(?:unity|unreal) (?:scene|level|world|map)|stl`, `3[- ]?d[- ]?(?:print(?:s|ed|er|ers|ing)?|druck\pL*)|(?:impression|impresi[oó]n|impressão|stampa) 3d`)
+
+// wantsFacts is whether a message may want something built that shows facts, as far as a program can say.
+func wantsFacts(message string) bool {
+	return mayBeMore(message) && factsShownRe.MatchString(message) && !slices.ContainsFunc([]*regexp.Regexp{factsAskedRe, factsFileRe, factsApartRe, gameElsewhereRe}, func(re *regexp.Regexp) bool { return re.MatchString(message) })
+}
+
+// factsBuilt is whether a message asked for what a model says is built. Of a list or a question it makes "a page with the ten largest cities to compare" itself: of the 86
+// messages that wanted none twelve became one. So where that's first of all a page, the message has to speak of one.
+func factsBuilt(builds, message string) bool {
+	shown, page := factsShownRe.FindStringSubmatchIndex(builds), factsPageRe.FindStringSubmatchIndex(builds)
+	return shown != nil && (page == nil || page[2] > shown[2] || factsPageRe.MatchString(message) || factsSureRe.MatchString(message))
+}
 
 // factAsk is one list to look up, in the model's words.
 type factAsk struct{ name, ask string }
@@ -90,19 +106,33 @@ func factsIn(answer, message string) (asks []factAsk) {
 		Builds, Words string
 		Lists         []struct{ Name, Ask string }
 	}
-	if !readJSONOf(answer, &a) || !factsStand(a.Words, message) {
-		return nil
-	}
-	if b := strings.Trim(a.Builds, " .\"'"); b == "" || strings.EqualFold(b, "nothing") {
+	if !readJSONOf(answer, &a) || !factsStand(a.Words, message) || !factsBuilt(a.Builds, message) {
 		return nil
 	}
 	for _, x := range a.Lists[:min(len(a.Lists), factsLists)] {
-		if ask := strings.TrimSpace(x.Ask); ask != "" {
+		if ask := factNamed(strings.TrimSpace(x.Ask)); ask != "" {
 			asks = append(asks, factAsk{firstOf(shortLine(strings.ToLower(strings.TrimSpace(x.Name)), 40), "things"), ask})
 		}
 	}
 	return asks
 }
+
+// factNamed has the things that an ask names stand between commas, since that's where a table cuts such a list (ownThings): of "…, and Vinson Massif—plus K2, Annapurna I" two mountains had
+// one row, and for "Puncak Jaya / Carstensz Pyramid" no page was found (Jan 1 2027).
+func factNamed(ask string) string {
+	return factItemRe.ReplaceAllStringFunc(factPlusRe.ReplaceAllString(ask, ", "), func(item string) string {
+		if m := factSlashRe.FindStringSubmatch(item); m != nil {
+			return m[1] + " (" + m[2] + ")" + m[3]
+		}
+		return item
+	})
+}
+
+var (
+	factPlusRe  = regexp.MustCompile(`,?\s*[–—]\s*(?:plus|and|as well as|und|sowie|et|y|e|en)\s+|,?\s+plus\s+`)
+	factItemRe  = regexp.MustCompile(`[^,;:()–—\n]+`)
+	factSlashRe = regexp.MustCompile(`^(\s*(?:(?:and|und|et|y|e|en)\s+)?\p{Lu}[^/]*?)\s+/\s+(\p{Lu}[^/]*?)((?:\s+(?:and|und|et|y|e|en)\s[^/]*)?[\s.]*)$`) // one thing by two names: of "Tokyo / Osaka / Kyoto" each is one
+)
 
 var factsWordRe = regexp.MustCompile(`\pL+|\pN+`)
 
@@ -156,6 +186,7 @@ type hydraFacts struct {
 
 	filing sync.Mutex // the file, one version at a time (hydra_facts_out.go)
 	folder func() (string, error)
+	made   bool                // the chat had none before the file was made
 	dir    string              // the chat's folder, once the file is in it,
 	file   string              // the file's name there,
 	sum    string              // what it held as it was written here last,
@@ -185,6 +216,7 @@ type factsList struct {
 	cols      []factCol
 	rows      []factRow
 	full, all int            // values that are there, and that there could be
+	late      []string       // what else came up for it, and nobody got to read about
 	first     []string       // which of them to hold against another page, and what's missing for want of a figure
 	who       map[string]int // the computers that worked for it, and how often each was asked
 
@@ -209,15 +241,14 @@ func (l *hydraLead) mayLookUp(gen *generation, s *Session) bool {
 	}
 	return (gen.tools != nil || l.onEngine()) && kit.set >= toolSetFacts && kit.has("write_file") && !l.req.Orchestra &&
 		!l.req.NoWeb && !s.NoWeb && l.app.webOn() &&
-		l.before == "" && mayBeMore(l.goal) && factsShownRe.MatchString(l.goal) && !factsFileRe.MatchString(l.goal) &&
-		l.fromOneHand(gen, &now) == "" && l.filed == "" && len(l.others()) > 0
+		l.before == "" && wantsFacts(l.goal) && l.fromOneHand(gen, &now) == "" && l.filed == "" && len(l.others()) > 0
 }
 
-// itsOwnFolder is whether a chat's folder is the one that Chimera made for it (NewFolder), and not one that the person picked.
+// itsOwnFolder is whether a chat's folder is the one that Chimera made for it (folderMaker), and not one that the person picked. In a chat from before it was kept the name tells.
 func itsOwnFolder(s *Session) bool {
 	home, err := os.UserHomeDir()
 	in := filepath.Dir(s.Folder)
-	return err == nil && (in == filepath.Join(home, "Documents", "Chimera") || in == filepath.Join(home, "Chimera")) && strings.HasPrefix(filepath.Base(s.Folder), folderNameFrom(s.Title))
+	return err == nil && (in == filepath.Join(home, "Documents", "Chimera") || in == filepath.Join(home, "Chimera")) && (s.OwnFolder || strings.HasPrefix(filepath.Base(s.Folder), folderNameFrom(s.Title)))
 }
 
 // looksUp has the other computers look up what the page needs that a message asks for. It comes back once their columns are known, when the page can be
@@ -232,7 +263,7 @@ func (g *GenManager) looksUp(ctx context.Context, gen *generation, l *hydraLead,
 		return nil
 	}
 	now := time.Now()
-	f := &hydraFacts{g: g, gen: gen, kit: kitOf(s.Start), web: newTableWeb(l), began: now, until: now.Add(factsTime), has: map[string]*factsList{}, out: map[string]int{}, folder: g.folderMaker(gen, s)}
+	f := &hydraFacts{g: g, gen: gen, kit: kitOf(s.Start), web: newTableWeb(l), began: now, until: now.Add(factsTime), has: map[string]*factsList{}, out: map[string]int{}, folder: g.folderMaker(gen, s), made: s.Folder == ""}
 	if s.Folder != "" { // the one it had the first time
 		f.folder = func() (string, error) { return s.Folder, os.MkdirAll(s.Folder, 0o755) }
 	}
@@ -267,6 +298,7 @@ func (g *GenManager) looksUp(ctx context.Context, gen *generation, l *hydraLead,
 	if f.pageBegins() && ctx.Err() == nil {
 		return f
 	}
+	f.made = f.made && ctx.Err() != nil // a reply that goes on without them may be using that folder by now
 	f.undone()
 	return nil
 }
@@ -333,6 +365,9 @@ func (x *factsList) begins(lead *hydraLead, s *Session) error {
 func (f *hydraFacts) pageBegins() (some bool) {
 	for _, x := range f.lists {
 		f.mu.Lock()
+		if f.file == "" { // the chat's folder isn't there yet (macOS may be asking about it), so nobody can say where the page finds them
+			x.planned = false
+		}
 		late := !x.planned && x.endsLocked(hydraEnd{Why: "nobody could say in time what goes into it"}) // at once: its columns may come this very moment
 		some = some || x.planned
 		f.mu.Unlock()
@@ -353,7 +388,7 @@ func (f *hydraFacts) pageBegins() (some bool) {
 	return some
 }
 
-// undone ends it and leaves nothing of it, neither the file nor the lists' chats: the reply is written as if there had been none, or was stopped before it began.
+// undone ends it and leaves nothing of it, neither the file, with the folder that was made for it, nor the lists' chats: the reply is written as if there had been none, or was stopped before it began.
 func (f *hydraFacts) undone() {
 	if f == nil {
 		return
@@ -479,15 +514,33 @@ func (x *factsList) gives(on hydraLane) {
 	f.turns()
 }
 
-// waitsTurn waits until a computer is there for the list.
+// factsGone is why nothing came of a list that nobody was there for.
+const factsGone = "no other computer was there for it any more"
+
+// waitsTurn waits until a computer is there for the list. Once none has been there for a while, for the other list neither, it's over, as all else of Hydra's is then: its page would be held up for
+// nobody.
 func (x *factsList) waitsTurn() {
-	for len(x.l.lanes()) == 0 && !x.l.stopped() {
+	for since := time.Now(); len(x.l.lanes()) == 0 && !x.l.stopped(); {
+		if x.f.somebody() {
+			since = time.Now()
+		} else if time.Since(since) > hydraNobody {
+			x.ends(hydraEnd{Why: factsGone})
+			x.l.stop()
+			return
+		}
 		select {
 		case <-x.turn.C():
 		case <-time.After(hydraLook): // one may have come
 		case <-x.l.ctx.Done():
 		}
 	}
+}
+
+// somebody is whether a list has a computer, as last looked.
+func (f *hydraFacts) somebody() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.has) > 0
 }
 
 // turns tells the lists that a computer may be free for them.
@@ -551,18 +604,31 @@ func (x *factsList) time() time.Duration {
 	return max(left-tableSaysTime, left/2)
 }
 
-// brings takes the rows that are there by now, each time a version of the table is written, and puts them into the file.
-func (x *factsList) brings(r *tableRun, in []*tableThing) {
+// brings takes the rows that are there by now, each time a version of the table is written, and puts them into the file. out is what isn't in the table: where not so many were asked
+// for, or not so many are there, its page has to hear of those nobody got to read about. The list looks whole without them.
+func (x *factsList) brings(r *tableRun, in []*tableThing, out []tableLeft) {
 	f := x.f
 	in = r.sorted(in)
-	rows := x.rowsOf(r, in)
-	full, all := cellsOf(in)
+	rows, late := x.rowsOf(r, in), []string{}
+	full, all := 0, len(rows)*len(x.cols)
+	for _, row := range rows {
+		full += len(x.cols) - len(row.not)
+	}
+	first := slices.Clone(r.first)
+	for i := range first {
+		first[i] = factSays(first[i]) // (they name the rows as the file does)
+	}
+	for _, t := range out {
+		if (r.p.many == 0 || len(in) < r.p.many) && (t.why == tableNoTime || t.why == tableNoAnswer || strings.HasPrefix(t.why, tableUnlooked)) {
+			late = append(late, t.name)
+		}
+	}
 	f.mu.Lock()
 	if f.shut { // it was ended, and this one took too long over its end
 		f.mu.Unlock()
 		return
 	}
-	x.about, x.rows, x.full, x.all, x.first = r.p.Row, rows, full, all, slices.Clone(r.first)
+	x.about, x.rows, x.full, x.all, x.first, x.late = r.p.Row, rows, full, all, first, late
 	f.mu.Unlock()
 	if err := f.write(); err != nil {
 		log.Printf("hydra: the facts for a page couldn't be written: %v", err) // the next version may be, and back says what isn't in it
@@ -720,6 +786,9 @@ func (f *hydraFacts) now() (all []factNow) {
 	for _, x := range f.lists {
 		n := factNow{Key: x.key, Name: x.name, Chat: x.chat, Who: x.whoLocked(), Began: x.began, Ended: x.at}
 		values := fmt.Sprintf("%s of %s", fmtNum(x.full), countOf(x.all, "value", "values"))
+		if len(x.late) > 0 {
+			values += fmt.Sprintf(", %s more not looked up", fmtNum(len(x.late)))
+		}
 		switch {
 		case x.over && len(x.rows) == 0:
 			n.State, n.Says = map[bool]string{true: "stopped", false: "nothing"}[x.stopped], x.naught
@@ -733,8 +802,10 @@ func (f *hydraFacts) now() (all []factNow) {
 			n.State, n.Says = "working", countOf(len(x.rows), "row", "rows")+" so far"
 		case some[x]:
 			n.State, n.Says = "working", "looking things up"
-		default:
+		case len(some) > 0:
 			n.State, n.Says = "waiting", "its turn comes after the other list"
+		default:
+			n.State, n.Says = "waiting", "no other computer is there for it just now"
 		}
 		all = append(all, n)
 	}

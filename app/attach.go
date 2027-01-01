@@ -264,6 +264,25 @@ func (s *SessionStore) NewFolder(c *Session) (string, error) {
 	return "", errors.New("couldn't make a folder for this chat in " + root)
 }
 
+// takeFolder takes the folder away again that Chimera made for a chat's reply (its GenID), when nothing is in it. One that the person has picked meanwhile stays, and so does one
+// that another reply is being written for by now.
+func (s *SessionStore) takeFolder(id, folder, reply string) {
+	gone := false
+	_, _ = s.Edit(id, func(c *Session) {
+		if n := len(c.Messages); n > 0 && c.Messages[n-1].Status == "pending" && c.Messages[n-1].GenID != reply {
+			return
+		}
+		if gone = c.Folder == folder && c.OwnFolder && os.Remove(folder) == nil; gone { // (only an empty one goes)
+			c.Folder, c.OwnFolder = "", false
+		}
+	})
+	if gone {
+		s.giving.Lock()
+		delete(s.given, strings.ToLower(folder))
+		s.giving.Unlock()
+	}
+}
+
 // folderIsSomebodys says whether a chat has this folder, or was given it a moment ago
 // and hasn't been saved with it yet.
 func (s *SessionStore) folderIsSomebodys(p string) bool {
@@ -277,7 +296,7 @@ func (s *SessionStore) folderIsSomebodys(p string) bool {
 // it was keeps what's in it.
 func (s *Session) setFolder(folder string) {
 	was := s.Folder
-	s.Folder = folder
+	s.Folder, s.OwnFolder = folder, s.OwnFolder && folder == was
 	if was == "" || folder == "" {
 		return
 	}

@@ -1327,7 +1327,7 @@ func (g *GenManager) folderMaker(gen *generation, sess *Session) func() (string,
 		folder := made
 		if _, err := g.app.sessions.Edit(id, func(s *Session) {
 			if s.Folder == "" {
-				s.Folder = made
+				s.Folder, s.OwnFolder = made, true
 			} else {
 				folder = s.Folder
 			}

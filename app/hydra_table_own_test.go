@@ -118,6 +118,8 @@ func TestTheThingsAMessageLists(t *testing.T) {
 		{"Films with year and length:\n1. Lantern: The Way of Water\n2. The Harbor Is Not Enough (my favorite)\n3. Star Harbor – I've seen it twice\n4. A Very Long Title of a Film That Nobody Ever Could Remember Whole", "Lantern: The Way of Water", "A Very Long Title", "Lantern: The Way of Water; The Harbor Is Not Enough (my favorite); Star Harbor; A Very Long Title of a Film That Nobody Ever Could Remember Whole"},
 		{"| Book | Author |\n|---|---|\n| The Lantern | Mara Ellery |\n| The Tide | Alex Rivera |\n| The Moor | Kim Sato |", "The Lantern", "The Moor", "The Lantern; The Tide; The Moor"},
 		{"Compare C, R, Go and C++ by year and maker", "C", "C++", "C; R; Go; C++"},
+		{"Size of the parks in the north (Arches, Zion, Bryce Canyon), Saguaro and Gull Point", "Arches", "Gull Point", "Arches; Zion; Bryce Canyon; Saguaro; Gull Point"},
+		{"Size of the parks in the north (Arches, Zion, Moor (the old one)), Saguaro and Gull Point", "Arches", "Gull Point", "Arches; Zion; Moor (the old one); Saguaro; Gull Point"},
 		{"Twenty classic cameras like the Harbor X1, the Harbor X2 and the Cedar Q", "Harbor X1", "Cedar Q", ""},
 		{"Cameras such as Harbor X1, Harbor X2 and Cedar Q", "Harbor X1", "Cedar Q", ""},
 		{"Harbor X1, Harbor X2, Cedar Q and so on, with their weight", "Harbor X1", "Cedar Q", ""},
