@@ -426,6 +426,69 @@ func TestTheNumberThatAMailGives(t *testing.T) {
 	}
 }
 
+// A help desk's own number on each mail is none of an order's: no right answer goes back for it, and nobody is told to write it to a customer as
+// the order's. What a mail calls its order is still asked for, also where both have four digits (Jan 1 2027).
+func TestAHelpDesksNumberIsNotTheOrders(t *testing.T) {
+	const order = "Answer each of these emails for our shop, and include the order number in each reply.\n\n"
+	texts := []string{"Hi, my order 4102 came with a broken lamp in it. Can I have a new one?", "I bought the lamp from you (order 4118) and it's too bright. Can I send it back?", "Is the small lamp in stock?", "Where is order number 4121? I've waited for two weeks.",
+		"Order 4130 is the wrong color, and I don't like it.", "Do you ship to Spain?", "I'd like to cancel order 4144, please.", "My order #4159 has no manual in it.", "Can I get an invoice for order 4163?", "My lamp flickers (order 4172). What should I do?"}
+	gives := []string{"4102", "4118", "", "4121", "4130", "", "4144", "4159", "4163", "4172"}
+	for name, c := range map[string]struct {
+		make  string // # is the desk's number, and TT what the mail says
+		first int    // of those numbers
+		says  bool   // the mails say their order's
+	}{
+		"above each":                 {"#NN A question\nTT", 48213, true},
+		"in each subject":            {"Subject: [#NN] A question\nFrom: someone@example.com\n\nTT", 48213, true},
+		"behind it":                  {"From: someone@example.com\nSubject: Re: A question (#NN)\n\nTT", 48213, true},
+		"as a heading":               {"## #NN\n\nTT", 48213, true},
+		"behind what one cancels":    {"Subject: SS (#NN)\n\nTT", 48213, true},
+		"with a name":                {"Email @ (Mia Berg, #NN): TT", 48213, true},
+		"with four digits":           {"Subject: [#NN] A question\nFrom: someone@example.com\n\nTT", 7213, true},
+		"and nobody says an order's": {"Subject: [#NN] A question\nFrom: someone@example.com\n\nTT", 48213, false},
+	} {
+		var mails []string
+		for i, text := range texts {
+			subject := "A question"
+			if i == 6 {
+				subject = "Cancel order" // and the desk's number right behind that
+			}
+			if !c.says {
+				text = "Is the small lamp in stock, in green?"
+			}
+			mails = append(mails, strings.NewReplacer("NN", fmt.Sprint(c.first+3*i), "SS", subject, "TT", text, "@", fmt.Sprint(i+1)).Replace(c.make))
+		}
+		p, why := hydraPile(order+strings.Join(mails, "\n\n---\n\n"), "A", "email", "", "")
+		if p == nil || len(p.things) != len(texts) {
+			t.Fatalf("%s: %s, %+v", name, why, p)
+		}
+		for i := range p.things {
+			want := ""
+			if c.says && gives[i] != "" {
+				want = "it doesn't name the order number, " + gives[i]
+			}
+			if said := greetFaults(p, i+1, "Thanks for your mail, we'll see to it today."); !strings.Contains(said, want) || want == "" && said != "" {
+				t.Errorf("%s: of an answer without a number to the %d. it says %q", name, i+1, said)
+			}
+			if said := greetFaults(p, i+1, "Thanks for your mail about order "+gives[i]+", we'll see to it today."); said != "" {
+				t.Errorf("%s: a right answer to the %d. goes back: %q", name, i+1, said)
+			}
+		}
+	}
+	// Who wants the help desk's own number gets that one, without a word for it on the mails.
+	var mails []string
+	for i, text := range texts {
+		mails = append(mails, fmt.Sprintf("#%d A question\n%s", 48213+3*i, text))
+	}
+	p, why := hydraPile("Answer each of these emails, and include the ticket number in each reply.\n\n"+strings.Join(mails, "\n\n---\n\n"), "A", "email", "", "")
+	if p == nil {
+		t.Fatal(why)
+	}
+	if said := greetFaults(p, 1, "We'll see to it."); said != "Email 48213: it doesn't name the ticket number, 48213." {
+		t.Errorf("the ticket's own: %q", said)
+	}
+}
+
 // How people write such a number, and what's none of an order's.
 func TestANumberInAMail(t *testing.T) {
 	for text, want := range map[string]string{
