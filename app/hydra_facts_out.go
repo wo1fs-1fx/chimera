@@ -396,7 +396,7 @@ func (f *hydraFacts) takesBack() {
 		_ = os.Remove(at)
 	}
 	if f.made {
-		f.g.app.sessions.takeFolder(f.gen.sessionID, dir)
+		f.g.app.sessions.takeFolder(f.gen.sessionID, dir, f.gen.id)
 	}
 }
 

@@ -704,6 +704,22 @@ func TestAnEarlyStopLeavesNoFolder(t *testing.T) {
 			all, _ := filepath.Glob(filepath.Join(home, "Chimera", "Build*"))
 			return s.Folder == "" && len(all) == 0
 		})
+		// Another reply that's being written for such a folder by then keeps it.
+		at := filepath.Join(home, "Chimera", "Cedar")
+		_, err := b.a.sessions.Edit(s.ID, func(c *Session) {
+			c.Folder, c.OwnFolder = at, true
+			c.Messages = append(c.Messages, SessionMessage{Role: "assistant", Status: "pending", GenID: "new"})
+		})
+		must(t, err)
+		must(t, os.MkdirAll(at, 0o755))
+		b.a.sessions.takeFolder(s.ID, at, "old")
+		if now, _ := b.a.sessions.Get(s.ID); now.Folder != at || !isDir(at) {
+			t.Errorf("it's taken from under another reply: %q", now.Folder)
+		}
+		b.a.sessions.takeFolder(s.ID, at, "new")
+		if now, _ := b.a.sessions.Edit(s.ID, func(c *Session) { c.Messages = c.Messages[:len(c.Messages)-1] }); now.Folder != "" || now.OwnFolder || isDir(at) {
+			t.Errorf("it isn't taken with its own: %q", now.Folder)
+		}
 		const table = "Make me a table of all national parks in Norland with their size, please."
 		s.Messages = append(s.Messages, SessionMessage{Role: "user", Content: table}, SessionMessage{Role: "assistant", Status: "pending"})
 		if why := b.a.newHydraLead(s.ID, chatReq{}, table).fromOneHand(&generation{}, s); why != "" {
