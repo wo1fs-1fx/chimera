@@ -29,6 +29,7 @@ func TestNamesJoinedByMoreThanAComma(t *testing.T) {
 		{"Altura de Everest, Aconcagua bem como Pico, Lhotse", "Everest", "Lhotse", "Everest; Aconcagua; Pico; Lhotse"},
 		{"Hoogte van Everest, Denali evenals Lhotse, Eiger", "Everest", "Eiger", "Everest; Denali; Lhotse; Eiger"},
 		{"The size of the Seven Parks (Zion, Arches) plus Acadia", "Zion", "Acadia", "Zion; Arches; Acadia"},
+		{"The size of the Seven Parks (Zion, Moor (the old one)) plus Acadia", "Zion", "Acadia", "Zion; Moor (the old one); Acadia"},
 		{"zion, arches plus acadia", "zion", "acadia", "zion; arches; acadia"},
 
 		// Never inside a name.

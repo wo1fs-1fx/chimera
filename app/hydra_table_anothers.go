@@ -168,7 +168,7 @@ func (p *tablePlan) fitsBetter(o, c *tableColumn, words string, first bool) bool
 // hasAlready is whether another column of the row has what a line would give this one (k), so that nobody is sent there.
 func (p *tablePlan) hasAlready(k int, cell tableCell, row func(int) tableCell, title string) bool {
 	c := p.Columns[k]
-	if k == p.rank || strings.TrimSpace(c.Asked) == "" {
+	if k == p.rank {
 		return false
 	}
 	if p.anothers(k, cell, row, title) != nil {

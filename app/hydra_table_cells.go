@@ -85,44 +85,6 @@ type tableSaid struct {
 
 var tableNothing = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known|applicable)|no line says(?: it| so)?|nothing|none(?: given| stated)?|unknown|unclear|unspecified|n/?a|null|-|–|—)?\W*$|^\W*NOT THERE\b`)
 
-// nothingPartRe is a part of an answer that only says that there's nothing for it, and nothingEndRe the mark behind one.
-var (
-	nothingPartRe = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|n/?a)\W*$`)
-	nothingEndRe  = regexp.MustCompile(`[\s,;(–—-]+NOT THERE\W*$`)
-	nothingInRe   = regexp.MustCompile(`\bNOT THERE\b|(?i)[,;]\s*(?:not (?:found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|n/?a)\s*(?:[,;]|$)`)
-)
-
-// theRest is an answer without what only says that a part of it isn't there: for a column that wants the volcano, the place and the country a reader
-// wrote "Ahyi, NOT THERE, United States", and that stood in the table. Of its own heading with nothing behind it nothing is left, nor of a
-// mark with a remark.
-func (c *tableColumn) theRest(value string) string {
-	value = strings.TrimSpace(strings.ReplaceAll(value, "**", ""))
-	if !nothingInRe.MatchString(value) {
-		return value
-	}
-	for _, mark := range []string{":", " — ", " – ", " - "} {
-		if label, rest, ok := strings.Cut(value, mark); ok && squashed(namesAsideRe.ReplaceAllString(label, " ")) == squashed(c.Name) && nothingPartRe.MatchString(rest) {
-			return "NOT THERE"
-		}
-	}
-	if c.Kind != tableWords {
-		return value
-	}
-	var stay []string
-	parts := betweenPartsRe.Split(value, -1)
-	for _, s := range parts {
-		if !nothingPartRe.MatchString(s) {
-			stay = append(stay, strings.TrimSpace(nothingEndRe.ReplaceAllString(s, "")))
-		}
-	}
-	if len(stay) == 0 || nothingPartRe.MatchString(parts[0]) && slices.ContainsFunc(stay, func(s string) bool { return !namedLike(s) }) { // "NOT THERE, the line only praises it"
-		return "NOT THERE"
-	}
-	return strings.Join(stay, ", ")
-}
-
-var betweenPartsRe = regexp.MustCompile(`\s*[,;]\s+`)
-
 // hold holds an answer against the lines. why is what's wrong with it, "" when it may stand. doubt is what looks odd about
 // one that may: a second reader looks at that.
 // forms is how the lines' pages write their figures, by their addresses.
@@ -286,6 +248,47 @@ func (c *tableColumn) ownPart(value string, t *tableThing) string {
 		value = says
 	}
 	return strings.Trim(value, "\"“”`' ")
+}
+
+// nothingPartRe is a part of an answer that only says that there's nothing for it, nothingEndRe the mark behind one, and partNothingRe an answer that has
+// either.
+var (
+	nothingPartRe = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|n/?a)\W*$`)
+	nothingEndRe  = regexp.MustCompile(`[\s,;(–—-]+NOT THERE\W*$`)
+	partNothingRe = regexp.MustCompile(`\bNOT THERE\b|(?i)[,;]\s*(?:not (?:found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|n/?a)\s*(?:[,;]|$)`)
+	betweenPartRe = regexp.MustCompile(`\s*[,;]\s+|\s+[/|]\s+`)
+)
+
+// theRest is an answer without what only says that a part of it isn't there: for a column that wants the volcano, the place and the country a reader
+// wrote "Ahyi, NOT THERE, United States", and that stood in the table. Of its own heading with nothing behind it nothing is left, nor of a
+// mark with a remark.
+func (c *tableColumn) theRest(value string) string {
+	value = strings.TrimSpace(strings.ReplaceAll(value, "**", ""))
+	if !partNothingRe.MatchString(value) {
+		return value
+	}
+	for _, mark := range []string{":", " — ", " – ", " - "} {
+		if label, rest, ok := strings.Cut(value, mark); ok && squashed(namesAsideRe.ReplaceAllString(label, " ")) == squashed(c.Name) && nothingPartRe.MatchString(rest) {
+			return "NOT THERE"
+		}
+	}
+	if c.Kind != tableWords {
+		return value
+	}
+	left, between, from, remark := "", "", 0, false
+	for _, at := range append(betweenPartRe.FindAllStringIndex(value, -1), []int{len(value), len(value)}) {
+		if part := value[from:at[0]]; !nothingPartRe.MatchString(part) {
+			if part = strings.TrimSpace(nothingEndRe.ReplaceAllString(part, "")); left != "" {
+				left += between
+			}
+			left, remark = left+part, remark || !namedLike(part)
+		}
+		from, between = at[1], value[at[0]:at[1]]
+	}
+	if first := betweenPartRe.Split(value, 2)[0]; left == "" || remark && nothingPartRe.MatchString(first) { // "NOT THERE, the line only praises it"
+		return "NOT THERE"
+	}
+	return left
 }
 
 var (
