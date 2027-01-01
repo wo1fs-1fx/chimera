@@ -1,9 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Facts by the others. When one computer builds a page, an app or a game about real things, the person's other computers look up the
@@ -114,4 +120,593 @@ func factsStand(words, message string) bool {
 		}
 	}
 	return all > 0 && 10*n >= 6*all
+}
+
+// Tests shorten these.
+var (
+	factsTime = 15 * time.Minute // for all of it
+	factsPlan = 90 * time.Second // until it's known which columns there are: so long the page isn't begun
+	factsEnds = 3 * time.Second  // for what's there to be put into the file, once it's ended
+)
+
+// hydraFacts is what the person's other computers look up for a reply while it's written. Its methods do nothing for a reply that has none (nil).
+type hydraFacts struct {
+	g     *GenManager
+	gen   *generation
+	kit   toolKit // what the model that builds can do
+	web   *tableWeb
+	began time.Time
+	until time.Time
+	names []string // the other computers that were there as it began
+	lists []*factsList
+
+	mu    sync.Mutex
+	has   map[string]*factsList // whose each computer is now, by its id,
+	out   map[string]int        // and how many prompts it has there
+	begun bool                  // the page is being built: this computer is for that alone from here on
+	late  bool                  // the time was up before all of it was there
+	shut  bool                  // nothing goes into the file any more
+	heard bool                  // the model that builds has been told that all of it is there,
+	gave  bool                  // its tools know the links and the file,
+	held  bool                  // and its page was held against the file, which is done once (before)
+	tells func()                // told whenever something changes, for whoever shows it (hears)
+
+	filing sync.Mutex // the file, one version at a time (hydra_facts_out.go)
+	folder func() (string, error)
+	dir    string              // the chat's folder, once the file is in it,
+	file   string              // the file's name there,
+	sum    string              // what it held as it was written here last,
+	kept   map[string][]string // and every row that was ever written, as it stood there, by its list and name
+}
+
+// factsList is one list of it: a table that's made for the page.
+type factsList struct {
+	f         *hydraFacts
+	l         *hydraLead // leads its table,
+	chat      string     // in this chat
+	name, ask string
+	key       string // FACTS has it by this
+	began     time.Time
+	ready     chan struct{} // closed once its columns are known,
+	done      chan struct{} // and once it's over
+	turn      nudge         // tells it that a computer may be free for it
+
+	// with hydraFacts.mu held:
+	planned   bool
+	over      bool
+	at        time.Time // when that was
+	stopped   bool      // it ended before its table was done
+	naught    string    // why nothing came of it
+	about     string    // what a row is, as a sentence
+	most      int       // how many were asked for, 0: nobody said
+	cols      []factCol
+	rows      []factRow
+	full, all int            // values that are there, and that there could be
+	first     []string       // which of them to hold against another page, and what's missing for want of a figure
+	who       map[string]int // the computers that worked for it, and how often each was asked
+
+	where map[string]*factPlace // where its things are, by their articles: its table alone looks at it (placesOf)
+}
+
+// ---------- from the message to the lists ----------
+
+// others is the computers that could look something up while this one builds. This one may be among those that take part as one that lends.
+func (l *hydraLead) others() []hydraLane {
+	own := l.app.config().DeviceID
+	return slices.DeleteFunc(slices.Clone(l.lanes()), func(on hydraLane) bool { return l.idOf(on) == own })
+}
+
+// mayLookUp is whether facts may be looked up for a message that one computer does, as far as a program can say. Its model has to write files with
+// its tools, and hears with them of what has come. The message has to stand by itself, since only such were tried: what "these cities" are
+// only the chat before it says.
+func (l *hydraLead) mayLookUp(gen *generation, s *Session) bool {
+	kit := kitOf(s.Start)
+	return (gen.tools != nil || l.onEngine()) && kit.set >= toolSetFacts && kit.has("write_file") &&
+		!l.req.NoWeb && !s.NoWeb && l.app.webOn() &&
+		l.before == "" && mayBeMore(l.goal) && factsShownRe.MatchString(l.goal) && !factsFileRe.MatchString(l.goal) &&
+		l.fromOneHand(gen, s) == "" && l.filed == "" && len(l.others()) > 0
+}
+
+// looksUp has the other computers look up what the page needs that a message asks for. It comes back once their columns are known, when the page can be
+// written for them. nil: there's nothing to look up, nobody to do it, or nobody could say in time what goes into it. Then all is as without it.
+func (g *GenManager) looksUp(ctx context.Context, gen *generation, l *hydraLead, s *Session, m hydraMessage) *hydraFacts {
+	if !l.mayLookUp(gen, s) {
+		return nil
+	}
+	gen.emit(genEvent{Type: "status", Reason: "Seeing whether your other computers can look something up for it…"})
+	asks := l.asksFacts(ctx, gen, m)
+	if len(asks) == 0 || ctx.Err() != nil {
+		return nil
+	}
+	now := time.Now()
+	f := &hydraFacts{g: g, gen: gen, kit: kitOf(s.Start), web: newTableWeb(l), began: now, until: now.Add(factsTime), has: map[string]*factsList{}, out: map[string]int{}, folder: g.folderMaker(gen, s)}
+	for _, on := range l.others() {
+		if !slices.Contains(f.names, on.name) {
+			f.names = append(f.names, on.name)
+		}
+	}
+	taken, names := map[string]bool{}, []string{}
+	for _, x := range asks {
+		f.web.goal += "\n" + x.ask // what's in it may be searched for: whoever wrote it had only the message, and not the person's name or their computers'
+		f.lists = append(f.lists, &factsList{f: f, name: x.name, ask: x.ask, key: factKey(x.name, "things", taken), began: now, ready: make(chan struct{}), done: make(chan struct{}), who: map[string]int{}, where: map[string]*factPlace{}})
+		names = append(names, x.name)
+	}
+	gen.emit(genEvent{Type: "status", Reason: "Your other computers are getting ready to look up: " + strings.Join(names, ", ") + "…"})
+	for _, x := range f.lists {
+		if err := x.begins(l, s); err != nil {
+			log.Printf("hydra: %s couldn't be looked up for a page: %v", x.name, err)
+			x.ends(hydraEnd{Why: "its chat couldn't be written"})
+		}
+	}
+	time.AfterFunc(factsTime, f.timeUp)
+	wait, stop := context.WithTimeout(ctx, factsPlan)
+	defer stop()
+	for _, x := range f.lists {
+		select {
+		case <-x.ready:
+		case <-x.done:
+		case <-wait.Done():
+		}
+	}
+	if f.pageBegins() && ctx.Err() == nil {
+		return f
+	}
+	f.ends()
+	go f.drops()
+	return nil
+}
+
+// asksFacts asks the chat's own model what should be looked up, with thinking off. None, when it gives no clear answer.
+func (l *hydraLead) asksFacts(ctx context.Context, gen *generation, m hydraMessage) []factAsk {
+	question := fmt.Sprintf(hydraFactsWords, truncate(l.goal, 12_000))
+	ask, over := l.asking(ctx, gen, m, estimateTokens(question)+1024)
+	if ask == nil {
+		return nil
+	}
+	defer over()
+	said, ok := ask(submitReq{Messages: []ChatMessage{{Role: "user", Content: question}}, Options: map[string]any{"num_predict": factsTokens, "temperature": 0}})
+	if !ok {
+		return nil
+	}
+	return factsIn(said, l.goal)
+}
+
+// begins has a list's table begun, as becomesRun does, in a chat of its own. That one is kept as a step of the reply's chat: the list of chats leaves it
+// out, and its folder goes where those of all steps are.
+func (x *factsList) begins(lead *hydraLead, s *Session) error {
+	f, a := x.f, x.f.g.app
+	chat, way := a.sessions.New(), hydraTableWay()
+	l := a.newHydraLead(chat.ID, chatReq{Model: lead.req.Model, Target: lead.req.Target, Here: lead.req.Here, Private: lead.req.Private}, x.ask)
+	l.waits, l.web, l.noNote, l.began = x, f.web, s.NoNotes, x.began
+	there, send := l.lanes, l.send
+	l.lanes = func() []hydraLane { return x.share(f.free(there())) }
+	l.send = func(ctx context.Context, on hydraLane, q hydraPrompt) (hydraSaid, error) {
+		if !x.takes(on) {
+			return hydraSaid{Chat: q.Chat}, errHydraAway // it works for the other list now
+		}
+		defer x.gives(on)
+		return send(ctx, on, q)
+	}
+	x.l, x.chat = l, chat.ID
+	way.work = func(l *hydraLead) (end hydraEnd) {
+		end = hydraEnd{Why: "something in it broke off"}
+		defer func() { x.ends(end) }() // also when something did
+		x.waitsTurn()
+		end = l.aTable()
+		return end
+	}
+	run := &LongRun{Hydra: true, Kind: "hydra-" + way.id, Title: way.name, State: "working", Began: x.began, Phases: way.phases(l), Web: way.web}
+	a.runTimes().usual(run.Kind, run.Phases)
+	chat.Title, chat.Named, chat.StepOf = "Facts: "+x.name, true, s.ID
+	chat.Messages = []SessionMessage{{Role: "user", Content: x.ask, At: x.began}, {Role: "assistant", At: x.began, LongRun: run}}
+	a.startOlder(chat, x.began)
+	a.hydraGoing.Store(chat.ID, l) // before anybody reads the chat (becomesRun)
+	if err := a.sessions.Save(chat); err != nil {
+		a.hydraGoing.Delete(chat.ID)
+		l.stop()
+		return err
+	}
+	go func() {
+		defer hydraNet("what's looked up for a page", nil)
+		l.lead(way)
+	}()
+	return nil
+}
+
+// pageBegins gives this computer back to the page, which is written from here on, and gives up the lists whose columns nobody could say yet. false: that's
+// all of them. (One that's over already counts: its model hears with its first tool's result what came of it.)
+func (f *hydraFacts) pageBegins() (some bool) {
+	f.mu.Lock()
+	f.begun = true
+	f.mu.Unlock()
+	for _, x := range f.lists {
+		f.mu.Lock()
+		late := !x.planned && !x.over
+		some = some || x.planned
+		f.mu.Unlock()
+		if late {
+			x.ends(hydraEnd{Why: "nobody could say in time what goes into it"})
+			_ = f.g.app.stopRun(x.chat)
+		}
+	}
+	own := f.g.app.config().DeviceID
+	for end := time.Now().Add(hydraLetsGo); time.Now().Before(end); time.Sleep(10 * time.Millisecond) { // a prompt that was called off here
+		f.mu.Lock()
+		n := f.out[own]
+		f.mu.Unlock()
+		if n == 0 {
+			break
+		}
+	}
+	return some
+}
+
+// drops deletes the chats of lists that nothing came of, when the reply is written as if there had been none.
+func (f *hydraFacts) drops() {
+	defer hydraNet("what wasn't looked up for a page", nil)
+	for _, x := range f.lists {
+		if err := f.g.app.deleteChat(x.chat); err != nil {
+			log.Printf("hydra: the chat of a list that wasn't looked up couldn't be deleted: %v", err)
+		}
+	}
+}
+
+// ---------- who works for which list ----------
+
+// free is the computers without those that are at a picture or a 3D model for this reply, as long as anybody else is there to look things up.
+func (f *hydraFacts) free(there []hydraLane) []hydraLane {
+	f.gen.mu.Lock()
+	makers := slices.Clone(f.gen.helpers.makers)
+	f.gen.mu.Unlock()
+	own := f.g.app.config().DeviceID
+	free := slices.DeleteFunc(slices.Clone(there), func(on hydraLane) bool {
+		return slices.ContainsFunc(makers, func(m makerNow) bool { return m.Doing != "" && m.On == on.name })
+	})
+	if slices.ContainsFunc(free, func(on hydraLane) bool { return !on.here && on.device != own }) {
+		return free
+	}
+	return there
+}
+
+// share is which of the computers that are there work for this list now. None ever does for two at once: each list has its own places at it
+// (hydraShare), so it would get twice what it can take, and whoever then says nothing for a minute counts as silent. While both lists are
+// going each has every second one, and all of them once the other is over. With only one, they go one after the other. This computer helps to
+// say what goes into them, as long as the page isn't begun: its model has nothing else to do then, and knows best.
+func (x *factsList) share(there []hydraLane) (mine []hydraLane) {
+	f, own := x.f, x.f.g.app.config().DeviceID
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := map[string]bool{}
+	for _, on := range there {
+		ids[x.l.idOf(on)] = true
+	}
+	for id, y := range f.has {
+		if f.out[id] == 0 && (y.over || !ids[id] || id == own && (y.planned || f.begun)) {
+			delete(f.has, id)
+		}
+	}
+	for _, on := range there {
+		id := x.l.idOf(on)
+		if f.has[id] == nil && !(id == own && f.begun) {
+			if y := f.nextLocked(id, own); y != nil {
+				f.has[id] = y
+			}
+		}
+		if f.has[id] == x {
+			mine = append(mine, on)
+		}
+	}
+	return mine
+}
+
+// nextLocked is the list that a free computer goes to: one that nobody is there for to say what goes into it, else the one that has the fewest to read
+// with, which this computer (own) isn't, and of two alike the one that's needed most.
+func (f *hydraFacts) nextLocked(id, own string) (to *factsList) {
+	some, read := map[*factsList]bool{}, map[*factsList]int{}
+	for on, y := range f.has {
+		if some[y] = true; on != own {
+			read[y]++
+		}
+	}
+	waits := func(y *factsList) bool { return !y.planned && !some[y] }
+	for _, y := range f.lists {
+		if y.over || id == own && y.planned {
+			continue
+		}
+		if to == nil || waits(y) && !waits(to) || waits(y) == waits(to) && read[y] < read[to] {
+			to = y
+		}
+	}
+	return to
+}
+
+// takes has a prompt of this list's go to a computer, unless that isn't the list's any more.
+func (x *factsList) takes(on hydraLane) bool {
+	f, id, own := x.f, x.l.idOf(on), x.f.g.app.config().DeviceID
+	f.mu.Lock()
+	if f.has[id] != x || x.over || id == own && f.begun {
+		f.mu.Unlock()
+		return false
+	}
+	f.out[id]++
+	isNew := false
+	if id != own {
+		x.who[on.name]++
+		isNew = x.who[on.name] == 1
+	}
+	f.mu.Unlock()
+	if isNew {
+		f.tell()
+	}
+	return true
+}
+
+func (x *factsList) gives(on hydraLane) {
+	f := x.f
+	f.mu.Lock()
+	f.out[x.l.idOf(on)]--
+	f.mu.Unlock()
+	f.turns()
+}
+
+// waitsTurn waits until a computer is there for the list.
+func (x *factsList) waitsTurn() {
+	for len(x.l.lanes()) == 0 && !x.l.stopped() {
+		select {
+		case <-x.turn.C():
+		case <-time.After(hydraLook): // one may have come
+		case <-x.l.ctx.Done():
+		}
+	}
+}
+
+// turns tells the lists that a computer may be free for them.
+func (f *hydraFacts) turns() {
+	for _, x := range f.lists {
+		x.turn.give()
+	}
+}
+
+// ---------- what its table says ----------
+
+// plans takes the columns a list's table has, as soon as somebody has said them. From here on they stay as they are, since the page is written for them.
+// The computers that helped are free again, and it comes back once the list has one to be read with.
+func (x *factsList) plans(p *tablePlan) {
+	f := x.f
+	f.mu.Lock()
+	if x.over { // given up meanwhile
+		f.mu.Unlock()
+		x.l.stop()
+		return
+	}
+	x.about, x.most, x.cols = p.Row, p.many, factCols(p)
+	if x.most == 0 && len(p.Listed) > 1 {
+		x.most = len(p.ownThings())
+	}
+	x.planned = true
+	for id, y := range f.has {
+		if y == x && f.out[id] == 0 {
+			delete(f.has, id)
+		}
+	}
+	f.mu.Unlock()
+	if err := f.write(); err != nil { // without the file there's nothing to build with
+		log.Printf("hydra: the facts for a page couldn't be written: %v", err)
+		f.mu.Lock()
+		x.planned = false
+		f.mu.Unlock()
+		x.ends(hydraEnd{Why: "its file couldn't be written"})
+		x.l.stop()
+		return
+	}
+	close(x.ready)
+	f.turns()
+	f.tell()
+	x.waitsTurn()
+}
+
+// time is how long a list's table may take: what's left of the time for all of them, and half of that where the other list still waits for this one's
+// computer. The last of it is for what comes behind the rows (twins, looksOver).
+func (x *factsList) time() time.Duration {
+	f := x.f
+	left := time.Until(f.until)
+	f.mu.Lock()
+	for _, y := range f.lists {
+		waits := y != x && !y.over
+		for _, z := range f.has {
+			waits = waits && z != y
+		}
+		if waits {
+			left /= 2
+		}
+	}
+	f.mu.Unlock()
+	return max(left-tableSaysTime, left/2)
+}
+
+// brings takes the rows that are there by now, each time a version of the table is written, and puts them into the file.
+func (x *factsList) brings(r *tableRun, in []*tableThing) {
+	f := x.f
+	in = r.sorted(in)
+	rows := x.rowsOf(r, in)
+	full, all := cellsOf(in)
+	f.mu.Lock()
+	x.about, x.rows, x.full, x.all, x.first = r.p.Row, rows, full, all, slices.Clone(r.first)
+	f.mu.Unlock()
+	if err := f.write(); err != nil {
+		log.Printf("hydra: the facts for a page couldn't be written: %v", err) // the next version may be, and back says what isn't in it
+	}
+	f.tell()
+}
+
+// ends takes that a list is over, and why nothing came of it, if nothing did.
+func (x *factsList) ends(end hydraEnd) {
+	f := x.f
+	f.mu.Lock()
+	if x.over {
+		f.mu.Unlock()
+		return
+	}
+	x.over, x.at, x.stopped = true, time.Now(), x.l != nil && x.l.stopped()
+	if len(x.rows) == 0 {
+		x.naught = lowerFirstWord(strings.TrimSuffix(strings.TrimPrefix(firstOf(end.Why, "nothing came of it"), "There's no table: "), "."))
+		if x.stopped {
+			x.naught = map[bool]string{true: "the time was up", false: "it was stopped"}[f.late]
+		}
+	}
+	close(x.done)
+	f.mu.Unlock()
+	f.turns()
+	f.tell()
+}
+
+// ---------- how it stands ----------
+
+// hears has somebody told whenever something changes: a list has its columns or more rows, somebody new works for it, or it's over (now).
+func (f *hydraFacts) hears(tell func()) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	f.tells = tell
+	f.mu.Unlock()
+	f.tell()
+}
+
+func (f *hydraFacts) tell() {
+	f.mu.Lock()
+	tell := f.tells
+	f.mu.Unlock()
+	if tell != nil {
+		tell()
+	}
+}
+
+// over is whether nothing is looked up any more: all of it is there, or it was ended.
+func (f *hydraFacts) over() bool {
+	if f == nil {
+		return true
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !slices.ContainsFunc(f.lists, func(x *factsList) bool { return !x.over })
+}
+
+// wait waits until it's over, factsTime at the longest. false: whoever waits was called off before.
+func (f *hydraFacts) wait(ctx context.Context) bool {
+	if f != nil {
+		for _, x := range f.lists {
+			select {
+			case <-x.done:
+			case <-ctx.Done():
+				return false
+			}
+		}
+	}
+	return ctx.Err() == nil
+}
+
+// timeUp ends it when it has taken too long. The reply goes on, and its model hears what there is.
+func (f *hydraFacts) timeUp() {
+	if !f.over() {
+		f.mu.Lock()
+		f.late = true
+		f.mu.Unlock()
+		f.ends()
+	}
+}
+
+// ends ends what's still being looked up, when the reply it's for is over. What was there by then is in the file, and nothing goes into it after that.
+func (f *hydraFacts) ends() {
+	if f == nil {
+		return
+	}
+	a := f.g.app
+	for _, x := range f.lists {
+		if a.hydraLeads(x.chat) {
+			if err := a.stopRun(x.chat); err != nil && !errors.Is(err, errRunOver) {
+				a.logRun(x.chat, err)
+			}
+		}
+	}
+	for end, i := time.Now().Add(factsEnds), 0; i < len(f.lists); i++ {
+		a.hydraGone(f.lists[i].chat, time.Until(end))
+	}
+	f.filing.Lock() // a version that's on its way is the last
+	f.mu.Lock()
+	f.shut = true
+	f.mu.Unlock()
+	f.filing.Unlock()
+}
+
+// chats is the lists' own chats. They show nowhere but on the reply, so they're deleted with it.
+func (f *hydraFacts) chats() (ids []string) {
+	if f != nil {
+		for _, x := range f.lists {
+			ids = append(ids, x.chat)
+		}
+	}
+	return ids
+}
+
+// factNow is a list as it stands, for a row in the panel under the reply.
+type factNow struct {
+	Key, Name string
+	Chat      string   // all of it, with the words each value was taken from
+	Who       []string // the computers that work for it, or did, the one that did most first
+	State     string   // planning, waiting (for the other list's computer), working, done, nothing, stopped
+	Says      string   // "9 rows so far", "67 of 80 values"
+	Began     time.Time
+	Ended     time.Time // zero while it's going
+}
+
+// now is how each list stands.
+func (f *hydraFacts) now() (all []factNow) {
+	if f == nil {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, x := range f.lists {
+		n := factNow{Key: x.key, Name: x.name, Chat: x.chat, Who: x.whoLocked(), Began: x.began, Ended: x.at}
+		values := fmt.Sprintf("%s of %s", fmtNum(x.full), countOf(x.all, "value", "values"))
+		switch {
+		case x.over && len(x.rows) == 0:
+			n.State, n.Says = map[bool]string{true: "stopped", false: "nothing"}[x.stopped], x.naught
+		case x.over && x.stopped:
+			n.State, n.Says = "stopped", values+map[bool]string{true: ", then the time was up", false: ", then it was stopped"}[f.late]
+		case x.over:
+			n.State, n.Says = "done", values
+		case !x.planned:
+			n.State, n.Says = "planning", "getting ready"
+		case len(x.rows) > 0:
+			n.State, n.Says = "working", countOf(len(x.rows), "row", "rows")+" so far"
+		default:
+			n.State, n.Says = "waiting", "its turn comes after the other list"
+			for _, y := range f.has {
+				if y == x {
+					n.State, n.Says = "working", "looking things up"
+				}
+			}
+		}
+		all = append(all, n)
+	}
+	return all
+}
+
+func (x *factsList) whoLocked() (names []string) {
+	for name := range x.who {
+		names = append(names, name)
+	}
+	slices.SortFunc(names, func(a, b string) int { return 1000*(x.who[b]-x.who[a]) + strings.Compare(a, b) })
+	return names
+}
+
+// why is the line on why one computer writes the reply, with what the others do meanwhile.
+func (f *hydraFacts) why(one string) string {
+	const others = "Your other computers look up the facts for it meanwhile."
+	if one == "" {
+		return others
+	}
+	return sentence(one) + " " + others
 }

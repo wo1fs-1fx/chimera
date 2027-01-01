@@ -48,6 +48,8 @@ type tableWorld struct {
 	most            int
 	refuse          int // after so many searches DuckDuckGo wants a pause
 	down            map[string]int
+	places          map[string]string // where an article's thing is, as Wikipedia says it
+	placed          []string          // and what it was asked about, each time
 }
 
 func parkPage(p tablePark) string {
@@ -78,6 +80,17 @@ func newTableWorld(t *testing.T) *tableWorld {
 			q := r.URL.Query()
 			if q.Get("list") == "search" {
 				json.NewEncoder(rw).Encode(map[string]any{"query": map[string]any{"search": []map[string]string{{"title": "List of national parks of Norland", "snippet": "all of them"}, {"title": "Norland", "snippet": "a country"}}}})
+				return
+			}
+			if q.Get("prop") == "coordinates" {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				w.placed = append(w.placed, q.Get("titles"))
+				var pages []string
+				for _, name := range strings.Split(q.Get("titles"), "|") {
+					pages = append(pages, `{"title": "`+name+`"`+map[bool]string{true: `, "coordinates": [` + w.places[name] + `]`}[w.places[name] != ""]+`}`)
+				}
+				fmt.Fprint(rw, `{"query": {"pages": [`+strings.Join(pages, ", ")+`]}}`)
 				return
 			}
 			var pages []map[string]any
@@ -613,16 +626,11 @@ func TestWhatAllPagesOfATableSay(t *testing.T) {
 	}
 }
 
-// From the message to the table with everything of the app's own between: the question how it's done, steps that are chats of
-// their own, the block's phases.
-func TestAMessageBecomesATable(t *testing.T) {
-	newTableWorld(t)
-	a, o := switchApp(t)
-	hydraLook = 5 * time.Millisecond
-	m := &tableModels{t: t, said: map[string][]hydraPrompt{}, by: map[string][]string{}}
+// speaks has them answer as the Ollama of this computer, by the words of each prompt.
+func (m *tableModels) speaks() func(said string) string {
 	var mu sync.Mutex
 	rows := map[string]string{} // by the lines a reading was asked with: its prompt, for when it's told what doesn't hold
-	o.answers = func(said string) string {
+	return func(said string) string {
 		q := hydraPrompt{Words: said, Phase: "rows"}
 		has := func(s string) bool { return strings.Contains(said, s) }
 		again := false
@@ -663,6 +671,16 @@ func TestAMessageBecomesATable(t *testing.T) {
 		}
 		return m.answer(hydraLane{}, q, said, again)
 	}
+}
+
+// From the message to the table with everything of the app's own between: the question how it's done, steps that are chats of
+// their own, the block's phases.
+func TestAMessageBecomesATable(t *testing.T) {
+	newTableWorld(t)
+	a, o := switchApp(t)
+	hydraLook = 5 * time.Millisecond
+	m := &tableModels{t: t, said: map[string][]hydraPrompt{}, by: map[string][]string{}}
+	o.answers = m.speaks()
 	gen := hydraSends(t, a, chatReq{Message: parkMessage})
 	s, r := hydraDone(t, a, gen.sessionID)
 	if r == nil || r.Kind != "hydra-table" || r.State != "done" || r.Title != "Parks of the north" || !strings.Contains(s.Messages[1].Content, "| Cedar Ridge National Park | 593.26 | 1932 | 4,984,525 (in 2025) |") {

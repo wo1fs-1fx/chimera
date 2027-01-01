@@ -40,6 +40,7 @@ type App struct {
 	gens        *GenManager
 	hydraGoing  sync.Map            // the chats whose run Chimera leads now (hydra_lead.go)
 	hydraPlaces func(ModelInfo) int // how many answers at once a model gives here, as a test wants it; nil: as it is
+	hydraLeadAs func(*hydraLead)    // a test gives every new lead its computers, and who speaks for them; nil: as they are
 	// how long the phases of long runs take (long_run.go)
 	runTimesOnce sync.Once
 	runTimesAll  *runTimes
