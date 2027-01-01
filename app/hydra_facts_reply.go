@@ -22,7 +22,7 @@ import (
 //
 // The chat keeps the line its model was told with the message (SessionMessage.OrchLine), and how the lists stood on the reply (SessionMessage.Orchestra), as
 // it does with an orchestrator's pieces (orchestra_chat.go). So what's true of those is true here: later messages are sent the line again, the chat has read
-// the web, and its model knows the file for its own. The lists' own chats show only through the reply, and go with it (chats).
+// the web, and its model knows the file for its own. The lists' own chats show only through the reply, and go with it (factsOf).
 
 // factsBegin has the model that builds hear what's being looked up, and its tools know of it. It gives the chat as the reply is to be sent it.
 func (g *GenManager) factsBegin(ctx context.Context, gen *generation, history []ChatMessage, run *engineRun) []ChatMessage {
@@ -134,7 +134,18 @@ func (gen *generation) factsLeft() {
 
 // ---------- what the chat keeps ----------
 
-// chats is the chats of a reply's own lists. They show nowhere but on it, so they're deleted with it.
+// factsOf is the chats with what was looked up for a reply of this chat. They show nowhere but on it, so they're deleted with it. (Another chat's stay that one's, as
+// with a run's steps: stepsOf.)
+func (a *App) factsOf(id string, m *SessionMessage) (chats []string) {
+	for _, c := range m.Orchestra.chats() {
+		if s, err := a.sessions.Get(c); err == nil && s.StepOf == id {
+			chats = append(chats, c)
+		}
+	}
+	return chats
+}
+
+// chats is the chats of a reply's own lists.
 func (w *OrchWork) chats() (ids []string) {
 	if w != nil {
 		for _, p := range w.Pieces {

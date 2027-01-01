@@ -751,6 +751,16 @@ func TestFactsGoWithTheirReply(t *testing.T) {
 		was = now
 	}
 
+	// A copy of the chat, made by hand: its lists are the other one's.
+	s, m = parks(chatReq{SessionID: s.ID, Regenerate: true, Model: "eyes:12b", Here: true, Hydra: true})
+	twin := *s
+	twin.ID = b.a.sessions.New().ID
+	must(t, b.a.sessions.Save(&twin))
+	must(t, b.a.deleteChat(twin.ID))
+	if now := m.Orchestra.chats(); len(now) != 1 || !slices.Equal(b.lists(), now) {
+		t.Errorf("a copy took them along: of %v there are %v", now, b.lists())
+	}
+
 	// Deleted while it's being written, with one list done and one going.
 	b.real, b.o.reply = false, nil
 	b.anew()

@@ -474,8 +474,8 @@ func (a *App) deleteChat(id string) error {
 			_ = a.tasks.Cancel(m.TaskID)
 		}
 	}
-	for _, m := range sess.Messages { // what was looked up for its replies shows nowhere else either (one that's still being written has just been told to stop, and has its lists stop)
-		for _, c := range m.Orchestra.chats() {
+	for i := range sess.Messages { // what was looked up for its replies shows nowhere else either (one that's still being written has just been told to stop, and has its lists stop)
+		for _, c := range a.factsOf(id, &sess.Messages[i]) {
 			_ = a.deleteChat(c)
 		}
 	}

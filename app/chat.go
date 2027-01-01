@@ -489,7 +489,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		} else if m.LongRun != nil {
 			steps = append(steps, g.app.stepsOf(sess.ID, m.LongRun)...)
 		} else {
-			steps = append(steps, m.Orchestra.chats()...)
+			steps = append(steps, g.app.factsOf(sess.ID, m)...)
 		}
 	}
 	req.Detail = g.app.detailNow(req, text) // the same from here to what it has made
