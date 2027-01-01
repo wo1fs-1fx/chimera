@@ -14,9 +14,9 @@ package main
 // nothing in it. A call that was cut off twice in a row, with nothing of that kind in between, has room made for it first, and a
 // third time it's over.
 //
-// What "Go on." gave a reply anew it has anew (limitsAnew). The line under the reply says how often it went on, and after what. It
-// happens goesMost times at most, never later than goesFor, and a reply that has gone on is over after goesEnd. One that goes in
-// circles still ends at once (after, in ollama_slips.go).
+// What "Go on." gave a reply anew it has anew (limitsAnew). The reply's note says how often it went on, and after what. It happens
+// goesMost times at most, never later than goesFor, and a reply that has gone on is over after goesEnd. One that goes in circles
+// still ends at once (after, in ollama_slips.go).
 
 import (
 	"fmt"
@@ -30,7 +30,7 @@ const (
 	goesMost = 4 // times one reply goes on,
 	lostMost = 2 // and times in a row for a call that was cut off, with nothing changed in between
 
-	// Why it did, for the line under the reply.
+	// Why it did, for the reply's note.
 	onSteps = "after %d steps"
 	onLost  = "after a call that was too long for its window"
 	onMade  = "after it had used up what one message may have made"
