@@ -509,6 +509,8 @@ type toolSet struct {
 	// lastSaved the files they saved since the call before (RunWith keeps them on the call).
 	jobs      *engineJobs
 	lastSaved map[string]string
+	// facts is what the other computers look up for this reply's page meanwhile (hydra_facts.go; nil: nothing).
+	facts *hydraFacts
 	// side is the step's calls that go at the same time as this one (engine_tools_together.go; nil: it goes by itself), and
 	// others what the reply keeps of its questions to other computers (engine_tools_ask_who.go).
 	side      *sideWork
@@ -800,7 +802,8 @@ func (v *flexBool) UnmarshalJSON(b []byte) error {
 }
 
 // run runs one call. It gives what goes back to the model, a line for the page, and whether the call failed.
-// From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back).
+// From tool set 12 on what has come back from the other computers meanwhile goes with it (engineJobs.back), and so does word of what they
+// looked up for its page, once all of it is there (hydraFacts.back).
 func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (string, string, bool) {
 	ts.now, ts.reached, ts.pastNow, ts.lastUndo, ts.lastFile, ts.lastSum = name, nil, false, "", "", ""
 	ts.stays, ts.given, ts.readNow, ts.anew, ts.partly, ts.webNow = false, nil, fileNow{}, false, false, false
@@ -841,7 +844,8 @@ func (ts *toolSet) run(ctx context.Context, name string, args json.RawMessage) (
 			shown += "; what " + andList(readers) + " found came with it"
 		}
 	}
-	return result, shown, bad
+	facts, says := ts.facts.back(ts)
+	return result + facts, shown + says, bad
 }
 
 // leftSome says whether a call that was stopped in the middle had done something by then: files moved or made, a

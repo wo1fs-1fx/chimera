@@ -244,12 +244,44 @@ check(p.thinking === 0 && p.replies === 0, `nothing of a reply that was stopped 
 put([user("go"), reply("", { status: "cancelled", rounds: [{ calls: [look] }, enoughRound] })]);
 p = page.chatParts(true, true);
 check(p.thinking === 64 && p.calls > 64 && p.replies === 64, `but what it did before: ${JSON.stringify(p)}`);
+// A call that was cut off is the same (ollama_goes_on.go): its line goes, without the thought or the words that came before it.
+const lostLine = "[Chimera: your last call was cut off: it was longer than the room you had left in your window.]", lostRound = { text: "Now I write it.", thinking: "Plan: a fox. ".repeat(90), pick_up: `${lostLine}\n\nWhat you had thought:\n\`\`\`\n${"Plan: a fox. ".repeat(90)}\n\`\`\``, calls: [] };
+h = page.roundHTML(lostRound, "c1");
+has(h, ["Its call to one of its tools was too long for its window and was cut off, so Chimera had it make that in parts", '<div class="round-text"><p>Now I write it.</p></div>', "Thought"], "a step whose call was cut off");
+put([user("go"), reply("It's there.", { rounds: [lostRound] })]);
+check(page.chatParts(true, true).thinking === Math.floor(lostLine.length / 3) + 64, `a call that was cut off counts as its line: ${page.chatParts(true, true).thinking}`);
+put([user("go"), reply("", { status: "cancelled", rounds: [lostRound] })]);
+p = page.chatParts(true, true);
+check(p.thinking === 0 && p.replies === 0, `nothing of a reply that was stopped there either: ${JSON.stringify(p)}`);
 // An answer that was gone over goes again with the line about it, till room is made of an earlier one's (twins_tools.go).
 const overRound = { thinking: "Hm. ".repeat(30), text: "The boat leaves at nine. ".repeat(20), pick_up: "[Chimera: before the person gets this, Remus has gone over it. He found one thing.]", calls: [] };
 const overTokens = Math.floor((overRound.thinking.length + overRound.text.length) / 3) + 64;
 put([user("go"), reply("Done.", { rounds: [overRound] })]);
 check(page.chatParts(true, true).thinking === overTokens + Math.floor(overRound.pick_up.length / 3) + 64, "an answer that was gone over counts with its line");
 check(page.chatLeftOut(undefined, true).thinking === overTokens, `and is left out where room is made: ${JSON.stringify(page.chatLeftOut(undefined, true))}`);
+// So does one that ended since it had used up what one message may have made (ollama_goes_on.go). Stopped right there, it goes without the line.
+const moreRound = { ...overRound, pick_up: "[Chimera: before the person gets this, go on with it: you can have as many pictures and models made again as this reply has had so far.]" };
+h = page.roundHTML(moreRound, "c1");
+has(h, ["It had used up what one message may have made, so Chimera let it have as much again", "The boat leaves at nine."], "a step that had used up what it may have made");
+check(!h.includes("Its page broke"), "not called a page that broke");
+put([user("go"), reply("Done.", { rounds: [moreRound] })]);
+check(page.chatParts(true, true).thinking === overTokens + Math.floor(moreRound.pick_up.length / 3) + 64, "its answer counts with its line");
+put([user("go"), reply("", { status: "cancelled", rounds: [moreRound, enoughRound] })]);
+p = page.chatParts(true, true);
+check(p.thinking === overTokens && p.replies === 64, `and alone when it was stopped there: ${JSON.stringify(p)}`);
+// So does one whose facts were looked over (hydra_facts_out.go), and what they came to is said: the page had none of them, or its model hadn't heard yet.
+const factsRound = (points) => ({ ...overRound, pick_up: `[Chimera: before the person gets this, its facts were looked over by a program.\n\n${points}]` });
+h = page.roundHTML(factsRound("1. The page doesn't load `facts.js`, where everything is.\n\n2. What the other computers looked up is all in `facts.js` now."), "c1");
+has(h, ["Its page didn't take what your other computers had looked up, so Chimera had it put that right", "The boat leaves at nine."], "a page that had none of its facts");
+h = page.roundHTML(factsRound("What the other computers looked up is all in `facts.js` now."), "c1");
+has(h, ["All that your other computers had looked up was there by then, so Chimera had it go over its page with that"], "a model that hadn't heard of them yet");
+check(!h.includes("Its page broke") && !h.includes("tried its page out"), "not called a page that broke");
+put([user("go"), reply("Done.", { rounds: [factsRound("x")] })]);
+check(page.chatParts(true, true).thinking === overTokens + Math.floor(factsRound("x").pick_up.length / 3) + 64, "its answer counts with its line");
+const leftRound = { pick_up: "[Chimera: that reply ended before you heard what the other computers had looked up. By then `facts.js` had parks: 5 rows.]", calls: [] };
+has(page.roundHTML(leftRound, "c1"), ["It ended before it heard what your other computers had looked up, so it hears that with your next message"], "one that ended first");
+put([user("go"), reply("", { status: "cancelled", rounds: [leftRound] })]);
+check(page.chatParts(true, true).thinking === Math.floor(leftRound.pick_up.length / 3) + 64, "and that line goes along, also of one that was stopped");
 put([user("go", { docs_line: "x".repeat(2998) })]);
 check(page.chatParts(false).mine === 1000 + 64, `the passages and pages a message went with count: ${page.chatParts(false).mine}`);
 put([]);

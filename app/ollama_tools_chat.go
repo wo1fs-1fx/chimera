@@ -332,11 +332,13 @@ func (g *GenManager) runTools(ctx context.Context, gen *generation, history []Ch
 	if made != nil {
 		made.ctx = ctx // Stop stops what it asked for, too
 	}
-	gen.tools.run.Watch = gen.thinks
+	gen.tools.run.Watch, gen.tools.run.Step = gen.thinks, gen.run != ""
 	history = g.orchestrate(ctx, gen, gen.tools.engine, history, &gen.tools.run) // its pieces first, when it has any (orchestra_chat.go)
+	history = g.factsBegin(ctx, gen, history, &gen.tools.run)                    // or what the other computers look up meanwhile (hydra_facts_reply.go)
 	final := g.app.engines.RunWith(ctx, gen.tools.engine, history, gen.tools.run, emit)
 	g.twinKeep(gen, final)
 	final = g.triedOver(ctx, gen, final) // hydra_tried.go
+	final = g.factsOver(ctx, gen, final)
 	final = g.orchestrated(ctx, gen, final)
 	if made != nil {
 		final = made.settle(ctx, final) // says who made what, once all of it is

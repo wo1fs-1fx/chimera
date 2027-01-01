@@ -107,10 +107,13 @@ func (l *hydraLead) table() hydraEnd {
 		return hydraEnd{Why: "It couldn't be said what goes into the table: " + err.Error()}
 	}
 	l.named(p.Title)
+	if l.waits != nil {
+		l.waits.plans(p)
+	}
 	l.asMeant(p)
 	r := l.newTable(p)
 	things, err := r.find()
-	if want := max(3, p.many/3); len(things) < want && !r.own && !errors.Is(err, errTableOffline) && !l.stopped() && time.Now().Before(r.until(.3)) {
+	if want := max(3, p.many/3); l.waits == nil && len(things) < want && !r.own && !errors.Is(err, errTableOffline) && !l.stopped() && time.Now().Before(r.until(.3)) {
 		// Hardly anything belongs in it: more likely than not the message was taken wrong.
 		log.Printf("hydra: only %d things for %q, so the plan is made once more", len(things), p.Row)
 		if again, bad := l.tablePlanned(tableTooFew(p, things)); bad == nil {
@@ -147,7 +150,14 @@ func whyOf(err error) string {
 }
 
 func (l *hydraLead) newTable(p *tablePlan) *tableRun {
-	return &tableRun{l: l, p: p, web: newTableWeb(l), began: time.Now(), time: tableTime(len(l.lanes()), l.req.Better), n: map[string]int{}, who: map[string]int{}}
+	r := &tableRun{l: l, p: p, web: l.web, began: time.Now(), time: tableTime(len(l.lanes()), l.req.Better), n: map[string]int{}, who: map[string]int{}}
+	if r.web == nil {
+		r.web = newTableWeb(l)
+	}
+	if l.waits != nil {
+		r.time = l.waits.time()
+	}
+	return r
 }
 
 // tableTooFew tells whoever says once more what goes into a table what came of it the first time.
@@ -240,7 +250,9 @@ func (r *tableRun) most(things []*tableThing) []*tableThing {
 // finish writes the last version, with a few sentences on what the table shows.
 func (r *tableRun) finish() hydraEnd {
 	l := r.l
-	r.oneColumn()
+	if l.waits == nil { // a page is being written for the columns there are
+		r.oneColumn()
+	}
 	in, out := r.rows()
 	in = r.chosen(in, &out)
 	if len(in) == 0 {
@@ -260,7 +272,9 @@ func (r *tableRun) finish() hydraEnd {
 			r.replies(reply)
 		}
 		r.first = append(r.unranked(in, out), r.checkFirst(in)...)
-		says = r.says(in)
+		if l.waits == nil { // nobody would read them
+			says = r.says(in)
+		}
 	}
 	_, reply := r.bring(says, true)
 	full, all := cellsOf(in)

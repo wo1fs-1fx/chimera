@@ -186,6 +186,67 @@ func TestThinkingEndsInACall(t *testing.T) {
 	}
 }
 
+// What a step has room for after thinking that was ended goes by what Ollama had counted of the chat, and by what came and went
+// since. By Chimera's own count, which is a rough one, files were cut off that would have fitted.
+func TestTheRoomAfterAnEndedThought(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	var rows strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&rows, "%d,%d,%d\n", i, i*7919%10007, i*104729%99991)
+	}
+	folder := chatFolderWith(t, map[string]string{"rows.csv": rows.String()})
+	const wrote = 20
+	reads := func(from, counted int) toolsReply {
+		r := callsTool("read_file", fmt.Sprintf(`{"path":"rows.csv","start_line":%d,"max_lines":2000}`, from))
+		r.lines[len(r.lines)-1] = endLineOf("stop", counted, wrote)
+		return r
+	}
+	thinks, done := mulls(toolsSay("Much later.")), toolsSay("It's all figures.")
+	var many []toolsReply // by Chimera's own count they fill the window twice
+	for i := range 16 {
+		many = append(many, reads(1+i*1000, 9000+i*4500))
+	}
+	refused := toolsReply{status: 400, err: "the request exceeds the available context size, try increasing it"}
+	for name, c := range map[string]struct {
+		next    []toolsReply
+		counted int // what Ollama counted for the last request that it gave a count for
+	}{
+		"after a file":                  {[]toolsReply{reads(1, 9000), reads(2001, 15000), thinks, done}, 15000},
+		"after two thoughts":            {[]toolsReply{reads(1, 9000), thinks, reads(2001, 15000), thinks, done}, 15000},
+		"after many files":              {append(many, thinks, done), 76500},
+		"after room was made":           {[]toolsReply{reads(1, 120000), refused, thinks, done}, 120000},
+		"after a call that wasn't read": {[]toolsReply{reads(1, 9000), {status: 500, err: "error parsing tool call: raw='{', err=unexpected end of JSON input"}, thinks, done}, 9000},
+		"after it was asked to end":     {[]toolsReply{reads(1, 9000), reads(1, 10000), reads(1, 11000), reads(1, 12000), thinks, done}, 12000},
+	} {
+		o.next(c.next...)
+		_, reply := sayAndKeep(t, a, chatReq{Message: "What's in rows.csv?", Model: "eyes:12b", Here: true, Folder: folder, ToolsOn: true})
+		reqs, _, left := o.got()
+		if left != 0 || reply.Content != "It's all figures." || reply.Status != "" || strings.Contains(reply.Note, "never answered") {
+			t.Errorf("%s: %d replies left, %q, note %q", name, left, reply.Content, reply.Note)
+			continue
+		}
+		last, sent := reqs[len(reqs)-1], msgsOf(reqs[len(reqs)-1])
+		want := int(optNum(last, "num_ctx")) - 512 - c.counted - wrote
+		for i := len(sent) - 1; sent[i]["role"] != "assistant"; i-- { // what came after that request, as it was sent
+			if want -= estimateTokens(sent[i]["content"].(string)); sent[i]["role"] == "tool" {
+				want -= 16
+			}
+		}
+		if got := int(optNum(last, "num_predict")); got != want {
+			t.Errorf("%s: room for %d tokens, not %d", name, got, want)
+		}
+		if thought := reply.Rounds[len(reply.Rounds)-1].Thinking; !strings.Contains(lastOf(last), strings.TrimSpace(thought)) {
+			t.Errorf("%s: what it had thought didn't go along whole", name)
+		}
+		for i, r := range c.next {
+			if r.err == refused.err && optNum(reqs[i+1], "num_predict") < optNum(reqs[i], "num_predict")+1000 {
+				t.Errorf("%s: room for %v tokens before, and %v after", name, optNum(reqs[i], "num_predict"), optNum(reqs[i+1], "num_predict"))
+			}
+		}
+	}
+}
+
 // The first step in an open program, where two minutes of planning showed nothing, is held to it too.
 func TestThinkingEndsInBlender(t *testing.T) {
 	o := newToolsOllama(t)

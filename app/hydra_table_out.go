@@ -467,6 +467,9 @@ func (r *tableRun) bring(says []string, final bool) (rows int, reply string) {
 	if len(in) == 0 {
 		return 0, ""
 	}
+	if r.l.waits != nil {
+		r.l.waits.brings(r, in)
+	}
 	page, err := r.page(in, out, says, final)
 	if err != nil {
 		log.Printf("hydra: a table couldn't be written: %v", err)

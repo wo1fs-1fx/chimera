@@ -144,7 +144,8 @@ type SessionMessage struct {
 
 	// An orchestrator's reply (orchestra_chat.go): the pieces that were made for it first, with the files they left. On
 	// the message it answers: what came back of them and the prompt it was built from, sent after everything else on every
-	// later turn of a model with tools.
+	// later turn of a model with tools. Or what other computers looked up for its page, and what it was told of that
+	// (hydra_facts_reply.go).
 	Orchestra *OrchWork `json:"orchestra,omitempty"`
 	OrchLine  string    `json:"orch_line,omitempty"`
 

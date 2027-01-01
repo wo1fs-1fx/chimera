@@ -209,7 +209,7 @@ same(helperRows(live).jobs.map((j) => [j.name, j.state, j.device]), [["terrain",
 same(helperRows({ ...live, status: "done" }).jobs.map((j) => j.state), ["ended", "ended"], "a finished reply goes by its rounds alone, and what they left working wasn't waited for");
 check(helpersHTML({ ...live, status: "done" }).includes("2 not waited for") && helpersHTML({ ...live, status: "done" }).includes("still working when the reply ended"), "and says so");
 check(helpersHTML({ ...live, status: "done" }).includes("still waiting when the reply ended"), "one no computer had taken was still waiting, not working");
-same(helperRows({ role: "assistant", rounds: [{ calls: [{ name: "read_file", args: {}, result: "x" }] }] }), { jobs: [], asks: [], makers: [] }, "a reply that handed nothing over");
+same(helperRows({ role: "assistant", rounds: [{ calls: [{ name: "read_file", args: {}, result: "x" }] }] }), { jobs: [], asks: [], makers: [], facts: [] }, "a reply that handed nothing over");
 
 // While the reply is written each row has its computer's mark, which turns into what it does right now (helper_now.go's
 // words for it, drawn by marks.js); after, a still one of how it ended.
@@ -269,6 +269,44 @@ const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)
   check(rowOf(now, "maker:FX2").top.includes("1 made, 1 failed") && rowOf(now, "maker:FX2").top.includes("3D shape of lantern"), "beside what it made: " + rowOf(now, "maker:FX2").top);
   const over = helpersHTML({ role: "assistant", status: "", makers: some.map((k) => ({ ...k, over: true })) });
   same([shows(over, "maker:FX1"), says(over, "maker:FX1"), rowOf(over, "maker:FX1").top.includes('<span class="hl-does">Picture of key and 3D shape of key</span>'), /class="helper st-failed" data-helper="maker:FX1"/.test(over)], ["still: failed", "not done · 1 min 35 s", true, true], "one that made nothing at all wasn't done: " + rowOf(over, "maker:FX1").top);
+}
+
+// What other computers look up for a page while it's written (hydra_facts_reply.go): a row for each list, with who is at it, how far it is, a clock
+// while it's going, and the way to all of it.
+{
+  const now = Date.now(), list = (more) => ({ id: "parks", title: "parks", chat: "c9", state: "working", by: ["Desk", "Attic"], says: "looking things up", began: now - 95e3, files: { "facts.js": "ab" }, ...more });
+  const state = (h, key) => rowOf(h, key).top.match(/<span class="hl-state"[^>]*>([^<]*)</)[1]; // with a clock or without
+  const t = (pieces, status = "pending", more = {}) => helpersHTML({ role: "assistant", status, orchestra: { web: true, pieces }, ...more });
+  let h = t([list(), list({ id: "reserves", title: "reserves", chat: "c10", state: "waiting", by: [], says: "its turn comes after the other list" })]);
+  let a = rowOf(h, "facts:parks"), b = rowOf(h, "facts:reserves");
+  same([shows(h, "facts:parks"), state(h, "facts:parks"), shows(h, "facts:reserves"), state(h, "facts:reserves")], ["facts:parks searching", "looking things up · 1 min", "facts:reserves at rest", "waiting"], "one at work, with its clock, and one that waits");
+  check(a.top.includes('<b class="hl-who">Desk and Attic</b>') && a.top.includes('<span class="hl-does">Facts about the parks</span>') && !a.top.includes("hl-fact") && a.top.includes(`data-began="${now - 95e3}"`), "who is at it, and what it is: " + a.top);
+  check(b.top.includes('<b class="hl-who">Any computer</b>') && b.top.includes('<span class="hl-fact">its turn comes after the other list</span>') && b.top.includes(chi("hourglass-small", "hl-dev")), "nobody yet: " + b.top);
+  check(a.more.includes("In <code>facts.js</code>, beside the page") && a.more.includes('<button type="button" class="link small" data-lr-run="c9">Open all of it, with the words each value was taken from</button>') && b.more.includes('data-lr-run="c10"'), "and where all of it is: " + a.more);
+  check(said(h).includes("2 lists of facts on Desk, Attic · 1 working, 1 waiting"), "the panel's head: " + said(h).slice(0, 200));
+  check(h.slice(h.indexOf('data-helper="facts:parks"')).split(">")[0].includes(`--h:${mixHue(helperHue("Desk", ""), 0)};`), "in the color of the one that did most");
+  check(["Desk", "Attic"].every((d) => h.slice(0, h.indexOf("data-helper=")).includes(`<span class="hl-who" style="--h:${mixHue(helperHue(d, ""), 0)};`)) && helperHue("Desk", "") !== helperHue("Attic", ""), "and each computer in its own in the head: " + h.slice(0, 500));
+  h = t([list({ says: "9 rows so far" })]);
+  check(rowOf(h, "facts:parks").top.includes('<span class="hl-fact">9 rows so far</span>') && state(h, "facts:parks") === "looking things up · 1 min", "how far it is: " + rowOf(h, "facts:parks").top);
+  const over = [list({ state: "done", says: "67 of 80 values", began: 0, secs: 372 }), list({ id: "kings", title: "kings", state: "nothing", says: "no page was found for <any> of them", began: 0, secs: 60 }), list({ id: "towers", title: "towers", state: "stopped", says: "15 of 25 values, then it was stopped", began: 0, secs: 30 })];
+  for (const status of ["pending", ""]) {
+    h = t(over, status);
+    same(["facts:parks", "facts:kings", "facts:towers"].map((k) => state(h, k)), ["done · 6 min 12 s", "nothing found · 1 min", "stopped · 30 s"], `how each ended, the reply ${status || "over"}`);
+    check(rowOf(h, "facts:parks").top.includes('<span class="hl-fact">67 of 80 values</span>') && rowOf(h, "facts:towers").top.includes("15 of 25 values, then it was stopped") && !h.includes("data-began"), "and with how much: " + rowOf(h, "facts:parks").top);
+    a = rowOf(h, "facts:kings");
+    check(!a.top.includes("hl-fact") && a.more.includes('<div class="hl-label">Why not</div><pre class="hl-why">no page was found for &lt;any&gt; of them</pre>') && !a.more.includes("beside the page") && a.more.includes("Open all of it"), "why nothing was found: " + a.top + a.more);
+    check(said(h).includes("3 lists of facts on Desk, Attic · 1 done, 1 not done, 1 stopped"), "counted: " + said(h).slice(0, 200));
+  }
+  // Chimera was closed while they were at it: nobody is at it any more.
+  h = t([list({ says: "9 rows so far" })], "error");
+  check(state(h, "facts:parks") === "stopped" && !h.includes("data-began") && rowOf(h, "facts:parks").top.includes("9 rows so far") && said(h).includes("1 stopped"), "a reply that broke off: " + rowOf(h, "facts:parks").top);
+  // An orchestrator's pieces have no chat and no row, and a name is only words.
+  same(helperRows({ role: "assistant", orchestra: { pieces: [{ id: "a", title: "a", state: "done" }] } }).facts, [], "a piece without a chat of its own");
+  h = t([list({ title: "<img src=x>", by: ["<b>"], chat: '"><script>' })]);
+  check(!/<img|<script|<b>"/.test(h) && h.includes("Facts about the &lt;img src=x&gt;") && h.includes('data-lr-run="&quot;&gt;&lt;script&gt;"'), "nothing of it is a tag: " + h);
+  // Beside whatever else its computers did for it.
+  h = t([list()], "pending", { rounds: [{ calls: [{ name: "start_jobs", args: { jobs: [{ name: "sky", task: "Paint the sky" }] }, result: "1 job is started. Each computer does one at a time:\n- sky: Loft is working on it (0 s so far)" }] }] });
+  check(said(h).includes("1 job and 1 list of facts on Loft, Desk, Attic · 2 working") && h.indexOf("facts:parks") < h.indexOf("job:sky"), "beside a job: " + said(h).slice(0, 200));
 }
 
 // Colors (the user's ask, Dec 21 2026): the context grid's but the skills' and the tool calls', one a computer, another

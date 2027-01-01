@@ -6,6 +6,7 @@ package main
 // a reply still ends well: a call written into its words is taken for the call it is (writtenCalls), one asked for
 // again with nothing changed since isn't run again, an empty reply is asked for once more, one that's going in
 // circles is asked for its last word without tools, and a chat Ollama says is too long goes once more, shorter.
+// A long job that gets somewhere goes on instead (ollama_goes_on.go).
 // Wrong names and values in a call's arguments are read as they were meant for every model (readArgs).
 
 import (
@@ -22,7 +23,7 @@ import (
 )
 
 const (
-	loopRounds  = 60 // the most rounds one reply goes
+	loopRounds  = 60 // the most rounds one reply goes, or goes on for (ollama_goes_on.go)
 	loopNowhere = 3  // rounds in a row whose calls came to nothing new
 	loopErrors  = 6  // rounds in a row in which every call went wrong
 )
@@ -38,7 +39,8 @@ type ollamaLoop struct {
 	fresh   bool     // this round had a call that was run
 	good    bool     // and one that went well
 	last    bool     // it was asked for its last word: no more tools
-	why     string   // for the person: why it was
+	why     string   // for the person: why it was,
+	says    string   // and how the status line begins then
 	cutAt   int      // how many rounds there were when what's sent was last cut
 	asked   string   // the person's newest message
 	web     bool     // it can look things up on the web
@@ -55,6 +57,16 @@ type ollamaLoop struct {
 	refused bool     // the person said no to something it asked for
 	unread  int      // calls Ollama couldn't read that it was asked for again
 	program *programLoop
+
+	// Going on where it would have stopped (ollama_goes_on.go): when the reply began, the rounds there were when it last did and the
+	// calls since that brought it further, the calls that were cut off in a row, what the files it wrote have held, why it went on,
+	// and what gives it its limits anew.
+	began       time.Time
+	from, newer int
+	lost        int
+	sums        map[string]bool
+	on          []string
+	anew        func()
 }
 
 type pastCall struct {
@@ -89,7 +101,7 @@ func newOllamaLoop(spec EngineSpec, asked string, tools ...string) *ollamaLoop {
 	l := &ollamaLoop{name: spec.Name, past: map[string]pastCall{}, cutAt: -1, asked: asked, web: slices.Contains(tools, "web_search"), paints: slices.Contains(tools, "make_assets"),
 		does:  whatsAskedFor(asked, func(n string) bool { return slices.Contains(tools, n) }),
 		moves: strings.HasSuffix(callAskedFor(asked, func(string) bool { return true }), "organize_files"),
-		wants: asksForChange(asked), program: newProgramLoop(asked, tools)}
+		wants: asksForChange(asked), program: newProgramLoop(asked, tools), began: time.Now(), sums: map[string]bool{}}
 	l.madeUp = ofMadeUp(asked) && l.does.call == "" && !l.wants
 	return l
 }
@@ -217,8 +229,8 @@ func (l *ollamaLoop) did(c ToolCall) {
 			}
 			if c.Name == "run_script" {
 				l.ran++
-			} else {
-				l.made++
+			} else if l.made++; l.isNew(c) {
+				l.newer++
 			}
 		} else if l.saw++; c.Name == "read_file" {
 			var a struct{ Path string }
@@ -267,8 +279,8 @@ func (l *ollamaLoop) forget() {
 const lastWordMark = "[Chimera: no more tools in this reply"
 
 // after is told of each round of calls, and gives the line that ends the reply when it's getting nowhere ("" when it
-// may go on).
-func (l *ollamaLoop) after() string {
+// may go on). roomy says whether its window still has working room.
+func (l *ollamaLoop) after(roomy bool) string {
 	if l == nil {
 		return ""
 	}
@@ -283,7 +295,7 @@ func (l *ollamaLoop) after() string {
 	} else {
 		l.errors++
 	}
-	l.fresh, l.good = false, false
+	l.fresh, l.good, l.says = false, false, "It's going in circles"
 	told := ""
 	switch {
 	case l.last:
@@ -293,9 +305,14 @@ func (l *ollamaLoop) after() string {
 	case l.errors >= loopErrors:
 		l.why = fmt.Sprintf("The last %d things %s tried all went wrong", loopErrors, l.name)
 		told = fmt.Sprintf("the last %d things you tried all went wrong", loopErrors)
-	case l.rounds >= loopRounds:
-		l.why = fmt.Sprintf("%s had gone back to its tools %d times", l.name, loopRounds)
-		told = fmt.Sprintf("you've gone back to them %d times", loopRounds)
+	case l.wentOn() && time.Since(l.began) >= goesEnd:
+		l.why, l.says, told = l.name+" had worked at it for two hours", "It has worked at it for two hours", "you've worked at it for two hours"
+	case l.rounds-l.from >= loopRounds:
+		if roomy && l.goesOn(fmt.Sprintf(onSteps, l.rounds)) {
+			return ""
+		}
+		l.why = fmt.Sprintf("%s had gone back to its tools %d times", l.name, l.rounds)
+		told = fmt.Sprintf("you've gone back to them %d times", l.rounds)
 	default:
 		return ""
 	}
@@ -306,22 +323,25 @@ func (l *ollamaLoop) after() string {
 // over says whether the reply was asked for its last word.
 func (l *ollamaLoop) over() bool { return l != nil && l.last }
 
-// notes are the reply's notes as it ends: that it was asked for its last word, and why its last request (part) was
-// cut off, if it was. most is the longest reply set in Settings, and written the tokens this one took.
+// notes are the reply's notes as it ends: that it went on where it would have stopped, that it was asked for its last word, and why
+// its last request (part) was cut off, if it was. most is the longest reply set in Settings, and written the tokens this one took.
 func (l *ollamaLoop) notes(part enginePart, most, written int) []string {
 	if l == nil {
 		return nil
 	}
 	var out []string
+	if n := len(l.on); n > 0 {
+		out = append(out, "Chimera had it go on "+map[bool]string{true: "once", false: fmt.Sprintf("%d times", n)}[n == 1]+" where it would have stopped: "+andList(slices.Compact(slices.Clone(l.on)))+".")
+	}
 	if l.last {
 		out = append(out, l.why+", so Chimera had it stop and answer with what it had. Look at what it did before you count on it.")
 	}
 	if part.finish == "length" && part.prompt+part.completion > 0 {
-		words, thought := strings.TrimSpace(part.content) != "", strings.TrimSpace(part.thinking) != ""
-		if !words && !thought { // a call that's cut off is thrown away, without a word
+		lost := part.lostCall() // a call that's cut off is thrown away, without a word
+		if lost && (most <= 0 || written < most-16) {
 			out = append(out, l.name+" ran out of room while it was writing a call to one of its tools, so that call was lost. Ask it to go on, in smaller steps.")
 		} else {
-			out = append(out, cutNote(!words, most, written))
+			out = append(out, cutNote(!lost && strings.TrimSpace(part.content) == "", most, written))
 		}
 	}
 	if l.program.claimsStill(part.content, l.made > 0) {
@@ -831,7 +851,8 @@ func (l *ollamaLoop) mayCut(rounds int) bool {
 }
 
 // cutNewest is rounds with what the newest one's calls gave cut to a third, for a window that's fuller than Chimera
-// counted (a table of figures takes a token for each digit). It gives about how many tokens that saves.
+// counted (a table of figures takes a token for each digit). What came back from the other computers with one stays whole:
+// it's said only once. It gives about how many tokens that saves.
 func cutNewest(rounds []ToolRound) ([]ToolRound, int) {
 	if len(rounds) == 0 {
 		return rounds, 0
@@ -841,10 +862,14 @@ func cutNewest(rounds []ToolRound) ([]ToolRound, int) {
 	last.Calls = slices.Clone(last.Calls)
 	saved := 0
 	for i, c := range last.Calls {
-		if len(c.Result) <= 2*compactKeep {
+		own, back, has := strings.Cut(c.Result, jobsBackHead)
+		if len(own) <= 2*compactKeep {
 			continue
 		}
-		short := cutAtLine(c.Result, len(c.Result)/3) + "\n[Chimera: cut here: it didn't fit in your window. Ask for less at a time.]"
+		short := cutAtLine(own, len(own)/3) + "\n[Chimera: cut here: it didn't fit in your window. Ask for less at a time.]"
+		if has {
+			short += jobsBackHead + back
+		}
 		saved += estimateTokens(c.Result) - estimateTokens(short)
 		last.Calls[i].Result = short
 	}

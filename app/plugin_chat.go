@@ -54,6 +54,7 @@ func (a *App) headRunsHere(id string) bool {
 
 // runPlugin answers a message with a Head. img is nil for a request made of words alone.
 func (g *GenManager) runPlugin(gen *generation, req chatReq, text string, img *SessionFile, data []byte, picked *pluginChoice) {
+	gen.factsLeft() // a Head makes it, and no page that facts would go into
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	gen.mu.Lock()

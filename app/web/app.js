@@ -2945,6 +2945,33 @@ function pagesHTML(m, held = "") {
 <div class="pagefile-head"><span class="pagefile-name">${esc(p.path)}</span><span class="fine"${tip}>${what}</span><span class="grow"></span>${ask ? `<button type="button" class="btn small quiet" data-code-act="preview"${tip}>Show it</button>` : ""}</div></div>`;
   }).join("");
 }
+// A reply's page is shown once it's done, and one that goes on by itself may take two hours (ollama_goes_on.go). So once it has gone on,
+// a link beside the status line opens the page as it is in the folder by then: in the reply it would be drawn anew with every word. Of
+// several pages it's the first that it wrote, since what comes after is mostly a copy to test with, and never a template, which isn't a page yet.
+const wentOn = (m) => manySteps(m) || (m.rounds || []).some((r) => /^\[Chimera: (?:your last call was cut off|before the person gets this, go on with it)/.test(r.pick_up || ""));
+function pageSoFar(m) {
+  const pages = m.status === "pending" && wentOn(m) ? pagesWritten(m).filter((p) => !/template/i.test(p.path)) : [];
+  return (pages.find((p) => p.wrote) || pages[0] || { path: "" }).path;
+}
+async function syncSoFar(el, m) {
+  const a = $(".so-far", el), at = m.status === "pending" ? (m.rounds || []).length : -1;
+  if (!a || a._at === at) return; // looked at with each step, not with each word
+  a._at = at;
+  const page = pageSoFar(m);
+  if (a._page !== page) { a._page = page; setProp(a, "hidden", true); }
+  if (!page || a._asks) return;
+  a._asks = true;
+  try { // Chimera keeps the newest 40 such addresses, and each look a model takes at its page needs one: so is this one still there?
+    if (!a.hidden && (await fetch(a.href, { method: "HEAD" })).ok) return;
+    const r = await api("POST", "/api/preview", { session_id: m._session || chat.current || "", path: page });
+    if (a._page !== page) return;
+    const held = afterWeb(el, m); // as Show it says under a reply
+    if (held) setProp(a, "title", heldTip(held));
+    setAttr(a, "href", r.url);
+    setProp(a, "hidden", false);
+  } catch { if (a._page === page) a._page = ""; } // it's asked for again with the next step
+  finally { a._asks = false; }
+}
 // What a page shown in Chimera may use besides scripts. (The stars: such a page has no address of its own, and
 // Safari and Chimera's window on a Mac give a feature named without one only to the frame's address, so a game's
 // own full-screen button did nothing there.)
@@ -3414,7 +3441,7 @@ function messageEl(m, idx) {
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="helpers" hidden></div>
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="writer" hidden><canvas class="mk" data-mk="writer" aria-hidden="true"></canvas></span><span class="room-anim" hidden></span><div class="meta"></div><button type="button" class="btn small answer-now" data-msg-act="answer-now" hidden title="End its thinking here: it goes on from what it has worked out">Answer now</button></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="writer" hidden><canvas class="mk" data-mk="writer" aria-hidden="true"></canvas></span><span class="room-anim" hidden></span><div class="meta"></div><button type="button" class="btn small answer-now" data-msg-act="answer-now" hidden title="End its thinking here: it goes on from what it has worked out">Answer now</button><a class="btn small quiet so-far" target="_blank" rel="noopener noreferrer" hidden title="The page it's working on, as it is in this chat's folder now. Open it again later to see what has changed.">Open the page so far</a></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="bymodel" hidden title="Send this message once more, to a model this time and to no tool. What the tool made stays here.">Have a model do it</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="plan" hidden title="Drag the plan's steps about: the model is told what you changed">Change it as a drawing</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
@@ -3746,6 +3773,8 @@ function helperRows(m) {
       }
     }
   }
+  // What was looked up for its page meanwhile (hydra_facts_reply.go), a list each, with a chat that has all of it.
+  const facts = ((m && m.orchestra && m.orchestra.pieces) || []).filter((p) => p.chat).map((p) => ({ id: p.id, name: p.title || p.id, chat: p.chat, by: p.by || [], state: p.state, says: p.says || "", began: p.began || 0, secs: p.secs || 0, file: Object.keys(p.files || {})[0] || "" }));
   if (m && m.status !== "pending") { // the reply is over: a job its last word left working wasn't waited for
     for (const [name, j] of jobs) if (j.state === "running" || j.state === "waiting") jobs.set(name, { ...j, state: "ended" });
   }
@@ -3757,7 +3786,7 @@ function helperRows(m) {
     }
     for (const a of m._asks || []) asks.push({ ...a, who: a.device, secs: 0, error: false, answer: "", why: "", pending: !a.over });
   }
-  return { jobs: [...jobs.values()], asks, makers: (m && m.makers) || [] };
+  return { jobs: [...jobs.values()], asks, makers: (m && m.makers) || [], facts };
 }
 
 // withAsking is the questions a reply has open (_asks) with what's new of one of them: several go at the same time, each known by
@@ -3772,9 +3801,14 @@ function withAsking(asks, a) {
 
 // rowHue is the color of a job's or a question's row: its helper's, "" for one no computer has yet.
 const rowHue = (x) => (/^(a free computer|another computer)$/.test(x.device || "") ? "" : helperHue(x.device || x.asked, x.model || x.askedModel));
-const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks, ...rows.makers.map((k) => ({ device: k.on }))].map(rowHue).filter(Boolean))];
+const factHelpers = (rows) => rows.facts.flatMap((f) => f.by).map((device) => ({ device }));
+const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks, ...rows.makers.map((k) => ({ device: k.on })), ...factHelpers(rows)].map(rowHue).filter(Boolean))];
 
 const HELPER_STATE = { running: "working", done: "done", failed: "not done", waiting: "waiting", ended: "still working when the reply ended" };
+// How a list that's looked up stands (factNow in hydra_facts.go): its row's kind, and the words for it. One that was still going when its reply
+// broke off, and Chimera with it, was stopped as well.
+const FACT_STATE = { planning: ["running", "getting ready"], working: ["running", "looking things up"], waiting: ["waiting", "waiting"], done: ["done", "done"], nothing: ["failed", "nothing found"], stopped: ["ended", "stopped"] };
+const factState = (f, live) => { const s = FACT_STATE[f.state] || FACT_STATE.stopped; return live || s[0] === "done" || s[0] === "failed" ? s : FACT_STATE.stopped; };
 // What one at work does at this moment (helper_now.go), as its row says it; its mark turns into an icon for it (marks.js).
 const HELPER_DOING = { reading: "reading", thinking: "thinking", writing: "writing", drawing: "drawing", modeling: "making 3D", checking: "being checked", fixing: "fixing", searching: "looking things up", trying: "trying it out" };
 
@@ -3801,7 +3835,7 @@ function helperWho(device, model) {
 // else about it shows when it's opened. While the reply is being written (x.live) each has its computer's mark,
 // which moves and turns into an icon for what it's doing (marks.js); after, that stands still, as it ended.
 function helperRowHTML(key, st, hue, w, x, answer) {
-  const { name = "", words = "", fact = "", facts = "", task = "", does = "", why = "", walk = "", memory = "", live = false, doing = "", began = 0 } = x;
+  const { name = "", words = "", fact = "", facts = "", task = "", does = "", why = "", walk = "", memory = "", live = false, doing = "", began = 0, run = "" } = x;
   let h = `<details class="helper st-${st}" data-helper="${esc(key)}"${hue ? ` style="${hueVars(hue)}"` : ""}><summary>${chi(w.icon, "hl-dev")}`
     + `<span class="hl-top"><b class="hl-who">${esc(w.who)}</b>${w.model ? `<span class="hl-model">${esc(w.model)}</span>` : ""}</span>`
     + `<span class="hl-state"${began ? ` data-began="${+began}" data-say="${esc(words)}"` : ""}>${esc(began ? helperClock(words, began) : words)}</span>`
@@ -3809,6 +3843,7 @@ function helperRowHTML(key, st, hue, w, x, answer) {
     + `<span class="hl-does">${esc(does || jobDoes(task, name || "A question"))}</span>`
     + (name || fact ? `<span class="hl-fact">${name ? `<span class="hl-name">${esc(name)}</span>` : ""}${name && fact ? " · " : ""}${toolLineHTML(fact)}</span>` : "") + "</summary>";
   if (facts) h += `<div class="hl-facts">${toolLineHTML(facts)}</div>`;
+  if (run) h += `<div class="hl-facts"><button type="button" class="link small" data-lr-run="${esc(run)}">Open all of it, with the words each value was taken from</button></div>`; // (long-run.js opens it)
   if (task) h += `<div class="hl-label">The job</div><pre class="hl-task">${esc(task)}</pre>`;
   if (why) h += `<div class="hl-label">Why not</div><pre class="hl-why">${esc(why)}</pre>`;
   if (walk) h += `<div class="hl-label">Its page, walked through</div><pre class="hl-walk">${esc(walk)}</pre>`;
@@ -3819,19 +3854,21 @@ function helperRowHTML(key, st, hue, w, x, answer) {
 
 function helpersHTML(m, rows = helperRows(m)) {
   const { jobs, asks, makers } = rows, live = m.status === "pending";
-  const devs = [...new Set([...jobs.map((j) => j.device), ...asks.map((a) => a.device), ...makers.map((k) => k.on)].filter((d) => d && !/^(a free computer|another computer)$/.test(d)))];
-  const done = jobs.filter((j) => j.state === "done").length + asks.filter((a) => a.answer || a.over).length;
-  const working = jobs.filter((j) => j.state === "running").length + asks.filter((a) => a.pending).length;
+  const facts = rows.facts.map((f) => { const [st, words] = factState(f, live); return { ...f, st, words }; });
+  const devs = [...new Set([...jobs.map((j) => j.device), ...asks.map((a) => a.device), ...makers.map((k) => k.on), ...facts.flatMap((f) => f.by)].filter((d) => d && !/^(a free computer|another computer)$/.test(d)))];
+  const done = jobs.filter((j) => j.state === "done").length + asks.filter((a) => a.answer || a.over).length + facts.filter((f) => f.st === "done").length;
+  const working = jobs.filter((j) => j.state === "running").length + asks.filter((a) => a.pending).length + facts.filter((f) => f.st === "running").length;
   const made = makers.reduce((n, k) => n + (k.made || []).length, 0), making = makers.filter((k) => live && k.doing).length;
-  const failed = jobs.filter((j) => j.state === "failed").length + asks.filter((a) => a.error).length;
-  const waiting = jobs.filter((j) => j.state === "waiting").length;
+  const failed = jobs.filter((j) => j.state === "failed").length + asks.filter((a) => a.error).length + facts.filter((f) => f.st === "failed").length;
+  const waiting = jobs.filter((j) => j.state === "waiting").length + facts.filter((f) => f.st === "waiting").length;
   const parts = [];
   if (jobs.length) parts.push(plural(jobs.length, "job"));
   if (asks.length) parts.push(plural(asks.length, "question"));
   if (makers.length) parts.push("pictures and models");
+  if (facts.length) parts.push(plural(facts.length, "list of facts", "lists of facts"));
   // Each computer's name in its color (the first of them, where it has two models at work).
   const hueOf = new Map();
-  for (const x of [...jobs, ...asks, ...makers.map((k) => ({ device: k.on }))]) if (x.device && !hueOf.has(x.device)) hueOf.set(x.device, rowHue(x));
+  for (const x of [...jobs, ...asks, ...makers.map((k) => ({ device: k.on })), ...factHelpers(rows)]) if (x.device && !hueOf.has(x.device)) hueOf.set(x.device, rowHue(x));
   let sum = esc(listWords(parts)) + (devs.length ? ` on ${devs.map((d) => (hueOf.get(d) ? `<span class="hl-who" style="${hueVars(hueOf.get(d))}">${esc(d)}</span>` : esc(d))).join(", ")}` : "");
   const st = [];
   if (done) st.push(`${done} done`);
@@ -3841,8 +3878,16 @@ function helpersHTML(m, rows = helperRows(m)) {
   if (failed) st.push(`${failed} not done`);
   const ended = jobs.filter((j) => j.state === "ended").length;
   if (ended) st.push(`${ended} not waited for`);
+  const stopped = facts.filter((f) => f.st === "ended").length;
+  if (stopped) st.push(`${stopped} stopped`);
   if (st.length) sum += esc(" · " + st.join(", "));
   let h = `<div class="helpers-head">${chi("pool")}<b>Helpers</b><span class="helpers-sum">${sum}</span></div>`;
+  for (const f of facts) { // what's looked up for its page: one computer or several for each list, the one that did most first
+    const w = f.by.length ? { ...helperWho(f.by[0], ""), who: listWords(f.by) } : { icon: "hourglass-small", who: "Any computer", model: "" };
+    const says = f.says === f.words ? "" : f.says, none = f.st === "failed";
+    h += helperRowHTML("facts:" + f.id, f.st, rowHue({ device: f.by[0] }), w, { words: f.words + (f.secs >= 1 ? ` · ${fmtDur(f.secs)}` : ""), does: `Facts about the ${f.name}`, fact: none ? "" : says,
+      facts: f.file && !none ? `In \`${f.file}\`, beside the page` : "", why: none ? says : "", live, doing: "searching", began: f.st === "running" ? f.began : 0, run: f.chat }, "");
+  }
   for (const j of jobs) {
     // One no computer has yet: whom it's for, or that it waits for any of them.
     const taken = j.device && j.device !== "a free computer";
@@ -3884,7 +3929,7 @@ function fillHelpers(el, m) {
   const box = $(".helpers", el);
   if (!box) return;
   const rows = helperRows(m);
-  const any = rows.jobs.length || rows.asks.length || rows.makers.length;
+  const any = rows.jobs.length || rows.asks.length || rows.makers.length || rows.facts.length;
   box.hidden = !any;
   if (!any) { box.innerHTML = ""; box._key = ""; return; }
   const hues = rowHues(rows), key = JSON.stringify(rows) + "|" + m.status + "|" + hues.join();
@@ -3966,15 +4011,20 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: that was enough thinking for this step") ? "It had thought for long enough, so Chimera had it go on from what it had worked out"
       : String(r.pick_up).startsWith("[Chimera: your reply was empty") ? "Its reply came back empty, so Chimera asked it once more" // a model in Ollama with its tools (ollama_slips.go)
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply: it has written") ? "It had written as much as one reply can, so Chimera had it finish and answer" // engines.go's lastWordLine
+      : String(r.pick_up).startsWith("[Chimera: no more tools in this reply: you've worked at it for two hours") ? "It had worked at it for two hours, so Chimera had it stop and answer" // ollama_goes_on.go
       : String(r.pick_up).startsWith("[Chimera: no more tools in this reply") ? "It was going in circles with its tools, so Chimera had it stop and answer"
       : String(r.pick_up).startsWith("[Chimera: your window was nearly full") ? "Its window was nearly full, so it wrote down what it needed before Chimera made room" // engine_notes.go
       : String(r.pick_up).startsWith("[Chimera: you can look") ? "It said it can't look, so Chimera told it that it can"
       : String(r.pick_up).startsWith("[Chimera: your last call couldn't be read") ? "Its call to one of its tools couldn't be read, so Chimera asked for it again"
+      : String(r.pick_up).startsWith("[Chimera: your last call was cut off") ? "Its call to one of its tools was too long for its window and was cut off, so Chimera had it make that in parts" // ollama_goes_on.go
       : String(r.pick_up).startsWith("[Chimera: that isn't done yet") ? "It answered before doing it, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: nothing was changed in ") ? "It said something was changed there, but nothing was, so Chimera had it answer again" // in an open program (programs_slips.go)
       : String(r.pick_up).startsWith("[Chimera: nothing was changed") ? "It said something was changed, but nothing was, so Chimera asked it to do it"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, your page was") ? "Chimera tried its page out, and had it mend what broke" // hydra_tried.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, your change was") ? "Its change was tried out too, and taken back"
+      : String(r.pick_up).startsWith("[Chimera: before the person gets this, go on with it") ? "It had used up what one message may have made, so Chimera let it have as much again" // ollama_goes_on.go
+      : String(r.pick_up).startsWith("[Chimera: before the person gets this, its facts were looked over") ? (r.pick_up.includes("The page doesn't load ") ? "Its page didn't take what your other computers had looked up, so Chimera had it put that right" : "All that your other computers had looked up was there by then, so Chimera had it go over its page with that") // hydra_facts_out.go
+      : String(r.pick_up).startsWith("[Chimera: that reply ended before you heard what the other computers had looked up") ? "It ended before it heard what your other computers had looked up, so it hears that with your next message"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, Remus") ? "Remus went over it before you got it, and Romulus went on from what he found" // twins_tools.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this") ? "Its page broke when Chimera ran it, so Romulus went on to put that right"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
@@ -4042,6 +4092,7 @@ function fillAssistant(el, m) {
   syncWriter(el, m, live && !phase && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
   syncRoomAnim(el, phase);
   syncAnswerNow(el, m); // ask.js
+  syncSoFar(el, m);
   $(".meta", el).classList.toggle("room-phase", !!phase);
   const regen = $('[data-msg-act="regen"]', tools);
   if (m.status === "error") {
@@ -7689,11 +7740,11 @@ const PICS_LINE_TOKENS = 23, PIC_LINE_TOKENS = 19; // those lines for a message'
 const argsLen = ((seen) => (a) => { if (!a || typeof a !== "object") return JSON.stringify(a || {}).length; if (!seen.has(a)) seen.set(a, JSON.stringify(a).length); return seen.get(a); })(new WeakMap());
 // An answer that was gone over before you got it goes again with the line on what was found in it (goneOver in twins_tools.go).
 const goneOver = (r) => !!r.text && String(r.pick_up || "").startsWith("[Chimera: before the person gets this, ");
-// Of thinking that was ended only the line goes again, without what it had thought, and not even that when the reply was stopped
-// right after it (enoughAlone and sentRounds in think_enough.go).
-const wasEnough = (r) => String(r.pick_up || "").startsWith("[Chimera: that was enough thinking for this step");
+// Of thinking that was ended, and of a call that was cut off, only the line goes again, without what it had thought. When the reply was
+// stopped right after a line that has it go on, not even that goes: an answer before it does (enoughAlone and sentRounds in think_enough.go).
+const wasEnough = (r) => /^\[Chimera: (?:that was enough thinking for this step|your last call was cut off|before the person gets this, go on with it)/.test(r.pick_up || "");
 const pickUpSent = (r) => (wasEnough(r) ? r.pick_up.replace(/\]\n\n[^]*$/, "]") : r.pick_up);
-const sentRounds = (m) => { const all = m.rounds || []; let n = all.length; while (!(m.content || "").trim() && n && wasEnough(all[n - 1])) n--; return all.slice(0, n); };
+const sentRounds = (m) => { const all = m.rounds || []; let n = all.length; while (!(m.content || "").trim() && n && wasEnough(all[n - 1])) if (goneOver(all[--n])) return [...all.slice(0, n), { ...all[n], pick_up: "" }]; return all.slice(0, n); };
 function chatParts(tools, sees, engine) {
   const est = (s) => Math.floor((s || "").length / 3) + 64;
   const p = { mine: 0, files: 0, pictures: 0, skills: 0, vmc: 0, replies: 0, thinking: 0, calls: 0, summary: 0, draft: 0 };
@@ -8007,12 +8058,15 @@ function compactPlan(k) {
   if (from >= upto) return { from, upto, tokens: 0, done: true };
   return { from, upto, tokens: spanTokens(els, from, upto, true) };
 }
+// manySteps says whether a reply has more steps than one by a model in Ollama had before it could go on by itself (ollama_goes_on.go).
+const manySteps = (m) => (m.rounds || []).filter((r) => (r.calls || []).length).length > 60;
 // sumsAlone says whether there's something for Chimera to sum up by itself before your next message, once a chat no
 // longer fits (compact.go's compactable): 2,000 tokens or more after its first message, without the replies' work, but
-// for results that go whole. A shorter chat goes as it is.
+// for results that go whole, and for the steps of a model in Ollama that made very many. A shorter chat goes as it is.
 function sumsAlone() {
-  const els = $$("#messages .msg").filter((el) => el._m && el._m.status !== "pending"), plan = compactPlan(0);
+  const els = $$("#messages .msg").filter((el) => el._m && el._m.status !== "pending"), plan = compactPlan(0), cs = railSess();
   if (!plan || plan.done) return false;
+  if (cs && (cs.note_for || "").startsWith("ollama:") && els.some((el) => manySteps(el._m))) return true;
   const whole = els.slice(1).flatMap((el) => el._m.rounds || []).flatMap((r) => r.calls || []).filter((c) => !c.error && STAYS_WHOLE.includes(c.name));
   return spanTokens(els, 1, plan.upto, false) + whole.reduce((n, c) => n + Math.floor((c.result || "").length / 3), 0) >= 2 * COMPACT_LEAST;
 }

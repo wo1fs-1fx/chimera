@@ -30,6 +30,7 @@ import (
 //	hydra_table.go   a table with a row for each of many things, looked up on the web
 //	hydra_game.go    a pixel game with worlds, monsters and weapons, and more of them later
 //	hydra_tried.go   what one computer built is tried out by a program, which sends back what breaks
+//	hydra_facts.go   while one computer builds a page, the others look up the facts it stands on, as tables of hydra_table.go
 //
 // A run shows on the reply to the message, in the chat it was sent in. Long tasks (hydra.go) stay for the chats and
 // scripts that have them.
@@ -78,6 +79,9 @@ type hydraLead struct {
 	send  func(ctx context.Context, on hydraLane, q hydraPrompt) (hydraSaid, error) // ask, but in a test
 	// prompt sends the short questions before the run (throughTheNetwork, but in a test).
 	prompt func(ctx context.Context, gen *generation, r hydraRoute, req submitReq, hear func(genEvent)) genEvent
+
+	waits *factsList // a page that's being built meanwhile waits for its table (hydra_facts.go); nil for a table of the person's own
+	web   *tableWeb  // what that one reads the web with, beside another table for the same page; nil: each has its own
 }
 
 // hydraPrompt is one message to one computer: a step of the run.
@@ -144,6 +148,7 @@ type hydraMessage struct {
 	called  []string                  // the skills it calls by /name
 	history []ChatMessage             // what the reply's model will be sent
 	ready   func(ctx context.Context) // has this computer readied for a model of Ollama's, as before a reply
+	facts   func(f *hydraFacts)       // takes what the others look up while one computer writes the reply (hydra_facts.go); nil: nothing is looked up
 }
 
 // hydraTakes looks at a message sent with Hydra on, and has all computers do it when that's better. Then its reply has
@@ -180,12 +185,21 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, m hydraMessage) bo
 		}
 	}
 	way, why := l.pick(ctx, gen, s, m)
+	var facts *hydraFacts
+	if way == nil && m.facts != nil && ctx.Err() == nil {
+		facts = g.looksUp(ctx, gen, l, s, m)
+	}
 	gen.mu.Lock()
 	gone = gen.cancelled
 	if way == nil && !gone { // stopped, nobody has decided anything
 		gen.hydra = why
 	}
 	gen.mu.Unlock()
+	if gone {
+		facts.undone()
+	} else if facts != nil {
+		m.facts(facts)
+	}
 	return !gone && way != nil && g.becomesRun(gen, l, way, why)
 }
 
@@ -242,6 +256,9 @@ func (a *App) newHydraLead(chat string, req chatReq, text string) *hydraLead {
 	who := req.hydraAsker()
 	l.lanes = func() []hydraLane { return a.hydraLanes(who) }
 	l.send, l.prompt = l.ask, l.throughTheNetwork
+	if a.hydraLeadAs != nil {
+		a.hydraLeadAs(l)
+	}
 	return l
 }
 
