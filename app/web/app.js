@@ -8009,12 +8009,15 @@ function compactPlan(k) {
   if (from >= upto) return { from, upto, tokens: 0, done: true };
   return { from, upto, tokens: spanTokens(els, from, upto, true) };
 }
+// manySteps says whether a reply has more steps than one by a model in Ollama had before it could go on by itself (ollama_goes_on.go).
+const manySteps = (m) => (m.rounds || []).filter((r) => (r.calls || []).length).length > 60;
 // sumsAlone says whether there's something for Chimera to sum up by itself before your next message, once a chat no
 // longer fits (compact.go's compactable): 2,000 tokens or more after its first message, without the replies' work, but
-// for results that go whole. A shorter chat goes as it is.
+// for results that go whole, and for the steps of a model in Ollama that made very many. A shorter chat goes as it is.
 function sumsAlone() {
-  const els = $$("#messages .msg").filter((el) => el._m && el._m.status !== "pending"), plan = compactPlan(0);
+  const els = $$("#messages .msg").filter((el) => el._m && el._m.status !== "pending"), plan = compactPlan(0), cs = railSess();
   if (!plan || plan.done) return false;
+  if (cs && (cs.note_for || "").startsWith("ollama:") && els.some((el) => manySteps(el._m))) return true;
   const whole = els.slice(1).flatMap((el) => el._m.rounds || []).flatMap((r) => r.calls || []).filter((c) => !c.error && STAYS_WHOLE.includes(c.name));
   return spanTokens(els, 1, plan.upto, false) + whole.reduce((n, c) => n + Math.floor((c.result || "").length / 3), 0) >= 2 * COMPACT_LEAST;
 }

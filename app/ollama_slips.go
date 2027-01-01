@@ -304,7 +304,7 @@ func (l *ollamaLoop) after(roomy bool) string {
 	case l.errors >= loopErrors:
 		l.why = fmt.Sprintf("The last %d things %s tried all went wrong", loopErrors, l.name)
 		told = fmt.Sprintf("the last %d things you tried all went wrong", loopErrors)
-	case len(l.on) > 0 && time.Since(l.began) >= goesEnd:
+	case l.wentOn() && time.Since(l.began) >= goesEnd:
 		l.why, told = l.name+" had worked at it for two hours", "you've worked at it for two hours"
 	case l.rounds-l.from >= loopRounds:
 		if roomy && l.goesOn(fmt.Sprintf(onSteps, l.rounds)) {

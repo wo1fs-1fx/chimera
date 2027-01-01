@@ -3548,6 +3548,8 @@ type engineRun struct {
 	Painting bool
 	// Watch ends its thinking, step by step, for a model in Ollama (think_enough.go; nil: nothing does).
 	Watch *thinkWatch
+	// Step: it's a step of a run (generation.run). One that breaks stays an error, or its run would count it as done.
+	Step bool
 	// Permits is whom its tools ask before they reach past the chat's folder (permit.go; nil: nobody, so
 	// they don't).
 	Permits *permits
@@ -4632,6 +4634,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 		if failed != nil {
 			if failed.Type == "cancelled" {
 				failed.Tokens = written // the steps before it count
+			} else if loop.wentOn() && !run.Step {
+				// Later messages leave out a reply that's an error, and with one that has gone on that may be an hour's work: it ends
+				// where it is instead, and says why.
+				addNote("It broke off: " + strings.TrimSuffix(failed.Error, ".") + ".")
+				return finish(enginePart{})
 			}
 			return *failed
 		}

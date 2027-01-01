@@ -542,3 +542,67 @@ func TestStopAsMoreIsMade(t *testing.T) {
 		t.Errorf("the next message: %s", got)
 	}
 }
+
+// After a reply of 300 steps, which take more than the whole window however small they're made, the chat is summed up before the next
+// message, and that's answered. It had ended in "too long" there.
+func TestAMessageAfterAVeryLongReply(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	ask := chatReq{Message: "Write the atlas", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true}
+	o.next(toolsSay("All of it is written."))
+	sess, _ := sayAndKeep(t, a, ask)
+	if _, err := a.sessions.Update(sess.ID, func(s *Session) {
+		for i := range 300 {
+			s.Messages[1].Rounds = append(s.Messages[1].Rounds, ToolRound{Calls: []ToolCall{{ID: fmt.Sprint("c", i), Name: "write_file", File: fmt.Sprintf("page-%d.txt", i),
+				Args:   json.RawMessage(mustJSON(map[string]string{"path": fmt.Sprintf("page-%d.txt", i), "content": strings.Repeat("A hill. ", 42)})),
+				Result: fmt.Sprintf("Wrote page %d. ", i) + strings.Repeat("It's there. ", 30), Shown: fmt.Sprintf("Wrote `page-%d.txt`", i)}}})
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	o.next(toolsSay("## Goal\nAn atlas of 300 pages.\n\n## Completed actions\n"+strings.Repeat("Each page was written into a file of its own. ", 8)), toolsSay("Page 300 is the last."))
+	_, reply := sayAndKeep(t, a, chatReq{SessionID: sess.ID, Message: "Which page is the last?", Model: "tiny:4b", Here: true})
+	reqs, bodies, left := o.got()
+	if left != 0 || len(reqs) != 2 || reply.Status != "" || reply.Content != "Page 300 is the last." {
+		t.Fatalf("%d left, %d requests, %q, %q", left, len(reqs), reply.Content, reply.Error)
+	}
+	if !strings.Contains(bodies[0], "You summarize the middle of a chat") || !strings.Contains(bodies[1], "An atlas of 300 pages.") || strings.Contains(bodies[1], "page-250.txt") {
+		t.Errorf("what was sent: %s\n%s", shortened1500(bodies[0]), shortened1500(bodies[1]))
+	}
+	if sess, _ = a.sessions.Get(sess.ID); sess.Compact == nil || sess.Compact.Upto != 2 || sess.Compact.Before < 120_000 || !strings.Contains(reply.Note, "sum up message 2 (about 13") {
+		t.Errorf("the summary: %+v, note %q", sess.Compact, reply.Note)
+	}
+}
+
+// An error takes nothing away of a reply that has gone on: later messages leave out one that ended in an error, with all it did. It stays as it
+// is, and its note says what broke. One that hadn't gone on ends as it did, and so does a step of a run, which would count as done.
+func TestAnErrorAfterItWentOn(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	page, broke := callsTool("write_file", `{"path":"fox.txt","content":"A fox."}`), toolsReply{status: 500, err: "model runner has unexpectedly stopped"}
+	ask := func(next ...toolsReply) (chatReq, *Session, SessionMessage) {
+		req := chatReq{Message: "Write about a fox", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true}
+		o.next(next...)
+		sess, reply := sayAndKeep(t, a, req)
+		return req, sess, reply
+	}
+	_, sess, reply := ask(cutCall("", "", 9000), page, broke)
+	if reply.Status != "" || reply.Error != "" || reply.Cut || len(reply.Rounds) != 2 || reply.Tokens < 9000 ||
+		reply.Note != "It broke off: model runner has unexpectedly stopped. "+wentOnLost+" tiny:4b stopped without an answer. What it did with its tools is above." {
+		t.Errorf("it went on before: %q, %q, %d steps, %d tokens, note %q", reply.Status, reply.Error, len(reply.Rounds), reply.Tokens, reply.Note)
+	}
+	o.next(toolsSay("Yes."))
+	sayAndKeep(t, a, chatReq{SessionID: sess.ID, Message: "Is it written?", Model: "tiny:4b", Here: true})
+	if _, bodies, _ := o.got(); !strings.Contains(bodies[0], `"path":"fox.txt"`) {
+		t.Errorf("the next message: %s", shortened1500(bodies[0]))
+	}
+	if _, _, reply = ask(page, broke); reply.Status != "error" || reply.Error != "model runner has unexpectedly stopped" || strings.Contains(reply.Note, "broke off") {
+		t.Errorf("it hadn't gone on: %q, %q, note %q", reply.Status, reply.Error, reply.Note)
+	}
+	run := aRun(t, a, "", RunPhase{ID: "parts", Name: "Parts"})
+	o.next(cutCall("", "", 9000), page, broke)
+	_, reply = sayAndKeep(t, a, chatReq{Message: "Write about a fox", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true, Step: &runStepReq{Run: run, Phase: "parts"}})
+	if st := runNowIs(t, a, run).Steps[0]; reply.Status != "error" || st.Status != "failed" || st.Error == "" {
+		t.Errorf("a step of a run: %q, %+v", reply.Status, st)
+	}
+}

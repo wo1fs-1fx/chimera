@@ -69,6 +69,9 @@ func (l *ollamaLoop) goesOn(why string) bool {
 	return true
 }
 
+// wentOn says whether it did, so far.
+func (l *ollamaLoop) wentOn() bool { return l != nil && len(l.on) > 0 }
+
 // isNew says whether a call that went well brought the work further: it changed a file, other than back to what that had held before
 // in this reply, or had something made. Asking somebody, opening an app and a command that changed no file don't.
 func (l *ollamaLoop) isNew(c ToolCall) bool {
@@ -145,4 +148,21 @@ const (
 // asksOn says whether a step's line has the model go on with what it was at: with its answer, a call that was cut off, or all of it.
 func asksOn(line string) bool {
 	return strings.HasPrefix(line, enoughMark) || strings.HasPrefix(line, lostMark) || strings.HasPrefix(line, againMark)
+}
+
+// ---------- a chat with such a reply ----------
+
+// manySteps says whether a chat with a model in Ollama has a reply with more steps than one could have before it went on by itself.
+// Made as small as they go (compactRound) they may still take more than its window, where nothing but its words counted for a
+// summary: the next message would have ended in "too long". Every other chat counts as it always did. (manySteps in web/app.js.)
+func manySteps(sess *Session) bool {
+	return sess.Start.inOllama() && slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool {
+		n := 0
+		for _, r := range m.Rounds {
+			if len(r.Calls) > 0 {
+				n++
+			}
+		}
+		return n > loopRounds
+	})
 }
