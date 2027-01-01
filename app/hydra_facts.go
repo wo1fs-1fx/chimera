@@ -110,12 +110,23 @@ func factsIn(answer, message string) (asks []factAsk) {
 		return nil
 	}
 	for _, x := range a.Lists[:min(len(a.Lists), factsLists)] {
-		if ask := strings.TrimSpace(x.Ask); ask != "" {
+		if ask := factNamed(strings.TrimSpace(x.Ask)); ask != "" {
 			asks = append(asks, factAsk{firstOf(shortLine(strings.ToLower(strings.TrimSpace(x.Name)), 40), "things"), ask})
 		}
 	}
 	return asks
 }
+
+// factNamed has the things that an ask names stand between commas, since that's where a table cuts such a list (ownThings): of "…, and Vinson Massif—plus K2, Annapurna I" two mountains had
+// one row, and for "Puncak Jaya / Carstensz Pyramid" no page was found (Jan 1 2027).
+func factNamed(ask string) string {
+	return factSlashRe.ReplaceAllString(factPlusRe.ReplaceAllString(ask, ", "), "$1 ($2)")
+}
+
+var (
+	factPlusRe  = regexp.MustCompile(`,?\s*[–—]\s*(?:plus|and|as well as|und|sowie|et|y|e|en)\s+|,?\s+plus\s+`)
+	factSlashRe = regexp.MustCompile(`(\p{Lu}[\pL\pN.'’ -]*?) / (\p{Lu}[\pL\pN.'’ -]*)`)
+)
 
 var factsWordRe = regexp.MustCompile(`\pL+|\pN+`)
 

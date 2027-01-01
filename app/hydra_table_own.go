@@ -161,6 +161,9 @@ func (p *tablePlan) ownThings() (names []string) {
 		if s = ownPriceRe.ReplaceAllString(s, ""); !whole || !dashName(s) {
 			s = nameOfLine(s)
 		}
+		if strings.Count(s, ")") > strings.Count(s, "(") { // the last one of some that stood in brackets
+			s = strings.TrimRight(s, ") ")
+		}
 		if s = cutAtWord(strings.TrimPrefix(strings.Trim(lineAlone(s), "\"“”„«»`*_ ,;|"), "the "), tableOwnName); squashed(s) != "" {
 			names = append(names, s)
 		}

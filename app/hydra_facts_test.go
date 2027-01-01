@@ -494,6 +494,40 @@ func TestTheQuestionForFacts(t *testing.T) {
 	}
 }
 
+// The model that says what should be looked up names the things in a sentence of its own, and a table cuts such a list at its commas. (The first is the ask of a real try, Jan 1 2027: nine of its
+// ten mountains had a row, and one of these was called "Vinson Massif—plus K2".)
+func TestTheThingsAnAskNames(t *testing.T) {
+	for _, peaks := range []string{
+		"A table of the 10 iconic peaks (the Seven Summits—Mount Everest, Aconcagua, Denali, Kilimanjaro, Mount Elbrus, Puncak Jaya / Carstensz Pyramid, and Vinson Massif—plus K2, Annapurna I, and Kangchenjunga): exact elevation in meters, continent, first ascent year and climbers, and any notable 2025–2026 updates.",
+		"A table of 10 iconic mountains—the Seven Summits (Mount Everest, Aconcagua, Denali, Kilimanjaro, Mount Elbrus, Puncak Jaya / Carstensz Pyramid, Vinson Massif) plus K2, Annapurna I, and Kangchenjunga—with these facts for each: exact elevation in meters, continent.",
+	} {
+		asks := factsIn(mustJSON(map[string]any{"builds": "an atlas", "words": "10 iconic peaks", "lists": []any{map[string]string{"name": "peaks", "ask": peaks}}}), "Make an atlas of 10 iconic peaks.")
+		if len(asks) != 1 {
+			t.Fatalf("%+v", asks)
+		}
+		p := &tablePlan{message: asks[0].ask, Listed: []string{"Mount Everest", "Kangchenjunga"}, One: "peak", many: 10}
+		var names []string
+		for i, n := range p.ownThings() {
+			for _, x := range p.gather([]tableFound{{name: n, by: "model message", row: "message", place: i + 1}}) {
+				p.settle(x)
+				names = append(names, x.name)
+			}
+		}
+		if want := []string{"Mount Everest", "Aconcagua", "Denali", "Kilimanjaro", "Mount Elbrus", "Puncak Jaya", "Vinson Massif", "K2", "Annapurna I", "Kangchenjunga"}; !slices.Equal(names, want) {
+			t.Errorf("its things are %q", names)
+		}
+	}
+	for ask, want := range map[string]string{
+		"The Saturn V plus the lander Eagle – and the module Columbia: height.":                                                                      "The Saturn V, the lander Eagle, the module Columbia: height.",
+		"A table of 12 metro systems: Tokyo Metro, London Underground and Singapore MRT: year opened, round/stage, fare in 2025–2026, 24/7 service.": "",
+		"Eight phones, the Harbor 8 Plus among them: weight, price - and the year.":                                                                  "",
+	} {
+		if got := factNamed(ask); got != firstOf(want, ask) {
+			t.Errorf("%q becomes %q", ask, got)
+		}
+	}
+}
+
 // Two lists never have one computer at the same time, this one is theirs only until the page is begun, and once one list is over the other has all.
 func TestTwoListsShareTheComputers(t *testing.T) {
 	b := newFactsBench(t, "Desk", "Attic", "Shed", "Loft")
