@@ -188,7 +188,12 @@ func (w *OrchWork) chats() (ids []string) {
 func (w *OrchWork) stood() (lists, file string) {
 	var all []string
 	for _, p := range w.Pieces {
-		all = append(all, p.Title+": "+p.Says)
+		says := p.Says
+		if slices.Contains([]string{"planning", "waiting", "working"}, p.State) { // Chimera was ended in the middle of it
+			rows, some := strings.CutSuffix(says, " so far")
+			says = map[bool]string{true: rows + ", and it wasn't done yet", false: "it wasn't done yet"}[some]
+		}
+		all = append(all, p.Title+": "+says)
 		for _, name := range slices.Sorted(maps.Keys(p.Files)) {
 			file = name
 		}
@@ -203,7 +208,7 @@ func factsLater(m, reply SessionMessage, names []string, since time.Time) string
 		return m.OrchLine
 	}
 	lists, file := reply.Orchestra.stood()
-	return withNotesLine(m.OrchLine, fmt.Sprintf("[Chimera: that was then. Nobody looks up any more of it by now, and `%s` holds what was found (%s). What's null there nobody found.]", file, lists))
+	return withNotesLine(m.OrchLine, fmt.Sprintf("[Chimera: that was then. Nobody looks up any more of it by now, and `%s` holds what was found (%s). "+factsYours, file, lists))
 }
 
 // factsSummed is how a reply's facts go into the summary of its chat, whose first message goes without its line from then on (compactedMessages): what there

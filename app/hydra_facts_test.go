@@ -835,7 +835,7 @@ func TestFactsEndWithTheirReply(t *testing.T) {
 	if got := f.note(); !strings.Contains(got, "15 of 15 values, each with the page it stands on. Then it ended, and they weren't done yet. All of it is in facts.js") {
 		t.Errorf("the note: %s", got)
 	}
-	if got := f.left(); got != "[Chimera: that reply ended before you heard what the other computers had looked up. By then `facts.js` had parks: 5 rows, 15 of 15 values; reserves: no rows. Nobody looks up more now, and what's null there nobody found.]" {
+	if got := f.left(); got != "[Chimera: that reply ended before you heard what the other computers had looked up. By then `facts.js` had parks: 5 rows, 15 of 15 values; reserves: no rows. Nobody looks up more now. What the page still needs of them you look up yourself from here on, and put it into that file.]" {
 		t.Errorf("for the next turn: %s", got)
 	}
 	f.ends() // once more does nothing

@@ -743,7 +743,7 @@ func TestAnEarlyStopLeavesNoFolder(t *testing.T) {
 // However a reply ends, nobody is waited for unless it ended by itself with an answer. What its model hasn't heard goes with the chat's next message: as
 // the last of its steps, or, where those don't go along, with the message it answered.
 func TestFactsAtEveryEnd(t *testing.T) {
-	const ended, later = "[Chimera: that reply ended before you heard what the other computers had looked up. By then `facts.js` had parks: no rows.", "[Chimera: that was then. Nobody looks up any more of it by now, and `facts.js` holds what was found (parks: it was stopped). What's null there nobody found.]"
+	const ended, later = "[Chimera: that reply ended before you heard what the other computers had looked up. By then `facts.js` had parks: no rows.", "[Chimera: that was then. Nobody looks up any more of it by now, and `facts.js` holds what was found (parks: it was stopped). What the page still needs of them you look up yourself from here on, and put it into that file.]"
 	b := newFactsChat(t)
 	b.holdRows()
 	again, cut := callsTool("read_file", `{"path":"index.html"}`), toolsSay("Now the pins") // (a look for the facts themselves would wait for them: TestItLooksWhetherTheFactsAreThere)
@@ -799,6 +799,12 @@ func TestFactsAtEveryEnd(t *testing.T) {
 	reply.Status, reply.Orchestra.Pieces[0].Chat = "pending", "x"
 	if got := factsLater(m, reply, nil, time.Time{}); got != m.OrchLine {
 		t.Errorf("of one that's being written: %s", got)
+	}
+	// Chimera was ended hard in the middle: the chat has the lists as they stood then, and nobody is at them any more.
+	files := map[string]string{"facts.js": "1"}
+	reply.Status, reply.Orchestra.Pieces = "error", []OrchPart{{Title: "parks", Chat: "a", State: "working", Says: "9 rows so far", Files: files}, {Title: "lakes", Chat: "b", State: "working", Says: "looking things up", Files: files}, {Title: "reserves", Chat: "c", State: "waiting", Says: "its turn comes after the other list", Files: files}}
+	if got := factsLater(m, reply, nil, time.Time{}); !strings.Contains(got, "`facts.js` holds what was found (parks: 9 rows, and it wasn't done yet; lakes: it wasn't done yet; reserves: it wasn't done yet).") {
+		t.Errorf("after a crash: %s", got)
 	}
 }
 

@@ -724,8 +724,11 @@ func (f *hydraFacts) left() string {
 			has = append(has, x.key+": "+x.rowsLocked())
 		}
 	}
-	return factsLeftMark + ". By then `" + f.file + "` had " + strings.Join(has, "; ") + ". Nobody looks up more now, and what's null there nobody found.]"
+	return factsLeftMark + ". By then `" + f.file + "` had " + strings.Join(has, "; ") + ". Nobody looks up more now. " + factsYours
 }
+
+// factsYours ends what's said of a lookup that was ended: until then its model was told not to search for any of it, and for much of it nobody had.
+const factsYours = "What the page still needs of them you look up yourself from here on, and put it into that file.]"
 
 // ---------- the page, and the person ----------
 
