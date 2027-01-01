@@ -143,6 +143,62 @@ func TestMailsThatAreThereAreNotMadeUp(t *testing.T) {
 	}
 }
 
+// The answers are headed with who wrote, also where the model calls the mails otherwise than the message does. What stands in brackets in a list
+// with nothing but numbers belongs to what the thing is about, "1. [bug] – Login fails".
+func TestWhatTheAnswersAreHeadedWith(t *testing.T) {
+	for _, c := range []struct{ goal, one, want string }{
+		{"Answer each of these.\n\n" + strings.ReplaceAll(bagMails, "Email ", "Mail "), "email", "Email 1: Anna Keller|Email 2: Carlos Ruiz"}, {"Check each of these claims.\n\n" + ofEach("\n", "Claim @ (NN): a bill from CC over @0 euros, for a night and a meal."), "expense claim", "Expense claim 1: Anna Keller|Expense claim 2: Ben Lund"},
+		{"Write a short reply to each ticket:\n\n" + ofEach("\n", "@. [bug] – UU"), "ticket", "[bug] – The kettle leaks since day one|[bug] – My parcel has not arrived"},
+		{"A line for each town:\n\n" + strings.Replace(ofEach("\n", "@. CC"), "4. Ulm", "4. (optional): Ulm", 1), "town", "Bonn|Graz"},
+	} {
+		p, why := hydraPile(c.goal, "A", c.one, "", "")
+		if p == nil {
+			t.Fatal(why)
+		}
+		if got := p.heads(0, false) + "|" + p.heads(1, false); got != c.want {
+			t.Errorf("%q: %q", c.goal[:40], got)
+		}
+	}
+	// And a model that leaves out the marks, and heads its answers so itself: the name stays with the heading.
+	p, _ := hydraPile(bagOrder+"\n"+bagMails, "A", "email", "", "")
+	for _, form := range []string{"**Email @ (NN)**\n\nTT", "Email @ (NN):\nTT", "**Email @ (NN):** TT"} {
+		var all []string
+		for _, n := range []int{4, 5} {
+			all = append(all, strings.NewReplacer("@", fmt.Sprint(n), "NN", p.things[n-1].by, "TT", bagAnswers[n-1]).Replace(form))
+		}
+		if got := p.read(strings.Join(all, "\n\n"), []int{3, 4}, false); got[3].text != bagAnswers[3] || got[4].text != bagAnswers[4] {
+			t.Errorf("%q: %q and %q", form, got[3].text, got[4].text)
+		}
+	}
+	if got := p.read("Email 4: (Yes) – we do, for the order #AB-4144.\n\nEmail 5: (No) – we don't.", []int{3, 4}, false); !strings.HasPrefix(got[3].text, "(Yes)") {
+		t.Errorf("an answer that begins with a bracket: %q", got[3].text)
+	}
+}
+
+// A word about the letter doesn't take the letter's place, though the number is in it now: the customer would get that. A shorter letter does.
+func TestAWordAboutTheLetterIsNoLetter(t *testing.T) {
+	p, _ := hydraPile("Answer each of these emails in at most 60 words, and include the order number in each reply.\n\n"+bagMails, "A", "email", "", `, "checks": [{"most_words": 60}]`)
+	of := func(n int, text string) pileAnswer {
+		return pileAnswer{text: text, of: p.things[n-1].text, tongue: p.things[n-1].tongue}
+	}
+	without, with := strings.Replace(bagAnswers[5], " #AB-4185", "", 1), bagAnswers[5]
+	for _, c := range []struct {
+		what, was, now string
+		better         bool
+	}{
+		{"put right", without, with, true}, {"only a word about it", without, "I've added the order number AB-4185.", false}, {"a word about a short one", "Hi Anna, we've changed that.", "I've added the number AB-4185.", false},
+		{"a shorter letter", without, "Hi Anna, the address of order AB-4185 is right now.", true}, {"one that was too long", strings.Repeat(without+" ", 6), with, true},
+		{"a word about it that greets", strings.Repeat(without+" ", 2), "Hi! I've added the order number AB-4185 now, as you asked.", false},
+		{"with no name in its greeting", without, strings.Replace(with, "Hi Anna", "Hi there", 1), true}, {"not to somebody else any more", strings.Replace(with, "Hi Anna", "Hi Sophie", 1), strings.Replace(with, "Hi Anna", "Hello", 1), true},
+		{"a word about the name", strings.Replace(with, "Hi Anna", "Hi Sophie", 1), "I've put the right name into the greeting of this one.", false},
+		{"in English for one in Russian", "Здравствуйте, Анна! Мы изменили адрес вашего заказа, и он будет отправлен уже сегодня. Большое спасибо за ваше письмо!", with, true}, // which has twice as many bytes
+	} {
+		if got := better(of(6, c.now), of(6, c.was), true, p); got != c.better {
+			t.Errorf("%s: it's taken: %v", c.what, got)
+		}
+	}
+}
+
 // greetFaults is what a program says of an answer to the n-th thing.
 func greetFaults(p *pile, n int, said string) string {
 	th := p.things[n-1]

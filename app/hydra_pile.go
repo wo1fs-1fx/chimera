@@ -744,7 +744,7 @@ func (p *pile) nameByText() {
 		if m == nil || more && m[2] == "" {
 			return
 		}
-		if in := namedRe.FindString(m[7]); in != "" && in != m[7] { // "(Mia Berg): Hi, …" is who it's from, and then its own words
+		if onlyNoted(m) && namedRe.FindString(m[7]) != m[7] { // "Mail 1 (Mia Berg): Hi, …" is who it's from, and then its own words
 			return
 		}
 		if names[k] = strings.Trim(m[7], " \t*_#-–—:|"); names[k] == "" || utf8.RuneCountInString(names[k]) > pileNameMost {
@@ -759,10 +759,13 @@ func (p *pile) nameByText() {
 // nameInBrackets notes what stands in brackets behind the numbers: "Email 1 (Mia Berg): Hi, …".
 func (p *pile) nameInBrackets() {
 	for k := range p.things {
-		line, _, _ := strings.Cut(p.things[k].text, "\n")
+		th := &p.things[k]
+		line, _, _ := strings.Cut(th.text, "\n")
 		if m := pileNumberRe.FindStringSubmatch(line); m != nil {
 			if in := namedRe.FindStringSubmatch(m[7]); in != nil && utf8.RuneCountInString(in[1]+in[2]) <= pileNameMost {
-				p.things[k].by = strings.TrimSpace(in[1] + in[2])
+				if th.by = strings.TrimSpace(in[1] + in[2]); th.name == strings.TrimSpace(strings.TrimSpace(m[4])+" "+m[5]) { // "Mail 1" says nothing beside that, where a model calls them emails
+					th.name = ""
+				}
 			}
 		}
 	}

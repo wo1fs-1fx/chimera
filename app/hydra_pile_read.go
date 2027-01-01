@@ -247,6 +247,10 @@ func (p *pile) readUnmarked(reply string, things []int, cut bool) map[int]pileAn
 				text = strings.TrimSpace(m[7] + "\n" + rest)
 			}
 			if i, ok := place[k]; ok {
+				first, rest, _ := strings.Cut(text, "\n")
+				if in := namedRe.FindStringSubmatch(first); in != nil && p.things[i].by != "" && alikeText(in[1]+in[2]) == alikeText(p.things[i].by) { // headed as its mail is: "Email 4 (Mia Berg):"
+					text = strings.TrimSpace(strings.TrimLeft(first[len(in[0]):], "*_ ") + "\n" + rest)
+				}
 				if p.anothers(text, i, things) {
 					return map[int]pileAnswer{}
 				}
@@ -897,7 +901,22 @@ func better(now, was pileAnswer, had bool, p *pile) bool {
 		}
 		return n
 	}
-	return !had || !was.whole() || broken(now) <= broken(was)
+	return !had || !was.whole() || broken(now) <= broken(was) && !p.curt(now, was)
+}
+
+// curt is whether what comes for an answer that greeted somebody else, or lacked its number, is only a word about it: "I've added the order
+// number AB-4102." That has the number in it, and would go to the customer. One that was too long may be half as long now.
+func (p *pile) curt(now, was pileAnswer) bool {
+	lacks, long := p.wrongName(was) != "", false
+	for _, r := range p.rules {
+		if r.breaks(p, was) != "" {
+			lacks, long = lacks || r.Number != "", long || r.Most > 0
+		}
+	}
+	greets := func(text string) bool {
+		return slices.ContainsFunc(strings.SplitN(strings.TrimSpace(text), "\n", 4), hailsRe.MatchString)
+	}
+	return p.form == pileText && lacks && !long && (2*saysHowMuch(now.text) < saysHowMuch(was.text) || greets(was.text) && !greets(now.text) && !p.strange(was))
 }
 
 // begun is how many answers a reply that's being written has begun.
