@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Mails as people put them into one message: right below a long order, with who wrote each in brackets behind its number.
@@ -595,6 +596,62 @@ func TestPiecesThatAnswerMails(t *testing.T) {
 				t.Errorf("%s, %s: it takes its place: %v", name, what, got)
 			}
 		}
+	}
+	// A right letter that comes back as nothing but "(unchanged)" isn't taken, nor is a wrong one that's only a word about it.
+	c := &hydraCut{asked: answered(bagOrder + "\n" + bagMails), Pieces: []*hydraPiece{{Things: []string{"Email 3 (Ben Lund)", "Email 5 (Tobias Hahn)"}}}}
+	pair := func(ben, tobias string) string {
+		return "## Email 3 (Ben Lund)\n\n" + ben + "\n\n## Email 5 (Tobias Hahn)\n\n" + tobias
+	}
+	was := pair(bagAnswers[2], strings.Replace(bagAnswers[4], "die Bestellung #AB-4172", "Ihre Bestellung", 1)+" Und die alte können Sie gerne wegwerfen, wenn Sie sie nicht mehr brauchen.")
+	for now, mends := range map[string]bool{pair(bagAnswers[2], bagAnswers[4]): true, pair("(unchanged)", bagAnswers[4]+" Und die alte können Sie gerne wegwerfen, wenn Sie sie nicht mehr brauchen."): false,
+		pair("…", bagAnswers[4]+" Und die alte können Sie gerne wegwerfen, wenn Sie sie nicht mehr brauchen."): false, pair(strings.Repeat(bagAnswers[2]+" ", 2), "Ich habe die Bestellnummer AB-4172 ergänzt."): false} {
+		if c.mends(c.Pieces[0], was, now) != mends {
+			t.Errorf("it takes its place: %v\n%s", !mends, now)
+		}
+	}
+	// A right one in English comes for one in Russian, which has twice as many bytes, also where it's the only one of its piece.
+	russian := "Здравствуйте, Бен! Да, конечно: в сумке хватит места для ноутбука с экраном 16 дюймов, и для зарядного устройства тоже. Напишите нам, если будут вопросы."
+	alone := &hydraPiece{Title: "One", Things: []string{"Email 3 (Ben Lund)"}}
+	if !c.mends(c.Pieces[0], pair(russian, bagAnswers[4]), pair(bagAnswers[2], bagAnswers[4])) || !c.mends(alone, "## Email 3 (Ben Lund)\n\n"+russian, "## Email 3 (Ben Lund)\n\n"+bagAnswers[2]) {
+		t.Error("a letter in English isn't taken for one in Russian")
+	}
+	// Where a letter is there twice, all of it is once as long.
+	twice := pair(bagAnswers[2], bagAnswers[4]) + "\n\n## Email 5 (Tobias Hahn)\n\n" + bagAnswers[4]
+	if !c.mends(c.Pieces[0], twice, pair(bagAnswers[2], strings.TrimSuffix(bagAnswers[4], ", und die alte können Sie behalten.")+".")) {
+		t.Error("once in place of twice isn't taken")
+	}
+	// What the person is left to do stands below the last letter under a title of its own, in their language, and is none of that letter. Nor is a
+	// heading over several letters one of them, though it has a word of a header in it.
+	todo := "\n\n## What you have to do yourself\n\n1. Send Carlos a new bag today, and take it out of the stock list.\n2. Ask Ida for a photo of the crack, and wait for her answer before you send the new one.\n3. Change the address of Anna's order before it goes out.\n4. Look for David's order, since he couldn't find the number.\n5. Put a new bag for Tobias into the mail, and tell him when it will be there."
+	for _, title := range []string{"## Email 5 (Tobias Hahn)", "### Email 5 (Tobias Hahn)", "**Email 5 (Tobias Hahn)**"} {
+		for _, more := range []string{"", todo, "\n\n**Ihre Möglichkeiten**\n\nSie können die Tasche auch tauschen."} {
+			if said := c.asked.stillWrong(c.asked.answersIn(title+"\n\nHallo Tobias, das tut uns leid! Für die Bestellung #AB-4172 schicken wir Ihnen gleich eine neue Tasche.\n\nMia"+more), &ruleWatch{}); said != "" {
+				t.Errorf("below %q stands %q: %q", title, more, said)
+			}
+		}
+	}
+	// A line in bold may be one of the letter's own, and the number stand below it.
+	if said := c.asked.stillWrong(c.asked.answersIn("**Email 5 (Tobias Hahn)**\n\nHallo Tobias, das tut uns leid!\n\n**Ihre Bestellung**\n\nFür die #AB-4172 schicken wir Ihnen gleich eine neue Tasche.\n\nMia"), &ruleWatch{}); said != "" {
+		t.Errorf("below a bold line of its own: %q", said)
+	}
+	kinds := answered(bagOrder + "\n" + strings.NewReplacer("(Carlos Ruiz)", "(Repair)", "(Anna Keller)", "(Return)").Replace(bagMails))
+	if got := kinds.answersIn("# Repair and address\n\n## Email 6 (Anna Lake)\n\n" + bagAnswers[5]); len(got) != 1 || got[5].text == "" {
+		t.Errorf("below a heading over several: %v", got)
+	}
+	// The request's own rules may begin with "We" and be as many as the mails: those are gone over whose names are known.
+	rules := "Our rules:\n1. We take everything back within 30 days.\n2. We replace what's broken at once.\n3. We never pay for the way back.\n4. We ask for a photo from 80 euros on.\n5. We don't promise dates.\n6. We say sorry only once.\n7. We don't joke.\n8. We send no links.\n9. We sign as Mia.\n10. We like it short.\n\n"
+	if p := answered("Answer each email in the customer's language.\n\n" + rules + bagMails); p == nil || !strings.Contains(p.things[0].text, "Anna Keller") {
+		t.Errorf("below ten rules that begin with We: %+v", p)
+	}
+	// A manual with hundreds of short lists held all of them up for three minutes: each was tried, and each takes as long as the whole text. So it's
+	// held against one of them, as a busy computer is slow at both.
+	manual := "Write three short guides from this manual.\n\n" + strings.Repeat("About the machine\nStep 1: Switch it off first.\nStep 2: Wait until it has cooled down.\nStep 3: Open the lid.\nThe lever stands at the left.\n\n", 400)
+	began := time.Now()
+	newPile("", manual, listsOf(manual, 2)[:1], 0, pileSays{Pile: true, List: "A", One: "step", Many: "steps", Form: pileText})
+	one := time.Since(began)
+	began = time.Now()
+	if p := answered(manual); p != nil || time.Since(began) > 60*one {
+		t.Errorf("a manual took %v, and one of its lists %v: %+v", time.Since(began), one, p)
 	}
 	// Of two lists that people have written it's the longer one, and where the message asks for nothing that can be tested the name can be.
 	faq := "What they ask most:\n" + lots(1, 8, "Question @: What do I have to do when I want to send it back, and is it free in the first @ weeks?\n")

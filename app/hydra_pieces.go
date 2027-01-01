@@ -39,6 +39,7 @@ type hydraPiece struct {
 	n    int // its place in the result
 	text string
 	part string // what came of it from somebody who was cut off, for when nobody writes all of it
+	sent string // what was whole when a program sent it back, for when that's stopped
 }
 
 type hydraCut struct {
@@ -92,6 +93,9 @@ func (l *hydraLead) inPieces() hydraEnd {
 				}
 			}
 			if slips := cut.slips(p, said.Text); err == nil && len(slips) > 0 { // back it goes, once, with just that
+				cutOff.Lock()
+				p.sent = linkCites(said.Text, said.Hits)
+				cutOff.Unlock()
 				q.Chat, q.LookUp, q.Words = said.Chat, nil, "A program went over your piece. "+strings.Join(slips, " ")+"\n\nSend the whole piece again with that put right and everything else as it is, and nothing besides."
 				again, err := l.send(ctx, on, q)
 				if err == nil && pieceFault(again.Msg) == "" && cut.mends(p, said.Text, again.Text) {
@@ -114,7 +118,7 @@ func (l *hydraLead) inPieces() hydraEnd {
 	cutOff.Lock()
 	for _, p := range cut.Pieces {
 		if p.text == "" {
-			p.text = p.part
+			p.text = firstOf(p.sent, p.part)
 		}
 		if p.text != "" && (p.text == p.part || openEnd(p.text) != "") {
 			broken = append(broken, p.Title)
@@ -165,26 +169,35 @@ var oneMoreRe = regexp.MustCompile(`(?:mail|message|ticket|review|comment|letter
 // answered is the mails, tickets or the like in a message that its pieces answer, as a pile for its checks alone. Whoever said that it's no pile
 // has the answers written in pieces, and nobody else looks at their language, at whom they greet and at the number that each has to name: of
 // thirty such replies four were in the wrong language, and one went to somebody else (Dec 31 2026). A few things will do where each has its
-// word, "Email 1". nil where there are none, or nothing that a program can check.
+// word, "Email 1". nil where there are none, or nothing that a program can check. Of several lists it's one that people have written and whose
+// names are known, before one that only begins with "We": that may be the request's own rules. Only the longest are looked at: a manual has
+// hundreds of short ones, each took as long as the whole text, and nobody wrote for three minutes.
 func answered(goal string) *pile {
 	few := slices.DeleteFunc(listsOf(goal, 2), func(l textList) bool {
 		return l.Kind != "numbers" || !strings.ContainsFunc(l.Items[0].Name, unicode.IsLetter)
 	})
 	lists := append(listsIn(goal), few...)
 	slices.SortStableFunc(lists, func(a, b textList) int { return len(b.Items) - len(a.Items) })
-	for _, l := range lists {
+	var other *pile
+	for _, l := range lists[:min(len(lists), answeredMost)] {
 		says := pileSays{Pile: true, List: "A", One: "entry", Many: "entries", Form: pileText}
 		if one := strings.ToLower(strings.TrimRight(l.Items[0].Name, "0123456789 ")); l.callsThem(one) && l.Kind == "numbers" {
 			if says.One, says.Many = one, "of them"; oneMoreRe.MatchString(one) {
 				says.Many = one + "s"
 			}
 		}
-		if p, _ := newPile("", goal, []textList{l}, 0, says); p != nil && (len(p.rules) > 0 && p.written() || p.named) { // the request's own rules have numbers as well
+		p, _ := newPile("", goal, []textList{l}, 0, says)
+		switch written := p != nil && p.written(); {
+		case written && p.named:
 			return p
+		case p != nil && (written && len(p.rules) > 0 || p.named) && (other == nil || written && !other.written()):
+			other = p
 		}
 	}
-	return nil
+	return other
 }
+
+const answeredMost = 6 // lists that are looked at
 
 // linkCites has the numbers a piece cites lead to their pages. Each writer's own search numbers from 1, and the list of them
 // stays in that step's chat: put together, [1] would mean another page in each text, and none of them would be named.
@@ -440,27 +453,38 @@ func (c *hydraCut) look(p *hydraPiece, text string) (s hydraSlips) {
 // mends is whether what came back for a piece is that piece with less wrong in it: some answer with a word about it, or with
 // only what was missing. A good part of it may go when something is to go, and next to nothing when only its end is missing.
 func (c *hydraCut) mends(p *hydraPiece, was, now string) bool {
-	old, all := c.look(p, was), titlesIn(now)
-	least := 9 * len(was) / 10
+	old, all, long := c.look(p, was), titlesIn(now), saysHowMuch(was)
+	least := 9 * long / 10
 	switch {
 	case len(old.twice)+len(old.others) > 0:
-		least = len(was) / 3
+		least = long / 3
 	case len(old.gone)+len(old.wrong) > 0:
-		least = len(was) / 2
+		least = long / 2
 	}
 	if c.asked != nil { // and no letter may be missing that was there, unless it's another piece's
 		there := c.asked.answersIn(now)
-		for i := range c.asked.answersIn(was) {
-			if _, ok := there[i]; !ok && !slices.ContainsFunc(c.Pieces, func(o *hydraPiece) bool {
+		for i, a := range c.asked.answersIn(was) { // nor may "(unchanged)" stand in its place
+			if b, ok := there[i]; (!ok || len(old.twice) == 0 && 2*saysHowMuch(b.text) < saysHowMuch(a.text)) && !slices.ContainsFunc(c.Pieces, func(o *hydraPiece) bool {
 				return o != p && slices.ContainsFunc(o.Things, func(t string) bool { return c.asked.titledFor(t) == i })
 			}) {
 				return false
 			}
 		}
 	}
-	return len(now) > least && len(c.slips(p, now)) < len(old.say()) && !slices.ContainsFunc(p.Things, func(t string) bool {
+	return saysHowMuch(now) > least && len(c.slips(p, now)) < len(old.say()) && !slices.ContainsFunc(p.Things, func(t string) bool {
 		return amongTitles(titlesIn(was), t) && !amongTitles(all, t)
 	})
+}
+
+// saysHowMuch is how long a text is in our letters, whatever language it's in: a Chinese sign says as much as three of them, and a Russian letter as
+// one, though it takes two bytes. The right letter in English may come for one in Russian.
+func saysHowMuch(s string) (n int) {
+	for _, r := range s {
+		if n++; isWide(r) {
+			n += 2
+		}
+	}
+	return n
 }
 
 type hydraTitle struct {

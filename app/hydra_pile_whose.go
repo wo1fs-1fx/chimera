@@ -540,14 +540,17 @@ func (p *pile) titledFor(title string) int {
 	return at
 }
 
-// answersIn is the answers of a text in which each stands under a title that says whose it is.
+// answersIn is the answers of a text in which each stands under a title that says whose it is. What stands under another title behind it, like a
+// list of what's left for the person to do, belongs to none of them. Nor has one an answer whose title heads several: "# Repair and refund".
 func (p *pile) answersIn(text string) map[int]pileAnswer {
-	got, at := map[int]pileAnswer{}, -1
+	got, at, level := map[int]pileAnswer{}, -1, 0
 	eachLine(text, func(line string) string {
 		if t := titlesIn(line); len(t) == 1 {
 			if its := p.titledFor(t[0].words); its >= 0 {
-				at = its
+				at, level = its, t[0].level
 				return line
+			} else if t[0].level <= level && t[0].level < boldTitles { // a bold line may be one of the letter's own
+				at = -1
 			}
 		}
 		if at >= 0 {
@@ -556,5 +559,6 @@ func (p *pile) answersIn(text string) map[int]pileAnswer {
 		}
 		return line
 	})
+	maps.DeleteFunc(got, func(_ int, a pileAnswer) bool { return strings.TrimSpace(a.text) == "" })
 	return got
 }
