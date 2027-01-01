@@ -413,6 +413,7 @@ func TestWhatWantsNoPage(t *testing.T) {
 		"Create a single HTML page that compares the 10 longest bridges in the world by length, year and cost.", // all of it in one: it goes by mail
 		"A standalone HTML map of the 12 tallest lighthouses with their real heights, please.",
 		"Build one HTML5 page with the ten largest lakes and a chart of how deep they are.",
+		"Bau mir eine einzige HTML-Seite mit den zehn längsten Flüssen, ihrer Länge und ihrer Quelle.",
 	} {
 		if wantsFacts(say) {
 			t.Errorf("%q is asked about", say)
@@ -420,7 +421,7 @@ func TestWhatWantsNoPage(t *testing.T) {
 	}
 	for _, say := range []string{parksPage, "Make a museum of the 12 oldest cars, one hall each.", "I want a website that compares ten real lighthouses by height and age.", "Baue eine Webseite, die zehn echte Leuchttürme nach Höhe und Alter vergleicht, mit Bild.",
 		"Une carte interactive des vingt plus hauts sommets, avec leur altitude.", "An app for the twelve largest lakes: how deep and how long each is.",
-		"Build an HTML page that compares the ten longest bridges, one card for each.", "A single-page app that compares the twelve longest rivers by length and by the countries they cross."} {
+		"Build an HTML page that compares the ten longest bridges, one card for each.", "Erstelle eine HTML-Seite, die die zehn größten Seen nach Fläche und Tiefe vergleicht.", "A standalone website that compares the ten largest lakes by size and depth.", "A single-page app that compares the twelve longest rivers by length and by the countries they cross."} {
 		if !wantsFacts(say) {
 			t.Errorf("%q isn't asked about", say)
 		}
@@ -1363,6 +1364,13 @@ func TestAnEventIsNotInTheMiddleOfItsLand(t *testing.T) {
 		put(quake("2025 Myanmar earthquake", "2025-03-28 | Sagaing, Myanmar | 7.7 | 10 | – | – | –"), "2025 Myanmar earthquake", "Earthquake impacting Myanmar and Thailand")}, nil)
 	if words := f.all(); !strings.Contains(words, "the place on a map (`lat`, `lon`) for 2 of the quakes (Flores and Tonga)") {
 		t.Errorf("with most of them away its model is told %s", words)
+	}
+
+	for what, land := range map[string]bool{"U.S. state": true, "Group of islands in the South Atlantic": true, "Chain of islands in the Pacific Ocean": true, "Marginal sea in the Pacific Ocean near Indonesia": true, "District in Nepal": true, "Special administrative region of China": true,
+		"Mountain range near the border of Afghanistan and Pakistan": true, "Town in Nepal": false, "American rock group": false, "Shopping district in Tokyo": false, "Federal district and capital of Mexico": false, "National park in Alaska": false, "Stadium in London": false, "": false} {
+		if r.onlyItsLand(put(quake("Somewhere", "2026-09-02 | Somewhere | 5 | 1 | – | – | –"), "Somewhere", what)) != land {
+			t.Errorf("%q is a whole land: %v", what, !land)
+		}
 	}
 
 	// An island that's listed for an eruption is the volcano, and a region isn't.

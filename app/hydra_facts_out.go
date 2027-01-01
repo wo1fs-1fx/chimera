@@ -298,7 +298,7 @@ func (x *factsList) placesOf(ctx context.Context, in []*tableThing) map[string]*
 
 var (
 	// wideLandRe is the end of Wikipedia's few words on a land or a sea, as far as they say what it is: "Country" of "Country in Central America", and not the "Island volcano".
-	wideLandRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:countr(?:y|ies)|nation|states?|provinces?|regions?|territor(?:y|ies)|prefectures?|count(?:y|ies)|districts?|departments?|governorates?|oblasts?|krais?|archipelagos?|arcs?|chains?|groups?|peninsulas?|seas?|oceans?|gulfs?|bays?|straits?|trench(?:es)?|ranges?|(?:sub)?continents?|basins?|deserts?|(islands?|isles?))$`)
+	wideLandRe = regexp.MustCompile(`(?i)^(?:administrative )?districts?$|^group$|islands? groups?$|(?:^|\PL)(?:countr(?:y|ies)|nation|states?|provinces?|regions?|territor(?:y|ies)|prefectures?|count(?:y|ies)|departments?|governorates?|oblasts?|krais?|archipelagos?|arcs?|chains?|peninsulas?|seas?|oceans?|gulfs?|bays?|straits?|trench(?:es)?|ranges?|(?:sub)?continents?|basins?|deserts?|(islands?|isles?))$`)
 	wideSaysRe = regexp.MustCompile(`(?i)[,;:(]|\s(?:in|of|on|near|at|off|between|within|connecting|comprising|that|which|where)\s`)
 	// landEvents are those that a whole country has, in seven languages as eventWords: on a map its middle is right for them.
 	landEvents = eventSet(`election referendum war revolution uprising revolt protest demonstration strike epidemic pandemic outbreak drought famine heatwave coup invasion

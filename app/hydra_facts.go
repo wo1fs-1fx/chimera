@@ -79,7 +79,7 @@ var factsAskedRe = regexp.MustCompile(`(?i)^[^\pL\pN]*(?:how|what|why|which|when
 	`|c[oó]mo|por qu[eé]|cu[aá]l(?:es)?|qu[eé]|cu[aá]nt[oa]s|quién|dónde|qual|quais|quant[oa]s|quem|onde|perché|quale|quali|quant[ie]|chi|dove|hoe|wat|welke?|waarom|wanneer|waar)(?:$|[^\pL\pN])`)
 
 // factsFileRe is a wish for all in one file, which a page with its facts beside it isn't. (What's said of files in English fromOneHand knows.)
-var factsFileRe = gameWords(`self[- ]?contained`, `(?:single|one|stand-?alone)[- ]html5?|stand-?alone (?:web ?)?(?:page|site)|(?:eine|einzige|einzelne|une seule|un solo|una sola|um único|um só|één) html`, `datei(?:en)?|fichiers?|archivos?|ficheros?|arquivos?|ficheiros?|bestand(?:en)?`)
+var factsFileRe = gameWords(`self[- ]?contained`, `(?:single|one|stand-?alone)[- ]html5?|stand-?alone (?:web ?)?page|(?:einzigen?|einzelnen?|un seul|une seule|un solo|una sola|um único|uma única|um só|uma só|één) html`, `datei(?:en)?|fichiers?|archivos?|ficheros?|arquivos?|ficheiros?|bestand(?:en)?`)
 
 // factsApartRe is what no browser shows: a scene in Blender, a print. (Games for other programs gameElsewhereRe knows.)
 var factsApartRe = gameWords(`blender|(?:unity|unreal) (?:scene|level|world|map)|stl`, `3[- ]?d[- ]?(?:print(?:s|ed|er|ers|ing)?|druck\pL*)|(?:impression|impresi[oó]n|impressão|stampa) 3d`)
