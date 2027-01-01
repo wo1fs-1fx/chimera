@@ -73,6 +73,33 @@ func (f *hydraFacts) work() *OrchWork {
 // factsSays is the reply's status as it goes on from what it was told of its facts.
 const factsSays = "Taking in what your other computers looked up…"
 
+// waits has the reply wait until all of it is there, and say so.
+func (f *hydraFacts) waits(ctx context.Context) {
+	if f.over() {
+		return
+	}
+	f.gen.emit(genEvent{Type: "status", Reason: "Waiting for what your other computers are still looking up…"})
+	f.gen.standBy(true)
+	defer f.gen.standBy(false)
+	f.wait(ctx)
+}
+
+// looksAgain is whether a call is made although it was made before, with nothing changed since (ollamaLoop.again): its model is done, and looks whether the facts are there. Told that nothing has
+// changed it asks for the same again, which ended the reply, and the lookup with it. So it waits for them here as it would at its end, and what the call gives then says that they're there (back).
+func (f *hydraFacts) looksAgain(ctx context.Context, c engineCall) bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	heard, file := f.heard, f.file
+	f.mu.Unlock()
+	if heard || c.name != "check_page" && c.name != "list_files" && (c.name == "write_file" || c.name == "edit_file" || !strings.Contains(string(c.args), file)) {
+		return false
+	}
+	f.waits(ctx)
+	return ctx.Err() == nil
+}
+
 // factsFirst is engineRun.Twin for a reply that may have facts: they're there, and its page is held against them, before anything else goes over it (then).
 func (g *GenManager) factsFirst(gen *generation, then func(context.Context, string, []ToolRound, string, int, twinOnce) string) func(context.Context, string, []ToolRound, string, int, twinOnce) string {
 	return func(ctx context.Context, folder string, rounds []ToolRound, answer string, room int, self twinOnce) string {

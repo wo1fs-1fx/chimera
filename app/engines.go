@@ -4426,7 +4426,9 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	runCall := func(ctx context.Context, c engineCall, told bool) (ToolCall, bool) {
 		c.name = kit.meant(c.name)             // a program's tool by its server's own name (programs_chat.go)
 		if call, same := loop.again(c); same { // made before, with nothing changed since
-			return call, ctx.Err() == nil
+			if !ts.facts.looksAgain(ctx, c) { // (else it waits for what the others look up)
+				return call, ctx.Err() == nil
+			}
 		}
 		vision := ""
 		if c.name == "look_at" && !ts.showsPictures() { // a chat that sees has no vision model in between
@@ -4794,6 +4796,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					says := firstOf(run.TwinSays, "Remus went over it, and Romulus is putting right what he's right about…")
 					if strings.HasPrefix(line, factsLineMark) {
 						says = factsSays
+						loop.forget() // its page has the rows now, and it's told to open that again
 					}
 					status(says)
 					continue

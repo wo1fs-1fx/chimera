@@ -242,6 +242,9 @@ func (l *ollamaLoop) did(c ToolCall) {
 		l.changes++
 	}
 	l.past[k] = pastCall{at: l.changes, times: p.times + 1, failed: c.Error, said: c.Result, anew: c.anew, read: c.read}
+	if strings.Contains(c.Result, jobsBackHead) { // what came back from the others may be in a file it has read, or on a page it has opened (hydra_facts_out.go)
+		l.forget()
+	}
 }
 
 // notATool begins the page's line for a call to a tool that isn't there, or isn't in the chat (toolSet.runOne).

@@ -566,13 +566,187 @@ func TestTheNoteGoesByTheFile(t *testing.T) {
 	}
 }
 
+// Its page is written and looked at before the rows are there. Once they are, it's told to open the page with check_page, and does: the very call it had made before. It's made again, whether the
+// rows came with that call's own result or the reply waited for them.
+func TestThePageIsOpenedAgainWithItsRows(t *testing.T) {
+	chrome := chromePath()
+	if chrome == "" {
+		t.Skip("no Chrome here")
+	}
+	b := newFactsChat(t)
+	t.Setenv("CHIMERA_CHROME", chrome)
+	page := writesFile("index.html", strings.Replace(parksOnMap, `.join(", ")`, `.join(", ") || "none yet"`, 1))
+	check := callsTool("check_page", `{"path":"index.html","wait_seconds":0.2}`)
+	sees := func(c ToolCall, rows string) {
+		t.Helper()
+		if c.Error || !strings.Contains(c.Result, rows) {
+			t.Errorf("it's given %s", c.Result)
+		}
+	}
+	// It answers first, and waits.
+	lets := b.holdRows()
+	gen := b.starts(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), page, check, toolsSay("Here is your map."), check, toolsSay("It has them all now."))
+	waitFor(t, "the reply to wait for the others", func() bool {
+		gen.mu.Lock()
+		defer gen.mu.Unlock()
+		return gen.waits && gen.statusMsg == factsWaits
+	})
+	lets()
+	_, m := whenKept(t, b.a, gen)
+	if _, _, left := b.o.got(); left != 0 || len(m.Rounds) != 4 || m.Content != "It has them all now." {
+		t.Fatalf("%d answers left: %s", left, mustJSON(m))
+	}
+	sees(m.Rounds[1].Calls[0], "none yet")
+	sees(m.Rounds[3].Calls[0], "Red Canyon National Park")
+
+	// They come with what that call gives, and it's the next one that sees them. Once more would be going in circles.
+	lets = b.holdRows()
+	first := check
+	first.then = func(map[string]any) { f := b.facts(); lets(); f.wait(context.Background()) }
+	_, m = b.says(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), page, first, check, check, toolsSay("It has them all."))
+	if _, _, left := b.o.got(); left != 0 || len(m.Rounds) != 4 || !strings.Contains(m.Rounds[1].Calls[0].Result, jobsBackHead) {
+		t.Fatalf("%d answers left: %s", left, mustJSON(m))
+	}
+	sees(m.Rounds[2].Calls[0], "Red Canyon National Park")
+	if c := m.Rounds[3].Calls[0]; !strings.HasPrefix(c.Result, "Not run: you made this very call before") {
+		t.Errorf("a third time it's given %s", c.Result)
+	}
+}
+
+// Its page is written, and it looks into the file whether the rows are there: again and again, since "the result of one of your tools tells you when". It waits there, instead of being told that it goes in
+// circles, which would end the reply and the lookup. Any other call that's made twice isn't run, as ever, and nobody waits.
+func TestItLooksWhetherTheFactsAreThere(t *testing.T) {
+	b := newFactsChat(t)
+	for name, look := range map[string]toolsReply{"in the file": callsTool("read_file", `{"path":"facts.js"}`), "in the folder": callsTool("list_files", `{}`)} {
+		b.anew()
+		b.tried = nil
+		lets := b.holdRows()
+		page := callsTool("read_file", `{"path":"index.html"}`)
+		gen := b.starts(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), writesFile("index.html", parksOnMap), page, page, look, look, toolsSay("Here is your map, with all of them."))
+		waitFor(t, "the reply to wait for the others", func() bool {
+			gen.mu.Lock()
+			defer gen.mu.Unlock()
+			return gen.waits && gen.statusMsg == factsWaits
+		})
+		lets()
+		s, m := whenKept(t, b.a, gen)
+		if _, _, left := b.o.got(); left != 0 || len(m.Rounds) != 5 || m.Content != "Here is your map, with all of them." || m.Orchestra.Pieces[0].State != "done" || rowsIn(s, "parks") != 5 {
+			t.Fatalf("%s: %d answers left: %s", name, left, mustJSON(m))
+		}
+		if c := m.Rounds[2].Calls[0]; !strings.HasPrefix(c.Result, "Not run: you made this very call before") {
+			t.Errorf("%s: its page, read twice, gives %s", name, c.Result)
+		}
+		if c := m.Rounds[4].Calls[0]; c.Error || !strings.Contains(c.Result, "parks: 5 rows, 15 of 15 values (") {
+			t.Errorf("%s: the second look gives %s", name, c.Result)
+		}
+		if strings.Contains(m.Note, "kept asking") || !slices.Equal(b.tried, []string{"index.html"}) {
+			t.Errorf("%s: the note says %s, and %v were tried out", name, m.Note, b.tried)
+		}
+	}
+	// Stop ends the waiting.
+	b.anew()
+	b.holdRows()
+	look := callsTool("read_file", `{"path":"facts.js"}`)
+	gen := b.starts(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), writesFile("index.html", parksOnMap), look, look)
+	waitFor(t, "the reply to wait for the others", func() bool {
+		gen.mu.Lock()
+		defer gen.mu.Unlock()
+		return gen.waits
+	})
+	at := time.Now()
+	must(t, b.a.gens.Cancel(gen.id))
+	if _, m := whenKept(t, b.a, gen); m.Status != "cancelled" || time.Since(at) > 2*time.Second {
+		t.Errorf("stopped as it waits, after %v: %s", time.Since(at), mustJSON(m))
+	}
+}
+
+// Stopped before the page is begun, with one list planned and its file there: the folder that was made for it goes as well, so the chat isn't one "that has files" from then on, in which Hydra
+// shares nothing out. What's in such a folder by then stays. And a message whose first words are put right has its facts looked up, whatever the folder of the first try is called.
+func TestAnEarlyStopLeavesNoFolder(t *testing.T) {
+	b := newFactsChat(t)
+	home, _ := os.UserHomeDir()
+	for _, kept := range []bool{false, true} {
+		b.anew()
+		ids := make(chan string, 1)
+		b.hook = func(ctx context.Context, list int, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			if list != 2 || q.Title != "What goes into the table" {
+				return "", nil, false
+			}
+			waitFor(t, "the first list's columns", func() bool {
+				all, _ := filepath.Glob(filepath.Join(home, "Chimera", "*", "facts.js"))
+				if kept && len(all) == 1 {
+					_ = os.WriteFile(filepath.Join(filepath.Dir(all[0]), "mine.txt"), []byte("Two towers."), 0o644)
+				}
+				return len(all) == 1
+			})
+			_ = b.a.gens.Cancel(<-ids)
+			<-ctx.Done()
+			return "", ctx.Err(), true
+		}
+		gen := b.starts(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(bothAsked))
+		ids <- gen.id
+		whenKept(t, b.a, gen)
+		waitFor(t, "the lists to be gone", func() bool { return len(b.lists()) == 0 })
+		b.hook = nil
+		left := func() (all []string) {
+			all, _ = filepath.Glob(filepath.Join(home, "Chimera", "*", "*"))
+			return all
+		}
+		if kept {
+			if s, _ := b.a.sessions.Get(gen.sessionID); s.Folder == "" || len(left()) != 1 {
+				t.Errorf("somebody's file was in it, and the chat has the folder %q with %v", s.Folder, left())
+			}
+			continue
+		}
+		var s *Session
+		waitFor(t, "the folder to be gone", func() bool {
+			s, _ = b.a.sessions.Get(gen.sessionID)
+			all, _ := filepath.Glob(filepath.Join(home, "Chimera", "Build*"))
+			return s.Folder == "" && len(all) == 0
+		})
+		const table = "Make me a table of all national parks in Norland with their size, please."
+		s.Messages = append(s.Messages, SessionMessage{Role: "user", Content: table}, SessionMessage{Role: "assistant", Status: "pending"})
+		if why := b.a.newHydraLead(s.ID, chatReq{}, table).fromOneHand(&generation{}, s); why != "" {
+			t.Errorf("of the chat's next message Hydra says %q", why)
+		}
+
+		// The message, put right twice: after the Stop, and after a reply that's all there.
+		b.o.mu.Lock()
+		b.o.reply = func(said string) toolsReply {
+			switch {
+			case strings.Contains(said, "Several computers stand ready"):
+				return toolsSay(fromOneHand)
+			case strings.Contains(said, "Say what they should look up."):
+				return toolsSay(parksAsked)
+			case strings.Contains(said, parksPage[2:]):
+				return callsTool("write_file", mustJSON(map[string]string{"path": "index.html", "content": parksOnMap, "mode": "replace"}))
+			case strings.Contains(said, "`index.html` in this chat's folder"), strings.Contains(said, "Replaced `index.html`"):
+				look := callsTool("list_files", `{}`)
+				look.then = func(map[string]any) { b.facts().wait(context.Background()) }
+				return look
+			}
+			return toolsSay("Here is your map.")
+		}
+		b.o.mu.Unlock()
+		for _, text := range []string{"Please bu" + parksPage[2:], "Now bu" + parksPage[2:]} {
+			now, m := b.says(chatReq{SessionID: gen.sessionID, EditAt: new(int), Message: text, Model: "eyes:12b", Here: true, Hydra: true})
+			if m.Orchestra == nil || m.Orchestra.Pieces[0].State != "done" || !strings.HasPrefix(filepath.Base(now.Folder), "Please build an interactive map") {
+				t.Errorf("%.20q: %s, in %q", text, mustJSON(m.Orchestra), now.Folder)
+			}
+		}
+		b.o.mu.Lock()
+		b.o.reply = nil
+		b.o.mu.Unlock()
+	}
+}
+
 // However a reply ends, nobody is waited for unless it ended by itself with an answer. What its model hasn't heard goes with the chat's next message: as
 // the last of its steps, or, where those don't go along, with the message it answered.
 func TestFactsAtEveryEnd(t *testing.T) {
 	const ended, later = "[Chimera: that reply ended before you heard what the other computers had looked up. By then `facts.js` had parks: no rows.", "[Chimera: that was then. Nobody looks up any more of it by now, and `facts.js` holds what was found (parks: it was stopped). What's null there nobody found.]"
 	b := newFactsChat(t)
 	b.holdRows()
-	list, cut := callsTool("list_files", `{}`), toolsSay("Now the pins")
+	again, cut := callsTool("read_file", `{"path":"index.html"}`), toolsSay("Now the pins") // (a look for the facts themselves would wait for them: TestItLooksWhetherTheFactsAreThere)
 	cut.lines[1] = endLineOf("length", 100, 20)
 	page := writesFile("index.html", parksOnMap)
 	for name, x := range map[string]struct {
@@ -581,7 +755,7 @@ func TestFactsAtEveryEnd(t *testing.T) {
 		cut    bool
 		says   string
 	}{
-		"asked for its last word": {[]toolsReply{page, list, list, list, list, toolsSay("It's in index.html.")}, "", false, "It's in index.html."},
+		"asked for its last word": {[]toolsReply{page, again, again, again, again, toolsSay("It's in index.html.")}, "", false, "It's in index.html."},
 		"cut off":                 {[]toolsReply{page, cut}, "", true, "Now the pins"},
 		"an error":                {[]toolsReply{page, {status: 500, err: "model runner has unexpectedly stopped"}}, "error", false, ""},
 		"no answer":               {[]toolsReply{page, toolsSay(""), toolsSay("")}, "", false, ""},

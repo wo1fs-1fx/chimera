@@ -665,12 +665,7 @@ func (f *hydraFacts) before(ctx context.Context, rounds []ToolRound, answer stri
 	if f == nil || f.page(rounds, answer) == "" {
 		return ""
 	}
-	if !f.over() {
-		f.gen.emit(genEvent{Type: "status", Reason: "Waiting for what your other computers are still looking up…"})
-		f.gen.standBy(true)
-		f.wait(ctx)
-		f.gen.standBy(false)
-	}
+	f.waits(ctx)
 	f.mu.Lock()
 	held, heard, file := f.held, f.heard, f.file
 	f.mu.Unlock()
