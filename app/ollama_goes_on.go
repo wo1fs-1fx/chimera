@@ -221,9 +221,14 @@ func asksOn(line string) bool {
 
 // manySteps says whether a chat with a model in Ollama has a reply with more steps than one could have before it went on by itself.
 // Made as small as they go (compactRound) they may still take more than its window, where nothing but its words counted for a
-// summary: the next message would have ended in "too long". Every other chat counts as it always did. (manySteps in web/app.js.)
+// summary: the next message would have ended in "too long". Every other chat counts as it always did, also one that an engine wrote
+// such a reply in: those steps aren't sent to another model (keepsReplyWork). (sumsAlone in web/app.js.)
 func manySteps(sess *Session) bool {
-	return sess.Start.inOllama() && slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool {
+	st := sess.Start
+	return st.inOllama() && slices.ContainsFunc(sess.Messages, func(m SessionMessage) bool {
+		if !keepsReplyWork(m, []string{strings.TrimPrefix(st.Engine, ollamaEngine)}, st.ToolsSince) {
+			return false
+		}
 		n := 0
 		for _, r := range m.Rounds {
 			if len(r.Calls) > 0 {
