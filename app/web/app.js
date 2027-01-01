@@ -2958,14 +2958,19 @@ async function syncSoFar(el, m) {
   if (!a || a._at === at) return; // looked at with each step, not with each word
   a._at = at;
   const page = pageSoFar(m);
-  if (a._page === page) return;
-  a._page = page;
-  setProp(a, "hidden", true);
-  if (!page) return;
-  try {
+  if (a._page !== page) { a._page = page; setProp(a, "hidden", true); }
+  if (!page || a._asks) return;
+  a._asks = true;
+  try { // Chimera keeps the newest 40 such addresses, and each look a model takes at its page needs one: so is this one still there?
+    if (!a.hidden && (await fetch(a.href, { method: "HEAD" })).ok) return;
     const r = await api("POST", "/api/preview", { session_id: m._session || chat.current || "", path: page });
-    if (a._page === page) { setAttr(a, "href", r.url); setProp(a, "hidden", false); }
+    if (a._page !== page) return;
+    const held = afterWeb(el, m); // as Show it says under a reply
+    if (held) setProp(a, "title", heldTip(held));
+    setAttr(a, "href", r.url);
+    setProp(a, "hidden", false);
   } catch { if (a._page === page) a._page = ""; } // it's asked for again with the next step
+  finally { a._asks = false; }
 }
 // What a page shown in Chimera may use besides scripts. (The stars: such a page has no address of its own, and
 // Safari and Chimera's window on a Mac give a feature named without one only to the frame's address, so a game's
@@ -3436,7 +3441,7 @@ function messageEl(m, idx) {
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="helpers" hidden></div>
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="writer" hidden><canvas class="mk" data-mk="writer" aria-hidden="true"></canvas></span><span class="room-anim" hidden></span><div class="meta"></div><button type="button" class="btn small answer-now" data-msg-act="answer-now" hidden title="End its thinking here: it goes on from what it has worked out">Answer now</button><a class="btn small quiet so-far" target="_blank" rel="noopener noreferrer" hidden title="The page it's working on, as it is in this chat's folder now. Load it again there to see what has changed since.">Open the page so far</a></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="writer" hidden><canvas class="mk" data-mk="writer" aria-hidden="true"></canvas></span><span class="room-anim" hidden></span><div class="meta"></div><button type="button" class="btn small answer-now" data-msg-act="answer-now" hidden title="End its thinking here: it goes on from what it has worked out">Answer now</button><a class="btn small quiet so-far" target="_blank" rel="noopener noreferrer" hidden title="The page it's working on, as it is in this chat's folder now. Open it again later to see what has changed.">Open the page so far</a></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="bymodel" hidden title="Send this message once more, to a model this time and to no tool. What the tool made stays here.">Have a model do it</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="plan" hidden title="Drag the plan's steps about: the model is told what you changed">Change it as a drawing</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
