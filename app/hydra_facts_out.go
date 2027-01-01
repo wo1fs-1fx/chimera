@@ -538,8 +538,11 @@ func (f *hydraFacts) back(ts *toolSet) (words, shown string) {
 			ts.wrote = map[string]string{}
 		}
 		for file, sum := range f.wrote() {
-			if b, err := readInside(f.home(), file); err == nil && bytesSum(b) == sum { // the model's own from here on, unless somebody has changed it
-				ts.wrote[strings.ToLower(file)] = sum
+			if b, err := readInside(f.home(), file); err == nil {
+				ts.keepRead(string(b))  // read for this reply, and not remembered (job_memory.go)
+				if bytesSum(b) == sum { // the model's own from here on, unless somebody has changed it
+					ts.wrote[strings.ToLower(file)] = sum
+				}
 			}
 		}
 	}
@@ -549,8 +552,12 @@ func (f *hydraFacts) back(ts *toolSet) (words, shown string) {
 	return jobsBackHead + "\n[Chimera: " + f.all() + "]", "; what your other computers looked up came with it"
 }
 
-// factsLineMark begins what the reply goes on from when its facts were looked over. (The page tells it by this, so it mustn't begin as triedLineMark does.)
-const factsLineMark = twinLineMark + "its facts were looked over"
+// factsLineMark begins what the reply goes on from when its facts were looked over, and factsLeftMark what its model hears with the chat's next message when it
+// ended before that. (The page tells them by these: roundHTML. So the first mustn't begin as triedLineMark does.)
+const (
+	factsLineMark = twinLineMark + "its facts were looked over"
+	factsLeftMark = "[Chimera: that reply ended before you heard what the other computers had looked up"
+)
 
 // before is what the reply goes on from once more before the person gets its page (engineRun.Twin), "" for nothing. It waits until all of it is there:
 // the person is to have the page with its rows, and it's tried out with them. A program then says what it's sure of, once: that the page doesn't
@@ -623,7 +630,7 @@ func (f *hydraFacts) left() string {
 			has = append(has, x.key+": "+x.rowsLocked())
 		}
 	}
-	return "[Chimera: that reply ended before you heard what the other computers had looked up. By then `" + f.file + "` had " + strings.Join(has, "; ") + ". Nobody looks up more now, and what's null there nobody found.]"
+	return factsLeftMark + ". By then `" + f.file + "` had " + strings.Join(has, "; ") + ". Nobody looks up more now, and what's null there nobody found.]"
 }
 
 // ---------- the page, and the person ----------

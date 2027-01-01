@@ -474,6 +474,11 @@ func (a *App) deleteChat(id string) error {
 			_ = a.tasks.Cancel(m.TaskID)
 		}
 	}
+	for _, m := range sess.Messages { // what was looked up for its replies shows nowhere else either (one that's still being written has just been told to stop, and has its lists stop)
+		for _, c := range m.Orchestra.chats() {
+			_ = a.deleteChat(c)
+		}
+	}
 	go a.gens.forgetJobs(id)    // the jobs its replies left going on other computers (engine_tools_jobs.go)
 	go a.stopChatCommands(id)   // and the commands they left running here (command_left.go)
 	go a.programs.own.endOf(id) // and the chat's own Blender (programs_own_run.go)

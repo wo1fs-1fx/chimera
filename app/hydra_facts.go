@@ -27,10 +27,10 @@ import (
 //
 // Who calls what:
 //
-//	hydraTakes (hydra_lead.go)  looksUp, once it's clear that one computer writes the reply
-//	a table (hydra_table.go)    plans with its columns, brings with its rows, time
-//	the reply                   line with the message, back with a tool's result, before the person gets its page, left and note at its
-//	                            end, ends whatever became of it; and now for the panel under it
+//	hydraTakes (hydra_lead.go)           looksUp, once it's clear that one computer writes the reply
+//	a table (hydra_table.go)             plans with its columns, brings with its rows, time
+//	the reply (hydra_facts_reply.go)     line with the message, back with a tool's result, before the person gets its page, left and note at its
+//	                                     end, ends whatever became of it; and now for the panel under it
 
 // hydraFactsWords asks what to look up. It was tried with 115 real messages on Dec 31 2026: lists came for 19 of the 20 pages that needed some, and for
 // none of 86 that didn't. That holds for these words and with the three things a program sees to: factsShownRe before it's asked, and
@@ -141,6 +141,7 @@ type hydraFacts struct {
 	until time.Time
 	names []string // the other computers that were there as it began
 	lists []*factsList
+	begun bool // the reply's page was begun with them (factsBegin)
 
 	mu    sync.Mutex
 	has   map[string]*factsList // whose each computer is now, by its id,
@@ -206,7 +207,7 @@ func (l *hydraLead) mayLookUp(gen *generation, s *Session) bool {
 	if itsOwnFolder(s) { // a reply that's written again has the one that was made for it, and nobody has put anything there
 		now.Folder = ""
 	}
-	return (gen.tools != nil || l.onEngine()) && kit.set >= toolSetFacts && kit.has("write_file") &&
+	return (gen.tools != nil || l.onEngine()) && kit.set >= toolSetFacts && kit.has("write_file") && !l.req.Orchestra &&
 		!l.req.NoWeb && !s.NoWeb && l.app.webOn() &&
 		l.before == "" && mayBeMore(l.goal) && factsShownRe.MatchString(l.goal) && !factsFileRe.MatchString(l.goal) &&
 		l.fromOneHand(gen, &now) == "" && l.filed == "" && len(l.others()) > 0
@@ -232,6 +233,9 @@ func (g *GenManager) looksUp(ctx context.Context, gen *generation, l *hydraLead,
 	}
 	now := time.Now()
 	f := &hydraFacts{g: g, gen: gen, kit: kitOf(s.Start), web: newTableWeb(l), began: now, until: now.Add(factsTime), has: map[string]*factsList{}, out: map[string]int{}, folder: g.folderMaker(gen, s)}
+	if s.Folder != "" { // the one it had the first time
+		f.folder = func() (string, error) { return s.Folder, os.MkdirAll(s.Folder, 0o755) }
+	}
 	for _, on := range l.others() {
 		if !slices.Contains(f.names, on.name) {
 			f.names = append(f.names, on.name)
@@ -554,6 +558,10 @@ func (x *factsList) brings(r *tableRun, in []*tableThing) {
 	rows := x.rowsOf(r, in)
 	full, all := cellsOf(in)
 	f.mu.Lock()
+	if f.shut { // it was ended, and this one took too long over its end
+		f.mu.Unlock()
+		return
+	}
 	x.about, x.rows, x.full, x.all, x.first = r.p.Row, rows, full, all, slices.Clone(r.first)
 	f.mu.Unlock()
 	if err := f.write(); err != nil {
@@ -645,7 +653,8 @@ func (f *hydraFacts) timeUp() {
 	}
 }
 
-// ends ends what's still being looked up, when the reply it's for is over. What was there by then is in the file, and nothing goes into it after that.
+// ends ends what's still being looked up, when the reply it's for is over. What was there by then is in the file, and nothing goes into it after that. It's
+// over then in any case: a list that doesn't come to its end holds nobody up.
 func (f *hydraFacts) ends() {
 	if f == nil {
 		return
@@ -653,7 +662,7 @@ func (f *hydraFacts) ends() {
 	a := f.g.app
 	for _, x := range f.lists {
 		if a.hydraLeads(x.chat) {
-			if err := a.stopRun(x.chat); err != nil && !errors.Is(err, errRunOver) {
+			if err := a.stopRun(x.chat); err != nil && !errors.Is(err, errRunOver) && !errors.Is(err, os.ErrNotExist) { // (deleted with its reply's chat)
 				a.logRun(x.chat, err)
 			}
 		}
@@ -666,6 +675,9 @@ func (f *hydraFacts) ends() {
 	f.shut = true
 	f.mu.Unlock()
 	f.filing.Unlock()
+	for _, x := range f.lists {
+		x.ends(hydraEnd{})
+	}
 }
 
 // chats is the lists' own chats. They show nowhere but on the reply, so they're deleted with it.

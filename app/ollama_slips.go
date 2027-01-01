@@ -851,7 +851,8 @@ func (l *ollamaLoop) mayCut(rounds int) bool {
 }
 
 // cutNewest is rounds with what the newest one's calls gave cut to a third, for a window that's fuller than Chimera
-// counted (a table of figures takes a token for each digit). It gives about how many tokens that saves.
+// counted (a table of figures takes a token for each digit). What came back from the other computers with one stays whole:
+// it's said only once. It gives about how many tokens that saves.
 func cutNewest(rounds []ToolRound) ([]ToolRound, int) {
 	if len(rounds) == 0 {
 		return rounds, 0
@@ -861,10 +862,14 @@ func cutNewest(rounds []ToolRound) ([]ToolRound, int) {
 	last.Calls = slices.Clone(last.Calls)
 	saved := 0
 	for i, c := range last.Calls {
-		if len(c.Result) <= 2*compactKeep {
+		own, back, has := strings.Cut(c.Result, jobsBackHead)
+		if len(own) <= 2*compactKeep {
 			continue
 		}
-		short := cutAtLine(c.Result, len(c.Result)/3) + "\n[Chimera: cut here: it didn't fit in your window. Ask for less at a time.]"
+		short := cutAtLine(own, len(own)/3) + "\n[Chimera: cut here: it didn't fit in your window. Ask for less at a time.]"
+		if has {
+			short += jobsBackHead + back
+		}
 		saved += estimateTokens(c.Result) - estimateTokens(short)
 		last.Calls[i].Result = short
 	}

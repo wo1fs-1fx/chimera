@@ -24,7 +24,8 @@ import (
 	"time"
 )
 
-// OrchWork is what an orchestrator did for a reply, as the chat keeps it (SessionMessage.Orchestra).
+// OrchWork is what an orchestrator did for a reply, as the chat keeps it (SessionMessage.Orchestra). Or what other computers looked up for its page, a
+// piece for each list (hydra_facts_reply.go).
 type OrchWork struct {
 	Run    string     `json:"run,omitempty"` // its record (orchestra_record.go)
 	Title  string     `json:"title,omitempty"`
@@ -64,6 +65,13 @@ type OrchPart struct {
 	Why   string            `json:"why,omitempty"`
 	Files map[string]string `json:"files,omitempty"` // by path, with their sums: a later reply knows them for the chat's own
 	Secs  float64           `json:"secs,omitempty"`
+
+	// Of a list that's looked up: its own chat, with all of it, the computers that work for it, how it stands in a few words, and since when it's
+	// been going (in milliseconds since 1970; 0 once it's over).
+	Chat  string   `json:"chat,omitempty"`
+	By    []string `json:"by,omitempty"`
+	Says  string   `json:"says,omitempty"`
+	Began int64    `json:"began,omitempty"`
 }
 
 // weight changes whenever something of it does that the chat should keep.
@@ -72,7 +80,7 @@ func (w *OrchWork) weight() (n int) {
 		return 0
 	}
 	for _, p := range w.Pieces {
-		n += 1 + len(p.State) + len(p.Who) + len(p.Files)
+		n += 1 + len(p.State) + len(p.Who) + len(p.Files) + len(p.By) + len(p.Says)
 	}
 	if w.Web {
 		n++

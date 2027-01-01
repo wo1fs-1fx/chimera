@@ -193,7 +193,8 @@ func compactTranscript(sess *Session, from, upto, budget int) string {
 			if made := madeIn(SessionMessage{Orchestra: m.Orchestra}); len(made) > 0 {
 				files = "\nThe files they made: " + strings.Join(made, ", ")
 			}
-			body = "[It split this into pieces, which other models and tools made before it built. " + shortenForSummary(strings.TrimSpace(back), compactJobsMax) + files + "]\n\n" + body
+			had := "[It split this into pieces, which other models and tools made before it built. " + shortenForSummary(strings.TrimSpace(back), compactJobsMax) + files + "]"
+			body = firstOf(factsSummed(back, m.Orchestra), had) + "\n\n" + body // (or for what was looked up for its page: hydra_facts_reply.go)
 		}
 		if m.Status == "error" && m.Error != "" {
 			body += "\n\n[This reply failed: " + m.Error + "]"

@@ -3565,6 +3565,8 @@ type engineRun struct {
 	TwinSays string
 	WebLinks map[string]bool
 	After    *toolSet
+	// Facts is what the person's other computers look up for its page while it's written (hydra_facts.go; nil: nothing).
+	Facts *hydraFacts
 	// For another computer's step (node.go): Lent words what it says without this
 	// computer's folders, MaxTokens caps the reply, thinking included (the asker's
 	// longest reply; 0: as the engine allows), and Sampling goes with each request
@@ -4206,7 +4208,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	var ts *toolSet
 	if tools {
 		ts = &toolSet{app: m.app, engine: spec.Name, folder: run.Folder, set: set, status: status, emit: emit, offline: run.Offline, private: run.Private, makeFolder: run.MakeFolder,
-			wrote: make(map[string]string, len(run.Wrote)), runs: maps.Clone(run.Runs), changes: slices.Clone(run.Changes), assets: run.Assets, jobs: run.Jobs, outside: adopted,
+			wrote: make(map[string]string, len(run.Wrote)), runs: maps.Clone(run.Runs), changes: slices.Clone(run.Changes), assets: run.Assets, jobs: run.Jobs, facts: run.Facts, outside: adopted,
 			sees: sees, blind: blind, pictures: run.Pictures, limit: spec.visionMax(), webLinks: webLinksIn(msgs),
 			webBefore: run.ReadWeb, pastBefore: run.ReadPast, asked: run.Asked, permits: run.Permits, short: kit.short, names: kit.names, cards: kit.cards, programs: kit.programs, only: kit.only, room: max(top-prompt-512, 1), noWeb: run.NoWeb, inOllama: spec.Ollama != nil, newest: run.Newest}
 		for k, v := range run.Wrote {
@@ -4789,7 +4791,11 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 					rounds = append(rounds, rec)
 					sentEst, takes, maxTok = next, next, left
 					budget = written + budget0 // the room a reply has, again
-					status(firstOf(run.TwinSays, "Remus went over it, and Romulus is putting right what he's right about…"))
+					says := firstOf(run.TwinSays, "Remus went over it, and Romulus is putting right what he's right about…")
+					if strings.HasPrefix(line, factsLineMark) {
+						says = factsSays
+					}
+					status(says)
 					continue
 				}
 			}

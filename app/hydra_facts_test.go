@@ -229,7 +229,7 @@ func TestFactsAreLookedUpWhileOneComputerBuilds(t *testing.T) {
 	gen.mu.Lock()
 	why := gen.hydra
 	gen.mu.Unlock()
-	if why != "It is one text. Your other computers look up the facts for it meanwhile." {
+	if why != "It is one text." || f.why(why) != "It is one text. Your other computers look up the facts for it meanwhile." || f.why("") != "Your other computers look up the facts for it meanwhile." {
 		t.Errorf("why one computer does it: %q", why)
 	}
 

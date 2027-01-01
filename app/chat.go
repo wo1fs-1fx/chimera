@@ -140,6 +140,7 @@ type generation struct {
 	twins      *TwinWork      // what Romulus and Remus have done with it so far (twins.go)
 	orch       *orchReply     // the orchestrator's run it's written after (orchestra_chat.go)
 	orchestra  *OrchWork      // and how that stands
+	facts      *hydraFacts    // what the other computers look up for its page meanwhile (hydra_facts_reply.go)
 	minRoom    int            // room this reply needs for a page it rewrites (characters.go)
 	assetsMsg  string         // how the assets an engine asked for are going (engine_tools_assets.go)
 	assetsFrac float64
@@ -481,12 +482,14 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		text = was.Content
 		kept = SessionMessage{Attached: was.Attached, AttachedIn: was.AttachedIn, FilesNote: was.FilesNote, FileCut: was.FileCut, NoPics: was.NoPics} // a message of its own otherwise
 	}
-	var steps []string // of a run that nothing came of: their chats go with it
+	var steps []string // of a run that nothing came of: their chats go with it, and so do those of what was looked up for a reply
 	for i := range sess.Messages[cut:] {
 		if m := &sess.Messages[cut+i]; m.LongRun != nil && !m.ranForNothing() {
 			return nil, errors.New("this chat holds a run and its steps, which would go with it: send a new message instead, or start the run again")
 		} else if m.LongRun != nil {
 			steps = append(steps, g.app.stepsOf(sess.ID, m.LongRun)...)
+		} else {
+			steps = append(steps, m.Orchestra.chats()...)
 		}
 	}
 	req.Detail = g.app.detailNow(req, text) // the same from here to what it has made
@@ -640,7 +643,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		run.Twin = g.twinRounds(gen, req) // Romulus & Remus, for a reply with tools (twins_tools.go)
 	}
 	if req.Hydra { // what one computer builds is tried out (hydra_tried.go)
-		run.Twin, run.TwinSays = g.triesFiles(gen, req.Better, run.Twin), triedSays
+		run.Twin, run.TwinSays = g.triesFiles(gen, req.Better, g.factsFirst(gen, run.Twin)), triedSays
 	}
 	if req.Orchestra {
 		gen.orch = &orchReply{req: req, again: again} // the pieces are made before it's written (orchestra_chat.go)
@@ -1048,7 +1051,8 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 		}
 	}
 	go func() {
-		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, hydraMessage{text: text, called: calledNames(called), history: history, ready: ready}) { // all your computers do it (hydra_lead.go)
+		if req.Hydra && !req.Offline && img == nil && g.hydraTakes(gen, req, hydraMessage{text: text, called: calledNames(called), history: history, ready: ready,
+			facts: func(f *hydraFacts) { gen.facts = f }}) { // all your computers do it (hydra_lead.go)
 			return
 		}
 		if !compacts {
@@ -1058,6 +1062,7 @@ func (g *GenManager) Start(req chatReq) (*generation, error) {
 			gen.addNote(gameShut + gameShutSay)
 		}
 		write()
+		gen.factsLeft()
 	}()
 	return gen, nil
 }
@@ -1130,10 +1135,12 @@ func (g *GenManager) runEngine(gen *generation, engine string, history []ChatMes
 		run.Assets.ctx = ctx // Stop stops what it asked Chimera to make, too
 	}
 	history = g.orchestrate(ctx, gen, engine, history, &run) // its pieces first, when it has any (orchestra_chat.go)
+	history = g.factsBegin(ctx, gen, history, &run)          // or what the other computers look up meanwhile (hydra_facts_reply.go)
 	final := g.app.engines.RunWith(ctx, engine, history, run, gen.emit)
 	close(stop)
 	g.twinKeep(gen, final)
 	final = g.triedOver(ctx, gen, final)
+	final = g.factsOver(ctx, gen, final)
 	final = g.orchestrated(ctx, gen, final)
 	if gen.tried != nil && final.Type == "done" && final.DoneReason != "length" && ctx.Err() == nil { // a page in its answer
 		g.tryReply(ctx, gen, gen.tried.better, g.mendsBeside(engine, run.Thinking, history))
@@ -1491,9 +1498,12 @@ func engineHistory(msgs []SessionMessage, engineName string, since time.Time) []
 // whose replies are its own work (engine_ladder.go).
 func engineHistoryOf(msgs []SessionMessage, names []string, since time.Time) []ChatMessage {
 	var out []ChatMessage
-	for _, m := range msgs {
+	for i, m := range msgs {
 		m.Content = runSaid(m)
 		m.Rounds = sentRounds(m)
+		if i+1 < len(msgs) {
+			m.OrchLine = factsLater(m, msgs[i+1], names, since)
+		}
 		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "" && len(m.Rounds) == 0) {
 			continue
 		}

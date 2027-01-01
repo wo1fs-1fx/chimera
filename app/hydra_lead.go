@@ -192,9 +192,7 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, m hydraMessage) bo
 	gen.mu.Lock()
 	gone = gen.cancelled
 	if way == nil && !gone { // stopped, nobody has decided anything
-		if gen.hydra = why; facts != nil {
-			gen.hydra = facts.why(why)
-		}
+		gen.hydra = why
 	}
 	gen.mu.Unlock()
 	if gone {

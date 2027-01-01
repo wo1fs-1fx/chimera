@@ -375,6 +375,12 @@ func TestFakeEngineServer(t *testing.T) {
 					calls = append(calls, one("run_script", map[string]any{"path": arg}))
 				case f[1] == "write_file" && len(since) == 0 && len(f) >= 3:
 					calls = append(calls, one("write_file", map[string]any{"path": f[2], "content": strings.Join(f[3:], " ") + "\n"}))
+				case f[1] == "map" && len(since) < 2: // "use map of …": a page that reads what was looked up for it, then a listing
+					if len(since) == 0 {
+						calls = append(calls, one("write_file", map[string]any{"path": "index.html", "content": parksOnMap}))
+					} else {
+						calls = append(calls, one("list_files", map[string]any{}))
+					}
 				case f[1] == "edit_file" && len(since) == 0 && len(f) >= 3: // "use edit_file <path> <old> => <new>"
 					old, put, _ := strings.Cut(strings.Join(f[3:], " "), " => ")
 					calls = append(calls, one("edit_file", map[string]any{"path": f[2], "old_string": old, "new_string": put}))
