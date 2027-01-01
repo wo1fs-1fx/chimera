@@ -158,6 +158,9 @@ var (
 	picMark = regexp.MustCompile(`!\[[^\]\n]{1,200}\]\(\s*picture\s*\)[ \t]*`)
 )
 
+// oneMoreRe is a word that several of are called so with an s behind it.
+var oneMoreRe = regexp.MustCompile(`(?:mail|message|ticket|review|comment|letter|question|request|customer|order|note|post|text|case)$`)
+
 // answered is the mails, tickets or the like in a message that its pieces answer, as a pile for its checks alone. Whoever said that it's no pile
 // has the answers written in pieces, and nobody else looks at their language, at whom they greet and at the number that each has to name: of
 // thirty such replies four were in the wrong language, and one went to somebody else (Dec 31 2026). A few things will do where each has its
@@ -171,7 +174,9 @@ func answered(goal string) *pile {
 	for _, l := range lists {
 		says := pileSays{Pile: true, List: "A", One: "entry", Many: "entries", Form: pileText}
 		if one := strings.ToLower(strings.TrimRight(l.Items[0].Name, "0123456789 ")); l.callsThem(one) && l.Kind == "numbers" {
-			says.One, says.Many = one, one+"s"
+			if says.One, says.Many = one, "of them"; oneMoreRe.MatchString(one) {
+				says.Many = one + "s"
+			}
 		}
 		if p, _ := newPile("", goal, []textList{l}, 0, says); p != nil && (len(p.rules) > 0 && p.written() || len(p.who) > 0) { // the request's own rules have numbers as well
 			return p

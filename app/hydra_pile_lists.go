@@ -685,7 +685,7 @@ const bracketName = `(?:\(((?:[^()]|\([^()]*\))+)\)|\[((?:[^\[\]]|\[[^\[\]]*\])+
 var namedRe = regexp.MustCompile(`^` + bracketName)
 
 // personName is what somebody is called, each word with a capital: "Mia Berg", also "Anna van der Berg" and "Dr. Lena Roth".
-const personName = `\p{Lu}[\p{L}'’.-]*(?: (?:\p{Ll}{1,3} ){0,2}\p{Lu}[\p{L}'’.-]*){0,3}`
+const personName = `\p{Lu}[\p{L}'’.-]*(?: (?:(?:van|von|de|der|den|del|della|di|da|do|dos|das|du|la|le|el|al|bin|ten|ter|zu|y|e|af|av) ){0,2}\p{Lu}[\p{L}'’.-]*){0,3}`
 
 // fromFirstRe is who a thing is from, where it begins with that: "(Mia Berg): Hi, …" behind its number, "Mia Berg: Hi", "from Mia Berg: Hi",
 // "Mia Berg <mia@…>".

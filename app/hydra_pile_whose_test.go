@@ -189,8 +189,10 @@ func TestAnAnswerGreetsItsOwn(t *testing.T) {
 	}
 	// From whom it is stands at the end, in a mail program's lines, or in a row of a table.
 	for name, goal := range map[string]string{
-		"signed": potAsk + potMails, "a mail program": "Answer each of these.\n\n" + ofEach("\n\n", "From: NN <n@@example.com>\nSubject: Order QQ\n\nHello,\n\nTT."), "with a closing": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nBest regards,\nNN"),
-		"in front": "Answer each of these.\n\n" + ofEach("\n", "@. NN – UU."), "in words": "Answer each of these.\n\n" + ofEach("\n", "Mail @ from NN: UU."), "a table": "Answer each of these.\n\n| Name | Mail |\n|---|---|\n" + ofEach("\n", "| NN | UU. |"),
+		"signed": potAsk + potMails, "a mail program": "Answer each of these.\n\n" + ofEach("\n\n", "From: NN <n@@example.com>\nSubject: Order QQ\n\nHello,\n\nTT."),
+		"a mail program without names": "Answer each of these.\n\n" + ofEach("\n\n", "From: n@@example.com\nSubject: Order QQ\n\nHello,\n\nTT.\n\nNN"), "a name with small words in it": strings.ReplaceAll("Answer each of these.\n\n"+ofEach("\n", "Mail @ (NN): UU."), "David Reed", "David van der Reed"),
+		"with a closing": "Answer each of these.\n\n" + ofEach("\n\n", "Mail @\nHello,\n\nTT.\n\nBest regards,\nNN"),
+		"in front":       "Answer each of these.\n\n" + ofEach("\n", "@. NN – UU."), "in words": "Answer each of these.\n\n" + ofEach("\n", "Mail @ from NN: UU."), "a table": "Answer each of these.\n\n| Name | Mail |\n|---|---|\n" + ofEach("\n", "| NN | UU. |"),
 	} {
 		p, why := hydraPile(goal, "A", "mail", "", "")
 		if p == nil {
@@ -367,6 +369,7 @@ Each reply should name the order number and when we call back.
 Quote the order number in each reply, so they know which one is meant.
 Include the order number in each reply so that they know which one is meant.
 Please don't forget to include the order number in each reply.
+Reply to each in no more than three sentences and mention the order number.
 For each mail, write a reply and include the order number.
 - Always repeat the order number
 Antworte freundlich und nenne dabei die Bestellnummer.
@@ -500,6 +503,9 @@ func TestPiecesThatAnswerMails(t *testing.T) {
 	faq := "What they ask most:\n" + lots(1, 8, "Question @: What do I have to do when I want to send it back, and is it free in the first @ weeks?\n")
 	if p := answered(faq + "\n" + bagOrder + "\n" + bagMails); p == nil || p.one != "email" {
 		t.Errorf("below another list: %+v", p)
+	}
+	if p := answered(strings.ReplaceAll(bagOrder+"\n"+few, "\nEmail", "\nAnfrage")); p == nil || !strings.HasPrefix(p.stillWrong(map[int]pileAnswer{0: {text: "Hi Carlos,", of: p.things[0].text}, 1: {text: "Hola Ben,", of: p.things[1].text}}, &ruleWatch{}), "2 of them still break a rule: 1 and 2. The first: it greets") {
+		t.Errorf("by another word: %+v", p)
 	}
 	if p := answered("Answer these for me, please.\n\n" + few); p == nil || len(p.rules) > 0 || greetFaults(p, 2, "Hola Tobias, sí.") == "" {
 		t.Errorf("with no rules: %+v", p)

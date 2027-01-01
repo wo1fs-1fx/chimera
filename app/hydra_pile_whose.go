@@ -29,7 +29,8 @@ var (
 	besideNames = strings.Fields(`mr mrs ms miss mx dr prof professor herr herrn frau monsieur madame mademoiselle mme mlle señor señora señorita sr sra srta don doña signor signora signore sig senhor senhora meneer mevrouw
 		hi hey hello dear hallo bonjour hola ciao good family familie famille familia famiglia`)
 	noNames = strings.Fields(`customer customers client clients cliente clienta clientes clienti kunde kunden kundin kundinnen klant klanten guest guests gast gäste gasten ospite ospiti friend friends freund freunde freundin ami amis amie
-		amigo amigos amiga amico amici vriend sir madam everyone everybody all there team shop store support service folks`)
+		amigo amigos amiga amico amici vriend sir madam everyone everybody all there team shop store support service folks
+		from von to an subject betreff objet sujet asunto oggetto onderwerp date datum name email mail phone order question frage note text message re fwd`)
 )
 
 // authorOf is who a text is from, "" where nobody can say.
@@ -91,7 +92,7 @@ func (p *pile) theirNames() map[string]bool {
 // greetsRe is the line in which an answer greets somebody, with the name: "Bonjour Claire,", "Buenas tardes, Lucía, …", "Dear Mr. Weber:".
 var greetsRe = regexp.MustCompile(`^[\s*_>"“¡]*(?i:hi|hey|hello|dear|good (?:morning|afternoon|evening|day)|hallo|guten (?:tag|morgen|abend)|moin|servus|liebe[rs]?|sehr geehrte[rs]?|` +
 	`bonjour|bonsoir|salut|chère?|hola|buen(?:os|as)? (?:días?|tardes|noches)|estimad[oa]|querid[oa]|ciao|buongiorno|buonasera|salve|gentile|car[oa]|` +
-	`olá|oi|bom dia|boa (?:tarde|noite)|prezad[oa]|beste|hoi|goede(?:morgen|middag|navond|ndag)|geachte),? (\p{Lu}[\p{L}'’.-]*(?: \p{Lu}[\p{L}'’.-]*){0,3}) ?(?:[,!:;–—-]|$)`)
+	`olá|oi|bom dia|boa (?:tarde|noite)|prezad[oa]|beste|hoi|goede(?:morgen|middag|navond|ndag)|geachte),? (` + personName + `) ?(?:[,!:;–—-]|$)`)
 
 // wrongName says that an answer greets by a name which another thing is from, and which neither its own has nor the request, where all
 // of them may be written to one person. "" when that isn't sure.
@@ -165,8 +166,9 @@ var (
 	deniesRe = regexp.MustCompile(`(?i)n['’]t(?:[^\p{L}]|$)|(?:^|[^\p{L}])(?:not?|never|nor|none|without|avoid|cannot|only|but|nicht|nie|niemals|kein\p{L}*|ohne|nur|aber|ne|pas|jamais|sans|nunca|sin|solo|sólo|non|mai|senza|niet|nooit|geen|zonder|alleen|não|sem|só)(?:[^\p{L}]|$)`)
 	// theyDoRe is what customers are to do, or what somebody does already.
 	theyDoRe = regexp.MustCompile(`(?i)\b(?:ask|tell|have|remind|want|need|let) (?:them|him|her|customers?|the customers?|people)\b|\byour (?:order|booking|ticket|invoice)|\b(?:that|as|since|because) (?:they|he|she|customers?|people|you|we|our)\b|\bhow to\b|(?:^|[,;:] ?|\band )(?:our )?(?:they|customers?|people|he|she|we)\b`)
-	forgetRe = regexp.MustCompile(`(?i)\b(?:(?:don['’]t|do not|never) forget to|(so) that)\b`)
-	wordsRe  = regexp.MustCompile(`[\p{L}\p{N}]+`)
+	// plainlyRe is what only sounds like one of those: "don't forget to", "in no more than three sentences", "so that they know".
+	plainlyRe = regexp.MustCompile(`(?i)\b(?:(?:don['’]t|do not|never) forget to|(?:no|not) (?:more|longer) than|(so) that)\b`)
+	wordsRe   = regexp.MustCompile(`[\p{L}\p{N}]+`)
 )
 
 // repliesWords are what an answer is called.
@@ -210,7 +212,7 @@ func numberWanted(request string) string {
 // would go back for one that was misread. "Don't promise refunds, mention order numbers or …" wants the opposite, and "If it's broken,
 // include …" holds for some only.
 func numberAsked(s string) string {
-	s = forgetRe.ReplaceAllString(s, "$1")
+	s = plainlyRe.ReplaceAllString(s, "$1")
 	m := numberAskedRe.FindStringSubmatchIndex(s)
 	if m == nil || !ofRepliesRe.MatchString(s) || theyDoRe.MatchString(s) {
 		return ""
