@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// Facts by the others (hydra_facts.go) as their reply goes through them. Until this was here nothing was looked up: a reply has to say that it takes what
-// comes (hydraMessage.facts, which GenManager.Start gives).
+// Facts by the others (hydra_facts.go) as their reply goes through them. A reply has to say that it takes what comes (hydraMessage.facts): GenManager.Start
+// does, for a message sent with Hydra on.
 //
 //	factsBegin  as the page is begun: its model hears of the facts with the person's message, its tools know the folder and the file, and the panel
 //	            under the reply has a row for each list
@@ -44,8 +44,6 @@ func (g *GenManager) factsBegin(ctx context.Context, gen *generation, history []
 		}
 	}); err != nil {
 		log.Printf("hydra: what a reply was told of its facts isn't kept with it: %v", err)
-	} else {
-		gen.emit(genEvent{Type: "attached"})
 	}
 	var one sync.Mutex // whoever tells last tells how it stands then
 	f.hears(func() {
@@ -53,8 +51,7 @@ func (g *GenManager) factsBegin(ctx context.Context, gen *generation, history []
 		defer one.Unlock()
 		gen.emit(genEvent{Type: "orchestra", Orchestra: f.work()})
 	})
-	history = slices.Clone(history)
-	history[len(history)-1].Content = withNotesLine(history[len(history)-1].Content, line)
+	history[len(history)-1].Content = withNotesLine(history[len(history)-1].Content, line) // (in place: whoever is asked beside the reply to mend its page knows of them too, mendsBeside)
 	return history
 }
 
@@ -87,14 +84,13 @@ func (g *GenManager) factsFirst(gen *generation, then func(context.Context, stri
 }
 
 // factsOver ends them with the reply, however that ended, and says how it went. One that was sent back for its facts and never came to a new answer has the
-// one it had given: that was all there.
+// one it had given: that was all there. Its page may not be, unless it ended by itself.
 func (g *GenManager) factsOver(ctx context.Context, gen *generation, final genEvent) genEvent {
 	f := gen.facts
 	if f == nil || !f.begun {
 		return final
 	}
 	f.ends()
-	f.tell() // the chat keeps it as it stands now
 	content, thinking, _ := gen.Snapshot()
 	how := ""
 	if f.answered() != "" && (strings.TrimSpace(content) == "" || final.Type != "done" || final.DoneReason == "length") {
@@ -109,8 +105,8 @@ func (g *GenManager) factsOver(ctx context.Context, gen *generation, final genEv
 			how = "It was stopped as it took them into its page"
 		case final.Type == "error":
 			how = "It broke off as it took them into its page: " + strings.TrimSuffix(final.Error, ".")
-		default:
-			how = "It didn't get to the end of taking them into its page"
+		case final.DoneReason == "length":
+			how = "It ran out of room as it took them into its page"
 		}
 		gen.emit(genEvent{Type: "replay", Content: content, Thinking: thinking})
 		final.Type, final.Error, final.DoneReason, final.Circles = "done", "", "", false

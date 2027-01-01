@@ -29,6 +29,7 @@ type factsChat struct {
 	*factsBench
 	mu    sync.Mutex
 	tried []string // the pages that were tried out: nobody does, so no browser is started
+	loose bool     // and whether one of them might have gone anywhere on the internet
 }
 
 func newFactsChat(t *testing.T, others ...string) *factsChat {
@@ -39,7 +40,7 @@ func newFactsChat(t *testing.T, others ...string) *factsChat {
 	t.Cleanup(func() { triesPage = was })
 	triesPage = func(_ context.Context, p triedPage, _ *triedRound) *triedRound {
 		b.mu.Lock()
-		b.tried = append(b.tried, p.rel)
+		b.tried, b.loose = append(b.tried, p.rel), b.loose || !p.held
 		b.mu.Unlock()
 		return &triedRound{page: p, Used: map[string]bool{"button x|go": true}}
 	}
@@ -121,7 +122,8 @@ func TestAReplyWithItsFacts(t *testing.T) {
 	page, look := writesFile("index.html", parksOnMap), callsTool("read_file", `{"path":"index.html"}`)
 	page.then = func(map[string]any) { begun = time.Now() }
 	look.then = func(map[string]any) { f := b.facts(); lets(); f.wait(context.Background()) }
-	s, m := b.says(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), page, look, toolsSay("Here is your map."))
+	gen := b.starts(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), page, look, toolsSay("Here is your map."))
+	s, m := whenKept(t, b.a, gen)
 	asked, bodies, left := b.o.got()
 	if left != 0 || len(asked) != 5 || m.Status != "" || m.Content != "Here is your map." || len(m.Rounds) != 2 {
 		t.Fatalf("%d answers left, %d requests: %s", left, len(asked), mustJSON(m))
@@ -141,6 +143,9 @@ func TestAReplyWithItsFacts(t *testing.T) {
 	}
 	if strings.Contains(mustJSON(m.Rounds), factsLineMark) || !slices.Equal(b.tried, []string{"index.html"}) {
 		t.Errorf("a page that takes them goes back: %s, and these were tried out: %v", mustJSON(m.Rounds), b.tried)
+	}
+	if b.loose || !gen.tools.run.ReadWeb { // (web_guard.go: what a page of the web said may be in it, from the first look on)
+		t.Error("its page may go anywhere on the internet")
 	}
 
 	// What the reply keeps of it, for the panel under it and for what comes later.
@@ -555,6 +560,49 @@ func TestFactsAtEveryEnd(t *testing.T) {
 	}
 }
 
+// A reply that was sent back for its facts, and then broke off, ran out of room or ended without a word: the person has the answer from before, and hears when
+// the page may be half changed.
+func TestAnAnswerFromBeforeItsFacts(t *testing.T) {
+	const look = "Look at the page before you count on it."
+	b := newFactsChat(t)
+	full := toolsSay("It takes")
+	full.lines[1] = endLineOf("length", 100, 20)
+	for name, x := range map[string]struct {
+		next []toolsReply
+		note string // at its end
+	}{
+		"it broke off":         {[]toolsReply{{status: 500, err: "model runner has unexpectedly stopped"}}, "It broke off as it took them into its page: model runner has unexpectedly stopped. " + look},
+		"it ran out of room":   {[]toolsReply{writesFile("index.html", parksOnMap), full}, "It ran out of room as it took them into its page. " + look},
+		"it ended with a page": {[]toolsReply{writesFile("index.html", parksOnMap), toolsSay(""), toolsSay("")}, "send or move the two together."},
+	} {
+		_, m := b.says(b.asks(parksPage), append([]toolsReply{toolsSay(fromOneHand), toolsSay(parksAsked), writesFile("index.html", parksOfMyOwn), toolsSay("Here is your map.")}, x.next...)...)
+		if _, _, left := b.o.got(); left != 0 || m.Status != "" || m.Error != "" || m.Cut || m.Content != "Here is your map." || !strings.HasSuffix(m.Note, x.note) || strings.Contains(mustJSON(m.Rounds), "that reply ended before you heard") {
+			t.Errorf("%s: %d answers left: %s", name, left, mustJSON(m))
+		}
+	}
+}
+
+// Gone over by Remus as well since then, it's the answer he went over that the person has, and not the first one.
+func TestTheNewestAnswerCounts(t *testing.T) {
+	b := newFactsChat(t)
+	gen, f := b.begins(parksAsked)
+	gen.facts = f
+	b.a.gens.factsBegin(t.Context(), gen, []ChatMessage{{Role: "user", Content: parksPage}}, &engineRun{})
+	f.wait(t.Context())
+	rounds := pageRound(t, f.home(), "index.html", parksOfMyOwn)
+	line := f.before(t.Context(), rounds, "The first.", 9000)
+	for _, r := range append(rounds, ToolRound{Text: "The first.", PickUp: line}, ToolRound{Text: "The second.", PickUp: twinLineMark + "Remus has gone over it.]"}) {
+		gen.emit(genEvent{Type: "round", Round: &r})
+	}
+	gen.emit(genEvent{Type: "delta", Content: "The thi"})
+	if final := b.a.gens.factsOver(t.Context(), gen, genEvent{Type: "cancelled", Local: true}); line == "" || final.Type != "done" || !final.Local {
+		t.Errorf("it ends as %+v, after %q", final, line)
+	}
+	if content, _, _ := gen.Snapshot(); content != "The second." {
+		t.Errorf("the person has %q", content)
+	}
+}
+
 // One list whose columns nobody says in time, and nothing found for the other: the model hears both, as its page is begun and when that's clear. So does
 // the person, and the panel has a row for each.
 func TestFactsThatAreLateOrNaught(t *testing.T) {
@@ -964,6 +1012,75 @@ func TestNoListHoldsAReplyUp(t *testing.T) {
 		f.ends()
 		if s, err := b.a.sessions.Get(f.chats()[0]); err != nil || longRunOf(s).State != "done" {
 			t.Fatalf("its chat says %q (%v)", longRunOf(s).State, err)
+		}
+	}
+}
+
+// The panel says how the lists stand now, however many say at once that something has changed. And whoever is asked beside the reply to mend its page (mendsBeside) has the
+// chat with the line in it.
+func TestThePanelHearsTheNewestLast(t *testing.T) {
+	b := newFactsChat(t)
+	b.holdRows()
+	gen, f := b.begins(parksAsked)
+	gen.facts = f
+	run, history := engineRun{}, []ChatMessage{{Role: "user", Content: "Before."}, {Role: "assistant", Content: "Yes."}, {Role: "user", Content: parksPage}}
+	b.a.gens.factsBegin(t.Context(), gen, history, &run)
+	if last := history[2].Content; !strings.HasPrefix(last, parksPage+"\n\n[Chimera: what you're building stands on facts") || history[0].Content != "Before." || run.Facts != f || run.Folder != f.home() {
+		t.Errorf("the chat ends with %s", last)
+	}
+	for range 300 {
+		var all sync.WaitGroup
+		for range 8 {
+			all.Add(1)
+			go func() {
+				defer all.Done()
+				f.mu.Lock()
+				f.lists[0].rows = append(f.lists[0].rows, factRow{name: "x"})
+				f.mu.Unlock()
+				f.tell()
+			}()
+		}
+		all.Wait()
+		gen.mu.Lock()
+		says := gen.orchestra.Pieces[0].Says
+		gen.mu.Unlock()
+		if now := f.now()[0].Says; says != now {
+			t.Fatalf("it says %q, and there are %s", says, now)
+		}
+	}
+}
+
+// As Chimera quits (Shutdown ends the runs, and then the replies) both are over in a moment, and the chat keeps what there was: an answer that was given, and
+// how far the lists had come.
+func TestQuittingWithFacts(t *testing.T) {
+	b := newFactsChat(t)
+	for _, waits := range []bool{false, true} {
+		b.holdRows(2)
+		ready := make(chan bool, 1)
+		next := []toolsReply{toolsSay(fromOneHand), toolsSay(bothAsked), writesFile("index.html", parksOnMap)}
+		slow := slowly(toolsSay("It has all of them."), func() { ready <- true })
+		if waits {
+			next = append(next, toolsSay("Here is your map."))
+		}
+		gen := b.starts(b.asks(parksPage), append(next, slow)...)
+		if waits {
+			waitFor(t, "the reply to wait", func() bool {
+				gen.mu.Lock()
+				defer gen.mu.Unlock()
+				return gen.waits
+			})
+		} else {
+			<-ready
+		}
+		<-b.facts().lists[0].done
+		at := time.Now()
+		b.a.hydraQuits(shutdownKeepsWait)
+		b.a.gens.StopAll(shutdownKeepsWait)
+		took := time.Since(at)
+		s, m := whenKept(t, b.a, gen)
+		want := map[bool][2]string{false: {"cancelled", ""}, true: {"", "Here is your map."}}[waits]
+		if p := m.Orchestra.Pieces; took > 3*time.Second || m.Status != want[0] || m.Content != want[1] || p[0].State != "done" || p[1].State != "stopped" || rowsIn(s, "parks") != 5 {
+			t.Errorf("waiting %v, it's over in %v: %s", waits, took, mustJSON(m))
 		}
 	}
 }
