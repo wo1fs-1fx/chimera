@@ -614,7 +614,7 @@ func TestThePageIsOpenedAgainWithItsRows(t *testing.T) {
 }
 
 // Its page is written, and it looks into the file whether the rows are there: again and again, since "the result of one of your tools tells you when". It waits there, instead of being told that it goes in
-// circles, which would end the reply and the lookup. Any other call that's made twice isn't run, as ever, and nobody waits.
+// circles, which would end the reply and the lookup. Any other call that's made twice isn't run, as ever, and nobody waits. Nor does it while there's no page yet, which it's to write meanwhile.
 func TestItLooksWhetherTheFactsAreThere(t *testing.T) {
 	b := newFactsChat(t)
 	for name, look := range map[string]toolsReply{"in the file": callsTool("read_file", `{"path":"facts.js"}`), "in the folder": callsTool("list_files", `{}`)} {
@@ -622,7 +622,7 @@ func TestItLooksWhetherTheFactsAreThere(t *testing.T) {
 		b.tried = nil
 		lets := b.holdRows()
 		page := callsTool("read_file", `{"path":"index.html"}`)
-		gen := b.starts(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), writesFile("index.html", parksOnMap), page, page, look, look, toolsSay("Here is your map, with all of them."))
+		gen := b.starts(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), look, look, writesFile("index.html", parksOnMap), page, page, look, look, toolsSay("Here is your map, with all of them."))
 		waitFor(t, "the reply to wait for the others", func() bool {
 			gen.mu.Lock()
 			defer gen.mu.Unlock()
@@ -630,13 +630,15 @@ func TestItLooksWhetherTheFactsAreThere(t *testing.T) {
 		})
 		lets()
 		s, m := whenKept(t, b.a, gen)
-		if _, _, left := b.o.got(); left != 0 || len(m.Rounds) != 5 || m.Content != "Here is your map, with all of them." || m.Orchestra.Pieces[0].State != "done" || rowsIn(s, "parks") != 5 {
+		if _, _, left := b.o.got(); left != 0 || len(m.Rounds) != 7 || m.Content != "Here is your map, with all of them." || m.Orchestra.Pieces[0].State != "done" || rowsIn(s, "parks") != 5 {
 			t.Fatalf("%s: %d answers left: %s", name, left, mustJSON(m))
 		}
-		if c := m.Rounds[2].Calls[0]; !strings.HasPrefix(c.Result, "Not run: you made this very call before") {
-			t.Errorf("%s: its page, read twice, gives %s", name, c.Result)
+		for i, what := range map[int]string{1: "the second look before there's a page", 4: "its page, read twice,"} {
+			if c := m.Rounds[i].Calls[0]; !strings.HasPrefix(c.Result, "Not run: you made this very call before") {
+				t.Errorf("%s: %s gives %s", name, what, c.Result)
+			}
 		}
-		if c := m.Rounds[4].Calls[0]; c.Error || !strings.Contains(c.Result, "parks: 5 rows, 15 of 15 values (") {
+		if c := m.Rounds[6].Calls[0]; c.Error || !strings.Contains(c.Result, "parks: 5 rows, 15 of 15 values (") {
 			t.Errorf("%s: the second look gives %s", name, c.Result)
 		}
 		if strings.Contains(m.Note, "kept asking") || !slices.Equal(b.tried, []string{"index.html"}) {

@@ -84,10 +84,11 @@ func (f *hydraFacts) waits(ctx context.Context) {
 	f.wait(ctx)
 }
 
-// looksAgain is whether a call is made although it was made before, with nothing changed since (ollamaLoop.again): its model is done, and looks whether the facts are there. Told that nothing has
-// changed it asks for the same again, which ended the reply, and the lookup with it. So it waits for them here as it would at its end, and what the call gives then says that they're there (back).
+// looksAgain is whether a call is made although it was made before, with nothing changed since (ollamaLoop.again): its model has its page, and looks whether the facts are there. Told that nothing
+// has changed it asks for the same again, which ended the reply, and the lookup with it. So it waits for them here as it would at its end, and what the call gives then says that they're there (back).
+// Without a page it has enough to do meanwhile.
 func (f *hydraFacts) looksAgain(ctx context.Context, c engineCall) bool {
-	if f == nil {
+	if f == nil || f.page(f.gen.Rounds(), "") == "" {
 		return false
 	}
 	f.mu.Lock()
