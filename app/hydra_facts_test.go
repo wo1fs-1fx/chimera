@@ -1327,7 +1327,8 @@ func TestAListHasItsPlacesOnce(t *testing.T) {
 func TestAnEventIsNotInTheMiddleOfItsLand(t *testing.T) {
 	b := newFactsBench(t)
 	b.w.places = map[string]string{"Panama": `{"lat": 9, "lon": -80, "globe": "earth"}`, "Tonga": `{"lat": -20, "lon": -175, "globe": "earth"}`, "Krakatoa": `{"lat": -6.102, "lon": 105.423, "globe": "earth"}`, "Whakaari": `{"lat": -37.52, "lon": 177.1825, "globe": "earth"}`,
-		"Kumamoto": `{"lat": 32.803, "lon": 130.708, "globe": "earth"}`, "2025 Myanmar earthquake": `{"lat": 22.001, "lon": 95.925, "globe": "earth"}`, "Hungary": `{"lat": 47, "lon": 20, "globe": "earth"}`}
+		"Kumamoto": `{"lat": 32.803, "lon": 130.708, "globe": "earth"}`, "2025 Myanmar earthquake": `{"lat": 22.001, "lon": 95.925, "globe": "earth"}`, "Hungary": `{"lat": 47, "lon": 20, "globe": "earth"}`,
+		"Flores": `{"lat": -8.67, "lon": 121.38, "globe": "earth"}`, "Ambae": `{"lat": -15.4, "lon": 167.83, "globe": "earth"}`, "Stromboli": `{"lat": 38.79, "lon": 15.21, "globe": "earth"}`, "Reykjanes": `{"lat": 63.9, "lon": -22.25, "globe": "earth"}`}
 	r := quakes(t, 0)
 	r.l = b.a.newHydraLead("x", chatReq{}, "quakes")
 	f := &hydraFacts{g: b.a.gens, gen: &generation{}, began: time.Now(), names: []string{"Desk"}, has: map[string]*factsList{}, folder: func() (string, error) { return t.TempDir(), nil }}
@@ -1351,9 +1352,28 @@ func TestAnEventIsNotInTheMiddleOfItsLand(t *testing.T) {
 			t.Errorf("%s is at %v, %v", name, row["lat"], row["lon"])
 		}
 	}
+	if got.By["Panama"]["what"] != "Earthquake" || got.By["Krakatoa"]["what"] != "Volcanic caldera in the Sunda Strait, Indonesia" {
+		t.Errorf("what they are: %v and %v", got.By["Panama"]["what"], got.By["Krakatoa"]["what"])
+	}
 	if words := f.all(); !strings.Contains(words, "the place on a map (`lat`, `lon`) for 2 of the quakes (Panama and Tonga)") {
 		t.Errorf("its model is told %s", words)
 	}
+	// It hears of them too where most of the list has no place.
+	x.brings(r, []*tableThing{put(quake("Tonga", "2026-03-24 | Tonga, 158 km W of Neiafu | 7.5 | 234 | – | – | –"), "Tonga", "Country in Oceania"), put(quake("Flores", "2026-08-15 | Flores | 7.8 | 10 | – | – | –"), "Flores", "Island of the Lesser Sunda Islands in Indonesia"),
+		put(quake("2025 Myanmar earthquake", "2025-03-28 | Sagaing, Myanmar | 7.7 | 10 | – | – | –"), "2025 Myanmar earthquake", "Earthquake impacting Myanmar and Thailand")}, nil)
+	if words := f.all(); !strings.Contains(words, "the place on a map (`lat`, `lon`) for 2 of the quakes (Flores and Tonga)") {
+		t.Errorf("with most of them away its model is told %s", words)
+	}
+
+	// An island that's listed for an eruption is the volcano, and a region isn't.
+	burst := &tableRun{l: r.l, p: aPlanOf(t, "Eruptions with their Date and VEI", "volcanic eruption", "Each row is one eruption of 2025.", []string{"it was in 2025"}, "Date|date", "VEI|number")}
+	x.cols = factCols(burst.p)
+	rows := x.rowsOf(burst, []*tableThing{put(aRow("Ambae", tableCell{Value: "2025-02-01"}, aFigure(1)), "Ambae", "Island in the South Pacific island nation of Vanuatu"), put(aRow("Stromboli", tableCell{Value: "2025-03-01"}, aFigure(1)), "Stromboli", "Active volcanic island off the coast of Sicily, Italy"),
+		put(aRow("Reykjanes", tableCell{Value: "2025-07-16"}, aFigure(1)), "Reykjanes", "Region of Iceland")})
+	if !rows[0].placed || !rows[1].placed || rows[2].placed || !rows[2].lost || rows[0].lost {
+		t.Errorf("the eruptions are at %+v", rows)
+	}
+
 	votes := &tableRun{l: r.l, p: aPlanOf(t, "Elections with their Date and Turnout", "election", "Each row is one election of 2026.", []string{"it was in 2026"}, "Date|date", "Turnout|number|%")}
 	if x.cols = factCols(votes.p); !votes.p.events {
 		t.Fatal("an election is no event")

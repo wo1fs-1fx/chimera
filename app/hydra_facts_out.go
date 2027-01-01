@@ -43,6 +43,7 @@ type factRow struct {
 	line   string   // as it stands in the file
 	not    []int    // the columns nobody found anything for
 	placed bool     // it's known where on a map it is
+	lost   bool     // and it isn't, though it happened at some spot: its article is about the whole land there (onlyItsLand)
 	links  []string // the pages it's from
 }
 
@@ -137,8 +138,11 @@ func factJSON(v any) string {
 func (x *factsList) rowsOf(r *tableRun, in []*tableThing) (rows []factRow) {
 	at := x.placesOf(r.l.ctx, in)
 	for _, t := range in {
-		row, notes := factRow{name: factSays(t.name)}, []string{}
-		vs := []string{`"name": ` + factJSON(row.name), `"what": ` + factJSON(factSays(t.what))}
+		row, notes, what, inLand := factRow{name: factSays(t.name)}, []string{}, t.what, r.onlyItsLand(t)
+		if inLand { // "Country in Central America" is no quake
+			what = upperFirst(r.p.One)
+		}
+		vs := []string{`"name": ` + factJSON(row.name), `"what": ` + factJSON(factSays(what))}
 		link := func(u string) {
 			if u != "" && !slices.Contains(row.links, u) && len(row.links) < 6 {
 				row.links = append(row.links, u)
@@ -159,11 +163,11 @@ func (x *factsList) rowsOf(r *tableRun, in []*tableThing) (rows []factRow) {
 		}
 		var lat, lon, says any
 		wiki, there := at[t.article], x.where[t.article]
-		if there != nil && firstOf(there.Globe, "earth") == "earth" && r.onlyItsLand(t) {
-			wiki, there = nil, nil
+		if inLand && (there == nil || firstOf(there.Globe, "earth") == "earth") {
+			wiki, there, row.lost = nil, nil, true
 		}
 		if p := r.onMap(t, wiki, there); p != nil {
-			lat, lon, row.placed = p.Lat, p.Lon, true
+			lat, lon, row.placed, row.lost = p.Lat, p.Lon, true, false
 		}
 		if len(notes) > 0 {
 			says = factSays(strings.Join(notes, "; "))
@@ -294,12 +298,14 @@ func (x *factsList) placesOf(ctx context.Context, in []*tableThing) map[string]*
 
 var (
 	// wideLandRe is the end of Wikipedia's few words on a land or a sea, as far as they say what it is: "Country" of "Country in Central America", and not the "Island volcano".
-	wideLandRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:countr(?:y|ies)|nation|states?|provinces?|regions?|territor(?:y|ies)|prefectures?|count(?:y|ies)|districts?|departments?|governorates?|oblasts?|krais?|islands?|isles?|archipelagos?|arcs?|chains?|peninsulas?|seas?|oceans?|gulfs?|bays?|straits?|trench(?:es)?|ranges?|(?:sub)?continents?|basins?|deserts?)$`)
+	wideLandRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:countr(?:y|ies)|nation|states?|provinces?|regions?|territor(?:y|ies)|prefectures?|count(?:y|ies)|districts?|departments?|governorates?|oblasts?|krais?|archipelagos?|arcs?|chains?|groups?|peninsulas?|seas?|oceans?|gulfs?|bays?|straits?|trench(?:es)?|ranges?|(?:sub)?continents?|basins?|deserts?|(islands?|isles?))$`)
 	wideSaysRe = regexp.MustCompile(`(?i)[,;:(]|\s(?:in|of|on|near|at|off|between|within|connecting|comprising|that|which|where)\s`)
 	// landEvents are those that a whole country has, in seven languages as eventWords: on a map its middle is right for them.
 	landEvents = eventSet(`election referendum war revolution uprising revolt protest demonstration strike epidemic pandemic outbreak drought famine heatwave coup invasion
 		wahl volksabstimmung krieg aufstand streik epidemie pandemie seuche durre hungersnot putsch guerre soulevement manifestation greve secheresse eleccion guerra revolucion levantamiento protesta huelga epidemia pandemia sequia hambruna golpe
 		eleicao referendo revolucao protesto seca invasao elezione rivoluzione rivolta sciopero carestia invasione verkiezing oorlog revolutie opstand staking droogte staatsgreep invasie`)
+	// eruptionWords are what an eruption is called there: an island that's listed for one is the volcano itself, or not much more.
+	eruptionWords = eventSet(`eruption ausbruch vulkanausbruch erupcion erupcao eruzione uitbarsting vulkaanuitbarsting`)
 )
 
 // onlyItsLand is whether a row is something that happened at one spot, and its article is about the whole land or sea there: a quake that a list calls "Panama". The middle of
@@ -309,8 +315,8 @@ func (r *tableRun) onlyItsLand(t *tableThing) bool {
 	if at := wideSaysRe.FindStringIndex(says); at != nil {
 		says = says[:at[0]]
 	}
-	head := eventHead(r.p.One)
-	return r.p.events && !r.p.tellsOfOne(t) && !anEvent(head, landEvents) && !strings.HasSuffix(head, "wahl") && !strings.HasSuffix(head, "krieg") && wideLandRe.MatchString(strings.TrimSpace(says))
+	m, head := wideLandRe.FindStringSubmatch(strings.TrimSpace(says)), eventHead(r.p.One)
+	return m != nil && r.p.events && !r.p.tellsOfOne(t) && !anEvent(head, landEvents) && !strings.HasSuffix(head, "wahl") && !strings.HasSuffix(head, "krieg") && (m[1] == "" || !anEvent(head, eruptionWords))
 }
 
 // ---------- the file ----------
@@ -597,7 +603,7 @@ func (f *hydraFacts) all() string {
 		for k, c := range x.cols {
 			gap("`"+c.key+"`", gaps[k])
 		}
-		if 2*len(away) <= len(x.rows) { // most have one: these belong on the map as well
+		if 2*len(away) <= len(x.rows) || slices.ContainsFunc(x.rows, func(r factRow) bool { return r.lost }) { // most have one, or each happened somewhere: these belong on the map as well
 			gap("the place on a map (`lat`, `lon`)", away)
 		}
 		for _, s := range x.first {
