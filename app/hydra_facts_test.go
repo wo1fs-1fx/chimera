@@ -1383,6 +1383,33 @@ func TestAnEventIsNotInTheMiddleOfItsLand(t *testing.T) {
 	}
 }
 
+// Rows that an earlier version of a list had, and that turned out not to belong in it, are gone from its page too when no row is left at all.
+func TestRowsThatFellOutAreGone(t *testing.T) {
+	b := newFactsBench(t)
+	r := quakes(t, 0)
+	r.l = b.a.newHydraLead("x", chatReq{}, "quakes")
+	r.web = newTableWeb(r.l)
+	f := &hydraFacts{g: b.a.gens, gen: &generation{}, began: time.Now(), names: []string{"Desk"}, has: map[string]*factsList{}, folder: func() (string, error) { return t.TempDir(), nil }}
+	x := &factsList{f: f, l: r.l, planned: true, about: r.p.Row, key: "quakes", name: "quakes", cols: factCols(r.p), done: make(chan struct{}), where: map[string]*factPlace{}}
+	f.lists, r.l.waits = []*factsList{x}, x
+	one := quake("Elk Valley", "1926-10-09 | Elk Valley | 5.1 | 10 | – | – | –")
+	r.things = []*tableThing{one}
+	if n, _ := r.bring(nil, false); n != 1 || len(b.file(f, "quakes").Rows) != 1 {
+		t.Fatalf("its first version has %d rows", n)
+	}
+	one.belongs, one.whyNot = false, "it was in 1926" // as a third one decided
+	x.ends(r.finish())
+	if got := b.file(f, "quakes"); len(got.Rows) != 0 {
+		t.Errorf("its page still has %s", got.Text)
+	}
+	if n := f.now()[0]; n.State != "nothing" || !strings.Contains(n.Says, "none could be shown to belong in it") {
+		t.Errorf("it stands like this: %+v", n)
+	}
+	if words := f.all(); !strings.Contains(words, "Of the quakes nothing was found") {
+		t.Errorf("its model is told %s", words)
+	}
+}
+
 // The file is never written over what somebody else made of it. Whatever isn't in it then, its model is told.
 func TestTheFactsFileOfSomebodyElse(t *testing.T) {
 	b := newFactsBench(t)
