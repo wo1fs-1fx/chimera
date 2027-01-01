@@ -175,7 +175,8 @@ func (p *tablePlan) ownTime(c *tableColumn) bool {
 // none. An event's page tells of others as well, and their figures are none of it. On the 23 readings of two lists where it matters (Jan 1 2027,
 // Qwen 4 at 8 bits, two or three times each) 12 of 46 answers had something of another eruption with the first of these, and 4 rows were
 // turned away since most of their lines spoke of one. With the second, the day of the event in it and tableOneLine in front it was
-// 1 of 69 and none. Without the day it was 6: the second reader has only a name, and that's as often the volcano's.
+// 1 of 69 and none. Without the day it was 6: the second reader has only a name, and that's as often the volcano's. Over all 46 readings of the
+// two lists and 26 of them again it was 4 of 72 and 1, three of the four about one of 2024 that didn't belong there at all.
 const (
 	tableOffThing = `If the lines only have it a little differently than a column wants it (a weight with the battery where one without is asked for, the figure of an older year), take that: the table shows what the page says with it.`
 	tableOffEvent = `If the lines only have it a little differently than a column wants it, like a rounded figure or a later count, take that: the table shows what the page says with it. But each row is one event%s, and a page often tells of several at the same place. Take only what a line says of this one. What it says of an earlier or later one, or of the place in general, isn't this one's: write NOT THERE.`
