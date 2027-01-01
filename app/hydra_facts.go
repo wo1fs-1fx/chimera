@@ -176,7 +176,9 @@ type hydraFacts struct {
 	mu    sync.Mutex
 	has   map[string]*factsList // whose each computer is now, by its id,
 	out   map[string]int        // and how many prompts it has there
-	late  bool                  // the time was up before all of it was there
+	late  bool                  // the time was up before all of it was there,
+	gone  bool                  // or none of the others had been there for too long,
+	alone time.Time             // which has been so since then (zero: one is there)
 	shut  bool                  // nothing goes into the file any more
 	heard bool                  // the model that builds has been told that all of it is there,
 	gave  bool                  // its tools know the links and the file,
@@ -437,6 +439,15 @@ func (x *factsList) share(there []hydraLane) []hydraLane {
 	f, own := x.f, x.f.g.app.config().DeviceID
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	switch {
+	case slices.ContainsFunc(there, func(on hydraLane) bool { return x.l.idOf(on) != own }):
+		f.alone = time.Time{}
+	case f.alone.IsZero():
+		f.alone = time.Now()
+	case time.Since(f.alone)+2*hydraLook > hydraNobody && !f.gone && x.planned: // each step of a table waits as long for somebody (so this comes first), one after another, and its page would be held up for all of that
+		f.gone = true
+		go f.ends()
+	}
 	ids := map[string]bool{}
 	for _, on := range there {
 		ids[x.l.idOf(on)] = true
@@ -675,7 +686,9 @@ func (x *factsList) endsLocked(end hydraEnd) bool {
 	x.over, x.at, x.stopped = true, time.Now(), x.l != nil && x.l.stopped()
 	if len(x.rows) == 0 {
 		x.naught = lowerFirstWord(strings.TrimSuffix(strings.TrimPrefix(firstOf(end.Why, "nothing came of it"), "There's no table: "), "."))
-		if x.stopped {
+		if x.f.gone {
+			x.naught, x.stopped = factsGone, false
+		} else if x.stopped {
 			x.naught = map[bool]string{true: "the time was up", false: "it was stopped"}[x.f.late]
 		} else if x.asked && !x.heard && end.Why != factsGone {
 			x.naught = factsBusy
@@ -815,7 +828,7 @@ func (f *hydraFacts) now() (all []factNow) {
 		case x.over && len(x.rows) == 0:
 			n.State, n.Says = map[bool]string{true: "stopped", false: "nothing"}[x.stopped], x.naught
 		case x.over && x.stopped:
-			n.State, n.Says = "stopped", values+map[bool]string{true: ", then the time was up", false: ", then it was stopped"}[f.late]
+			n.State, n.Says = "stopped", values+", then "+f.whyLocked()
 		case x.over:
 			n.State, n.Says = "done", values
 		case !x.planned:
@@ -832,6 +845,17 @@ func (f *hydraFacts) now() (all []factNow) {
 		all = append(all, n)
 	}
 	return all
+}
+
+// whyLocked is why lists ended that weren't done.
+func (f *hydraFacts) whyLocked() string {
+	switch {
+	case f.gone:
+		return "no other computer was there any more"
+	case f.late:
+		return "the time was up"
+	}
+	return "it was stopped"
 }
 
 func (x *factsList) whoLocked() (names []string) {

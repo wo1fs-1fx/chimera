@@ -3886,7 +3886,8 @@ function helpersHTML(m, rows = helperRows(m)) {
   let h = `<div class="helpers-head">${chi("pool")}<b>Helpers</b><span class="helpers-sum">${sum}</span></div>`;
   for (const f of facts) { // what's looked up for its page: one computer or several for each list, the one that did most first
     const w = f.by.length ? { ...helperWho(f.by[0], ""), who: listWords(f.by) } : { icon: "hourglass-small", who: "Any computer", model: "" };
-    const says = f.says === f.words ? "" : f.says, none = f.st === "failed";
+    const cut = f.st === "ended" && f.state !== "stopped"; // Chimera was closed in the middle of it: of what it was at only its rows are left
+    const says = f.says === f.words || cut && !/ so far$/.test(f.says) ? "" : f.says, none = f.st === "failed";
     h += helperRowHTML("facts:" + f.id, f.st, rowHue({ device: f.by[0] }), w, { words: f.words + (f.secs >= 1 ? ` · ${fmtDur(f.secs)}` : ""), does: `Facts about the ${f.name}`, fact: none ? "" : says,
       facts: f.file && !none ? `In \`${f.file}\`, beside the page` : "", why: none ? says : "", live, doing: "searching", began: f.st === "running" ? f.began : 0, run: f.chat }, "");
   }
