@@ -242,6 +242,8 @@ type Session struct {
 	Allowed []Grant `json:"allowed,omitempty"`
 	// StepOf: this chat is a step of a long run, the chat with this id, which shows it: the list leaves it out (long_run.go).
 	StepOf string `json:"step_of,omitempty"`
+	// OwnFolder: its folder is the one Chimera made for its replies, and the person hasn't picked another since (itsOwnFolder in hydra_facts.go).
+	OwnFolder bool `json:"own_folder,omitempty"`
 }
 
 type SessionSummary struct {

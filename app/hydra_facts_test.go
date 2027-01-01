@@ -673,10 +673,11 @@ func TestFactsGoByTheReplysChat(t *testing.T) {
 	if f := b.takes(gen, req); f != nil {
 		t.Error("a reply that was stopped has facts")
 	}
-	waitFor(t, "the list's chat and the file to be gone", func() bool {
+	home, _ := os.UserHomeDir()
+	waitFor(t, "the list's chat, the file and its folder to be gone", func() bool {
 		s, _ := b.a.sessions.Get(gen.sessionID)
-		_, err := os.Stat(filepath.Join(s.Folder, "facts.js"))
-		return s.Folder != "" && errors.Is(err, os.ErrNotExist) && !slices.ContainsFunc(b.a.sessions.ListAll(), func(c SessionSummary) bool { return c.StepOf == gen.sessionID })
+		left, _ := filepath.Glob(filepath.Join(home, "Chimera", "Parks on a map*"))
+		return s.Folder == "" && !s.OwnFolder && len(left) == 2 && !slices.ContainsFunc(b.a.sessions.ListAll(), func(c SessionSummary) bool { return c.StepOf == gen.sessionID }) // (those of the two before)
 	})
 }
 
@@ -924,6 +925,15 @@ func TestFactsForAReplyWrittenAgain(t *testing.T) {
 		if itsOwnFolder(&Session{Title: "Parks on a map", Folder: folder}) {
 			t.Errorf("%q was made for it", folder)
 		}
+	}
+	// Called otherwise by now, it's still its own, until the person picks one: another, and not this one once more.
+	s, _ := b.a.sessions.Get(gen.sessionID)
+	s.Title, s.OwnFolder = "My parks", true
+	if s.setFolder(s.Folder); !itsOwnFolder(s) {
+		t.Errorf("%q isn't its own any more", s.Folder)
+	}
+	if s.setFolder(filepath.Join(filepath.Dir(f.home()), "Another chat")); itsOwnFolder(s) {
+		t.Errorf("%q was made for it", s.Folder)
 	}
 }
 

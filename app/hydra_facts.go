@@ -180,6 +180,7 @@ type hydraFacts struct {
 
 	filing sync.Mutex // the file, one version at a time (hydra_facts_out.go)
 	folder func() (string, error)
+	made   bool                // the chat had none before the file was made
 	dir    string              // the chat's folder, once the file is in it,
 	file   string              // the file's name there,
 	sum    string              // what it held as it was written here last,
@@ -237,11 +238,11 @@ func (l *hydraLead) mayLookUp(gen *generation, s *Session) bool {
 		l.before == "" && wantsFacts(l.goal) && l.fromOneHand(gen, &now) == "" && l.filed == "" && len(l.others()) > 0
 }
 
-// itsOwnFolder is whether a chat's folder is the one that Chimera made for it (NewFolder), and not one that the person picked.
+// itsOwnFolder is whether a chat's folder is the one that Chimera made for it (folderMaker), and not one that the person picked. In a chat from before it was kept the name tells.
 func itsOwnFolder(s *Session) bool {
 	home, err := os.UserHomeDir()
 	in := filepath.Dir(s.Folder)
-	return err == nil && (in == filepath.Join(home, "Documents", "Chimera") || in == filepath.Join(home, "Chimera")) && strings.HasPrefix(filepath.Base(s.Folder), folderNameFrom(s.Title))
+	return err == nil && (in == filepath.Join(home, "Documents", "Chimera") || in == filepath.Join(home, "Chimera")) && (s.OwnFolder || strings.HasPrefix(filepath.Base(s.Folder), folderNameFrom(s.Title)))
 }
 
 // looksUp has the other computers look up what the page needs that a message asks for. It comes back once their columns are known, when the page can be
@@ -256,7 +257,7 @@ func (g *GenManager) looksUp(ctx context.Context, gen *generation, l *hydraLead,
 		return nil
 	}
 	now := time.Now()
-	f := &hydraFacts{g: g, gen: gen, kit: kitOf(s.Start), web: newTableWeb(l), began: now, until: now.Add(factsTime), has: map[string]*factsList{}, out: map[string]int{}, folder: g.folderMaker(gen, s)}
+	f := &hydraFacts{g: g, gen: gen, kit: kitOf(s.Start), web: newTableWeb(l), began: now, until: now.Add(factsTime), has: map[string]*factsList{}, out: map[string]int{}, folder: g.folderMaker(gen, s), made: s.Folder == ""}
 	if s.Folder != "" { // the one it had the first time
 		f.folder = func() (string, error) { return s.Folder, os.MkdirAll(s.Folder, 0o755) }
 	}
@@ -291,6 +292,7 @@ func (g *GenManager) looksUp(ctx context.Context, gen *generation, l *hydraLead,
 	if f.pageBegins() && ctx.Err() == nil {
 		return f
 	}
+	f.made = f.made && ctx.Err() != nil // a reply that goes on without them may be using that folder by now
 	f.undone()
 	return nil
 }
@@ -380,7 +382,7 @@ func (f *hydraFacts) pageBegins() (some bool) {
 	return some
 }
 
-// undone ends it and leaves nothing of it, neither the file nor the lists' chats: the reply is written as if there had been none, or was stopped before it began.
+// undone ends it and leaves nothing of it, neither the file, with the folder that was made for it, nor the lists' chats: the reply is written as if there had been none, or was stopped before it began.
 func (f *hydraFacts) undone() {
 	if f == nil {
 		return

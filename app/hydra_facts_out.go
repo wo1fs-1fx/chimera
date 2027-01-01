@@ -382,7 +382,7 @@ func (f *hydraFacts) write() error {
 	return nil
 }
 
-// takesBack deletes the file, unless somebody else has changed it.
+// takesBack deletes the file, unless somebody else has changed it, and the folder that was made for it. With that the chat would be one that has files, in which Hydra shares nothing out any more.
 func (f *hydraFacts) takesBack() {
 	f.filing.Lock()
 	defer f.filing.Unlock()
@@ -394,6 +394,9 @@ func (f *hydraFacts) takesBack() {
 	}
 	if at, err := insideFolder(dir, file); err == nil && fileSum(at) == sum {
 		_ = os.Remove(at)
+	}
+	if f.made {
+		f.g.app.sessions.takeFolder(f.gen.sessionID, dir)
 	}
 }
 

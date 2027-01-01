@@ -264,6 +264,21 @@ func (s *SessionStore) NewFolder(c *Session) (string, error) {
 	return "", errors.New("couldn't make a folder for this chat in " + root)
 }
 
+// takeFolder takes a folder that Chimera made for a chat away again, when nothing is in it.
+func (s *SessionStore) takeFolder(id, folder string) {
+	if c, err := s.Get(id); err != nil || c.Folder != folder || !c.OwnFolder || os.Remove(folder) != nil { // (only an empty one goes, and none that the person has picked meanwhile)
+		return
+	}
+	s.giving.Lock()
+	delete(s.given, strings.ToLower(folder))
+	s.giving.Unlock()
+	_, _ = s.Edit(id, func(c *Session) {
+		if c.Folder == folder {
+			c.Folder, c.OwnFolder = "", false
+		}
+	})
+}
+
 // folderIsSomebodys says whether a chat has this folder, or was given it a moment ago
 // and hasn't been saved with it yet.
 func (s *SessionStore) folderIsSomebodys(p string) bool {
@@ -277,7 +292,7 @@ func (s *SessionStore) folderIsSomebodys(p string) bool {
 // it was keeps what's in it.
 func (s *Session) setFolder(folder string) {
 	was := s.Folder
-	s.Folder = folder
+	s.Folder, s.OwnFolder = folder, s.OwnFolder && folder == was
 	if was == "" || folder == "" {
 		return
 	}
