@@ -370,6 +370,23 @@ func TestTheNextOneTakesItsPlace(t *testing.T) {
 	}
 }
 
+// A list that ran out of time has nobody asked about its doubles any more. What a program is sure of has one row there, too.
+func TestAListThatRanOutOfTimeHasNoDouble(t *testing.T) {
+	newTableWorld(t)
+	l, _ := tableLead(t)
+	r := quakes(t, 0)
+	r.l, r.web, r.began, r.time = l, newTableWeb(l), time.Now(), time.Minute
+	r.things = []*tableThing{
+		quake("2025 Kamchatka earthquake", "2025-07-30 | Kamchatka, Russia | 8.8 | 20.7 | 52.53 | 160.165 | –"),
+		quake("Kamchatka Peninsula", "2025-07-30 | Petropavlovsk-Kamchatsky, Russia | 8.8 | – | 57 | 160 | Nobody was killed"),
+		quake("2026 Mindanao earthquake", "2026-06-08 | Mindanao, Philippines | 7.8 | 57 | – | – | –"),
+	}
+	l.stop()
+	if end := r.finish(); strings.Contains(end.Text, "| Kamchatka Peninsula |") || !strings.Contains(end.Text, "| 2025 Kamchatka earthquake |") || !strings.Contains(end.Text, "| 2026 Mindanao earthquake |") {
+		t.Errorf("the table: %s\n%s", end.Why, end.Text)
+	}
+}
+
 // Where a program can't be sure, since two agencies differ a little or one counts by another clock, a model is asked as it's asked about any other
 // two that may be one.
 func TestTwoThatMayBeOneEvent(t *testing.T) {

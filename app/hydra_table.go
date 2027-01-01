@@ -256,6 +256,7 @@ func (r *tableRun) finish() hydraEnd {
 	if l.waits == nil { // a page is being written for the columns there are
 		r.oneColumn()
 	}
+	r.oneEvent() // also where there was no time for twins
 	in, out := r.rows()
 	in = r.chosen(in, &out)
 	if len(in) == 0 {
