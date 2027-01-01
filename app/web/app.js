@@ -7745,7 +7745,7 @@ const argsLen = ((seen) => (a) => { if (!a || typeof a !== "object") return JSON
 const goneOver = (r) => !!r.text && String(r.pick_up || "").startsWith("[Chimera: before the person gets this, ");
 // Of thinking that was ended, and of a call that was cut off, only the line goes again, without what it had thought. When the reply was
 // stopped right after a line that has it go on, not even that goes: an answer before it does (enoughAlone and sentRounds in think_enough.go).
-const wasEnough = (r) => /^\[Chimera: (?:that was enough thinking for this step|your last call was cut off|before the person gets this, go on with it)/.test(r.pick_up || "");
+const wasEnough = (r) => /^\[Chimera: (?:that was enough thinking for this step|your last call was cut off|no more tools in this reply|before the person gets this, go on with it)/.test(r.pick_up || "");
 const pickUpSent = (r) => (wasEnough(r) ? r.pick_up.replace(/\]\n\n[^]*$/, "]") : r.pick_up);
 // (What a stopped reply's last step says of the facts that were being looked up for it asks for nothing: that goes.)
 const sentRounds = (m) => { const all = m.rounds || []; let n = all.length; if ((m.content || "").trim() || !n) return all; if (/^\[Chimera: that reply ended before you heard/.test(all[n - 1].pick_up || "")) return [...sentRounds({ ...m, rounds: all.slice(0, -1) }), all[n - 1]]; while (n && wasEnough(all[n - 1])) if (goneOver(all[--n])) return [...all.slice(0, n), { ...all[n], pick_up: "" }]; return all.slice(0, n); };

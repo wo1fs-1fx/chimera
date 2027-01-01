@@ -768,10 +768,12 @@ func TestStopAsMoreIsMade(t *testing.T) {
 		m    SessionMessage
 		want []ToolRound
 	}{
-		"with an answer after it": {SessionMessage{Content: "Eight.", Rounds: []ToolRound{read, more}}, []ToolRound{read, more}},
-		"stopped right there":     {SessionMessage{Rounds: []ToolRound{read, more}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
-		"stopped as it thought":   {SessionMessage{Rounds: []ToolRound{read, more, enough, lost}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
-		"stopped after a call":    {SessionMessage{Rounds: []ToolRound{more, read}}, []ToolRound{more, read}},
+		"with an answer after it":  {SessionMessage{Content: "Eight.", Rounds: []ToolRound{read, more}}, []ToolRound{read, more}},
+		"stopped right there":      {SessionMessage{Rounds: []ToolRound{read, more}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
+		"stopped as it thought":    {SessionMessage{Rounds: []ToolRound{read, more, enough, lost}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
+		"stopped after a call":     {SessionMessage{Rounds: []ToolRound{more, read}}, []ToolRound{more, read}},
+		"stopped at its last word": {SessionMessage{Rounds: []ToolRound{read, {PickUp: lastWordLine(9000, false)}}}, []ToolRound{read}},
+		"with its last word":       {SessionMessage{Content: "Half of it.", Rounds: []ToolRound{read, {PickUp: lastWordLine(9000, false)}}}, []ToolRound{read, {PickUp: lastWordLine(9000, false)}}},
 		// What it says last of its facts asks for nothing, and stays (factsOver).
 		"its facts to come":           {SessionMessage{Rounds: []ToolRound{read, enough, lost, left}}, []ToolRound{read, left}},
 		"and with an answer":          {SessionMessage{Rounds: []ToolRound{read, more, lost, left}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}, left}},

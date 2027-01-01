@@ -236,9 +236,10 @@ func (gen *generation) answerStands(final genEvent) {
 	}
 }
 
-// asksOn says whether a step's line has the model go on with what it was at: with its answer, a call that was cut off, or all of it.
+// asksOn says whether a step's line has the model go on with what it was at: with its answer, a call that was cut off, or all of it. So does
+// the one that asks for its last word: over the next message it would forbid the tools for that one, too.
 func asksOn(line string) bool {
-	return strings.HasPrefix(line, enoughMark) || strings.HasPrefix(line, lostMark) || strings.HasPrefix(line, againMark)
+	return strings.HasPrefix(line, enoughMark) || strings.HasPrefix(line, lostMark) || strings.HasPrefix(line, againMark) || strings.HasPrefix(line, lastWordMark)
 }
 
 // ---------- a chat with such a reply ----------
