@@ -1116,8 +1116,12 @@ func (r *tableRun) readAll(things []*tableThing) {
 			break
 		}
 		r.odd()
-		r.again(ctx, until, round)
+		r.again(ctx, until, []string{"a second look", "what's still missing"}[round])
 		r.third(until)
+		if round == 0 && r.figuresTwice(things) {
+			r.again(ctx, until, "its figures once more")
+			r.third(until)
+		}
 		if round+1 < rounds { // what's still missing is looked for once more
 			more := r.web.searches()
 			for _, t := range things {
@@ -1220,8 +1224,33 @@ func (r *tableRun) odd() {
 	}
 }
 
+// tableTwiceLeft is how long a page's list has to have left for its figures to be read twice.
+const tableTwiceLeft = 7 * time.Minute
+
+// figuresTwice puts every figure that one computer read before another one, as "Keep improving" does with all of a table, where a page waits for the
+// rows and there's time: the list is there after two to eight minutes, and the page isn't written before eleven (Jan 1 2027). Of a hundred figures
+// read a second time five came out otherwise, a park founded in 1933 or in 1994, and then a third computer decides.
+func (r *tableRun) figuresTwice(things []*tableThing) (some bool) {
+	if r.l.waits == nil || r.l.req.Better || time.Until(r.l.waits.f.until) < tableTwiceLeft {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, t := range things {
+		if !t.read || !t.belongs || t.sameAs != "" || !r.someoneBut(t.first) { // the same one reads the same once more
+			continue
+		}
+		for k, c := range t.cells {
+			if kind := r.p.Columns[k].Kind; !c.empty() && c.How == tableOnce && (kind == tableNumber || kind == tableYear || kind == tableDate) {
+				t.asks, some = append(t.asks, k), true
+			}
+		}
+	}
+	return some
+}
+
 // again has another computer read what's missing or in doubt, or everything.
-func (r *tableRun) again(ctx context.Context, until time.Time, round int) {
+func (r *tableRun) again(ctx context.Context, until time.Time, what string) {
 	var jobs []hydraJob[tableTold]
 	r.mu.Lock()
 	for i, t := range r.things {
@@ -1230,12 +1259,15 @@ func (r *tableRun) again(ctx context.Context, until time.Time, round int) {
 		}
 		cols := slices.Clone(t.asks)
 		slices.Sort(cols)
-		title := t.name + ", " + map[bool]string{true: "a second look", false: "what's still missing"}[round == 0]
+		title, had := t.name+", "+what, []string{t.first}
+		if r.l.waits != nil && t.second != nil { // what it found itself is another one's to read (figuresTwice)
+			had = append(had, t.second.by)
+		}
 		jobs = append(jobs, hydraJob[tableTold]{Key: fmt.Sprint(i),
 			Fit: func(on hydraLane) bool {
 				r.mu.Lock()
 				defer r.mu.Unlock()
-				return !t.looking && (on.device != t.first || !r.someoneBut(on.device))
+				return !t.looking && (!slices.Contains(had, on.device) || on.device != t.first && !r.someoneBut(had...) || !r.someoneBut(on.device))
 			},
 			Do:   func(ctx context.Context, on hydraLane) (tableTold, error) { return r.readRow(ctx, on, t, cols, title) },
 			Done: func(told tableTold) { r.secondRead(t, cols, told) }})
