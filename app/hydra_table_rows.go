@@ -120,7 +120,7 @@ One thing that may belong in it is "%s". Here is what the web says about it, lin
 <<<
 %s>>>
 
-First say whether it belongs.%s Then answer each column from these lines alone: nothing you know from elsewhere, nothing worked out, nothing guessed. Write an answer as it stands there, a number with what it's measured in, and behind it in brackets the number of the line it stands in. If the lines only have it a little differently than a column wants it (a weight with the battery where one without is asked for, the figure of an older year), take that: the table shows what the page says with it. Where no line says it, write NOT THERE.
+First say whether it belongs.%s Then answer each column from these lines alone: nothing you know from elsewhere, nothing worked out, nothing guessed. Write an answer as it stands there, a number with what it's measured in, and behind it in brackets the number of the line it stands in. %s Where no line says it, write NOT THERE.
 
 THE COLUMNS
 %s
@@ -153,7 +153,7 @@ Two people read about "%s" and answered differently. Here are the lines they rea
 
 %s
 
-For each point: whose answer do the lines bear out, for exactly what is asked? Answer with a line for each and nothing else, no remarks and no reasons:
+For each point: whose answer do the lines bear out, for exactly what is asked?%s Answer with a line for each and nothing else, no remarks and no reasons:
 %s
 (A, B or NEITHER)`
 
@@ -220,7 +220,7 @@ func (r *tableRun) pagesFor(ctx context.Context, t *tableThing) (pages []*tableP
 	if len(pages) > 0 {
 		return pages, true
 	}
-	if pages, went = r.searched(ctx, t, t.name+" "+r.p.One, nil); len(pages) == 0 && t.maybe != "" { // whoever reads it says whether it's that one
+	if pages, went = r.searched(ctx, t, t.name+" "+r.p.One+r.itsYear(t), nil); len(pages) == 0 && t.maybe != "" { // whoever reads it says whether it's that one
 		if p, err := r.web.read(ctx, t.maybe); err == nil {
 			return []*tablePage{p}, true
 		}
@@ -278,7 +278,7 @@ func (r *tableRun) more(ctx context.Context, t *tableThing, cols []int) {
 	r.mu.Lock()
 	have := slices.Clone(t.pages)
 	r.mu.Unlock()
-	q := t.name
+	q := t.name + r.itsYear(t)
 	for _, k := range cols[:min(len(cols), 4)] {
 		q += " " + r.p.Columns[k].Name
 	}
@@ -521,7 +521,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 	}
 	long := 250 + 90*len(cols) // tokens
 	q := hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Most: answerTime(on, long), Tokens: long,
-		Words: fmt.Sprintf(tableRowWords, r.p.frameFor(tableAsked), t.name, numberedLines(lines, r.titles(t)), r.p.later()+map[bool]string{true: " The message lists it itself, so it does, unless the lines are about something else of that name."}[r.own], strings.Join(want, "\n"), strings.Join(form, "\n"))}
+		Words: fmt.Sprintf(tableRowWords, r.p.frameFor(tableAsked), t.name, numberedLines(lines, r.titles(t)), r.p.later()+map[bool]string{true: " The message lists it itself, so it does, unless the lines are about something else of that name."}[r.own]+map[bool]string{true: tableOneLine}[r.p.events], r.littleOff(t), strings.Join(want, "\n"), strings.Join(form, "\n"))}
 	said, err := r.ask(ctx, on, q)
 	if err != nil {
 		return told, err
@@ -587,7 +587,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 			}
 			if !there || tableNothing.MatchString(x.value) {
 				told.cells[k] = tableCell{Why: "The pages that were read don't say it."}
-				if n, says := r.p.Columns[k].passedOver(lines, r.titles(t), t, all, forms); n > 0 && only == nil {
+				if n, says := r.p.Columns[k].passedOver(lines, r.titles(t), t, all, forms); n > 0 && only == nil && !r.p.events { // of an event's page such a line is as often about another one, or about the place: of five that readers were sent to none was right
 					bad[i+1] = fmt.Sprintf("%d (NOT THERE): line %d has the heading of this column and says: %s. When that's about %s, answer with what it says.", i+1, n, cutAtWord(says, 200), t.name)
 				}
 				continue
@@ -1294,7 +1294,7 @@ func (r *tableRun) decide(ctx context.Context, on hydraLane, t *tableThing, diff
 		form = append(form, fmt.Sprintf("POINT %d: A", i+1))
 	}
 	said, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: t.name + ", two readings compared", Doing: "reading", Most: answerTime(on, 400), Tokens: 400,
-		Words: fmt.Sprintf(tableThirdWords, r.p.frameFor(tableAsked), t.name, numberedLines(lines, r.titles(t)), strings.TrimSpace(points.String()), strings.Join(form, "\n"))})
+		Words: fmt.Sprintf(tableThirdWords, r.p.frameFor(tableAsked), t.name, numberedLines(lines, r.titles(t)), strings.TrimSpace(points.String()), r.ofThisOne(t), strings.Join(form, "\n"))})
 	if err != nil {
 		return nil, err
 	}

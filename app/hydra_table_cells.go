@@ -1138,7 +1138,7 @@ func (c *tableColumn) same(a, b tableCell) bool {
 
 var tableMonths = strings.Fields("january february march april may june july august september october november december")
 
-var dateRe = regexp.MustCompile(`(?i)\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th|er|º)?\.?\s+(?:de\s+|of\s+)?(\p{L}{3,11})\.?,?\s+(?:de\s+|del\s+)?(\d{4})\b|\b(\p{L}{3,11})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b(\p{L}{3,11})\.?,?\s+(?:de\s+)?(\d{4})\b|\b(\d{4})-(\d\d)\b|\b(\d{1,2})([/.])\s?(\d{1,2})[/.]\s?(\d{4})\b|\b(1\d{3}|2[01]\d\d)\b`)
+var dateRe = regexp.MustCompile(`(?i)\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th|er|º)?\.?\s+(?:de\s+|of\s+)?(\p{L}{3,11})\.?,?\s+(?:de\s+|del\s+)?(\d{4})\b|\b(\p{L}{3,11})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b(\p{L}{3,11})\.?,?\s+(?:de\s+)?(\d{4})\b|\b(\d{4})-(\d\d)\b|\b(\d{1,2})([/.])\s?(\d{1,2})[/.]\s?(\d{4})\b|\b(1\d{3}|2[01]\d\d)\s+((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}{0,6})\.?\s+(\d{1,2})\b|\b(1\d{3}|2[01]\d\d)\b`)
 
 // monthWords are the months in the languages a page may be in, each by the letters it can be told by.
 var monthWords = func() map[string]int {
@@ -1247,8 +1247,10 @@ func datesIn(s string) (all []string) {
 			} else {
 				put(m[17], "", "")
 			}
+		case m[18] != "": // "2025 Nov 23", as lists of eruptions have it
+			put(m[18], fmt.Sprint(monthOf(m[19])), m[20])
 		default:
-			put(m[18], "", "")
+			put(m[21], "", "")
 		}
 	}
 	return all
