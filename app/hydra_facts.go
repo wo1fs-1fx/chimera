@@ -654,7 +654,7 @@ func (f *hydraFacts) timeUp() {
 }
 
 // ends ends what's still being looked up, when the reply it's for is over. What was there by then is in the file, and nothing goes into it after that. It's
-// over then in any case: a list that doesn't come to its end holds nobody up.
+// over then in any case: a list that doesn't come to its end holds nobody up, nor does a disk.
 func (f *hydraFacts) ends() {
 	if f == nil {
 		return
@@ -673,11 +673,16 @@ func (f *hydraFacts) ends() {
 	for end, i := time.Now().Add(factsEnds), 0; i < len(f.lists); i++ {
 		a.hydraGone(f.lists[i].chat, time.Until(end))
 	}
-	f.filing.Lock() // a version that's on its way is the last
+	last := f.filing.TryLock() // a version that's on its way is the last. (macOS may be asking about the folder just then, for as long as nobody answers.)
+	for end := time.Now().Add(factsEnds); !last && time.Now().Before(end); last = f.filing.TryLock() {
+		time.Sleep(10 * time.Millisecond)
+	}
 	f.mu.Lock()
 	f.shut = true
 	f.mu.Unlock()
-	f.filing.Unlock()
+	if last {
+		f.filing.Unlock()
+	}
 	for _, x := range f.lists {
 		x.ends(hydraEnd{})
 	}

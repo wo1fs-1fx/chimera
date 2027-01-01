@@ -1016,6 +1016,16 @@ func TestNoListHoldsAReplyUp(t *testing.T) {
 		t.Errorf("after %v it stands like this: %+v", time.Since(at), n)
 	}
 
+	// Nor does a disk that doesn't answer while the file is being written.
+	_, f = b.begins(parksAsked)
+	f.filing.Lock()
+	at = time.Now()
+	f.ends()
+	f.filing.Unlock()
+	if d := time.Since(at); d > 2*time.Second || !f.over() || !f.shut {
+		t.Errorf("with the file held it took %v to end, and it's over: %v", d, f.over())
+	}
+
 	// Done, and its chat isn't told yet: whoever leads it is still at that.
 	_, f = b.begins(parksAsked)
 	f.wait(t.Context())

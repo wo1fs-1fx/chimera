@@ -1502,7 +1502,7 @@ func engineHistoryOf(msgs []SessionMessage, names []string, since time.Time) []C
 		m.Content = runSaid(m)
 		m.Rounds = sentRounds(m)
 		if i+1 < len(msgs) {
-			m.OrchLine = factsLater(m, msgs[i+1], names, since)
+			m.OrchLine = factsLater(m, msgs[i+1], names, since) // where the reply to it doesn't go along, how its facts came out does
 		}
 		if m.Role == "assistant" && (m.Status == "pending" || m.Status == "error" || m.Content == "" && len(m.Rounds) == 0) {
 			continue
