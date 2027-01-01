@@ -33,11 +33,15 @@ var (
 	betweenOwnRe    = regexp.MustCompile(`\s*[,、，]\s*(?:(?:and|or|und|oder|et|y|e|&)\s+)?|\s+(?:and|or|und|oder|et|y|&)\s+`)
 	justAMarkRe     = regexp.MustCompile(`^\W*\d*\W*$`)
 	ownNumberRe     = regexp.MustCompile(`^\W*\d+\W+`)
-	ownCommaRe      = regexp.MustCompile(`\s*[,、，]\s*(?:` + ownAnds + `\s+)?`)
+	ownCommaRe      = regexp.MustCompile(`\s*[,、，]\s*(?:(?:` + ownAnds + `|` + ownPlus + `)\s+)?`)
 	ownAndRe        = regexp.MustCompile(`\s+` + ownAnds + `\s+`)
-	ownGoesOnRe     = regexp.MustCompile(`(?:,|\s` + ownAnds + `)\s*$`) // a line that goes on in the next
-	ownAndFirstRe   = regexp.MustCompile(`^\s*` + ownAnds + `\s+$`)     // or the next one with it
-	ownGroupRe      = regexp.MustCompile(`^\W*\pL[^:,\n]*:\s*`)         // "Utah: Arches, Zion", a line for each state
+	ownPlusRe       = regexp.MustCompile(`(?:\s+|\s*[–—]\s*)(?:` + ownAnds + `\s+)?` + ownPlus + `\s+`)
+	ownMayPartRe    = regexp.MustCompile(`\s+` + ownAnds + `\s+|\s*—\s*`)                                                                       // what stands between two names, and in one as well
+	ownTwoNamesRe   = regexp.MustCompile(`\s+/\s+|/|\s+(?:a\.?k\.?a\.?|also (?:known as|called)|alias)\s+`)                                     // one thing by two names
+	ownArticleRe    = regexp.MustCompile(`^(?:the|an?|der|die|das|den|dem|le|la|les|el|los|las|il|lo|gli|i|o|os|as|de|het)\s+|^(?:l|dell)['’]`) // before a name
+	ownGoesOnRe     = regexp.MustCompile(`(?:,|\s(?:` + ownAnds + `|` + ownPlus + `))\s*$`)                                                     // a line that goes on in the next
+	ownAndFirstRe   = regexp.MustCompile(`^\s*` + ownAnds + `\s+$`)                                                                             // or the next one with it
+	ownGroupRe      = regexp.MustCompile(`^\W*\pL[^:,\n]*:\s*`)                                                                                 // "Utah: Arches, Zion", a line for each state
 	ownHeadingRe    = regexp.MustCompile(`^#+\s|:$`)
 	ownFirmRe       = regexp.MustCompile(`(?i)^(?:inc|incorporated|corp|co|ltd|llc|llp|lp|plc|gmbh|ag|s\.?a|n\.?v|jr|sr|d\.c)\.?\s*(?:$|[,;|(]|[–—-]\s|` + ownAnds + `\s)`) // of "Moors, Inc."
 	ownThousandRe   = regexp.MustCompile(`^\d{3}(?:\D|$)`)
@@ -53,6 +57,10 @@ var (
 )
 
 const ownAnds = `(?:and|or|und|oder|sowie|et|y|e|&|as well as|en|og|och|i|и|ve)`
+
+// ownPlus is what joins two names as well and, in small letters, stands in none: "Vinson Massif—plus K2" had been one mountain. A Harbor S8 plus has it
+// behind it, with no name after that.
+const ownPlus = `(?:plus|as well as|along with|together with|in addition to|sowie auch|zusammen mit|nebst|ainsi que|así como|junto con|además de|assim como|bem como|junto com|além de|così come|nonché|insieme a|oltre a|evenals|alsook|samen met)`
 
 // ownNoteWords are words of somebody who notes something for themselves: of people they know, of money, of what's to be done. Not with
 // a capital, as in "Toyota, US" and "Mi Band 8".
@@ -118,6 +126,9 @@ func (p *tablePlan) ownThings() (names []string) {
 		return nil
 	}
 	from := len(strings.TrimRight(m[:at], "\"“„«'*_"))
+	if before, _ := utf8.DecodeLastRuneInString(m[:from]); from < at && m[from] == '\'' && unicode.IsLetter(before) { // "l'Everest"
+		from = at
+	}
 	text, begin := m[from:to], from
 	if strings.Contains(text, "\n") {
 		begin = strings.LastIndexByte(m[:from], '\n') + 1
@@ -150,6 +161,9 @@ func (p *tablePlan) ownThings() (names []string) {
 		parts = partOfLines(lines, [2]string{head, lastHead}, [2]string{tail, lastTail})
 	}
 	whole := slices.ContainsFunc(p.Listed, dashName) || dashesTell(parts)
+	if two := slices.DeleteFunc(slices.Clone(parts), func(s string) bool { return !dashName(s) }); !whole && len(two) > 0 && len(parts)+len(two) == p.many { // "Denali – K2" are two where just so many were asked for
+		parts = strings.Split(ownDashRe.ReplaceAllString(strings.Join(parts, "\n"), "\n"), "\n")
+	}
 	for _, s := range parts {
 		s, _, _ = strings.Cut(strings.Trim(s, "| \t\r"), "\t") // of a table that was pasted only what's named
 		if at := privateIn(s); at != nil {                     // a plan may have copied all of a line about somebody
@@ -168,10 +182,24 @@ func (p *tablePlan) ownThings() (names []string) {
 			names = append(names, s)
 		}
 	}
-	if len(names) < 2 || p.many > len(names)+len(names)/4 {
+	joined := 0 // of them two may stand in one piece (cutApart)
+	for _, s := range names {
+		joined += len(mayBeTwo(s))
+	}
+	if len(names) < 2 || p.many > len(names)+len(names)/4+joined {
 		return nil
 	}
 	return names
+}
+
+// mayBeTwo is how a name may be cut in two, each way with both halves.
+func mayBeTwo(s string) (ways [][2]string) {
+	for _, at := range ownMayPartRe.FindAllStringIndex(s, -1) {
+		if a, b := s[:at[0]], ownArticleRe.ReplaceAllString(s[at[1]:], ""); partsNames(s, at) && namesMeet(a, b) && utf8.RuneCountInString(a) > 1 && utf8.RuneCountInString(b) > 1 {
+			ways = append(ways, [2]string{a, b})
+		}
+	}
+	return ways
 }
 
 func beginsBy(mark *regexp.Regexp, s string) bool {
@@ -224,11 +252,92 @@ func (p *tablePlan) partsOf(text string) (parts []string) {
 		ands = slices.DeleteFunc(ands, func(at []int) bool { return at[0] < cuts[n-1][1] })
 		ands = ands[max(len(ands)-1, 0):]
 	}
+	cuts = append(cuts, ands...)
+	plus := slices.DeleteFunc(marks(ownPlusRe), func(at []int) bool {
+		return slices.ContainsFunc(cuts, func(x []int) bool { return at[0] < x[1] && x[0] < at[1] }) || !namesMeet(text[:at[0]], text[at[1]:])
+	})
+	cuts = append(cuts, plus...)
+	slices.SortFunc(cuts, func(a, b []int) int { return a[0] - b[0] })
 	from := 0
-	for _, at := range append(cuts, ands...) {
+	for _, at := range cuts {
 		parts, from = append(parts, text[from:at[0]]), at[1]
 	}
 	return append(parts, text[from:])
+}
+
+// namesMeet is whether a name ends and another one begins where a list is to be cut: of a list in small letters nobody can tell, so there it counts.
+func namesMeet(a, b string) bool {
+	if i := strings.LastIndexAny(a, ",;、，"); i >= 0 {
+		a = a[i+1:]
+	}
+	up := func(w string) bool {
+		r, _ := utf8.DecodeRuneInString(strings.TrimLeft(w, "\"“”„«»'’([*_"))
+		return unicode.IsUpper(r) || unicode.IsDigit(r) || unicode.IsLetter(r) && !unicode.IsLower(r)
+	}
+	first, _, _ := strings.Cut(ownArticleRe.ReplaceAllString(strings.TrimSpace(b), ""), " ")
+	if squashed(first) == "" || squashed(a) == "" {
+		return false
+	}
+	return up(first) && slices.ContainsFunc(strings.Fields(a), up) || strings.ToLower(a+b) == a+b && !ownAndRe.MatchString(" "+first+" ")
+}
+
+// cutApart parts what stands in one piece in a list and is two names, "K2 and Lhotse" before its last comma, or "Vinson Massif—K2". Trinidad and
+// Tobago is one country and Simon & Garfunkel are one duo, so a program doesn't cut there by itself: Wikipedia has to have both halves, each as a thing
+// of the table's kind, and nothing under the two together. Where as many names stand there as rows were asked for none is missing.
+func (r *tableRun) cutApart(names []string) (out []string) {
+	if r.p.many > 0 && len(names) >= r.p.many || r.l.stopped() {
+		return names
+	}
+	var ask []string
+	for _, s := range names {
+		for _, two := range mayBeTwo(s) {
+			ask = append(ask, s, two[0], two[1])
+		}
+	}
+	if len(ask) == 0 {
+		return names
+	}
+	ctx, stop := context.WithDeadline(r.l.ctx, r.until(.2))
+	defer stop()
+	arts, err := r.web.articles(ctx, ask)
+	if err != nil {
+		return names
+	}
+	one := func(name string) bool {
+		a := arts[name]
+		return a != nil && a.Props.Disambiguation == nil && !a.ToSection && r.p.kin(a)
+	}
+	for _, s := range names {
+		ways := mayBeTwo(s)
+		if k := slices.IndexFunc(ways, func(two [2]string) bool { return arts[s] == nil && one(two[0]) && one(two[1]) }); k >= 0 {
+			out = append(out, ways[k][0], ways[k][1])
+		} else {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// twoNamesOf is the names of a thing that the person calls by two at once: "Puncak Jaya / Carstensz Pyramid". Under the two together no page has it. None
+// for AC/DC, TCP/IP and 9/11.
+func twoNamesOf(s string) (names []string) {
+	from := 0
+	for _, at := range append(ownTwoNamesRe.FindAllStringIndex(s, 3), []int{len(s), len(s)}) {
+		n, letters := strings.Trim(s[from:at[0]], "\"“”„«»*_ "), 0
+		for _, r := range n {
+			if unicode.IsLetter(r) {
+				letters++
+			}
+		}
+		if letters < 3 || !namesMeet(n, n) {
+			return nil
+		}
+		names, from = append(names, n), at[1]
+	}
+	if len(names) < 2 {
+		return nil
+	}
+	return names
 }
 
 // partOfLines is what the lines of a list name, one thing a line. What stands before the first name and the last says where in
@@ -403,7 +512,7 @@ func (r *tableRun) namesAlone(names []string) []string {
 		}})
 	}
 	said := tableShare(r.l, hydraPool{Until: time.Now().Add(45 * time.Second), Tries: 2}, jobs)
-	votes, notes, titles := map[int]int{}, map[int]int{}, map[int]int{}
+	votes, notes, titles, forms := map[int]int{}, map[int]int{}, map[int]int{}, map[int]int{}
 	for _, got := range said {
 		for k, kind := range got {
 			votes[k]++
@@ -416,6 +525,8 @@ func (r *tableRun) namesAlone(names []string) []string {
 				notes[k]++
 			case "TITLE":
 				titles[k]++
+			case "KIND":
+				forms[k]++
 			}
 		}
 	}
@@ -437,6 +548,14 @@ func (r *tableRun) namesAlone(names []string) []string {
 	for i, s := range out {
 		if s != names[i] && (squashed(s) == "" || times[squashed(s)] > 1 && figure[i]) { // a year or a version, which tells two of them apart
 			out[i] = names[i]
+		}
+	}
+	for k, x := range all { // "Denali (Mount McKinley)"
+		if in := strings.TrimSpace(x.text); 2*forms[k] > votes[k] && namedLike(in) && !hasDigit(in) && strings.Contains(out[x.line], "("+in+")") {
+			if r.also == nil {
+				r.also = map[string]string{}
+			}
+			r.also[out[x.line]] = in
 		}
 	}
 	return out
@@ -523,7 +642,7 @@ func (r *tableRun) ownList() []*tableThing {
 		return nil
 	}
 	r.l.phase("find", 0, r.p.Row)
-	names = r.namesAlone(names)
+	names = r.cutApart(r.namesAlone(names))
 	r.count("names found", len(names))
 	var found []tableFound
 	for i, n := range names {
@@ -531,8 +650,14 @@ func (r *tableRun) ownList() []*tableThing {
 	}
 	things := r.p.gather(found)
 	for _, t := range things {
+		if t.also = twoNamesOf(t.names[0]); len(t.also) == 0 && r.also[t.names[0]] != "" {
+			t.also = []string{r.also[t.names[0]]}
+		}
+		if len(t.also) > 0 { // the row has the person's own words, and it's looked up by each
+			t.own, t.names = t.names[0], append(t.names, t.also...)
+		}
 		r.p.settle(t)
-		if ps := ownPieces(0, t.name); len(ps) > 0 && len(squashed(ps[0].before)) > 3 { // "Michelin, Clermont-Ferrand": nobody calls it that
+		if ps := ownPieces(0, t.name); len(t.also) == 0 && len(ps) > 0 && len(squashed(ps[0].before)) > 3 { // "Michelin, Clermont-Ferrand": nobody calls it that
 			t.alone, t.short, t.with = ps[0].before, strings.Join(nameTokens(ps[0].before), " "), strings.Join(nameTokens(ps[0].text), " ")
 		}
 	}

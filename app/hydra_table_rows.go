@@ -43,6 +43,8 @@ type tableRun struct {
 	fetched chan struct{}  // closed when every thing's own pages have been looked for
 	told    time.Time      // when the block last heard how it goes
 
+	also map[string]string // another name that stands in brackets behind one of the message's own (hydra_table_own.go)
+
 	lanes   []hydraLane // who's there, as last looked
 	lanesAt time.Time
 
@@ -120,7 +122,7 @@ One thing that may belong in it is "%s". Here is what the web says about it, lin
 <<<
 %s>>>
 
-First say whether it belongs.%s Then answer each column from these lines alone: nothing you know from elsewhere, nothing worked out, nothing guessed. Write an answer as it stands there, a number with what it's measured in, and behind it in brackets the number of the line it stands in. If the lines only have it a little differently than a column wants it (a weight with the battery where one without is asked for, the figure of an older year), take that: the table shows what the page says with it. Where no line says it, write NOT THERE.
+First say whether it belongs.%s Then answer each column from these lines alone: nothing you know from elsewhere, nothing worked out, nothing guessed. Write an answer as it stands there, a number with what it's measured in, and behind it in brackets the number of the line it stands in. %s Where no line says it, write NOT THERE.
 
 THE COLUMNS
 %s
@@ -134,6 +136,9 @@ const tableRowBack = `A program held your answers against the lines. These don't
 %s
 
 Answer only these again, in the same form, each with the number of its line, so that they hold. Where no line says it, write NOT THERE. No remarks and no reasons.`
+
+// tableRowAnothers is said where the figure of one column was taken for another one.
+const tableRowAnothers = `%d (%q): that line says it of "%s", which is another column. Answer with what a line says of "%s", and where none does, write NOT THERE.`
 
 const tableRowForm = `Give the answer in its form alone now, beginning with the word BELONGS, without remarks or reasons.`
 
@@ -153,7 +158,7 @@ Two people read about "%s" and answered differently. Here are the lines they rea
 
 %s
 
-For each point: whose answer do the lines bear out, for exactly what is asked? Answer with a line for each and nothing else, no remarks and no reasons:
+For each point: whose answer do the lines bear out, for exactly what is asked?%s Answer with a line for each and nothing else, no remarks and no reasons:
 %s
 (A, B or NEITHER)`
 
@@ -220,7 +225,13 @@ func (r *tableRun) pagesFor(ctx context.Context, t *tableThing) (pages []*tableP
 	if len(pages) > 0 {
 		return pages, true
 	}
-	if pages, went = r.searched(ctx, t, t.name+" "+r.p.One, nil); len(pages) == 0 && t.maybe != "" { // whoever reads it says whether it's that one
+	pages, went = r.searched(ctx, t, t.name+" "+r.p.One+r.itsYear(t), nil)
+	for _, n := range t.also { // what nobody has under both names is looked for under each
+		if len(pages) == 0 && went {
+			pages, went = r.searched(ctx, t, n+" "+r.p.One+r.itsYear(t), nil)
+		}
+	}
+	if len(pages) == 0 && t.maybe != "" { // whoever reads it says whether it's that one
 		if p, err := r.web.read(ctx, t.maybe); err == nil {
 			return []*tablePage{p}, true
 		}
@@ -278,7 +289,7 @@ func (r *tableRun) more(ctx context.Context, t *tableThing, cols []int) {
 	r.mu.Lock()
 	have := slices.Clone(t.pages)
 	r.mu.Unlock()
-	q := t.name
+	q := t.name + r.itsYear(t)
 	for _, k := range cols[:min(len(cols), 4)] {
 		q += " " + r.p.Columns[k].Name
 	}
@@ -521,7 +532,7 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 	}
 	long := 250 + 90*len(cols) // tokens
 	q := hydraPrompt{Phase: "rows", Title: title, Doing: "reading", Most: answerTime(on, long), Tokens: long,
-		Words: fmt.Sprintf(tableRowWords, r.p.frameFor(tableAsked), t.name, numberedLines(lines, r.titles(t)), r.p.later()+map[bool]string{true: " The message lists it itself, so it does, unless the lines are about something else of that name."}[r.own], strings.Join(want, "\n"), strings.Join(form, "\n"))}
+		Words: fmt.Sprintf(tableRowWords, r.p.frameFor(tableAsked), t.name, numberedLines(lines, r.titles(t)), r.p.later()+map[bool]string{true: " The message lists it itself, so it does, unless the lines are about something else of that name."}[r.own]+map[bool]string{true: tableOneLine}[r.p.events], r.littleOff(t), strings.Join(want, "\n"), strings.Join(form, "\n"))}
 	said, err := r.ask(ctx, on, q)
 	if err != nil {
 		return told, err
@@ -576,39 +587,10 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 		return told, nil
 	}
 	r.mu.Lock()
-	all := append(slices.Clone(r.things), r.beside...)
+	h := rowHeld{p: r.p, t: t, cols: cols, lines: lines, forms: forms, all: append(slices.Clone(r.things), r.beside...), had: slices.Clone(t.cells), told: &told}
 	r.mu.Unlock()
-	hold := func(answers map[int]tableSaid, only map[int]string) map[int]string {
-		bad := map[int]string{}
-		for i, k := range cols {
-			x, there := answers[i+1]
-			if _, asked := only[i+1]; only != nil && !asked {
-				continue
-			}
-			if !there || tableNothing.MatchString(x.value) {
-				told.cells[k] = tableCell{Why: "The pages that were read don't say it."}
-				if n, says := r.p.Columns[k].passedOver(lines, r.titles(t), t, all, forms); n > 0 && only == nil && !r.p.headsAnother(k, says) {
-					bad[i+1] = fmt.Sprintf("%d (NOT THERE): line %d has the heading of this column and says: %s. When that's about %s, answer with what it says.", i+1, n, cutAtWord(says, 200), t.name)
-				}
-				continue
-			}
-			cell, wrong, doubt := r.p.Columns[k].hold(x, lines, t, all, forms)
-			if wrong != "" {
-				bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), strings.TrimSuffix(wrong, "."))
-				told.cells[k] = tableCell{Why: "What was read for it didn't hold against the page."}
-				continue
-			}
-			told.cells[k] = cell
-			if doubt != "" {
-				told.doubts[k] = doubt
-			}
-			if _, says := r.p.Columns[k].newer(cell, lines, forms); says != "" && only == nil { // once: it may have its reasons
-				bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), says)
-			}
-		}
-		return bad
-	}
-	bad := hold(answers, nil)
+	h.titles = r.titles(t)
+	bad := h.against(answers, nil)
 	r.count("cells asked for", len(cols))
 	if len(bad) > 0 {
 		r.count("cells sent back", len(bad))
@@ -624,9 +606,9 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 			for i := range bad {
 				had[i] = told.cells[cols[i-1]]
 			}
-			still := hold(answers, bad)
+			still := h.against(answers, bad)
 			for i := range bad { // whoever was sent to a line and says NOT THERE once more was right from the start
-				if x, there := first[i]; (!there || tableNothing.MatchString(x.value)) && told.cells[cols[i-1]].empty() && still[i] == "" {
+				if x, there := first[i]; (!there || tableNothing.MatchString(r.p.Columns[cols[i-1]].theRest(x.value))) && told.cells[cols[i-1]].empty() && still[i] == "" {
 					stays++
 				}
 			}
@@ -651,9 +633,83 @@ func (r *tableRun) readRow(ctx context.Context, on hydraLane, t *tableThing, col
 	return told, nil
 }
 
+// rowHeld is what a reader's answers about a thing are held against.
+type rowHeld struct {
+	p      *tablePlan
+	t      *tableThing
+	cols   []int       // the columns it was asked for
+	lines  []tableLine // what it read
+	titles map[string]string
+	forms  map[string]tableForm
+	all    []*tableThing
+	had    []tableCell // the row before
+	told   *tableTold  // what holds goes in here
+}
+
+// now is a cell of the row as it stands with what this one said.
+func (h *rowHeld) now(k int) tableCell {
+	if c := h.told.cells[k]; !c.empty() || k >= len(h.had) {
+		return c
+	}
+	return h.had[k]
+}
+
+// against takes the answers that hold into the row, and gives what's wrong with the others, for whoever wrote them. only is those that were asked for
+// once more, nil the first time.
+func (h *rowHeld) against(answers map[int]tableSaid, only map[int]string) map[int]string {
+	bad, none := map[int]string{}, []int{}
+	asked := func(i int) bool { _, is := only[i+1]; return only == nil || is }
+	for i, k := range h.cols {
+		if !asked(i) {
+			continue
+		}
+		c := h.p.Columns[k]
+		x, there := answers[i+1]
+		if x.value = c.theRest(x.value); !there || tableNothing.MatchString(x.value) {
+			h.told.cells[k] = tableCell{Why: "The pages that were read don't say it."}
+			none = append(none, i)
+			continue
+		}
+		cell, wrong, doubt := c.hold(x, h.lines, h.t, h.all, h.forms)
+		if wrong != "" {
+			bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), strings.TrimSuffix(wrong, "."))
+			h.told.cells[k] = tableCell{Why: "What was read for it didn't hold against the page."}
+			continue
+		}
+		h.told.cells[k] = cell
+		if doubt != "" {
+			h.told.doubts[k] = doubt
+		}
+		if _, says := c.newer(cell, h.lines, h.forms); says != "" && only == nil { // once: it may have its reasons
+			bad[i+1] = fmt.Sprintf("%d (%q): %s.", i+1, shortLine(x.value, 80), says)
+		}
+	}
+	for i, k := range h.cols { // a figure that's another column's
+		cell := h.told.cells[k]
+		if !asked(i) || cell.empty() {
+			continue
+		}
+		if o := h.p.anothers(k, cell, h.now, h.titles[cell.URL]); o != nil {
+			bad[i+1] = fmt.Sprintf(tableRowAnothers, i+1, shortLine(firstOf(cell.Was, cell.Value), 80), o.Name, h.p.Columns[k].Name)
+			h.told.cells[k] = tableCell{Why: fmt.Sprintf("What was read for it is said of %q.", o.Name)}
+			delete(h.told.doubts, k)
+		}
+	}
+	if only != nil || h.p.events { // of an event's page such a line is as often about another one, or about the place: of five that readers were sent to none was right
+		return bad
+	}
+	for _, i := range none {
+		k := h.cols[i]
+		if n, says := h.p.Columns[k].passedOver(h.lines, h.titles, h.t, h.all, h.forms, func(c tableCell) bool { return h.p.hasAlready(k, c, h.now, h.titles[c.URL]) }); n > 0 {
+			bad[i+1] = fmt.Sprintf("%d (NOT THERE): line %d has the heading of this column and says: %s. When that's about %s, answer with what it says.", i+1, n, cutAtWord(says, 200), h.t.name)
+		}
+	}
+	return bad
+}
+
 // passedOver is a line with the column's own heading and an answer under it, for whoever says that no line has one: two wrote NOT THERE
-// beside "Countries: Kazakhstan, Russia". 0 for none.
-func (c *tableColumn) passedOver(lines []tableLine, titles map[string]string, t *tableThing, all []*tableThing, forms map[string]tableForm) (int, string) {
+// beside "Countries: Kazakhstan, Russia". 0 for none. had is whether another column of the row has that already: then it's that one's.
+func (c *tableColumn) passedOver(lines []tableLine, titles map[string]string, t *tableThing, all []*tableThing, forms map[string]tableForm, had func(tableCell) bool) (int, string) {
 	if c.Kind == tableQuote || c.Kind == tableYesNo || c.Kind == tableOne {
 		return 0, ""
 	}
@@ -664,22 +720,17 @@ func (c *tableColumn) passedOver(lines []tableLine, titles map[string]string, t 
 		}
 		for _, part := range strings.Split(l.text, " | ") {
 			if label, says, ok := strings.Cut(part, ": "); ok && c.ownHeading(label) && squashed(says) != "" && !tableNothing.MatchString(says) && t.strays(l.text, from, all) == "" {
-				if _, bad := c.check(says, part, forms[l.url]); bad == "" {
-					return i + 1, part
+				if h, bad := c.check(says, part, forms[l.url]); bad == "" {
+					h.cell.Words, h.cell.URL, h.cell.head = part, l.url, label
+					if had == nil || !had(h.cell) {
+						return i + 1, part
+					}
 				}
 			}
 			from += len(part) + len(" | ")
 		}
 	}
 	return 0, ""
-}
-
-// headsAnother is whether such a line has the name of another column over it, and not this one's: "Elevation: 5,895 m" says how high a mountain is, and nothing of its base camp, whose plan
-// has pages say "elevation" for it as well. Three readers had rightly said that no line has the camp, and were sent to that one (Jan 1 2027).
-func (p *tablePlan) headsAnother(k int, part string) bool {
-	label, _, _ := strings.Cut(part, ": ")
-	is := func(c *tableColumn) bool { return (&tableColumn{Name: c.Name}).ownHeading(label) }
-	return !is(p.Columns[k]) && slices.ContainsFunc(p.Columns, is)
 }
 
 // ownHeading is whether a heading is the column's name or one of the words pages use for it, with nothing else but brackets: "Countries" and
@@ -1065,8 +1116,12 @@ func (r *tableRun) readAll(things []*tableThing) {
 			break
 		}
 		r.odd()
-		r.again(ctx, until, round)
+		r.again(ctx, until, []string{"a second look", "what's still missing"}[round])
 		r.third(until)
+		if round == 0 && r.figuresTwice(things) {
+			r.again(ctx, until, "its figures once more")
+			r.third(until)
+		}
 		if round+1 < rounds { // what's still missing is looked for once more
 			more := r.web.searches()
 			for _, t := range things {
@@ -1169,8 +1224,33 @@ func (r *tableRun) odd() {
 	}
 }
 
+// tableTwiceLeft is how long a page's list has to have left for its figures to be read twice.
+const tableTwiceLeft = 7 * time.Minute
+
+// figuresTwice puts every figure that one computer read before another one, as "Keep improving" does with all of a table, where a page waits for the
+// rows and there's time: the list is there after two to eight minutes, and the page isn't written before eleven (Jan 1 2027). Of a hundred figures
+// read a second time five came out otherwise, a park founded in 1933 or in 1994, and then a third computer decides.
+func (r *tableRun) figuresTwice(things []*tableThing) (some bool) {
+	if r.l.waits == nil || r.l.req.Better || time.Until(r.l.waits.f.until) < tableTwiceLeft {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, t := range things {
+		if !t.read || !t.belongs || t.sameAs != "" || !r.someoneBut(t.first) { // the same one reads the same once more
+			continue
+		}
+		for k, c := range t.cells {
+			if kind := r.p.Columns[k].Kind; !c.empty() && c.How == tableOnce && (kind == tableNumber || kind == tableYear || kind == tableDate) {
+				t.asks, some = append(t.asks, k), true
+			}
+		}
+	}
+	return some
+}
+
 // again has another computer read what's missing or in doubt, or everything.
-func (r *tableRun) again(ctx context.Context, until time.Time, round int) {
+func (r *tableRun) again(ctx context.Context, until time.Time, what string) {
 	var jobs []hydraJob[tableTold]
 	r.mu.Lock()
 	for i, t := range r.things {
@@ -1179,12 +1259,15 @@ func (r *tableRun) again(ctx context.Context, until time.Time, round int) {
 		}
 		cols := slices.Clone(t.asks)
 		slices.Sort(cols)
-		title := t.name + ", " + map[bool]string{true: "a second look", false: "what's still missing"}[round == 0]
+		title, had := t.name+", "+what, []string{t.first}
+		if r.l.waits != nil && t.second != nil { // what it found itself is another one's to read (figuresTwice)
+			had = append(had, t.second.by)
+		}
 		jobs = append(jobs, hydraJob[tableTold]{Key: fmt.Sprint(i),
 			Fit: func(on hydraLane) bool {
 				r.mu.Lock()
 				defer r.mu.Unlock()
-				return !t.looking && (on.device != t.first || !r.someoneBut(on.device))
+				return !t.looking && (!slices.Contains(had, on.device) || on.device != t.first && !r.someoneBut(had...) || !r.someoneBut(on.device))
 			},
 			Do:   func(ctx context.Context, on hydraLane) (tableTold, error) { return r.readRow(ctx, on, t, cols, title) },
 			Done: func(told tableTold) { r.secondRead(t, cols, told) }})
@@ -1302,7 +1385,7 @@ func (r *tableRun) decide(ctx context.Context, on hydraLane, t *tableThing, diff
 		form = append(form, fmt.Sprintf("POINT %d: A", i+1))
 	}
 	said, err := r.ask(ctx, on, hydraPrompt{Phase: "rows", Title: t.name + ", two readings compared", Doing: "reading", Most: answerTime(on, 400), Tokens: 400,
-		Words: fmt.Sprintf(tableThirdWords, r.p.frameFor(tableAsked), t.name, numberedLines(lines, r.titles(t)), strings.TrimSpace(points.String()), strings.Join(form, "\n"))})
+		Words: fmt.Sprintf(tableThirdWords, r.p.frameFor(tableAsked), t.name, numberedLines(lines, r.titles(t)), strings.TrimSpace(points.String()), r.ofThisOne(t), strings.Join(form, "\n"))})
 	if err != nil {
 		return nil, err
 	}
@@ -1559,13 +1642,20 @@ func (r *tableRun) alikeRows(a, b *tableThing) bool {
 		if x.empty() || y.empty() {
 			continue
 		}
+		if r.p.events && (c.axis() != 0 || c.Kind == tableWords) { // one list has the place and the next the land, and each tells it in its own words: the day and the figures say enough
+			continue
+		}
 		both++
 		if c.Kind == tableNumber {
-			if math.Abs(x.Num-y.Num) > .05*max(math.Abs(x.Num), math.Abs(y.Num)) {
+			most, off := max(math.Abs(x.Num), math.Abs(y.Num)), .05
+			if r.p.events && most < 20 { // a foreshock of 7.2 isn't the quake of 7.5
+				off = .02
+			}
+			if math.Abs(x.Num-y.Num) > off*most {
 				return false
 			}
 			telling = telling || len(strings.Trim(squashed(x.Value), "0")) > 2 || len(strings.Trim(squashed(y.Value), "0")) > 2
-		} else if !c.same(x, y) {
+		} else if !c.same(x, y) && !(r.p.events && nextDay(x.Value, y.Value)) { // late in the evening it's the next day by another clock
 			return false
 		}
 		telling = telling || c.Kind == tableDate && len(x.Value) > 7
@@ -1610,6 +1700,7 @@ func (p *tablePlan) otherFigures(a, b string) bool {
 // twins puts together what stands in the table twice: the Lower Elk Valley and the Unteres Elchtal, Castle Peak and Castle Peak
 // (Colorado). A program finds the rows that say the same, and a model, who knows both names, says whether they mean one thing.
 func (r *tableRun) twins() {
+	r.oneEvent()
 	if r.own || r.l.stopped() {
 		return
 	}
@@ -1659,25 +1750,6 @@ func (r *tableRun) twins() {
 		if a == nil || b == nil || a.sameAs+b.sameAs != "" {
 			continue
 		}
-		weigh := func(t *tableThing) (n int) { // the fuller row stays, else the one with the word the message has for it
-			for _, c := range t.cells {
-				if !c.empty() {
-					n += 3
-				}
-			}
-			if slices.ContainsFunc(nameTokens(strings.ReplaceAll(t.name, "-", " ")), func(w string) bool { return r.p.kind[w] }) {
-				n += 2
-			}
-			return n + min(len(t.by), 1)
-		}
-		if weigh(b) > weigh(a) {
-			a, b = b, a
-		}
-		for k := range a.cells {
-			if a.cells[k].empty() {
-				a.cells[k] = b.cells[k]
-			}
-		}
-		b.sameAs = a.name
+		r.becomeOne(a, b)
 	}
 }

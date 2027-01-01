@@ -50,6 +50,7 @@ type tablePlan struct {
 	up      bool            // from the smallest or the earliest on
 	rank    int             // the column that says which come first, where the message wants those: "the twenty largest lakes"; else -1
 	mixed   []string        // what's wrong with columns that have something else in every row (hydra_table_compare.go)
+	events  bool            // the rows are things that happened, each at its own time (hydra_table_events.go)
 }
 
 // tableFirstBy is by which column the message wants the first ones, and whether that's the most of it or the least.
@@ -700,6 +701,7 @@ func (p *tablePlan) tidy() {
 		}
 		p.kind[w], p.kind[many], p.kind[w+"s"], p.several[many] = true, true, true, true
 	}
+	p.events = p.happen()
 }
 
 // withoutColumns is what a row is without what its columns hold: it stands in the block all the while.

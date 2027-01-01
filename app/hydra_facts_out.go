@@ -158,7 +158,7 @@ func (x *factsList) rowsOf(r *tableRun, in []*tableThing) (rows []factRow) {
 			n++
 		}
 		var lat, lon, says any
-		if p := at[t.article]; p != nil {
+		if p := r.onMap(t, at[t.article], x.where[t.article]); p != nil {
 			lat, lon, row.placed = p.Lat, p.Lon, true
 		}
 		if len(notes) > 0 {

@@ -62,6 +62,8 @@ type tableCell struct {
 	More  string  // what the page says right with a figure, which others may not have: "in 2024", "including battery"
 	How   string  // tableOnce, tableTwice, tableThird
 	Why   string  // why it's empty
+
+	head string // the heading it stands under there
 }
 
 const (
@@ -157,6 +159,9 @@ func (c *tableColumn) hold(said tableSaid, lines []tableLine, t *tableThing, all
 			got.doubt = "its words speak of now, and the column of back then"
 		}
 		got.cell.Words, got.cell.URL, got.cell.How = rowPart(words, got.at), url, tableOnce
+		if got.at >= 0 {
+			got.cell.head = labelOf(words, got.at)
+		}
 		cell, why, doubt = got.cell, "", got.doubt
 		return true
 	}
@@ -246,6 +251,47 @@ func (c *tableColumn) ownPart(value string, t *tableThing) string {
 		value = says
 	}
 	return strings.Trim(value, "\"“”`' ")
+}
+
+// nothingPartRe is a part of an answer that only says that there's nothing for it, nothingEndRe the mark behind one, and partNothingRe an answer that has
+// either.
+var (
+	nothingPartRe = regexp.MustCompile(`(?i)^\W*(?:not (?:there|found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|n/?a)\W*$`)
+	nothingEndRe  = regexp.MustCompile(`[\s,;(–—-]+NOT THERE\W*$`)
+	partNothingRe = regexp.MustCompile(`\bNOT THERE\b|(?i)[,;]\s*(?:not (?:found|given|stated|specified|mentioned|available|known)|unknown|unclear|unspecified|n/?a)\s*(?:[,;]|$)`)
+	betweenPartRe = regexp.MustCompile(`\s*[,;]\s+|\s+[/|]\s+`)
+)
+
+// theRest is an answer without what only says that a part of it isn't there: for a column that wants the volcano, the place and the country a reader
+// wrote "Ahyi, NOT THERE, United States", and that stood in the table. Of its own heading with nothing behind it nothing is left, nor of a
+// mark with a remark.
+func (c *tableColumn) theRest(value string) string {
+	value = strings.TrimSpace(strings.ReplaceAll(value, "**", ""))
+	if !partNothingRe.MatchString(value) {
+		return value
+	}
+	for _, mark := range []string{":", " — ", " – ", " - "} {
+		if label, rest, ok := strings.Cut(value, mark); ok && squashed(namesAsideRe.ReplaceAllString(label, " ")) == squashed(c.Name) && nothingPartRe.MatchString(rest) {
+			return "NOT THERE"
+		}
+	}
+	if c.Kind != tableWords {
+		return value
+	}
+	left, between, from, remark := "", "", 0, false
+	for _, at := range append(betweenPartRe.FindAllStringIndex(value, -1), []int{len(value), len(value)}) {
+		if part := value[from:at[0]]; !nothingPartRe.MatchString(part) {
+			if part = strings.TrimSpace(nothingEndRe.ReplaceAllString(part, "")); left != "" {
+				left += between
+			}
+			left, remark = left+part, remark || !namedLike(part)
+		}
+		from, between = at[1], value[at[0]:at[1]]
+	}
+	if first := betweenPartRe.Split(value, 2)[0]; left == "" || remark && nothingPartRe.MatchString(first) { // "NOT THERE, the line only praises it"
+		return "NOT THERE"
+	}
+	return left
 }
 
 var (
@@ -482,6 +528,12 @@ func yearsIn(s string) (all []yearAt) {
 
 // checkNumber finds which of the figures in the words the value is, and gives it in the column's unit.
 func (c *tableColumn) checkNumber(value, words string, f tableForm) (h tableHeld, why string) {
+	if c.axis() != 0 { // 8.31 in the south is below 0
+		if h, ok := c.checkDegree(value, words); ok {
+			return h, ""
+		}
+		return tableHeld{at: -1}, fmt.Sprintf("%q is no %s that stands there", shortLine(value, 40), lowerFirstWord(c.Name))
+	}
 	h.at = -1
 	ws := c.withoutShares(figuresOf(words, c.unit, f))
 	for _, lang := range []string{f.lang, "en"} { // a billion is said in the page's language or in English
@@ -1141,7 +1193,7 @@ func (c *tableColumn) same(a, b tableCell) bool {
 
 var tableMonths = strings.Fields("january february march april may june july august september october november december")
 
-var dateRe = regexp.MustCompile(`(?i)\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th|er|º)?\.?\s+(?:de\s+|of\s+)?(\p{L}{3,11})\.?,?\s+(?:de\s+|del\s+)?(\d{4})\b|\b(\p{L}{3,11})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b(\p{L}{3,11})\.?,?\s+(?:de\s+)?(\d{4})\b|\b(\d{4})-(\d\d)\b|\b(\d{1,2})([/.])\s?(\d{1,2})[/.]\s?(\d{4})\b|\b(1\d{3}|2[01]\d\d)\b`)
+var dateRe = regexp.MustCompile(`(?i)\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th|er|º)?\.?\s+(?:de\s+|of\s+)?(\p{L}{3,11})\.?,?\s+(?:de\s+|del\s+)?(\d{4})\b|\b(\p{L}{3,11})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b|\b(\p{L}{3,11})\.?,?\s+(?:de\s+)?(\d{4})\b|\b(\d{4})-(\d\d)\b|\b(\d{1,2})([/.])\s?(\d{1,2})[/.]\s?(\d{4})\b|\b(1\d{3}|2[01]\d\d)\s+((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\p{L}{0,6})\.?\s+(\d{1,2})\b|\b(1\d{3}|2[01]\d\d)\b`)
 
 // monthWords are the months in the languages a page may be in, each by the letters it can be told by.
 var monthWords = func() map[string]int {
@@ -1250,8 +1302,10 @@ func datesIn(s string) (all []string) {
 			} else {
 				put(m[17], "", "")
 			}
+		case m[18] != "": // "2025 Nov 23", as lists of eruptions have it
+			put(m[18], fmt.Sprint(monthOf(m[19])), m[20])
 		default:
-			put(m[18], "", "")
+			put(m[21], "", "")
 		}
 	}
 	return all
