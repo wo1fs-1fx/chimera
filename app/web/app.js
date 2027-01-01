@@ -3773,6 +3773,8 @@ function helperRows(m) {
       }
     }
   }
+  // What was looked up for its page meanwhile (hydra_facts_reply.go), a list each, with a chat that has all of it.
+  const facts = ((m && m.orchestra && m.orchestra.pieces) || []).filter((p) => p.chat).map((p) => ({ id: p.id, name: p.title || p.id, chat: p.chat, by: p.by || [], state: p.state, says: p.says || "", began: p.began || 0, secs: p.secs || 0, file: Object.keys(p.files || {})[0] || "" }));
   if (m && m.status !== "pending") { // the reply is over: a job its last word left working wasn't waited for
     for (const [name, j] of jobs) if (j.state === "running" || j.state === "waiting") jobs.set(name, { ...j, state: "ended" });
   }
@@ -3784,7 +3786,7 @@ function helperRows(m) {
     }
     for (const a of m._asks || []) asks.push({ ...a, who: a.device, secs: 0, error: false, answer: "", why: "", pending: !a.over });
   }
-  return { jobs: [...jobs.values()], asks, makers: (m && m.makers) || [] };
+  return { jobs: [...jobs.values()], asks, makers: (m && m.makers) || [], facts };
 }
 
 // withAsking is the questions a reply has open (_asks) with what's new of one of them: several go at the same time, each known by
@@ -3799,9 +3801,14 @@ function withAsking(asks, a) {
 
 // rowHue is the color of a job's or a question's row: its helper's, "" for one no computer has yet.
 const rowHue = (x) => (/^(a free computer|another computer)$/.test(x.device || "") ? "" : helperHue(x.device || x.asked, x.model || x.askedModel));
-const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks, ...rows.makers.map((k) => ({ device: k.on }))].map(rowHue).filter(Boolean))];
+const factHelpers = (rows) => rows.facts.flatMap((f) => f.by).map((device) => ({ device }));
+const rowHues = (rows) => [...new Set([...rows.jobs, ...rows.asks, ...rows.makers.map((k) => ({ device: k.on })), ...factHelpers(rows)].map(rowHue).filter(Boolean))];
 
 const HELPER_STATE = { running: "working", done: "done", failed: "not done", waiting: "waiting", ended: "still working when the reply ended" };
+// How a list that's looked up stands (factNow in hydra_facts.go): its row's kind, and the words for it. One that was still going when its reply
+// broke off, and Chimera with it, was stopped as well.
+const FACT_STATE = { planning: ["running", "getting ready"], working: ["running", "looking things up"], waiting: ["waiting", "waiting"], done: ["done", "done"], nothing: ["failed", "nothing found"], stopped: ["ended", "stopped"] };
+const factState = (f, live) => { const s = FACT_STATE[f.state] || FACT_STATE.stopped; return live || s[0] === "done" || s[0] === "failed" ? s : FACT_STATE.stopped; };
 // What one at work does at this moment (helper_now.go), as its row says it; its mark turns into an icon for it (marks.js).
 const HELPER_DOING = { reading: "reading", thinking: "thinking", writing: "writing", drawing: "drawing", modeling: "making 3D", checking: "being checked", fixing: "fixing", searching: "looking things up", trying: "trying it out" };
 
@@ -3828,7 +3835,7 @@ function helperWho(device, model) {
 // else about it shows when it's opened. While the reply is being written (x.live) each has its computer's mark,
 // which moves and turns into an icon for what it's doing (marks.js); after, that stands still, as it ended.
 function helperRowHTML(key, st, hue, w, x, answer) {
-  const { name = "", words = "", fact = "", facts = "", task = "", does = "", why = "", walk = "", memory = "", live = false, doing = "", began = 0 } = x;
+  const { name = "", words = "", fact = "", facts = "", task = "", does = "", why = "", walk = "", memory = "", live = false, doing = "", began = 0, run = "" } = x;
   let h = `<details class="helper st-${st}" data-helper="${esc(key)}"${hue ? ` style="${hueVars(hue)}"` : ""}><summary>${chi(w.icon, "hl-dev")}`
     + `<span class="hl-top"><b class="hl-who">${esc(w.who)}</b>${w.model ? `<span class="hl-model">${esc(w.model)}</span>` : ""}</span>`
     + `<span class="hl-state"${began ? ` data-began="${+began}" data-say="${esc(words)}"` : ""}>${esc(began ? helperClock(words, began) : words)}</span>`
@@ -3836,6 +3843,7 @@ function helperRowHTML(key, st, hue, w, x, answer) {
     + `<span class="hl-does">${esc(does || jobDoes(task, name || "A question"))}</span>`
     + (name || fact ? `<span class="hl-fact">${name ? `<span class="hl-name">${esc(name)}</span>` : ""}${name && fact ? " · " : ""}${toolLineHTML(fact)}</span>` : "") + "</summary>";
   if (facts) h += `<div class="hl-facts">${toolLineHTML(facts)}</div>`;
+  if (run) h += `<div class="hl-facts"><button type="button" class="link small" data-lr-run="${esc(run)}">Open all of it, with the words each value was taken from</button></div>`; // (long-run.js opens it)
   if (task) h += `<div class="hl-label">The job</div><pre class="hl-task">${esc(task)}</pre>`;
   if (why) h += `<div class="hl-label">Why not</div><pre class="hl-why">${esc(why)}</pre>`;
   if (walk) h += `<div class="hl-label">Its page, walked through</div><pre class="hl-walk">${esc(walk)}</pre>`;
@@ -3846,19 +3854,21 @@ function helperRowHTML(key, st, hue, w, x, answer) {
 
 function helpersHTML(m, rows = helperRows(m)) {
   const { jobs, asks, makers } = rows, live = m.status === "pending";
-  const devs = [...new Set([...jobs.map((j) => j.device), ...asks.map((a) => a.device), ...makers.map((k) => k.on)].filter((d) => d && !/^(a free computer|another computer)$/.test(d)))];
-  const done = jobs.filter((j) => j.state === "done").length + asks.filter((a) => a.answer || a.over).length;
-  const working = jobs.filter((j) => j.state === "running").length + asks.filter((a) => a.pending).length;
+  const facts = rows.facts.map((f) => { const [st, words] = factState(f, live); return { ...f, st, words }; });
+  const devs = [...new Set([...jobs.map((j) => j.device), ...asks.map((a) => a.device), ...makers.map((k) => k.on), ...facts.flatMap((f) => f.by)].filter((d) => d && !/^(a free computer|another computer)$/.test(d)))];
+  const done = jobs.filter((j) => j.state === "done").length + asks.filter((a) => a.answer || a.over).length + facts.filter((f) => f.st === "done").length;
+  const working = jobs.filter((j) => j.state === "running").length + asks.filter((a) => a.pending).length + facts.filter((f) => f.st === "running").length;
   const made = makers.reduce((n, k) => n + (k.made || []).length, 0), making = makers.filter((k) => live && k.doing).length;
-  const failed = jobs.filter((j) => j.state === "failed").length + asks.filter((a) => a.error).length;
-  const waiting = jobs.filter((j) => j.state === "waiting").length;
+  const failed = jobs.filter((j) => j.state === "failed").length + asks.filter((a) => a.error).length + facts.filter((f) => f.st === "failed").length;
+  const waiting = jobs.filter((j) => j.state === "waiting").length + facts.filter((f) => f.st === "waiting").length;
   const parts = [];
   if (jobs.length) parts.push(plural(jobs.length, "job"));
   if (asks.length) parts.push(plural(asks.length, "question"));
   if (makers.length) parts.push("pictures and models");
+  if (facts.length) parts.push(plural(facts.length, "list of facts", "lists of facts"));
   // Each computer's name in its color (the first of them, where it has two models at work).
   const hueOf = new Map();
-  for (const x of [...jobs, ...asks, ...makers.map((k) => ({ device: k.on }))]) if (x.device && !hueOf.has(x.device)) hueOf.set(x.device, rowHue(x));
+  for (const x of [...jobs, ...asks, ...makers.map((k) => ({ device: k.on })), ...factHelpers(rows)]) if (x.device && !hueOf.has(x.device)) hueOf.set(x.device, rowHue(x));
   let sum = esc(listWords(parts)) + (devs.length ? ` on ${devs.map((d) => (hueOf.get(d) ? `<span class="hl-who" style="${hueVars(hueOf.get(d))}">${esc(d)}</span>` : esc(d))).join(", ")}` : "");
   const st = [];
   if (done) st.push(`${done} done`);
@@ -3868,8 +3878,16 @@ function helpersHTML(m, rows = helperRows(m)) {
   if (failed) st.push(`${failed} not done`);
   const ended = jobs.filter((j) => j.state === "ended").length;
   if (ended) st.push(`${ended} not waited for`);
+  const stopped = facts.filter((f) => f.st === "ended").length;
+  if (stopped) st.push(`${stopped} stopped`);
   if (st.length) sum += esc(" · " + st.join(", "));
   let h = `<div class="helpers-head">${chi("pool")}<b>Helpers</b><span class="helpers-sum">${sum}</span></div>`;
+  for (const f of facts) { // what's looked up for its page: one computer or several for each list, the one that did most first
+    const w = f.by.length ? { ...helperWho(f.by[0], ""), who: listWords(f.by) } : { icon: "hourglass-small", who: "Any computer", model: "" };
+    const says = f.says === f.words ? "" : f.says, none = f.st === "failed";
+    h += helperRowHTML("facts:" + f.id, f.st, rowHue({ device: f.by[0] }), w, { words: f.words + (f.secs >= 1 ? ` · ${fmtDur(f.secs)}` : ""), does: `Facts about the ${f.name}`, fact: none ? "" : says,
+      facts: f.file && !none ? `In \`${f.file}\`, beside the page` : "", why: none ? says : "", live, doing: "searching", began: f.st === "running" ? f.began : 0, run: f.chat }, "");
+  }
   for (const j of jobs) {
     // One no computer has yet: whom it's for, or that it waits for any of them.
     const taken = j.device && j.device !== "a free computer";
@@ -3911,7 +3929,7 @@ function fillHelpers(el, m) {
   const box = $(".helpers", el);
   if (!box) return;
   const rows = helperRows(m);
-  const any = rows.jobs.length || rows.asks.length || rows.makers.length;
+  const any = rows.jobs.length || rows.asks.length || rows.makers.length || rows.facts.length;
   box.hidden = !any;
   if (!any) { box.innerHTML = ""; box._key = ""; return; }
   const hues = rowHues(rows), key = JSON.stringify(rows) + "|" + m.status + "|" + hues.join();
@@ -4005,6 +4023,8 @@ function roundHTML(r, sid) {
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, your page was") ? "Chimera tried its page out, and had it mend what broke" // hydra_tried.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, your change was") ? "Its change was tried out too, and taken back"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, go on with it") ? "It had used up what one message may have made, so Chimera let it have as much again" // ollama_goes_on.go
+      : String(r.pick_up).startsWith("[Chimera: before the person gets this, its facts were looked over") ? (r.pick_up.includes("The page doesn't load ") ? "Its page didn't take what your other computers had looked up, so Chimera had it put that right" : "All that your other computers had looked up was there by then, so Chimera had it go over its page with that") // hydra_facts_out.go
+      : String(r.pick_up).startsWith("[Chimera: that reply ended before you heard what the other computers had looked up") ? "It ended before it heard what your other computers had looked up, so it hears that with your next message"
       : String(r.pick_up).startsWith("[Chimera: before the person gets this, Remus") ? "Remus went over it before you got it, and Romulus went on from what he found" // twins_tools.go
       : String(r.pick_up).startsWith("[Chimera: before the person gets this") ? "Its page broke when Chimera ran it, so Romulus went on to put that right"
       : "Its window filled while it was still thinking, so it summed up what it had worked out and went on from there";
