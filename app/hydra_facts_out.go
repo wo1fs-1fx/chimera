@@ -438,6 +438,9 @@ func factNames(names []string, most int) string {
 
 // rowsLocked says how much there is of a list: "5 rows, 20 of 25 values".
 func (x *factsList) rowsLocked() string {
+	if len(x.rows) == 0 {
+		return "no rows"
+	}
 	return countOf(len(x.rows), "row", "rows") + ", " + fmtNum(x.full) + " of " + countOf(x.all, "value", "values")
 }
 

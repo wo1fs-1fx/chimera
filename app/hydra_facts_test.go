@@ -550,7 +550,7 @@ func TestFactsGoByTheReplysChat(t *testing.T) {
 			t.Errorf("closed %v: %+v, no notes %v", closed, l.req, l.noNote)
 		}
 	}
-	// Stop that comes at the last moment, when it's known what comes: then nobody takes it, and it ends.
+	// Stop that comes at the last moment, when it's known what comes: then nobody takes it, and nothing of it stays.
 	var gen *generation
 	b.hook = func(_ context.Context, _ int, _ hydraLane, q hydraPrompt) (string, error, bool) {
 		if q.Title == "What goes into the table" {
@@ -565,11 +565,11 @@ func TestFactsGoByTheReplysChat(t *testing.T) {
 	if f := b.takes(gen, req); f != nil {
 		t.Error("a reply that was stopped has facts")
 	}
-	for _, c := range b.a.sessions.ListAll() {
-		if c.StepOf == gen.sessionID && b.a.hydraLeads(c.ID) {
-			t.Error("they're still being looked up")
-		}
-	}
+	waitFor(t, "the list's chat and the file to be gone", func() bool {
+		s, _ := b.a.sessions.Get(gen.sessionID)
+		_, err := os.Stat(filepath.Join(s.Folder, "facts.js"))
+		return s.Folder != "" && errors.Is(err, os.ErrNotExist) && !slices.ContainsFunc(b.a.sessions.ListAll(), func(c SessionSummary) bool { return c.StepOf == gen.sessionID })
+	})
 }
 
 // A computer that's at a picture for the reply is left to that, as long as somebody else can look things up. And one that leaves goes to nobody.
@@ -721,10 +721,18 @@ func TestFactsEndWithTheirReply(t *testing.T) {
 	if got := f.note(); !strings.Contains(got, "15 of 15 values, each with the page it stands on. Then it ended, and they weren't done yet. All of it is in facts.js") {
 		t.Errorf("the note: %s", got)
 	}
-	if got := f.left(); got != "[Chimera: that reply ended before you heard what the other computers had looked up. By then `facts.js` had parks: 5 rows, 15 of 15 values; reserves: 0 rows, 0 of 0 values. Nobody looks up more now, and what's null there nobody found.]" {
+	if got := f.left(); got != "[Chimera: that reply ended before you heard what the other computers had looked up. By then `facts.js` had parks: 5 rows, 15 of 15 values; reserves: no rows. Nobody looks up more now, and what's null there nobody found.]" {
 		t.Errorf("for the next turn: %s", got)
 	}
 	f.ends() // once more does nothing
+
+	// As Chimera quits they end like any run, and what's there by then is in the file.
+	_, q := b.begins(bothAsked)
+	<-q.lists[0].done
+	b.a.hydraQuits(3 * time.Second)
+	if got := b.file(q, "parks"); !q.over() || len(got.Rows) != 5 {
+		t.Errorf("Chimera has quit, and it's over: %v, with %d rows", q.over(), len(got.Rows))
+	}
 
 	// Nothing goes into the file after that.
 	before := b.file(f, "parks").Text

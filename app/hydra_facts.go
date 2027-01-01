@@ -262,8 +262,7 @@ func (g *GenManager) looksUp(ctx context.Context, gen *generation, l *hydraLead,
 	if f.pageBegins() && ctx.Err() == nil {
 		return f
 	}
-	f.ends()
-	go f.drops()
+	f.undone()
 	return nil
 }
 
@@ -329,12 +328,12 @@ func (x *factsList) begins(lead *hydraLead, s *Session) error {
 func (f *hydraFacts) pageBegins() (some bool) {
 	for _, x := range f.lists {
 		f.mu.Lock()
-		late := !x.planned && !x.over
+		late := !x.planned && x.endsLocked(hydraEnd{Why: "nobody could say in time what goes into it"}) // at once: its columns may come this very moment
 		some = some || x.planned
 		f.mu.Unlock()
 		if late {
-			x.ends(hydraEnd{Why: "nobody could say in time what goes into it"})
 			_ = f.g.app.stopRun(x.chat)
+			f.turns()
 		}
 	}
 	own := f.g.app.config().DeviceID
@@ -349,15 +348,21 @@ func (f *hydraFacts) pageBegins() (some bool) {
 	return some
 }
 
-// drops deletes the file and the lists' chats, when the reply is written as if there had been none.
-func (f *hydraFacts) drops() {
-	defer hydraNet("what wasn't looked up for a page", nil)
-	f.takesBack()
-	for _, x := range f.lists {
-		if err := f.g.app.deleteChat(x.chat); err != nil {
-			log.Printf("hydra: the chat of a list that wasn't looked up couldn't be deleted: %v", err)
-		}
+// undone ends it and leaves nothing of it, neither the file nor the lists' chats: the reply is written as if there had been none, or was stopped before it began.
+func (f *hydraFacts) undone() {
+	if f == nil {
+		return
 	}
+	f.ends()
+	go func() {
+		defer hydraNet("what wasn't looked up for a page", nil)
+		f.takesBack()
+		for _, x := range f.lists {
+			if err := f.g.app.deleteChat(x.chat); err != nil {
+				log.Printf("hydra: the chat of a list that wasn't looked up couldn't be deleted: %v", err)
+			}
+		}
+	}()
 }
 
 // ---------- who works for which list ----------
@@ -561,23 +566,29 @@ func (x *factsList) brings(r *tableRun, in []*tableThing) {
 
 // ends takes that a list is over, and why nothing came of it, if nothing did.
 func (x *factsList) ends(end hydraEnd) {
-	f := x.f
-	f.mu.Lock()
+	x.f.mu.Lock()
+	now := x.endsLocked(end)
+	x.f.mu.Unlock()
+	if now {
+		x.f.turns()
+		x.f.tell()
+	}
+}
+
+// endsLocked says whether it wasn't over yet.
+func (x *factsList) endsLocked(end hydraEnd) bool {
 	if x.over {
-		f.mu.Unlock()
-		return
+		return false
 	}
 	x.over, x.at, x.stopped = true, time.Now(), x.l != nil && x.l.stopped()
 	if len(x.rows) == 0 {
 		x.naught = lowerFirstWord(strings.TrimSuffix(strings.TrimPrefix(firstOf(end.Why, "nothing came of it"), "There's no table: "), "."))
 		if x.stopped {
-			x.naught = map[bool]string{true: "the time was up", false: "it was stopped"}[f.late]
+			x.naught = map[bool]string{true: "the time was up", false: "it was stopped"}[x.f.late]
 		}
 	}
 	close(x.done)
-	f.mu.Unlock()
-	f.turns()
-	f.tell()
+	return true
 }
 
 // ---------- how it stands ----------

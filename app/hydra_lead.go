@@ -30,6 +30,7 @@ import (
 //	hydra_table.go   a table with a row for each of many things, looked up on the web
 //	hydra_game.go    a pixel game with worlds, monsters and weapons, and more of them later
 //	hydra_tried.go   what one computer built is tried out by a program, which sends back what breaks
+//	hydra_facts.go   while one computer builds a page, the others look up the facts it stands on, as tables of hydra_table.go
 //
 // A run shows on the reply to the message, in the chat it was sent in. Long tasks (hydra.go) stay for the chats and
 // scripts that have them.
@@ -197,7 +198,7 @@ func (g *GenManager) hydraTakes(gen *generation, req chatReq, m hydraMessage) bo
 	}
 	gen.mu.Unlock()
 	if gone {
-		facts.ends()
+		facts.undone()
 	} else if facts != nil {
 		m.facts(facts)
 	}
