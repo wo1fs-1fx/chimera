@@ -1410,6 +1410,48 @@ func TestRowsThatFellOutAreGone(t *testing.T) {
 	}
 }
 
+// A page asks for three parks, and of those that are read about first only two belong. Whoever is next in line is read about before anybody reads the figures once more, which takes as long as the
+// first time: of eight earthquakes two were missing, since that had come first and taken the time for them.
+func TestMissingRowsComeBeforeASecondReading(t *testing.T) {
+	newTableWorld(t)
+	l, m := tableLead(t)
+	l.goal = "A table of three national parks in Norland and Westland with their size, the year they were founded and how many people come a year."
+	var mu sync.Mutex
+	var order, first []string // whoever is read about, as they come, and each of them once
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		switch {
+		case q.Phase == "columns":
+			return strings.Replace(parkPlan, `"many": 0`, `"many": 3`, 1), nil, true
+		case strings.HasPrefix(q.Title, "Which 3 go in"):
+			return "PICK: 1, 2, 3", nil, true
+		case q.Phase != "rows" || strings.HasPrefix(q.Title, "Whether") || q.Title == tableLooksTitle:
+			return "", nil, false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, q.Title)
+		if name := strings.Split(q.Title, ",")[0]; !slices.Contains(first, name) {
+			first = append(first, name)
+		}
+		if i := slices.Index(first, strings.Split(q.Title, ",")[0]); i == 2 || i == 3 {
+			return "BELONGS: no, it's a national monument", nil, true
+		}
+		return "", nil, false
+	}
+	f := &hydraFacts{g: l.app.gens, gen: &generation{}, until: time.Now().Add(12 * time.Minute), has: map[string]*factsList{}, out: map[string]int{}, folder: func() (string, error) { return t.TempDir(), nil }}
+	l.waits = &factsList{f: f, l: l, key: "parks", ready: make(chan struct{}), done: make(chan struct{}), who: map[string]int{}, where: map[string]*factPlace{}}
+	f.lists = []*factsList{l.waits}
+	end := l.aTable()
+	twice := slices.IndexFunc(order, func(s string) bool { return strings.HasSuffix(s, "its figures once more") })
+	last := 0
+	for _, name := range first {
+		last = max(last, slices.Index(order, name))
+	}
+	if len(first) != 5 || twice < 0 || twice < last || strings.Count(end.Text, "\n| ") != 4 { // the line below its heading, and three rows
+		t.Errorf("%d were read about, the last of them as number %d and the figures once more from number %d: %q\n%s%s", len(first), last, twice, order, end.Why, end.Text)
+	}
+}
+
 // The file is never written over what somebody else made of it. Whatever isn't in it then, its model is told.
 func TestTheFactsFileOfSomebodyElse(t *testing.T) {
 	b := newFactsBench(t)

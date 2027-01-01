@@ -1118,10 +1118,6 @@ func (r *tableRun) readAll(things []*tableThing) {
 		r.odd()
 		r.again(ctx, until, []string{"a second look", "what's still missing"}[round])
 		r.third(until)
-		if round == 0 && r.figuresTwice(things) {
-			r.again(ctx, until, "its figures once more")
-			r.third(until)
-		}
 		if round+1 < rounds { // what's still missing is looked for once more
 			more := r.web.searches()
 			for _, t := range things {
@@ -1136,7 +1132,13 @@ func (r *tableRun) readAll(things []*tableThing) {
 	stop()
 	looking.Wait()
 	beside.Wait()
+	r.undecided()
+}
+
+// undecided leaves a cell empty that two read differently, where nobody was there to decide.
+func (r *tableRun) undecided() {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	for _, t := range r.things { // also those of a round before
 		if len(t.differ) > 0 { // nobody was left to decide
 			for _, k := range t.differ {
@@ -1147,7 +1149,25 @@ func (r *tableRun) readAll(things []*tableThing) {
 			t.differ = nil
 		}
 	}
-	r.mu.Unlock()
+}
+
+// rest reads about those that come next, as long as rows are missing, and only then has the figures of all of them read once more (figuresTwice). The other way round that had taken the time for
+// them: a page had six of eight earthquakes, with thirteen more in line and almost eight minutes left (Jan 1 2027).
+func (r *tableRun) rest(more []*tableThing) {
+	r.next(more)
+	if r.l.stopped() || !r.figuresTwice(r.things) {
+		return
+	}
+	if _, reply := r.bring(nil, false); reply != "" { // all rows are there meanwhile
+		r.replies(reply)
+	}
+	until := r.until(.9)
+	ctx, stop := context.WithDeadline(r.l.ctx, until)
+	r.again(ctx, until, "its figures once more")
+	r.third(until)
+	stop()
+	r.undecided()
+	r.next(slices.DeleteFunc(slices.Clone(more), func(t *tableThing) bool { return slices.Contains(r.things, t) })) // one may have turned out not to belong
 }
 
 // firstRead takes the first reader's answers, and gives the columns more pages are looked for.

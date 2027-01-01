@@ -137,7 +137,7 @@ func (l *hydraLead) table() hydraEnd {
 	if !l.stopped() {
 		read := r.most(things)
 		r.readAll(read)
-		r.next(things[min(len(read), len(things)):])
+		r.rest(things[min(len(read), len(things)):])
 		r.twins()
 		r.looksOver()
 	}
