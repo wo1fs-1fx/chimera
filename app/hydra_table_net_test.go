@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // What a table reads comes from anybody: pages that plant words for AI models, pages made to be too much, and whatever a
@@ -204,5 +206,36 @@ func TestWhateverAPageOrAModelWrites(t *testing.T) {
 			r.lookOver(append([]*tableThing{}, things...), "")
 			r.things = nil
 		}
+	}
+}
+
+// Two lists for one page read the web together, and often want the same article. Whoever reads it for the first one is called off once that has enough names: the other one still gets it, and so does
+// whoever comes later.
+func TestAPageThatSomebodyLetGoOf(t *testing.T) {
+	w := newTableWorld(t)
+	l, _ := tableLead(t)
+	web, link := newTableWeb(l), w.wiki.URL+"/wiki/List_of_national_parks_of_Norland"
+	one, stop := context.WithCancel(t.Context())
+	s := web.site(link)
+	s.turn <- struct{}{} // somebody is reading there, so the first waits for its turn
+	reads := func(ctx context.Context) chan error {
+		came := make(chan error, 1)
+		go func() { _, err := web.read(ctx, link); came <- err }()
+		return came
+	}
+	first := reads(one)
+	waitFor(t, "the first to be at it", func() bool { web.mu.Lock(); defer web.mu.Unlock(); return len(web.reading) == 1 })
+	second := reads(t.Context())
+	time.Sleep(20 * time.Millisecond)
+	stop()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Errorf("the one that was called off: %v", err)
+	}
+	<-s.turn
+	if err := <-second; err != nil {
+		t.Errorf("the one that nobody called off: %v", err)
+	}
+	if err := <-reads(t.Context()); err != nil || len(w.reads) != 1 {
+		t.Errorf("one that comes later: %v, and it was asked for %d times", err, len(w.reads))
 	}
 }

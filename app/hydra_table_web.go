@@ -64,6 +64,7 @@ type tableReading struct {
 	done chan struct{}
 	page *tablePage
 	err  error
+	off  bool // whoever read it was called off
 }
 
 // tablePage is a page as its readers get it (hydra_table_lines.go).
@@ -327,6 +328,9 @@ func (w *tableWeb) read(ctx context.Context, raw string) (*tablePage, error) {
 	if had {
 		select {
 		case <-r.done:
+			if r.off && ctx.Err() == nil { // that's no word on the page: whoever still wants it reads it now
+				return w.read(ctx, raw)
+			}
 			return r.page, r.err
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -335,6 +339,11 @@ func (w *tableWeb) read(ctx context.Context, raw string) (*tablePage, error) {
 	defer close(r.done)
 	r.page, err = w.page(ctx, link)
 	if r.err = err; err != nil {
+		if r.off = ctx.Err() != nil; r.off {
+			w.mu.Lock()
+			delete(w.reading, key)
+			w.mu.Unlock()
+		}
 		if errors.Is(err, errPageAsks) {
 			w.saysNo(w.site(link), false)
 		}
