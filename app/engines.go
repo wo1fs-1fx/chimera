@@ -4556,6 +4556,23 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 	}
 	takes, crowded := prompt, false // what its next request takes; and whether the one before had to stop, since others had the rest of the window
 	enough := false                 // it goes on from thinking that was ended, and thinks no more in this step (think_enough.go)
+	// finishes asks a reply that has written as much as one can for its last word, when its window has room for that. rec is the step
+	// that ends with the line which says so, used what the window holds, and steps how many there were.
+	finishes := func(rec ToolRound, used, steps int) bool {
+		room := min(lastWordRoom, window-used-512-estimateTokens(rec.PickUp))
+		if room < 1024 || !tools || run.Lent || run.MaxTokens > 0 && written+1024 >= run.MaxTokens { // (not where the person set the end)
+			return false
+		}
+		emit(genEvent{Type: "round", Round: &rec})
+		extra = append(extra, roundMessagesWith(rec, pics)...)
+		rounds = append(rounds, rec)
+		sentEst += roundTokensWith(rec, pics)
+		lastWord, budget, maxTok, takes = true, written+room, room, used+roundTokensWith(rec, pics)
+		addNote(fmt.Sprintf("%s had written as much as one reply can (%s tokens in %s), so Chimera asked it to finish with what it had. Ask it to go on if there's more to do.",
+			spec.Name, fmtNum(written), countOf(steps, "step", "steps")))
+		phased("", "It has written as much as one reply can: having it finish with what it has…")
+		return true
+	}
 	for round := 0; ; round++ {
 		if end := sit(takes, crowded); end != nil {
 			return *end
@@ -4806,11 +4823,16 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			// The call it was writing was longer than the room it had left, and is lost: it makes that again, in parts (ollama_goes_on.go).
 			lost := loop != nil && part.lostCall()
-			if lost && tools && !over() && rctx.Err() == nil && nextBudget(budget, written, budget0, run.MaxTokens)-written >= 1024 && loop.goesOn(onLost) {
-				used := part.prompt
-				if used <= 0 {
-					used = takes
-				}
+			used := part.prompt
+			if used <= 0 {
+				used = takes
+			}
+			more := nextBudget(budget, written, budget0, run.MaxTokens) - written
+			if lost && more < 1024 && !over() && rctx.Err() == nil && // what all its steps may write together is used up, and not its window
+				finishes(ToolRound{Thinking: part.thinking, Text: part.content, ThinkSecs: part.thinkSecs, PickUp: lastWordLine(written, true)}, used, round+1) {
+				continue
+			}
+			if lost && tools && !over() && rctx.Err() == nil && more >= 1024 && loop.goesOn(onLost) {
 				if window-used-512 < workRoom(window) || loop.lost > 1 { // what it had looked up for it stays in view the first time, if it can
 					var end *genEvent
 					if used, end = makeRoom(used); end != nil {
@@ -4961,17 +4983,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 			}
 			maxTok = min(budget-written, window-used-512)
 		}
-		if room := min(lastWordRoom, window-used-512-estimateTokens(lastWordLine(written))); maxTok < 1024 && room >= 1024 && tools && !run.Lent &&
-			(run.MaxTokens <= 0 || written+1024 < run.MaxTokens) { // not where the person set the end
-			rec := ToolRound{PickUp: lastWordLine(written)}
-			emit(genEvent{Type: "round", Round: &rec})
-			extra = append(extra, roundMessagesWith(rec, pics)...)
-			rounds = append(rounds, rec)
-			sentEst += roundTokensWith(rec, pics)
-			lastWord, budget, maxTok, takes = true, written+room, room, used+roundTokensWith(rec, pics)
-			addNote(fmt.Sprintf("%s had written as much as one reply can (%s tokens in %s), so Chimera asked it to finish with what it had. Ask it to go on if there's more to do.",
-				spec.Name, fmtNum(written), countOf(round+1, "step", "steps")))
-			phased("", "It has written as much as one reply can: having it finish with what it has…")
+		if maxTok < 1024 && finishes(ToolRound{PickUp: lastWordLine(written, false)}, used, round+1) {
 			continue
 		}
 		if maxTok < 1024 {
@@ -5903,10 +5915,11 @@ func nextBudget(budget, written, each, most int) int {
 	return max(budget, min(written+each, all))
 }
 
-// lastWordLine asks a reply that has written as much as one can to finish. The page knows it by its start (roundHTML).
-func lastWordLine(written int) string {
-	return lastWordMark + ": it has written as much as one reply can (" + fmtNum(written) + " tokens). Answer the person now, in words, with what there is: " +
-		"what you made and where it is, what you found, and plainly what's left to do. They can ask you to go on.]"
+// lastWordLine asks a reply that has written as much as one can to finish, in the middle of a call when that was lost (ollama_goes_on.go).
+// The page knows it by its start (roundHTML).
+func lastWordLine(written int, lost bool) string {
+	return lastWordMark + ": it has written as much as one reply can (" + fmtNum(written) + " tokens)" + map[bool]string{true: ", and your last call was cut off, so nothing of that one was done"}[lost] +
+		". Answer the person now, in words, with what there is: what you made and where it is, what you found, and plainly what's left to do. They can ask you to go on.]"
 }
 
 // eachStep is a room line for a reply with tools, whose steps may each be as long as it says (from tool set 15 on).

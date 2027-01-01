@@ -624,7 +624,7 @@ func TestEnoughLineAlone(t *testing.T) {
 	if small.PickUp != enoughAlone(line) || strings.Contains(small.PickUp, "Plan") || !strings.HasSuffix(small.PickUp, "still to be written.]") {
 		t.Errorf("made smaller: %s", small.PickUp)
 	}
-	for _, other := range []string{pickUpLine("So far: a fox."), carryOnLine("Plan: a fox."), lastWordLine(9), ""} {
+	for _, other := range []string{pickUpLine("So far: a fox."), carryOnLine("Plan: a fox."), lastWordLine(9, false), ""} {
 		if enoughAlone(other) != other {
 			t.Errorf("another line lost its end: %s", other)
 		}

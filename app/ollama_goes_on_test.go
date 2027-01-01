@@ -558,6 +558,33 @@ func TestALostCallWithNothingLeftToWriteItIn(t *testing.T) {
 	ends(callsTool("read_file", `{"path":"letter.txt"}`), callsTool("list_files", `{}`), late)
 }
 
+// What all the steps of one reply may write together can run out in the middle of a call, with room left in its window. Then it's asked to finish,
+// and told that nothing came of that call. It had ended there without an answer, and a note that blamed its window.
+func TestACallThatIsMoreThanAReplyMayWrite(t *testing.T) {
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	ask := chatReq{Message: "Write all the parts", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true}
+	o.next(toolsSay("Which ones?"))
+	sayAndKeep(t, a, ask)
+	reqs, _, _ := o.got()
+	var next []toolsReply
+	for left := replyRooms*int(optNum(reqs[0], "num_predict")) - 3000; left > 0; left -= 40_000 {
+		step := writesParts(len(next)+1, 1)[0]
+		step.lines[1] = endLineOf("stop", 100, min(left, 40_000))
+		next = append(next, step)
+	}
+	o.next(append(next, cutCall("", "Now the last part.", 3000), toolsSay("All but the last part are there."), toolsSay("not asked for"))...)
+	_, reply := sayAndKeep(t, a, ask)
+	reqs, _, left := o.got()
+	last := reqs[len(reqs)-1]
+	if line := lastOf(last); left != 1 || reply.Cut || reply.Content != "All but the last part are there." || !strings.HasPrefix(line, lastWordMark+": it has written as much as one reply can (") || !strings.Contains(line, " tokens), and your last call was cut off, so nothing of that one was done. Answer the person now") || optNum(last, "num_predict") != lastWordRoom {
+		t.Errorf("%d left, cut %v, %q, told %q, with %v tokens", left, reply.Cut, reply.Content, line, optNum(last, "num_predict"))
+	}
+	if !strings.Contains(reply.Note, fmt.Sprintf("tiny:4b had written as much as one reply can (%s tokens in %d steps), so Chimera asked it to finish", fmtNum(reply.Tokens-20), len(next)+1)) || strings.Contains(reply.Note, "ran out of room") {
+		t.Errorf("the note: %q", reply.Note)
+	}
+}
+
 // Stop ends it as it writes the call again, and the next message doesn't ask for that call.
 func TestStopAsACallIsMadeAgain(t *testing.T) {
 	o := newToolsOllama(t)
