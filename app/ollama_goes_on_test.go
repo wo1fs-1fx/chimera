@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -604,5 +605,40 @@ func TestAnErrorAfterItWentOn(t *testing.T) {
 	_, reply = sayAndKeep(t, a, chatReq{Message: "Write about a fox", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true, Step: &runStepReq{Run: run, Phase: "parts"}})
 	if st := runNowIs(t, a, run).Steps[0]; reply.Status != "error" || st.Status != "failed" || st.Error == "" {
 		t.Errorf("a step of a run: %q, %+v", reply.Status, st)
+	}
+}
+
+// With Hydra on, the page of a job that went on past its 60 steps is tried out at the end, as any other reply's is. One that was asked for its
+// last word there wasn't.
+func TestThePageOfALongJobIsTriedOut(t *testing.T) {
+	t.Setenv("CHIMERA_CHROME", os.Args[0]) // there is one, and it's never started
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	was := triesPage
+	defer func() { triesPage = was }()
+	var tried []string
+	triesPage = func(_ context.Context, p triedPage, _ *triedRound) *triedRound {
+		tried = append(tried, p.rel)
+		return &triedRound{page: p, Used: map[string]bool{"button x|buy": true}}
+	}
+	o.next(append(append([]toolsReply{callsTool("write_file", toolArgsOf(map[string]any{"path": "index.html", "content": triedShop}))}, writesParts(1, 70)...), toolsSay("The shop is open."))...)
+	_, reply := sayAndKeep(t, a, chatReq{Message: triedAskShop, Model: "eyes:12b", Here: true, Hydra: true, ToolsOn: true, Folder: triedFolderChat(t)})
+	if _, _, left := o.got(); left != 0 || reply.Content != "The shop is open." || !strings.HasPrefix(reply.Note, "Chimera had it go on once where it would have stopped: after 60 steps.") {
+		t.Fatalf("%d left, %q, note %q", left, reply.Content, reply.Note)
+	}
+	if !slices.Equal(tried, []string{"index.html"}) || reply.PageCheck == nil || reply.PageCheck.Tried == nil || reply.PageCheck.Tried.File != "index.html" {
+		t.Errorf("tried out: %v, %s", tried, mustJSON(reply.PageCheck))
+	}
+}
+
+// The page (testdata/web_goes_on_test.js): once a reply has gone on, a link beside the status line opens its page as it is by then.
+func TestThePageOnALongJob(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("needs Node")
+	}
+	out, err := exec.Command(node, "testdata/web_goes_on_test.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

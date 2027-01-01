@@ -2945,6 +2945,28 @@ function pagesHTML(m, held = "") {
 <div class="pagefile-head"><span class="pagefile-name">${esc(p.path)}</span><span class="fine"${tip}>${what}</span><span class="grow"></span>${ask ? `<button type="button" class="btn small quiet" data-code-act="preview"${tip}>Show it</button>` : ""}</div></div>`;
   }).join("");
 }
+// A reply's page is shown once it's done, and one that goes on by itself may take two hours (ollama_goes_on.go). So once it has gone on,
+// a link beside the status line opens the page as it is in the folder by then: in the reply it would be drawn anew with every word. Of
+// several pages it's the first that it wrote, since what comes after is mostly a copy to test with, and never a template, which isn't a page yet.
+const wentOn = (m) => manySteps(m) || (m.rounds || []).some((r) => /^\[Chimera: (?:your last call was cut off|before the person gets this, go on with it)/.test(r.pick_up || ""));
+function pageSoFar(m) {
+  const pages = m.status === "pending" && wentOn(m) ? pagesWritten(m).filter((p) => !/template/i.test(p.path)) : [];
+  return (pages.find((p) => p.wrote) || pages[0] || { path: "" }).path;
+}
+async function syncSoFar(el, m) {
+  const a = $(".so-far", el), at = m.status === "pending" ? (m.rounds || []).length : -1;
+  if (!a || a._at === at) return; // looked at with each step, not with each word
+  a._at = at;
+  const page = pageSoFar(m);
+  if (a._page === page) return;
+  a._page = page;
+  setProp(a, "hidden", true);
+  if (!page) return;
+  try {
+    const r = await api("POST", "/api/preview", { session_id: m._session || chat.current || "", path: page });
+    if (a._page === page) { setAttr(a, "href", r.url); setProp(a, "hidden", false); }
+  } catch { if (a._page === page) a._page = ""; } // it's asked for again with the next step
+}
 // What a page shown in Chimera may use besides scripts. (The stars: such a page has no address of its own, and
 // Safari and Chimera's window on a Mac give a feature named without one only to the frame's address, so a game's
 // own full-screen button did nothing there.)
@@ -3414,7 +3436,7 @@ function messageEl(m, idx) {
   el.innerHTML = `<div class="note" hidden></div><div class="plan" hidden></div><div class="helpers" hidden></div>
 <div class="run"><div class="run-top" hidden><button type="button" class="run-bar" data-run><i class="fold" aria-hidden="true"></i><span class="think-title"></span><span class="think-time"></span>${FOLD_DO}</button></div><div class="run-in"><div class="rounds" hidden></div>
 <details class="think" hidden><summary><span class="think-anim" hidden></span><span class="think-title">Thinking</span><span class="think-time"></span>${FOLD_DO}</summary><div class="think-body"></div></details></div></div>
-<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="writer" hidden><canvas class="mk" data-mk="writer" aria-hidden="true"></canvas></span><span class="room-anim" hidden></span><div class="meta"></div><button type="button" class="btn small answer-now" data-msg-act="answer-now" hidden title="End its thinking here: it goes on from what it has worked out">Answer now</button></div>
+<div class="body"></div><div class="docs-cited" hidden></div><div class="page-told" hidden></div><div class="vmc-box" hidden></div><details class="att-told edits-told" hidden><summary></summary><pre></pre></details><div class="undos file-cards" hidden></div><div class="ask" hidden></div><div class="meta-row"><span class="live3d" hidden></span><span class="writer" hidden><canvas class="mk" data-mk="writer" aria-hidden="true"></canvas></span><span class="room-anim" hidden></span><div class="meta"></div><button type="button" class="btn small answer-now" data-msg-act="answer-now" hidden title="End its thinking here: it goes on from what it has worked out">Answer now</button><a class="btn small quiet so-far" target="_blank" rel="noopener noreferrer" hidden title="The page it's working on, as it is in this chat's folder now. Load it again there to see what has changed since.">Open the page so far</a></div>
 <div class="reply-actions"><div class="msg-tools" hidden><button type="button" class="tool-btn" data-msg-act="copy">Copy</button><button type="button" class="tool-btn" data-msg-act="regen" hidden title="Write this reply again, with the model picked below">Write again</button><button type="button" class="tool-btn" data-msg-act="bymodel" hidden title="Send this message once more, to a model this time and to no tool. What the tool made stays here.">Have a model do it</button><button type="button" class="tool-btn" data-msg-act="change" hidden title="Ask for one or two changes to this page: the model answers with edits to it, not the whole page again">Change it</button><button type="button" class="tool-btn" data-msg-act="plan" hidden title="Drag the plan's steps about: the model is told what you changed">Change it as a drawing</button><button type="button" class="tool-btn" data-msg-act="save-files" hidden></button></div>
 <div class="rate-wrap"></div></div>`;
   if (m.task) fillTask(el, m); else fillAssistant(el, m);
@@ -4044,6 +4066,7 @@ function fillAssistant(el, m) {
   syncWriter(el, m, live && !phase && !(m.thinking && !(m.content || "").trim())); // not while the thinking box has its own
   syncRoomAnim(el, phase);
   syncAnswerNow(el, m); // ask.js
+  syncSoFar(el, m);
   $(".meta", el).classList.toggle("room-phase", !!phase);
   const regen = $('[data-msg-act="regen"]', tools);
   if (m.status === "error") {
