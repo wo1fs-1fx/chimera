@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -272,4 +273,137 @@ func (r *tableRun) itsYear(t *tableThing) string {
 		return " " + f[0] + " " + f[len(f)-1]
 	}
 	return " " + f[0]
+}
+
+// ---------- one event twice ----------
+
+// oneEvent puts together the rows that are one event under two names: "2025 Kamchatka earthquake" and "Kamchatka Peninsula", both of July 30, 2025,
+// with magnitude 8.8. It needs no model for that: the same full day, the same figures wherever both have one, and a name of the place in
+// common. Two matches of one day share no name, and a foreshock has another magnitude.
+func (r *tableRun) oneEvent() {
+	if !r.p.events || r.own {
+		return
+	}
+	in, _ := r.rows()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, b := range in {
+		for _, a := range in[:i] {
+			if a.orig.sameAs+b.orig.sameAs == "" && r.p.sameEvent(a, b) {
+				r.becomeOne(a.orig, b.orig)
+				break
+			}
+		}
+	}
+}
+
+// sameEvent is whether two rows are surely one event.
+func (p *tablePlan) sameEvent(a, b *tableThing) bool {
+	if a.twoOf(b) || a.aside != "" && b.aside != "" && a.aside != b.aside || p.otherFigures(a.name, b.name) {
+		return false
+	}
+	days, figures := 0, 0
+	for k, c := range p.Columns {
+		x, y := a.cells[k], b.cells[k]
+		if x.empty() || y.empty() {
+			continue
+		}
+		switch c.Kind {
+		case tableDate:
+			if len(x.Value) < len("2006-01-02") || x.Value != y.Value {
+				return false
+			}
+			days++
+		case tableNumber:
+			if c.axis() != 0 { // one may have its place's, and not its own
+				continue
+			}
+			if math.Abs(x.Num-y.Num) > 1e-6*math.Abs(x.Num) {
+				return false
+			}
+			figures++
+		case tableYear, tableOne, tableYesNo:
+			if x.Value != y.Value {
+				return false
+			}
+		}
+	}
+	return days > 0 && figures > 0 && p.onePlace(a, b) && !p.farApart(a, b)
+}
+
+// onePlace is whether two events have a name in common that says where: of one of them it may stand in what the row says, "Ambae, Vanuatu".
+func (p *tablePlan) onePlace(a, b *tableThing) bool {
+	if a.article != "" && a.article == b.article {
+		return true
+	}
+	names := func(t *tableThing, all bool) map[string]bool {
+		says := t.name
+		if all {
+			for k, c := range p.Columns {
+				if c.Kind == tableWords && startsUpper(t.cells[k].Value) && len(strings.Fields(t.cells[k].Value)) < 8 {
+					says += " " + t.cells[k].Value
+				}
+			}
+		}
+		out := map[string]bool{}
+		for _, w := range nameTokens(says) {
+			if len(w) > 3 && !hasDigit(w) && !p.kind[w] && !docStop[w] && !eventAnyPlace[w] && !anEvent(w, eventWords) {
+				out[w] = true
+			}
+		}
+		return out
+	}
+	in := func(x, y map[string]bool) bool {
+		for w := range x {
+			if y[w] {
+				return true
+			}
+		}
+		return false
+	}
+	return in(names(a, false), names(b, true)) || in(names(b, false), names(a, true))
+}
+
+// eventAnyPlace are words in the names of places that say nothing of where: two quakes may both be off a coast.
+var eventAnyPlace = eventSet(`north south east west northern southern eastern western central coast coastal offshore near region area island islands peninsula mount mountain volcano city town lake river valley province district sea ocean gulf strait ridge state county
+	great greater upper lower saint santa`)
+
+// farApart is whether the rows' own places lie too far from each other for one event.
+func (p *tablePlan) farApart(a, b *tableThing) bool {
+	x, y := p.placeOf(a), p.placeOf(b)
+	return x != nil && y != nil && x.kmTo(y) > eventApart
+}
+
+const eventApart = 1500 // km: one of them may have the middle of a region where the other has the place itself
+
+// nextDay is whether two full dates lie a day apart.
+func nextDay(a, b string) bool {
+	x, err := time.Parse("2006-01-02", a)
+	y, bad := time.Parse("2006-01-02", b)
+	return err == nil && bad == nil && x.Sub(y).Abs() == 24*time.Hour
+}
+
+// becomeOne puts a row into another one of the same thing: the fuller one stays, else the one with the word that the message has for it, and
+// gets what only the other has.
+func (r *tableRun) becomeOne(a, b *tableThing) {
+	weigh := func(t *tableThing) (n int) {
+		for _, c := range t.cells {
+			if !c.empty() {
+				n += 3
+			}
+		}
+		if slices.ContainsFunc(nameTokens(strings.ReplaceAll(t.name, "-", " ")), func(w string) bool { return r.p.kind[w] }) {
+			n += 2
+		}
+		return n + min(len(t.by), 1)
+	}
+	if weigh(b) > weigh(a) {
+		a, b = b, a
+	}
+	for k := range a.cells {
+		if a.cells[k].empty() {
+			a.cells[k] = b.cells[k]
+		}
+	}
+	b.sameAs = a.name
 }

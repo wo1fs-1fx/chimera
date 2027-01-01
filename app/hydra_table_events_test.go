@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Tables whose rows are events (hydra_table_events.go). The plans and figures are those of the night to Jan 1 2027, when a page on earthquakes and
@@ -299,5 +301,150 @@ func TestASearchForAnEventHasItsYear(t *testing.T) {
 	r.p = aPlanOf(t, "Towns with Founded and Depth", "town", "Each row is one town.", []string{"it is one"}, "Founded|date", "B|words", "C|words", "Depth|number|m")
 	if got := look("Elk Harbor", "1919-11-19", ""); got != "Elk Harbor town|Elk Harbor Depth" {
 		t.Errorf("a town was searched for with %q", got)
+	}
+}
+
+// The same day, the same magnitude and the same place: one quake, whatever two lists call it. It has one row with all that's known of it, and
+// the next in line has the place.
+func TestOneEventUnderTwoNames(t *testing.T) {
+	r := quakes(t, 3)
+	r.things = []*tableThing{
+		quake("2025 Kamchatka earthquake", "2025-07-30 | Kamchatka, Russia | 8.8 | 20.7 | 52.53 | 160.165 | –"),
+		quake("2026 Flores earthquake", "2026-08-15 | Near Mbay, Indonesia | 7.8 | 10 | -8.31 | 121.35 | 142 dead"),
+		quake("Kamchatka Peninsula", "2025-07-30 | Petropavlovsk-Kamchatsky, Russia | 8.8 | – | 57 | 160 | Nobody was killed"),
+		quake("2026 Mindanao earthquake", "2026-06-08 | Mindanao, Philippines | 7.8 | 57 | 5.6 | 125.07 | –"),
+	}
+	r.oneEvent()
+	in, out := r.rows()
+	in = r.chosen(in, &out)
+	var names []string
+	for _, x := range in {
+		names = append(names, x.name)
+	}
+	if got := strings.Join(names, ", "); got != "2025 Kamchatka earthquake, 2026 Flores earthquake, 2026 Mindanao earthquake" {
+		t.Fatalf("the rows are %s", got)
+	}
+	if k := in[0].cells; k[3].Value != "20.7" || k[4].Num != 52.53 || k[6].Value != "Nobody was killed" {
+		t.Errorf("the quake's row is %+v", k)
+	}
+	if len(out) != 1 || out[0].why != "it's the same as 2025 Kamchatka earthquake" {
+		t.Errorf("left out: %+v", out)
+	}
+	// The fuller one stays, wherever it stands.
+	r.things = []*tableThing{quake("Kamchatka Peninsula", "2025-07-30 | Kamchatka, Russia | 8.8 | – | – | – | –"), quake("2025 Kamchatka earthquake", "2025-07-30 | Kamchatka, Russia | 8.8 | 20.7 | – | – | –")}
+	r.oneEvent()
+	if in, _ = r.rows(); len(in) != 1 || in[0].name != "2025 Kamchatka earthquake" {
+		t.Errorf("%d rows, %s first", len(in), in[0].name)
+	}
+}
+
+// Where one of so many goes for being there twice, the next in line is read about and has its place.
+func TestTheNextOneTakesItsPlace(t *testing.T) {
+	newTableWorld(t)
+	l, m := tableLead(t)
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		switch {
+		case q.Title == "2026 Mindanao earthquake":
+			return "BELONGS: yes\n1: June 8, 2026 [1]\n2: Mindanao, Philippines [1]\n3: 7.8 [1]\n4: NOT THERE\n5: NOT THERE\n6: NOT THERE\n7: NOT THERE", nil, true
+		case strings.HasPrefix(q.Title, "Whether"):
+			return "1: it's one - MEETS", nil, true
+		}
+		return "BELONGS: yes\n1: NOT THERE", nil, true
+	}
+	r := quakes(t, 2)
+	r.l, r.web, r.began, r.time = l, newTableWeb(l), time.Now(), time.Hour
+	r.things = []*tableThing{
+		quake("2025 Kamchatka earthquake", "2025-07-30 | Kamchatka, Russia | 8.8 | 20.7 | 52.53 | 160.165 | –"),
+		quake("Kamchatka Peninsula", "2025-07-30 | Petropavlovsk-Kamchatsky, Russia | 8.8 | – | 57 | 160 | Nobody was killed"),
+	}
+	more := &tableThing{name: "2026 Mindanao earthquake", names: []string{"2026 Mindanao earthquake"}, by: map[string]bool{}, facts: []tableLine{{"Date: June 8, 2026 | Location: Mindanao, Philippines | Magnitude: 7.8", "https://lists.example/all"}}}
+	r.p.settle(more)
+	r.next([]*tableThing{more})
+	in, _ := r.rows()
+	var names []string
+	for _, x := range in {
+		names = append(names, x.name)
+	}
+	if got := strings.Join(names, ", "); got != "2025 Kamchatka earthquake, 2026 Mindanao earthquake" {
+		t.Errorf("the rows are %s", got)
+	}
+}
+
+// Where a program can't be sure, since two agencies differ a little or one counts by another clock, a model is asked as it's asked about any other
+// two that may be one.
+func TestTwoThatMayBeOneEvent(t *testing.T) {
+	newTableWorld(t)
+	for _, x := range []struct {
+		a, b string
+		asks bool
+	}{
+		{"2026-06-08 | Southern coast of Mindanao, Philippines | 7.8 | 57 | – | – | –", "2026-06-07 | Soccsksargen offshore, Philippines | 7.7 | 55 | – | – | –", true},
+		{"2026-06-08 | Southern coast of Mindanao, Philippines | 7.8 | 57 | – | – | –", "2026-06-05 | Soccsksargen offshore, Philippines | 7.7 | 55 | – | – | –", false},
+		{"2026-06-08 | Southern coast of Mindanao, Philippines | 7.8 | 57 | – | – | –", "2026-06-08 | Davao, Philippines | 6.1 | 55 | – | – | –", false},
+		{"2026-06-24 | La Guaira offshore, Venezuela | 7.5 | 10 | – | – | –", "2026-06-24 | San Felipe, Venezuela | 7.2 | 10 | – | – | –", false}, // a foreshock
+	} {
+		for _, same := range []string{"SAME", "TWO"} {
+			l, m := tableLead(t)
+			asked := ""
+			m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+				asked = q.Words
+				return "1: " + same, nil, true
+			}
+			r := quakes(t, 0)
+			r.l = l
+			r.things = []*tableThing{quake("2026 Mindanao earthquake", x.a), quake("Sarangani Bay", x.b)}
+			r.twins()
+			if in, _ := r.rows(); (asked != "") != x.asks || len(in) == 1 != (x.asks && same == "SAME") {
+				t.Errorf("%q and %q: asked %v, said %s, and there are %d rows", x.a, x.b, asked != "", same, len(in))
+			}
+		}
+	}
+}
+
+// What really happened twice on one day has two rows.
+func TestTwoEventsOfOneDay(t *testing.T) {
+	for why, x := range map[string][2]*tableThing{
+		"a foreshock has another magnitude":    {quake("Venezuela earthquake", "2026-06-24 | La Guaira, Venezuela | 7.5 | 10 | – | – | –"), quake("San Felipe, Venezuela", "2026-06-24 | San Felipe, Venezuela | 7.2 | 10 | – | – | –")},
+		"another country":                      {quake("Chile earthquake", "2026-03-02 | Coquimbo, Chile | 6.9 | – | – | – | –"), quake("Fiji earthquake", "2026-03-02 | Suva, Fiji | 6.9 | – | – | – | –")},
+		"too far apart":                        {quake("Banda Sea quake", "2026-03-02 | Banda Sea, Indonesia | 6.9 | – | -6.1 | 130.2 | –"), quake("Sumatra, Indonesia", "2026-03-02 | Padang, Indonesia | 6.9 | – | -0.9 | 98.2 | –")},
+		"only the year is known":               {quake("2025 Cebu earthquake", "2025 | Cebu, Philippines | 6.9 | – | – | – | –"), quake("Cebu", "2025 | Cebu, Philippines | 6.9 | – | – | – | –")},
+		"another day":                          {quake("2025 Cebu earthquake", "2025-09-30 | Cebu, Philippines | 6.9 | – | – | – | –"), quake("Cebu", "2025-10-01 | Cebu, Philippines | 6.9 | – | – | – | –")},
+		"no figure in common":                  {quake("2025 Cebu earthquake", "2025-09-30 | Cebu, Philippines | 6.9 | – | – | – | –"), quake("Cebu", "2025-09-30 | Cebu, Philippines | – | 10 | – | – | –")},
+		"both are off a coast, and that's all": {quake("Off the coast of Norland", "2026-03-02 | Elk Bay | 6.9 | – | – | – | –"), quake("Near the coast of Westland", "2026-03-02 | Moor Bay | 6.9 | – | – | – | –")},
+	} {
+		r := quakes(t, 0)
+		r.things = x[:]
+		r.oneEvent()
+		if in, _ := r.rows(); len(in) != 2 {
+			t.Errorf("%s, and there's one row", why)
+		}
+	}
+	// A list that has both, each in a row of its own, means two.
+	r := quakes(t, 0)
+	a, b := quake("Kamchatka earthquake", "2025-07-30 | Kamchatka | 8.8 | – | – | – | –"), quake("Kamchatka", "2025-07-30 | Kamchatka | 8.8 | – | – | – | –")
+	a.rows, b.rows = map[string]bool{"list 1": true}, map[string]bool{"list 1": true}
+	r.things = []*tableThing{a, b}
+	if r.oneEvent(); a.sameAs+b.sameAs != "" {
+		t.Error("two rows of one list became one")
+	}
+	// Two matches of one day with as many goals, and two launches of one rocket with as many satellites.
+	for _, x := range []struct {
+		one   string
+		names [2]string
+	}{{"match", [2]string{"Norland – Westland", "Eastland – Harland"}}, {"launch", [2]string{"Starchain Group 10-5", "Starchain Group 10-6"}}} {
+		p := aPlanOf(t, "They with Date, Place and Count", x.one, "Each row is one "+x.one+".", []string{"it is one"}, "Date|date", "Place|words", "Count|number|pieces")
+		r := &tableRun{l: &hydraLead{}, p: p}
+		for _, n := range x.names {
+			r.things = append(r.things, aRow(n, tableCell{Value: "2026-06-20"}, tableCell{Value: "Elk Stadium, Harland"}, aFigure(3)))
+		}
+		if r.oneEvent(); r.things[0].sameAs+r.things[1].sameAs != "" {
+			t.Errorf("%q became one", x.names)
+		}
+	}
+	// And in a table of things nothing is put together for a day and a figure.
+	p := aPlanOf(t, "Parks with Opened and Trails", "park", "Each row is one park.", []string{"it is one"}, "Opened|date", "Trails|number|trails")
+	r = &tableRun{l: &hydraLead{}, p: p, things: []*tableThing{aRow("Cedar Park", tableCell{Value: "1971-04-09"}, aFigure(12)), aRow("Cedar Forest", tableCell{Value: "1971-04-09"}, aFigure(12))}}
+	if r.oneEvent(); slices.ContainsFunc(r.things, func(x *tableThing) bool { return x.sameAs != "" }) {
+		t.Error("two parks became one")
 	}
 }

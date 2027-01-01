@@ -1551,13 +1551,20 @@ func (r *tableRun) alikeRows(a, b *tableThing) bool {
 		if x.empty() || y.empty() {
 			continue
 		}
+		if r.p.events && (c.axis() != 0 || c.Kind == tableWords) { // one list has the place and the next the land, and each tells it in its own words: the day and the figures say enough
+			continue
+		}
 		both++
 		if c.Kind == tableNumber {
-			if math.Abs(x.Num-y.Num) > .05*max(math.Abs(x.Num), math.Abs(y.Num)) {
+			most, off := max(math.Abs(x.Num), math.Abs(y.Num)), .05
+			if r.p.events && most < 20 { // a foreshock of 7.2 isn't the quake of 7.5
+				off = .02
+			}
+			if math.Abs(x.Num-y.Num) > off*most {
 				return false
 			}
 			telling = telling || len(strings.Trim(squashed(x.Value), "0")) > 2 || len(strings.Trim(squashed(y.Value), "0")) > 2
-		} else if !c.same(x, y) {
+		} else if !c.same(x, y) && !(r.p.events && nextDay(x.Value, y.Value)) { // late in the evening it's the next day by another clock
 			return false
 		}
 		telling = telling || c.Kind == tableDate && len(x.Value) > 7
@@ -1602,6 +1609,7 @@ func (p *tablePlan) otherFigures(a, b string) bool {
 // twins puts together what stands in the table twice: the Lower Elk Valley and the Unteres Elchtal, Castle Peak and Castle Peak
 // (Colorado). A program finds the rows that say the same, and a model, who knows both names, says whether they mean one thing.
 func (r *tableRun) twins() {
+	r.oneEvent()
 	if r.own || r.l.stopped() {
 		return
 	}
@@ -1651,25 +1659,6 @@ func (r *tableRun) twins() {
 		if a == nil || b == nil || a.sameAs+b.sameAs != "" {
 			continue
 		}
-		weigh := func(t *tableThing) (n int) { // the fuller row stays, else the one with the word the message has for it
-			for _, c := range t.cells {
-				if !c.empty() {
-					n += 3
-				}
-			}
-			if slices.ContainsFunc(nameTokens(strings.ReplaceAll(t.name, "-", " ")), func(w string) bool { return r.p.kind[w] }) {
-				n += 2
-			}
-			return n + min(len(t.by), 1)
-		}
-		if weigh(b) > weigh(a) {
-			a, b = b, a
-		}
-		for k := range a.cells {
-			if a.cells[k].empty() {
-				a.cells[k] = b.cells[k]
-			}
-		}
-		b.sameAs = a.name
+		r.becomeOne(a, b)
 	}
 }
