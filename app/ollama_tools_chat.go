@@ -340,6 +340,7 @@ func (g *GenManager) runTools(ctx context.Context, gen *generation, history []Ch
 	g.twinKeep(gen, final)
 	final = g.triedOver(ctx, gen, final) // hydra_tried.go
 	final = g.factsOver(ctx, gen, final)
+	gen.answerStands(final) // ollama_goes_on.go
 	final = g.orchestrated(ctx, gen, final)
 	if made != nil {
 		final = made.settle(ctx, final) // says who made what, once all of it is

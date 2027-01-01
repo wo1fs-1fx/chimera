@@ -4643,6 +4643,7 @@ func (m *EngineManager) RunWith(ctx context.Context, id string, msgs []ChatMessa
 				// Later messages leave out a reply that's an error, and with one that has gone on that may be an hour's work: it ends
 				// where it is instead, and says why.
 				addNote("It broke off: " + strings.TrimSuffix(failed.Error, ".") + ".")
+				final.broke = true
 				return finish(enginePart{})
 			}
 			return *failed

@@ -193,6 +193,25 @@ const (
 	againSays = "It had used up what one message may have made. It has as much again, and goes on…"
 )
 
+// answerStands gives the person the answer that their reply had given before it was sent back, where no whole one came after that: it was
+// stopped, it broke off, or it ran out of room. Remus and the facts see to theirs (twinKeep, factsOver), but not in a reply that broke off
+// once it had gone on, since that one is done. What was tried out has its answer back by then, whatever its own line says (triedOver).
+func (gen *generation) answerStands(final genEvent) {
+	content, thinking, _ := gen.Snapshot()
+	if final.Type == "done" && !final.broke && final.DoneReason != "length" && strings.TrimSpace(content) != "" {
+		return
+	}
+	for _, r := range slices.Backward(gen.Rounds()) {
+		switch {
+		case strings.HasPrefix(r.PickUp, triedLineMark), strings.HasPrefix(r.PickUp, triedBackMark):
+			return
+		case r.goneOver():
+			gen.emit(genEvent{Type: "replay", Content: r.Text, Thinking: thinking})
+			return
+		}
+	}
+}
+
 // asksOn says whether a step's line has the model go on with what it was at: with its answer, a call that was cut off, or all of it.
 func asksOn(line string) bool {
 	return strings.HasPrefix(line, enoughMark) || strings.HasPrefix(line, lostMark) || strings.HasPrefix(line, againMark)

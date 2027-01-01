@@ -719,6 +719,97 @@ func TestStopAsMoreIsMade(t *testing.T) {
 	}
 }
 
+// brokeIn is a reply whose model broke down in the middle of its words.
+func brokeIn(words string) toolsReply {
+	return toolsReply{lines: []map[string]any{toolsSay(words).lines[0], {"error": "model runner has unexpectedly stopped"}}}
+}
+
+// Before it went on with a new allowance a reply had given a whole answer. The person has that one where no other whole one came: they
+// stopped it, it broke off, it ran out of room, or it came back empty. So has whoever is sent the chat next, and isn't asked for more.
+func TestTheAnswerFromBeforeItWentOnStands(t *testing.T) {
+	o := newToolsOllama(t)
+	a := jugsApp(t, o)
+	const answer = "Six of the eight are painted, and index.html shows them. Say go on for the other two."
+	held := toolsSay("All eight a")
+	held.lines, held.wait = append(held.lines[:1:1], toolsSay("re there.").lines...), 20*time.Second
+	half := toolsSay("All eight a")
+	half.lines[1] = endLineOf("length", 100, 20)
+	lost := cutCall("", "", 9000)
+	for name, c := range map[string]struct {
+		next   []toolsReply
+		status string
+		cut    bool
+	}{
+		"stopped":            {[]toolsReply{held}, "cancelled", false},
+		"it broke off":       {[]toolsReply{brokeIn("All eight a")}, "", false},
+		"its window is full": {[]toolsReply{half}, "", true},
+		"its call is lost":   {[]toolsReply{lost, lost, lost}, "", true},
+		"nothing came":       {[]toolsReply{toolsSay(""), toolsSay("")}, "", false},
+	} {
+		o.next(append([]toolsReply{callsForJugs("abcdef"), callsForJugs("gh"), toolsSay(answer)}, c.next...)...)
+		gen, err := a.gens.Start(chatReq{Message: "Make me pictures of eight jugs.", Model: "tiny:4b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true, Detail: "low"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.status == "cancelled" {
+			waitFor(t, "its second answer", func() bool { words, _, _ := gen.Snapshot(); return words == "All eight a" })
+			_ = a.gens.Cancel(gen.id)
+		}
+		sess, m := whenKept(t, a, gen)
+		if _, _, left := o.got(); left != 0 || m.Content != answer || m.Status != c.status || m.Cut != c.cut || !strings.Contains(m.Note, "Chimera had it go on ") || strings.Contains(m.Note, "without an answer") {
+			t.Errorf("%s: %d left, status %q, cut %v, %q, note %q", name, left, m.Status, m.Cut, m.Content, m.Note)
+		}
+		for _, model := range []string{"tiny:4b", "plain:30b"} { // the second has no tools, and is sent words alone
+			o.next(toolsSay("Thanks."))
+			sayAndKeep(t, a, chatReq{SessionID: sess.ID, Message: "Six will do.", Model: model, Here: true})
+			reqs, _, _ := o.got()
+			was, said := msgsOf(reqs[0]), ""
+			for _, x := range was {
+				if x["role"] == "assistant" && x["tool_calls"] == nil && x["content"] != "Thanks." {
+					said, _ = x["content"].(string)
+				}
+			}
+			if said != answer || was[len(was)-2]["role"] != "assistant" {
+				t.Errorf("%s: %s is sent %q, and then %s", name, model, said, mustJSON(was[len(was)-2:]))
+			}
+		}
+	}
+}
+
+// A reply that breaks off once it has gone on ends as done (TestAnErrorAfterItWentOn). Where it was writing its answer anew by then, since
+// Remus had found something in it, its facts had come or its page broke, the person has the whole one from before all the same.
+func TestAnAnswerStandsWhereItBrokeOffInTheNextOne(t *testing.T) {
+	const answer = "It's all in there now."
+	stands := func(what string, m SessionMessage, left int) {
+		t.Helper()
+		if left != 0 || m.Content != answer || m.Status != "" || !strings.HasPrefix(m.Note, "It broke off: model runner has unexpectedly stopped. ") && !strings.Contains(m.Note, " It broke off: model runner has unexpectedly stopped. ") {
+			t.Errorf("%s: %d left, status %q, %q, note %q", what, left, m.Status, m.Content, m.Note)
+		}
+	}
+	lost, code := cutCall("", "", 9000), twinAverage[strings.Index(twinAverage, "// the"):strings.Index(twinAverage, "\n```\n")]+strings.Repeat("\n// more of it, so that it's one to test", 20)+"\n"
+	o := newToolsOllama(t)
+	a, _ := toolsApp(t, o)
+	o.next(lost, writesFile("average.js", code), toolsSay(answer), toolsSay(twinFinding), brokeIn("An empty list gi"))
+	_, m := sayAndKeep(t, a, chatReq{Message: twinAsk, Model: "eyes:12b", Here: true, Folder: chatFolderWith(t, nil), ToolsOn: true, Twins: true})
+	_, _, left := o.got()
+	stands("Remus", m, left)
+
+	b := newFactsChat(t)
+	_, m = b.says(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), lost, writesFile("index.html", parksOfMyOwn), toolsSay(answer), brokeIn("Now it ta"))
+	_, _, left = b.o.got()
+	stands("its facts", m, left)
+
+	broke := &triedFault{Kind: "broke", Key: "broke x", What: "script error: x", Short: "a script error when “Buy” was pressed", Steps: []triedStep{{Do: "press", Css: "#buy", Words: "Buy"}}}
+	triesPage = func(_ context.Context, p triedPage, _ *triedRound) *triedRound { // (newFactsChat puts it back)
+		return &triedRound{page: p, Used: map[string]bool{"button x|buy": true}, Faults: []*triedFault{broke},
+			Walks: []*triedWalk{{Steps: broke.Steps, Marks: make([]triedMarks, 1), Broke: true, Found: []string{broke.Key}, FoundAt: []int{1}}}}
+	}
+	o.next(lost, writesFile("index.html", triedShop), toolsSay(answer), writesFile("index.html", strings.Replace(triedShop, "<body", "<body class=\"new\"", 1)), brokeIn("I changed the bu"))
+	_, m = sayAndKeep(t, a, chatReq{Message: triedAskShop, Model: "eyes:12b", Here: true, Hydra: true, ToolsOn: true, Folder: triedFolderChat(t)})
+	_, _, left = o.got()
+	stands("its page", m, left)
+}
+
 // After a reply of 300 steps, which take more than the whole window however small they're made, the chat is summed up before the next
 // message, and that's answered. It had ended in "too long" there.
 func TestAMessageAfterAVeryLongReply(t *testing.T) {
