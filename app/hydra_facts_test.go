@@ -410,13 +410,18 @@ func TestWhatWantsNoPage(t *testing.T) {
 		"Build a Unity scene with the ten largest dinosaurs in their real sizes, side by side.",
 		"Create a 3D print of the 10 tallest buildings in the world on one plate, all in the same scale with their real heights.",
 		"Write a game in Python about twelve real castles, with the year each was built.",
+		"Create a single HTML page that compares the 10 longest bridges in the world by length, year and cost.", // all of it in one: it goes by mail
+		"A standalone HTML map of the 12 tallest lighthouses with their real heights, please.",
+		"Build one HTML5 page with the ten largest lakes and a chart of how deep they are.",
+		"Bau mir eine einzige HTML-Seite mit den zehn längsten Flüssen, ihrer Länge und ihrer Quelle.",
 	} {
 		if wantsFacts(say) {
 			t.Errorf("%q is asked about", say)
 		}
 	}
 	for _, say := range []string{parksPage, "Make a museum of the 12 oldest cars, one hall each.", "I want a website that compares ten real lighthouses by height and age.", "Baue eine Webseite, die zehn echte Leuchttürme nach Höhe und Alter vergleicht, mit Bild.",
-		"Une carte interactive des vingt plus hauts sommets, avec leur altitude.", "An app for the twelve largest lakes: how deep and how long each is."} {
+		"Une carte interactive des vingt plus hauts sommets, avec leur altitude.", "An app for the twelve largest lakes: how deep and how long each is.",
+		"Build an HTML page that compares the ten longest bridges, one card for each.", "Erstelle eine HTML-Seite, die die zehn größten Seen nach Fläche und Tiefe vergleicht.", "A standalone website that compares the ten largest lakes by size and depth.", "A single-page app that compares the twelve longest rivers by length and by the countries they cross."} {
 		if !wantsFacts(say) {
 			t.Errorf("%q isn't asked about", say)
 		}
@@ -1315,6 +1320,143 @@ func TestAListHasItsPlacesOnce(t *testing.T) {
 		if factPlaceRe.MatchString(name) != place {
 			t.Errorf("%q says where it is: %v", name, !place)
 		}
+	}
+}
+
+// A quake that a list calls "Panama" leads to the article on the country, and isn't in the country's middle: on the real globe of Jan 1 2027 that was 190 km off. Its own place goes there,
+// and without one its model hears that nobody found it. A volcano is where its article has it, and an election is its country's.
+func TestAnEventIsNotInTheMiddleOfItsLand(t *testing.T) {
+	b := newFactsBench(t)
+	b.w.places = map[string]string{"Panama": `{"lat": 9, "lon": -80, "globe": "earth"}`, "Tonga": `{"lat": -20, "lon": -175, "globe": "earth"}`, "Krakatoa": `{"lat": -6.102, "lon": 105.423, "globe": "earth"}`, "Whakaari": `{"lat": -37.52, "lon": 177.1825, "globe": "earth"}`,
+		"Kumamoto": `{"lat": 32.803, "lon": 130.708, "globe": "earth"}`, "2025 Myanmar earthquake": `{"lat": 22.001, "lon": 95.925, "globe": "earth"}`, "Hungary": `{"lat": 47, "lon": 20, "globe": "earth"}`,
+		"Flores": `{"lat": -8.67, "lon": 121.38, "globe": "earth"}`, "Ambae": `{"lat": -15.4, "lon": 167.83, "globe": "earth"}`, "Stromboli": `{"lat": 38.79, "lon": 15.21, "globe": "earth"}`, "Reykjanes": `{"lat": 63.9, "lon": -22.25, "globe": "earth"}`}
+	r := quakes(t, 0)
+	r.l = b.a.newHydraLead("x", chatReq{}, "quakes")
+	f := &hydraFacts{g: b.a.gens, gen: &generation{}, began: time.Now(), names: []string{"Desk"}, has: map[string]*factsList{}, folder: func() (string, error) { return t.TempDir(), nil }}
+	x := &factsList{f: f, l: r.l, planned: true, about: r.p.Row, key: "quakes", name: "quakes", most: 6, cols: factCols(r.p), where: map[string]*factPlace{}}
+	f.lists = []*factsList{x}
+	put := func(one *tableThing, article, what string) *tableThing {
+		one.article, one.what = wikiPageURL(article), what
+		return one
+	}
+	x.brings(r, []*tableThing{
+		put(quake("Panama", "2026-10-09 | 15 km WSW of Pitaloza Arriba, Panama | 7.7 | 10 | – | – | –"), "Panama", "Country in Central America"),
+		put(quake("Panama, a second one", "2026-10-12 | Pitaloza Arriba, Panama | 6.1 | 10 | 7.46 | -80.72 | –"), "Panama", "Country in Central America"), // less than 200 km from there
+		put(quake("Tonga", "2026-03-24 | Tonga, 158 km W of Neiafu | 7.5 | 234 | – | – | –"), "Tonga", "Country in Oceania"),
+		put(quake("Kumamoto", "2026-07-28 | Kumamoto, Japan | 6.8 | 10 | – | – | –"), "Kumamoto", "Designated city in Kyushu, Japan"),
+		put(quake("Krakatoa", "2026-09-01 | Anak Krakatoa | 5 | 1 | – | – | –"), "Krakatoa", "Volcanic caldera in the Sunda Strait, Indonesia"),
+		put(quake("Whakaari", "2026-09-02 | Whakaari | 5 | 1 | – | – | –"), "Whakaari", "Island volcano in New Zealand's Bay of Plenty"),
+		put(quake("2025 Myanmar earthquake", "2025-03-28 | Sagaing, Myanmar | 7.7 | 10 | – | – | –"), "2025 Myanmar earthquake", "Earthquake impacting Myanmar and Thailand")}, nil)
+	got := b.file(f, "quakes")
+	for name, want := range map[string][2]any{"Panama": {nil, nil}, "Panama, a second one": {7.46, -80.72}, "Tonga": {nil, nil}, "Kumamoto": {32.803, 130.708}, "Krakatoa": {-6.102, 105.423}, "Whakaari": {-37.52, 177.1825}, "2025 Myanmar earthquake": {22.001, 95.925}} {
+		if row := got.By[name]; row == nil || row["lat"] != want[0] || row["lon"] != want[1] {
+			t.Errorf("%s is at %v, %v", name, row["lat"], row["lon"])
+		}
+	}
+	if got.By["Panama"]["what"] != "Earthquake" || got.By["Krakatoa"]["what"] != "Volcanic caldera in the Sunda Strait, Indonesia" {
+		t.Errorf("what they are: %v and %v", got.By["Panama"]["what"], got.By["Krakatoa"]["what"])
+	}
+	if words := f.all(); !strings.Contains(words, "the place on a map (`lat`, `lon`) for 2 of the quakes (Panama and Tonga)") {
+		t.Errorf("its model is told %s", words)
+	}
+	// It hears of them too where most of the list has no place.
+	x.brings(r, []*tableThing{put(quake("Tonga", "2026-03-24 | Tonga, 158 km W of Neiafu | 7.5 | 234 | – | – | –"), "Tonga", "Country in Oceania"), put(quake("Flores", "2026-08-15 | Flores | 7.8 | 10 | – | – | –"), "Flores", "Island of the Lesser Sunda Islands in Indonesia"),
+		put(quake("2025 Myanmar earthquake", "2025-03-28 | Sagaing, Myanmar | 7.7 | 10 | – | – | –"), "2025 Myanmar earthquake", "Earthquake impacting Myanmar and Thailand")}, nil)
+	if words := f.all(); !strings.Contains(words, "the place on a map (`lat`, `lon`) for 2 of the quakes (Flores and Tonga)") {
+		t.Errorf("with most of them away its model is told %s", words)
+	}
+
+	for what, land := range map[string]bool{"U.S. state": true, "Group of islands in the South Atlantic": true, "Chain of islands in the Pacific Ocean": true, "Marginal sea in the Pacific Ocean near Indonesia": true, "District in Nepal": true, "Special administrative region of China": true,
+		"Mountain range near the border of Afghanistan and Pakistan": true, "Town in Nepal": false, "American rock group": false, "Shopping district in Tokyo": false, "Federal district and capital of Mexico": false, "National park in Alaska": false, "Stadium in London": false, "": false} {
+		if r.onlyItsLand(put(quake("Somewhere", "2026-09-02 | Somewhere | 5 | 1 | – | – | –"), "Somewhere", what)) != land {
+			t.Errorf("%q is a whole land: %v", what, !land)
+		}
+	}
+
+	// An island that's listed for an eruption is the volcano, and a region isn't.
+	burst := &tableRun{l: r.l, p: aPlanOf(t, "Eruptions with their Date and VEI", "volcanic eruption", "Each row is one eruption of 2025.", []string{"it was in 2025"}, "Date|date", "VEI|number")}
+	x.cols = factCols(burst.p)
+	rows := x.rowsOf(burst, []*tableThing{put(aRow("Ambae", tableCell{Value: "2025-02-01"}, aFigure(1)), "Ambae", "Island in the South Pacific island nation of Vanuatu"), put(aRow("Stromboli", tableCell{Value: "2025-03-01"}, aFigure(1)), "Stromboli", "Active volcanic island off the coast of Sicily, Italy"),
+		put(aRow("Reykjanes", tableCell{Value: "2025-07-16"}, aFigure(1)), "Reykjanes", "Region of Iceland")})
+	if !rows[0].placed || !rows[1].placed || rows[2].placed || !rows[2].lost || rows[0].lost {
+		t.Errorf("the eruptions are at %+v", rows)
+	}
+
+	votes := &tableRun{l: r.l, p: aPlanOf(t, "Elections with their Date and Turnout", "election", "Each row is one election of 2026.", []string{"it was in 2026"}, "Date|date", "Turnout|number|%")}
+	if x.cols = factCols(votes.p); !votes.p.events {
+		t.Fatal("an election is no event")
+	}
+	if row := x.rowsOf(votes, []*tableThing{put(aRow("Hungary", tableCell{Value: "2026-04-12"}, aFigure(77)), "Hungary", "Country in Central Europe")})[0]; !row.placed || !strings.Contains(row.line, `"lat": 47, "lon": 20`) {
+		t.Errorf("an election has no place on the map: %s", row.line)
+	}
+}
+
+// Rows that an earlier version of a list had, and that turned out not to belong in it, are gone from its page too when no row is left at all.
+func TestRowsThatFellOutAreGone(t *testing.T) {
+	b := newFactsBench(t)
+	r := quakes(t, 0)
+	r.l = b.a.newHydraLead("x", chatReq{}, "quakes")
+	r.web = newTableWeb(r.l)
+	f := &hydraFacts{g: b.a.gens, gen: &generation{}, began: time.Now(), names: []string{"Desk"}, has: map[string]*factsList{}, folder: func() (string, error) { return t.TempDir(), nil }}
+	x := &factsList{f: f, l: r.l, planned: true, about: r.p.Row, key: "quakes", name: "quakes", cols: factCols(r.p), done: make(chan struct{}), where: map[string]*factPlace{}}
+	f.lists, r.l.waits = []*factsList{x}, x
+	one := quake("Elk Valley", "1926-10-09 | Elk Valley | 5.1 | 10 | – | – | –")
+	r.things = []*tableThing{one}
+	if n, _ := r.bring(nil, false); n != 1 || len(b.file(f, "quakes").Rows) != 1 {
+		t.Fatalf("its first version has %d rows", n)
+	}
+	one.belongs, one.whyNot = false, "it was in 1926" // as a third one decided
+	x.ends(r.finish())
+	if got := b.file(f, "quakes"); len(got.Rows) != 0 {
+		t.Errorf("its page still has %s", got.Text)
+	}
+	if n := f.now()[0]; n.State != "nothing" || !strings.Contains(n.Says, "none could be shown to belong in it") {
+		t.Errorf("it stands like this: %+v", n)
+	}
+	if words := f.all(); !strings.Contains(words, "Of the quakes nothing was found") {
+		t.Errorf("its model is told %s", words)
+	}
+}
+
+// A page asks for three parks, and of those that are read about first only two belong. Whoever is next in line is read about before anybody reads the figures once more, which takes as long as the
+// first time: of eight earthquakes two were missing, since that had come first and taken the time for them.
+func TestMissingRowsComeBeforeASecondReading(t *testing.T) {
+	newTableWorld(t)
+	l, m := tableLead(t)
+	l.goal = "A table of three national parks in Norland and Westland with their size, the year they were founded and how many people come a year."
+	var mu sync.Mutex
+	var order, first []string // whoever is read about, as they come, and each of them once
+	m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		switch {
+		case q.Phase == "columns":
+			return strings.Replace(parkPlan, `"many": 0`, `"many": 3`, 1), nil, true
+		case strings.HasPrefix(q.Title, "Which 3 go in"):
+			return "PICK: 1, 2, 3", nil, true
+		case q.Phase != "rows" || strings.HasPrefix(q.Title, "Whether") || q.Title == tableLooksTitle:
+			return "", nil, false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, q.Title)
+		if name := strings.Split(q.Title, ",")[0]; !slices.Contains(first, name) {
+			first = append(first, name)
+		}
+		if i := slices.Index(first, strings.Split(q.Title, ",")[0]); i == 2 || i == 3 {
+			return "BELONGS: no, it's a national monument", nil, true
+		}
+		return "", nil, false
+	}
+	f := &hydraFacts{g: l.app.gens, gen: &generation{}, until: time.Now().Add(12 * time.Minute), has: map[string]*factsList{}, out: map[string]int{}, folder: func() (string, error) { return t.TempDir(), nil }}
+	l.waits = &factsList{f: f, l: l, key: "parks", ready: make(chan struct{}), done: make(chan struct{}), who: map[string]int{}, where: map[string]*factPlace{}}
+	f.lists = []*factsList{l.waits}
+	end := l.aTable()
+	twice := slices.IndexFunc(order, func(s string) bool { return strings.HasSuffix(s, "its figures once more") })
+	last := 0
+	for _, name := range first {
+		last = max(last, slices.Index(order, name))
+	}
+	if len(first) != 5 || twice < 0 || twice < last || strings.Count(end.Text, "\n| ") != 4 { // the line below its heading, and three rows
+		t.Errorf("%d were read about, the last of them as number %d and the figures once more from number %d: %q\n%s%s", len(first), last, twice, order, end.Why, end.Text)
 	}
 }
 

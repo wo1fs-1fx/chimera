@@ -1292,6 +1292,30 @@ func TestThePageShowsWhatIsLookedUp(t *testing.T) {
 	}
 }
 
+// All others are there and busy with something else: they take what they're asked and never come to it. Nobody has looked for anything then, and nobody says so.
+func TestFactsWhenAllOthersAreBusy(t *testing.T) {
+	no, all := hydraNobody, factsTime
+	t.Cleanup(func() { hydraNobody, factsTime = no, all })
+	silentSoon(t, 60*time.Millisecond, 120*time.Millisecond)
+	hydraNobody, factsTime = 180*time.Millisecond, 6*time.Second
+	b := newFactsChat(t)
+	b.hook = func(ctx context.Context, _ int, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		if q.Phase == "columns" {
+			return "", nil, false
+		}
+		tell(ctx, hydraWaits)
+		<-ctx.Done()
+		return "", ctx.Err(), true
+	}
+	_, m := b.says(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), writesFile("index.html", parksOnMap), toolsSay("Here is your map."), toolsSay("Here is your map, as it is."))
+	if m.Status != "" || !strings.Contains(m.Note, "None of your other computers got to look up facts for it: they were busy with something else, or didn't answer.") || strings.Contains(m.Note, "found nothing") {
+		t.Errorf("the person reads %q, %s", m.Note, m.Status)
+	}
+	if w := m.Orchestra; w == nil || w.Pieces[0].State != "nothing" || w.Pieces[0].Says != factsBusy || !strings.Contains(mustJSON(m.Rounds), "Of the parks nothing was found ("+factsBusy+"). Look these up yourself") {
+		t.Errorf("it stands like this: %s, and its model was told %s", mustJSON(w), mustJSON(m.Rounds))
+	}
+}
+
 // A list that doesn't come to its end when it's told to, whatever holds it, holds no reply up. And one that's done in the same moment as the reply isn't said to
 // have been stopped.
 func TestNoListHoldsAReplyUp(t *testing.T) {

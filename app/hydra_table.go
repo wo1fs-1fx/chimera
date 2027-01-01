@@ -137,7 +137,7 @@ func (l *hydraLead) table() hydraEnd {
 	if !l.stopped() {
 		read := r.most(things)
 		r.readAll(read)
-		r.next(things[min(len(read), len(things)):])
+		r.rest(things[min(len(read), len(things)):])
 		r.twins()
 		r.looksOver()
 	}
@@ -260,6 +260,9 @@ func (r *tableRun) finish() hydraEnd {
 	in, out := r.rows()
 	in = r.chosen(in, &out)
 	if len(in) == 0 {
+		if l.waits != nil { // an earlier version may have had some, and its page would go on showing them
+			l.waits.brings(r, nil, out)
+		}
 		why := "of " + countOf(len(r.things), "thing", "things") + " that were looked up none could be shown to belong in it"
 		switch {
 		case !l.app.webOn():
