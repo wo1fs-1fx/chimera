@@ -85,10 +85,18 @@ func enoughAlone(line string) string {
 
 // sentRounds are a reply's steps as later messages send them. When nothing came any more after a line that has it go on (asksOn),
 // the person had stopped the reply: that line went on asking for its answer, or for that call, over their next message. An
-// answer it had given before the line stays. The page counts the same way (sentRounds in web/app.js).
+// answer it had given before the line stays, and so does what its last step says of the facts that were being looked up for it
+// (factsLeftMark), which asks for nothing. The page counts the same way (sentRounds in web/app.js).
 func sentRounds(m SessionMessage) []ToolRound {
 	n := len(m.Rounds)
-	for strings.TrimSpace(m.Content) == "" && n > 0 && asksOn(m.Rounds[n-1].PickUp) {
+	if strings.TrimSpace(m.Content) != "" || n == 0 {
+		return m.Rounds
+	}
+	if last := m.Rounds[n-1:]; strings.HasPrefix(last[0].PickUp, factsLeftMark) {
+		m.Rounds = m.Rounds[:n-1]
+		return slices.Concat(sentRounds(m), last)
+	}
+	for n > 0 && asksOn(m.Rounds[n-1].PickUp) {
 		n--
 		if was := m.Rounds[n]; was.goneOver() {
 			was.PickUp = ""

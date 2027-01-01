@@ -697,6 +697,7 @@ func TestStopAsMoreIsMade(t *testing.T) {
 	more := ToolRound{Thinking: "Hm.", Text: "Six are there.", PickUp: againLine}
 	lost := ToolRound{Text: "Now I write it.", PickUp: lostLine("Plan: a fox.", deskShortNames, 9000)}
 	enough := ToolRound{Thinking: "Plan: a fox.", PickUp: enoughLine("Plan: a fox.", true, false, 100)}
+	left := ToolRound{PickUp: factsLeftMark + ". By then `facts.js` had parks: 5 rows.]"}
 	for name, c := range map[string]struct {
 		m    SessionMessage
 		want []ToolRound
@@ -705,9 +706,15 @@ func TestStopAsMoreIsMade(t *testing.T) {
 		"stopped right there":     {SessionMessage{Rounds: []ToolRound{read, more}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
 		"stopped as it thought":   {SessionMessage{Rounds: []ToolRound{read, more, enough, lost}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}}},
 		"stopped after a call":    {SessionMessage{Rounds: []ToolRound{more, read}}, []ToolRound{more, read}},
+		// What it says last of its facts asks for nothing, and stays (factsOver).
+		"its facts to come":           {SessionMessage{Rounds: []ToolRound{read, enough, lost, left}}, []ToolRound{read, left}},
+		"and with an answer":          {SessionMessage{Rounds: []ToolRound{read, more, lost, left}}, []ToolRound{read, {Thinking: "Hm.", Text: "Six are there."}, left}},
+		"and none of them to be left": {SessionMessage{Rounds: []ToolRound{lost, left}}, []ToolRound{left}},
+		"and with one after it":       {SessionMessage{Content: "Eight.", Rounds: []ToolRound{lost, left}}, []ToolRound{lost, left}},
 	} {
-		if got := sentRounds(c.m); mustJSON(got) != mustJSON(c.want) {
-			t.Errorf("%s: %s", name, shortened1500(mustJSON(got)))
+		was := mustJSON(c.m.Rounds)
+		if got := sentRounds(c.m); mustJSON(got) != mustJSON(c.want) || mustJSON(c.m.Rounds) != was {
+			t.Errorf("%s: %s, and the chat has %s", name, shortened1500(mustJSON(got)), shortened1500(mustJSON(c.m.Rounds)))
 		}
 	}
 	if more.PickUp != againLine {
@@ -808,6 +815,28 @@ func TestAnAnswerStandsWhereItBrokeOffInTheNextOne(t *testing.T) {
 	_, m = sayAndKeep(t, a, chatReq{Message: triedAskShop, Model: "eyes:12b", Here: true, Hydra: true, ToolsOn: true, Folder: triedFolderChat(t)})
 	_, _, left = o.got()
 	stands("its page", m, left)
+}
+
+// Stopped while its facts were being looked up, right after its thinking was ended or its call was cut off: the next message isn't sent
+// the order to write that page. What there is of the facts it's told all the same.
+func TestStopWhileItsFactsAreLookedUp(t *testing.T) {
+	for name, first := range map[string]toolsReply{"its thinking was ended": mulls(toolsSay("Much later.")), "its call was cut off": cutCall("Plan: a map.", "Now I write the map.", 9000)} {
+		b := newFactsChat(t)
+		lets, ids := b.holdRows(), make(chan string, 1)
+		gen := b.starts(b.asks(parksPage), toolsSay(fromOneHand), toolsSay(parksAsked), first, slowly(writesFile("index.html", parksOnMap), func() { _ = b.a.gens.Cancel(<-ids) }))
+		ids <- gen.id
+		s, m := whenKept(t, b.a, gen)
+		lets()
+		if n := len(m.Rounds); n != 2 || !asksOn(m.Rounds[0].PickUp) || !strings.HasPrefix(m.Rounds[1].PickUp, factsLeftMark) || m.Content != "" {
+			t.Fatalf("%s: %s", name, shortened1500(mustJSON(m)))
+		}
+		b.says(chatReq{SessionID: s.ID, Message: "No, leave the map. How many parks are there?", Model: "eyes:12b", Here: true}, toolsSay("Five."))
+		asked, bodies, _ := b.o.got()
+		was := msgsOf(asked[len(asked)-1])
+		if line, _ := was[len(was)-2]["content"].(string); !strings.HasPrefix(line, factsLeftMark) || strings.Contains(bodies[len(bodies)-1], enoughMark) || strings.Contains(bodies[len(bodies)-1], lostMark) {
+			t.Errorf("%s: the next message is sent %s", name, shortened1500(mustJSON(was)))
+		}
+	}
 }
 
 // After a reply of 300 steps, which take more than the whole window however small they're made, the chat is summed up before the next

@@ -282,6 +282,8 @@ const leftRound = { pick_up: "[Chimera: that reply ended before you heard what t
 has(page.roundHTML(leftRound, "c1"), ["It ended before it heard what your other computers had looked up, so it hears that with your next message"], "one that ended first");
 put([user("go"), reply("", { status: "cancelled", rounds: [leftRound] })]);
 check(page.chatParts(true, true).thinking === Math.floor(leftRound.pick_up.length / 3) + 64, "and that line goes along, also of one that was stopped");
+put([user("go"), reply("", { status: "cancelled", rounds: [lostRound, enoughRound, leftRound] })]);
+check(page.chatParts(true, true).thinking === Math.floor(leftRound.pick_up.length / 3) + 64, `but not the lines before it that had it go on: ${page.chatParts(true, true).thinking}`);
 put([user("go", { docs_line: "x".repeat(2998) })]);
 check(page.chatParts(false).mine === 1000 + 64, `the passages and pages a message went with count: ${page.chatParts(false).mine}`);
 put([]);
