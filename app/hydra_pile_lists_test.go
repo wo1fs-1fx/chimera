@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -107,6 +108,13 @@ numbers 12 [1 "Room 1" "Room 1: two beds"] [12 "Room 12" "Room 12: two beds"]`},
 		{"one with a note holds days, and the sixth has none", lots(1, 5, "Mail @ (Mia):\nDay 5: a\nDay 6: b\nDay 7: c\n") + "Mail 6: d\n" + lots(7, 9, "Mail @ (Mia): e\n"), `numbers 9 [1 "Mail 1" "Mail 1 (Mia):\nDay 5: a\nDay 6: b\nDay 7: c"] [9 "Mail 9" "Mail 9 (Mia): e"]`},
 		{"which is the sixth nobody can tell", lots(1, 5, "Mail @ (Mia):\nMail 5: a\nMail 6: b\n") + lots(7, 12, "Mail @ (Mia): e\n"), ""},
 		{"nor here", lots(1, 5, "Mail @ (Mia):\nMail 6: a\nMail 7: b\n") + lots(7, 12, "Mail @ (Mia): e\n"), ""},
+		{"a quote of another one begins a paragraph", lots(1, 6, "Mail @ (Mia):\nhi\n\n") + "Mail 7 (Mia):\nhi\n\nMail 3, as I said: no\n\n" + lots(8, 12, "Mail @ (Mia):\nhi\n\n"), ""},
+		{"a sentence about the next", lots(1, 11, "Mail @ (Mia):\na\n\n") + "Mail 12 is done already.", `numbers 11 [1 "Mail 1" "Mail 1 (Mia):\na"] [11 "Mail 11" "Mail 11 (Mia):\na"]`},
+		{"one is missing, and the one before it has its number", lots(1, 5, "Mail @: a\n\n") + "We met 6 times: at noon.\n\n" + lots(7, 12, "Mail @: b\n\n"), `numbers 11 [1 "Mail 1" "Mail 1: a"] [12 "Mail 12" "Mail 12: b"]`},
+		{"one without its space below some steps", lots(1, 2, "@. a\n(1) x\n(2) y\n\n") + "3.b\n\n" + lots(4, 9, "@. c\n(1) x\n\n"), `numbers 9 [1 "1" "1. a\n(1) x\n(2) y"] [9 "9" "9. c\n(1) x"]`},
+		{"mails of their own in each e-mail, and one is missing", lots(1, 2, "E-Mail @: x\nMail 1: a\nMail 2: b\nMail 3: c\n") + lots(4, 9, "E-Mail @: x\n"), ""},
+		{"numbers that stand in a column", lots(1, 9, " @. a\n") + lots(10, 12, "@. a\n"), `numbers 12 [1 "1" " 1. a"] [12 "12" "12. a"]`},
+		{"rules, and recipes with a step of that number", "Rules:\n" + lots(1, 7, "(@) rule\n") + "\n" + lots(1, 12, "@. Recipe @\n1. Mix @\n2. Stir @\n3. Bake @\n"), ""},
 		{"data in a block", "Tag them.\n```\n" + lots(1, 8, "@. a line\n") + "```\nThanks.", `numbers 8 [1 "1" "1. a line"] [8 "8" "8. a line"]`},
 	} {
 		if got := listsSaid(c.text); got != c.want {
@@ -432,6 +440,8 @@ func eachHasItsOwn(p *pile, own []string) string {
 // What stands right below an order, with no empty line anywhere, stays the list it was.
 func TestNoThingHasTheNextOnesName(t *testing.T) {
 	const order = "Write about 120 words for each of these.\n\n"
+	half := strings.NewReplacer("Place 2 (of 31)", "Place 2: of 31", "Place 4 (of 31)", "Place 4: of 31", "Place 6 (of 31)", "Place 6: of 31", "Place 8 (of 31)", "Place 8: of 31", "Place 10 (of 31)", "Place 10: of 31", "Place 12 (of 31)", "Place 12: of 31", "Place 14 (of 31)", "Place 14: of 31")
+	anyRoom := strings.NewReplacer("Room 1 ", "Room 12 ", "Room 2 ", "Room 7 ", "Room 5 ", "Room 21 ", "Room 9 ", "Room 3 ", "Room 11 ", "Room 3 ")
 	for name, c := range map[string]struct {
 		goal string
 		own  []string
@@ -469,6 +479,30 @@ func TestNoThingHasTheNextOnesName(t *testing.T) {
 		"titles that are underlined, and a wish": {order + ofEach("\n\n", "CC\n-----\nUU, and that's all there is to it.") + "\n\nKeep it short.", someTowns, false},
 		"titles underlined, no empty line":       {order + ofEach("\n", "CC\n-----\nUU, and that's all."), someTowns, false},
 		"longer entries with a name above":       {order + ofEach("\n\n", "NN\nRole: r\nCity: c\nAge: 1\nPhone: 2\nRoom: 3\nFloor: 4\nDesk: 5"), somePeople, false},
+		// A number with a note behind it, or with a hyphen in its word, begins a thing only where nothing stands right above each: until 1.6.4 that was no
+		// number at all, and then everybody had the next one's name.
+		"rooms between fields, in order": {order + ofEach("\n\n", "Guest: NN\nRoom @ (sea view)\nNote: TT") + "\n\nKeep it friendly.", somePeople, true}, "in points that end in any way, and a wish": {order + strings.NewReplacer("Ben Lund\n", "Ben Lund!\n", "David Reed\n", "David Reed?\n", "Ida Berg\n", "Ida Berg:\n").Replace(ofEach("\n", "- NN\n  Place @ (of 31)\n  UU")) + "\nKeep it friendly.", somePeople, true},
+		"numbers and names, the last the shortest": {"Shorten each of these\n" + strings.Replace(ofEach("\n", "@ (NN):\nUU\nThanks"), "The lamp hums all night\nThanks", "The lamp hums all night", 1), somePeople, true},
+		"places with a note":                       {order + ofEach("\n\n", "NN\nPlace @ (of 31)\nUU."), somePeople, true},
+		"places, half of them with a note":         {order + half.Replace(ofEach("\n\n", "NN\nPlace @ (of 31)\nUU.")) + "\n\nKeep it friendly.", somePeople, true},
+		"places with a note, and a wish":           {order + ofEach("\n\n", "NN\nPlace @ (of 31)\nUU.") + "\n\nKeep it friendly.", somePeople, true},
+		"below headings, and a wish":               {order + ofEach("\n\n", "### NN\nPlace @ (of 31)\nUU.") + "\n\nKeep it friendly.", somePeople, true},
+		"below headings with an empty line":        {order + ofEach("\n\n", "### NN\n\nPlace @ (of 31)\nUU.") + "\n\nKeep it friendly.", somePeople, true},
+		"below names in bold, and a wish":          {order + ofEach("\n\n", "**NN**\n**Room @ (sea view)**\nUU.") + "\n\nKeep it friendly.", somePeople, true},
+		"in points, and a wish":                    {order + ofEach("\n\n", "- NN\n  Place @ (of 31)\n  UU.") + "\n\nKeep it friendly.", somePeople, true},
+		"weeks with their day, and a wish":         {order + ofEach("\n\n", "CC\nWeek @ (Jan 5)\nUU.") + "\n\nKeep it friendly.", someTowns, true},
+		"a word with a hyphen, and a wish":         {order + ofEach("\n\n", "NN\nE-bike @: blue\nUU.") + "\n\nKeep it friendly.", somePeople, true},
+		"nothing but a number with a note":         {order + ofEach("\n\n", "NN\n@ (of 31)\nUU.") + "\n\nKeep it friendly.", somePeople, true},
+		"places with no empty line":                {order + ofEach("\n", "NN\nPlace @ (of 31)\nUU.") + "\nKeep it friendly.", somePeople, false},
+		"pictures with their text above":           {order + ofEach("\n", "UU, says NN.\nFigure @ (colour)") + "\nKeep it friendly.", somePeople, false},
+		"rooms in no order, and some twice":        {order + anyRoom.Replace(ofEach("\n\n", "NN\nRoom @ (sea view)\nUU.")) + "\n\nKeep it friendly.", somePeople, true},
+		"such rooms in points":                     {order + anyRoom.Replace(ofEach("\n", "- NN\n  Room @ (sea view)\n  UU.")), somePeople, true},
+		"such rooms between fields":                {order + anyRoom.Replace(ofEach("\n\n", "Guest: NN\nRoom @ (sea view)\nNote: TT")), somePeople, true},
+		"clauses with a title":                     {order + ofEach("\n\n", "Clause @ (CC)\nUU."), someTowns, true},
+		"mails with a name, below some":            {"I've got some mails.\n" + ofEach("\n", "Mail @ (NN):\nHello,\n\nTT.\n\nBest"), somePeople, true},
+		"such mails with no empty line":            {"Please help me with these\n" + ofEach("\n", "Mail @ (NN):\nHello,\nTT.\nBest from CC"), somePeople, true},
+		"such mails below what they are":           {"Mails of this week\n" + ofEach("\n", "Mail @ (NN):\nHello,\nTT.\nBest from CC"), somePeople, true},
+		"the days of two months with a note":       {"Name each of these days.\n\n" + strings.NewReplacer("March 10 ", "April 1 ", "March 11 ", "April 2 ", "March 12 ", "April 3 ", "March 13 ", "April 4 ", "March 14 ", "April 5 ").Replace(ofEach("\n", "March @ (Mon): NN came.")), somePeople, true},
 		// Nothing says that the line above the first is an order, and still it's right.
 		"numbers below some words":       {"My notes of today.\n" + ofEach("\n", "@. UU, says NN.\n\nI've written twice."), somePeople, true},
 		"numbered mails below some":      {"I've got some mails.\n" + ofEach("\n", "Mail @\nHello,\n\nTT.\n\nBest from NN."), somePeople, true},
@@ -495,6 +529,124 @@ func TestNoThingHasTheNextOnesName(t *testing.T) {
 		if wrong := eachHasItsOwn(p, c.own); wrong != "" {
 			t.Errorf("%s: %s", name, wrong)
 		}
+	}
+}
+
+// One of them is headed a little otherwise, as it happens by hand, or has no name, or a number is missing before it: it's a thing like the others,
+// wherever it stands. Else it would be a piece of the one above it, or of what's to be done when it's the first. Nobody would answer it, the
+// run would say that all are done, and whoever answers the one above would read its words (Jan 1 2027).
+func TestAThingHeadedOtherwise(t *testing.T) {
+	layouts := map[string][2]string{"a line each": {"HEAD TT, what now?", "\n"}, "with empty lines between": {"HEAD\nHello,\nTT, what now?\nBest from CC", "\n\n"},
+		"with empty lines within": {"HEAD\nHello, TT.\n\nWhat now?\n\nBest from CC", "\n\n"}, "with none": {"HEAD\nHello,\nTT, what now?", "\n"}}
+	for name, l := range layouts {
+		for _, usual := range []string{"Email @ (NN):", "Email @:"} {
+			for _, head := range []string{"Email @, NN:", "Email @ from NN:", "Email @ (NN) (urgent):", "Email @ (NN), Dec 30:", "Email @(NN):", "Email @ (NN:", "Email @ (NN).", "Email @; NN:", "Mail @, NN:", "Email @ - NN:", "Email @:", "Email @ (NN):", "Email #@ (NN):", "**Email @ (NN):**"} {
+				for _, odd := range []int{1, 2, 7, 14} {
+					all := strings.Split(ofEach("|", strings.Replace(l[0], "HEAD", usual, 1)), "|")
+					all[odd-1] = strings.Split(ofEach("|", strings.Replace(l[0], "HEAD", head, 1)), "|")[odd-1]
+					goal := "Please answer each of these emails for my shop, friendly and short. Sign as Mia.\n\n" + strings.Join(all, l[1])
+					if p, why := hydraPile(goal, "A", "email", "", ""); p == nil {
+						t.Errorf("%s, %q and number %d as %q: %s", name, usual, odd, head, why)
+					} else if wrong := eachHasItsOwn(p, someTrouble); wrong != "" {
+						t.Errorf("%s, %q and number %d as %q: %s", name, usual, odd, head, wrong)
+					}
+				}
+			}
+		}
+	}
+	// The same where they have nothing but numbers, and where the last is called otherwise: as a mail among e-mails.
+	for name, x := range map[string][3]string{"the first has no name": {"@ (NN): ", "@: ", "1"}, "the last has no name": {"@ (NN): ", "@: ", "14"}, "the last is a mail": {"E-Mail @ (NN): ", "Mail @ (NN): ", "14"}, "the first is one": {"Email @ (NN): ", "Mail @ (NN): ", "1"}} {
+		for _, l := range []string{"TT, what now?|\n", "\nHello,\nTT, what now?|\n\n"} {
+			text, sep, _ := strings.Cut(l, "|")
+			all, odd := strings.Split(ofEach("|", x[0]+text), "|"), strings.Split(ofEach("|", x[1]+text), "|")
+			k, _ := strconv.Atoi(x[2])
+			all[k-1] = odd[k-1]
+			if p, why := hydraPile("Answer each of these.\n\n"+strings.Join(all, sep), "A", "mail", "", ""); p == nil {
+				t.Errorf("%s: %s", name, why)
+			} else if wrong := eachHasItsOwn(p, someTrouble); wrong != "" {
+				t.Errorf("%s, parted by %q: %s", name, sep, wrong)
+			}
+		}
+	}
+	// What else may be odd: numbers that are missing right before it, also at either end, one that's there twice, and tickets in no order.
+	for name, x := range map[string]struct{ usual, other, numbers string }{
+		"behind missing numbers":    {"Mail @ (NN):", "Mail @:", "3 4 7* 8 9 12 13 14 15* 18 19 20 21 24*"},
+		"the first, and then a gap": {"Mail @ (NN):", "Mail @, NN:", "1* 3 4 5 6 7 8 9 10 11 12 13 14 15"},
+		"there twice":               {"Mail @ (NN):", "Mail @:", "1 2 3 4 5 5* 6 7 8 9 10 11 12 13"},
+		"the last there twice":      {"Mail @ (NN):", "Mail @:", "1 2 3 4 5 6 7 8 9 10 11 12 13 13*"},
+		"in no order":               {"Ticket @ (NN):", "Ticket @:", "4711 4702 4725* 4719 4730 4701 4744 4750 4703* 4760 4704 4718 4721 4705"},
+	} {
+		for layout, l := range layouts {
+			var all []string
+			for i, n := range strings.Fields(x.numbers) {
+				head := x.usual
+				if strings.HasSuffix(n, "*") {
+					head = x.other
+				}
+				all = append(all, strings.Split(ofEach("|", strings.ReplaceAll(strings.Replace(l[0], "HEAD", head, 1), "@", strings.Trim(n, "*"))), "|")[i])
+			}
+			if p, why := hydraPile("Please answer each of these for my shop.\n\n"+strings.Join(all, l[1]), "A", "mail", "", ""); p == nil {
+				t.Errorf("%s, %s: %s", name, layout, why)
+			} else if wrong := eachHasItsOwn(p, someTrouble); wrong != "" {
+				t.Errorf("%s, %s: %s", name, layout, wrong)
+			}
+		}
+	}
+	// One whose header nobody can tell from its words isn't swallowed: then the empty lines part them, as before.
+	all := strings.Split(ofEach("|", "Mail @ (NN):\nHello, TT."), "|")
+	for name, head := range map[string]string{"a name alone": "Eva Hill:", "the name first": "Eva Hill (Mail 5):", "a sentence": "Mail 5 is from Eva Hill.", "the first": "Anna Keller (Mail 1):"} {
+		odd := slices.Clone(all)
+		odd[4] = strings.Replace(odd[4], "Mail 5 (Eva Hill):", head, 1)
+		if name == "the first" {
+			odd = append([]string{strings.Replace(all[0], "Mail 1 (Anna Keller):", head, 1)}, all[1:]...)
+		}
+		if p, why := hydraPile("Answer each of these.\n\n"+strings.Join(odd, "\n\n"), "A", "mail", "", ""); p == nil {
+			t.Errorf("%s: %s", name, why)
+		} else if wrong := eachHasItsOwn(p, someTrouble); wrong != "" {
+			t.Errorf("%s: %s", name, wrong)
+		}
+	}
+	// And questions with nothing but numbers, typed unevenly.
+	for _, odd := range []string{"1 4 7", "4 7 10", "4 9 10"} {
+		for _, form := range []string{"@.UU?", "@) UU?"} {
+			for _, sep := range []string{"\n", "\n\n"} {
+				all := strings.Split(ofEach("|", "@. UU?"), "|")[:10]
+				for _, n := range strings.Fields(odd) {
+					k, _ := strconv.Atoi(n)
+					all[k-1] = strings.Split(ofEach("|", form), "|")[k-1]
+				}
+				p, why := hydraPile("Answer each of these questions:\n\n"+strings.Join(all, sep), "A", "question", "", "")
+				if p == nil {
+					t.Errorf("%s as %q: %s", odd, form, why)
+					continue
+				}
+				if wrong := eachHasItsOwn(p, strings.Split(ofEach("|", "UU?"), "|")[:10]); wrong != "" {
+					t.Errorf("%s as %q: %s", odd, form, wrong)
+				}
+			}
+		}
+	}
+}
+
+// Below what's to be done with them stands a word on one of them: it's no thing of its own, and the first one isn't taken for the order.
+func TestAWordOnOneOfThem(t *testing.T) {
+	for _, head := range []string{"Mail @ (NN)", "Mail @"} {
+		for _, sep := range []string{"\n", "\n\n"} {
+			goal := ofEach(sep, head+": Hi, TT.") + "\n\nAnswer each of them in one sentence, please.\n" + strings.NewReplacer("@", "3", "NN", "Carla Moss").Replace(head) + ": she's a friend of mine, call her by her first name."
+			p, why := hydraPile(goal, "A", "mail", "", "")
+			if p == nil {
+				t.Errorf("%q: %s", head, why)
+				continue
+			}
+			if wrong := eachHasItsOwn(p, someTrouble); wrong != "" || !strings.Contains(p.common, "a friend of mine") || !strings.Contains(p.common, "in one sentence") {
+				t.Errorf("%q: %s, and every part gets\n%s", head, wrong, p.common)
+			}
+		}
+	}
+	// Where nothing says that it's over, each that has a number is a thing, also the first.
+	goal := ofEach("\n", "Mail @ (NN): Hi, TT.") + "\nMail 3 (Carla Moss): and another thing, my bell is broken as well."
+	if p, _ := newPile("", goal, listsIn(goal), 0, pileSays{Pile: true, List: "A", One: "mail", Many: "mails", Form: "text", First: 2}); p == nil || len(p.things) != 15 || !strings.Contains(p.things[0].text, "Anna Keller") {
+		t.Errorf("a second one by the third: %+v", p)
 	}
 }
 

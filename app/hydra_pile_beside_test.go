@@ -33,6 +33,8 @@ func TestWhatStandsBesideAListIsFound(t *testing.T) {
 		"objects of a second list":     {"Tag them.\n[" + strings.TrimSuffix(lots(1, 9, "{\"id\": @, \"text\": \"t@\"},\n"), ",\n") + "]\nand\n[{\"id\": 20, \"text\": \"t20\"}, {\"id\": 21, \"text\": \"t21\"}]", `2 {"id": 20, "text": "t20"}`},
 		"an example in another make":   {"Tag them like {\"id\": 1, \"tag\": \"a\"}.\n[" + strings.TrimSuffix(lots(1, 9, "{\"id\": @, \"text\": \"t@\"},\n"), ",\n") + "]", ""},
 		"steps within each":            {"Shorten.\n\n" + lots(1, 9, "## Case @\n\n1. one\n2. two\n3. three\n\n"), ""},
+		"mails without names":          {"Answer each.\n\nBonn:\n" + lots(1, 9, "Mail @ (Mia): Hi.\n") + "\nGraz:\n" + lots(1, 5, "Mail @: Hey.\n"), "5 Mail 1: Hey."},
+		"mails that go on without":     {"Answer each.\n\nBonn:\n\n" + lots(1, 9, "Mail @ (Mia): Hi.\n") + "\nGraz:\n\n" + lots(10, 14, "E-Mail @: Hey.\n"), "5 E-Mail 10: Hey."},
 		"one list, and words after it": {"Translate:\n" + lots(1, 9, "@. The cat has @ lives.\n") + "\nAll of them into German.", ""},
 	} {
 		lists := listsIn(c.goal)

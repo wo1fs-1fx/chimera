@@ -140,11 +140,15 @@ func (l textList) alike(other textList) bool {
 	return l.Kind == other.Kind && l.looks == other.looks || l.point() != "" && l.point() == other.point()
 }
 
-// nearly is whether two lists with numbers differ only in the word before those: the days of March and of April, rooms and suites.
+// nearly is whether two lists with numbers differ only in the word before those, the days of March and of April, rooms and suites, or only in
+// the marks around them, "Mail 1 (Mia Berg):" and "Mail 1:".
 func (l textList) nearly(other textList) bool {
 	a, b := strings.Split(l.looks, "\x00"), strings.Split(other.looks, "\x00") // indent, level, mark, word, mark, block
 	if l.Kind != "numbers" || other.Kind != "numbers" || len(a) != len(b) || a[3] == "" || b[3] == "" {
 		return false
+	}
+	if a[1] == b[1] && oneWord(a[3]) == oneWord(b[3]) && a[5] == b[5] {
+		return true
 	}
 	a[3], b[3] = "", ""
 	return slices.Equal(a, b)
@@ -408,7 +412,7 @@ func (p *pile) saidNumber() (most int) {
 
 // without is a list without its first lines when they belong to the instructions: first is where its things begin, as a model says.
 func (l textList) without(first int) textList {
-	if (first == 2 || first == 3) && !l.Numbered { // one that has a number is a thing
+	if (first == 2 || first == 3) && l.Kind != "numbers" { // one that has a number is a thing
 		l.Items = l.Items[first-1:]
 	}
 	return l

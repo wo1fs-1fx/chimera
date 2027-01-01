@@ -43,6 +43,8 @@ type textList struct {
 	Numbered bool // the things have their numbers in the text, and N is that
 	unsure   bool // lists within a list, numbered alike, from here to there: which number is whose can't be told
 	within   bool // lines below one of a list's things, where the others are a line each (looseLine), or a line between two of them
+	weak     bool // only a note behind the numbers shows that it's one (numberLine)
+	hides    bool // and one of its things may stand within another (numberRun)
 }
 
 // textItem is one of them, where it stands.
@@ -129,10 +131,10 @@ func listsOf(s string, least int) []textList {
 	add := func(lists []textList) {
 		for _, l := range lists {
 			if !l.unsure {
-				if len(l.Items) < least || len(l.Items) > pileMost || !equalThings(s, l) || l.torn(s) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
+				if len(l.Items) < least || len(l.Items) > pileMost || l.hides || !equalThings(s, l) || l.torn(s) || slices.ContainsFunc(found, func(f textList) bool { return f.crosses(l) }) {
 					continue
 				}
-				if from, late, parted := l.late(lines); late && parted {
+				if from, late, parted := l.late(lines); late && (parted || l.weak) {
 					continue
 				} else if late {
 					l = textList{Items: []textItem{{From: lines[from].from, To: l.to()}}, unsure: true}
@@ -241,7 +243,8 @@ func (l textList) late(lines []textLine) (from int, late, parted bool) {
 	}
 	first, err := strconv.Atoi(l.Items[0].ID)
 	counted := l.Kind == "numbers" && err == nil && first <= 1 && 2*dates < n // "Mail 1", "Mail 2": those are the things
-	if counted && made[3] == "" {                                             // and "1." always begins one
+	always := counted && made[3] == ""                                        // and "1." begins one wherever it stands
+	if always && !l.weak {
 		return 0, false, false
 	}
 	// What stands above each, the last line with something on it, and how many lines and paragraphs each has.
@@ -260,14 +263,6 @@ func (l textList) late(lines []textLine) (from int, late, parted bool) {
 			}
 		}
 	}
-	if up[0] < 0 || lines[up[0]].fence != lines[at[0]].fence || pileHeadingRe.MatchString(lines[up[0]].s) {
-		return 0, false, false
-	}
-	title := func(i int) bool { // a line that can be a name
-		s := strings.TrimLeft(lines[i].s, "*_\"'“„«( ")
-		r, _ := utf8.DecodeRuneInString(s)
-		return endsLike(s) == 0 && len(strings.Fields(s)) < 9 && !unicode.IsLower(r) && !pointRe.MatchString(lines[i].s) && !pileLabelRe.MatchString(lines[i].s)
-	}
 	others := func(is func(k int) bool) (m int) { // how many of the others are so, each with what stands above the next one
 		for k := range n - 1 {
 			if is(k) {
@@ -276,7 +271,22 @@ func (l textList) late(lines []textLine) (from int, late, parted bool) {
 		}
 		return m
 	}
-	last, right := n-1, others(func(k int) bool { return up[k+1] == at[k+1]-1 }) // right below a line
+	last, headed := n-1, func(k int) bool { return up[k] >= 0 && pileHeadingRe.MatchString(lines[up[k]].s) }
+	if up[0] < 0 || lines[up[0]].fence != lines[at[0]].fence || headed(0) {
+		each := l.weak && headed(0) && 4*others(func(k int) bool { return headed(k + 1) }) >= 3*last // "### Mia Berg" above each "Place 1 (of 20)"
+		return max(0, up[0]), each, each
+	}
+	title := func(i int) bool { // a line that can be a name
+		s := strings.TrimLeft(lines[i].s, "*_\"'“„«( ")
+		r, _ := utf8.DecodeRuneInString(s)
+		return endsLike(s) == 0 && len(strings.Fields(s)) < 9 && !unicode.IsLower(r) && !pointRe.MatchString(lines[i].s) && !pileLabelRe.MatchString(lines[i].s)
+	}
+	below, right := up[0] == at[0]-1, others(func(k int) bool { return up[k+1] == at[k+1]-1 })           // right below a line
+	inside := below && 4*right >= 3*last && 4*others(func(k int) bool { return parts[k] > 1 }) >= 3*last // and with empty lines between them
+	if always && !inside {
+		return 0, false, false
+	}
+	counted = counted && !(l.weak && inside) // "Place 1 (of 20)" in the middle of a paragraph begins nothing
 	alike := 4*others(func(k int) bool { return endsLike(lines[up[k+1]].s) == endsLike(lines[up[0]].s) }) >= last
 	more := others(func(k int) bool { return parts[k] > parts[last] }) == last // each has a paragraph that the last one hasn't
 	with, named := others(func(k int) bool { return long[k] > 1 }), others(func(k int) bool { return long[k] > 1 && title(up[k+1]) })
@@ -284,12 +294,15 @@ func (l textList) late(lines []textLine) (from int, late, parted bool) {
 	either := !counted && !isOrder(lines[up[0]].s)             // nothing says that the line above the first is what's to be done
 	for from = up[0]; from > 0 && !lines[from-1].blank() && !partingLine(lines[from-1].s) && lines[from-1].fence == lines[from].fence; from-- {
 	}
-	switch below := up[0] == at[0]-1; {
-	case below && 4*right >= 3*last && 4*others(func(k int) bool { return parts[k] > 1 }) >= 3*last:
+	switch {
+	case inside:
 		sure := more || names && 4*named >= 3*last
 		return from, alike && (more || either), sure && others(func(k int) bool { return parts[k] == 2 && long[k] < pileLeast }) == last
 	case below && 4*right >= 3*last: // no empty line anywhere, or towns with some points below each
 		longer := others(func(k int) bool { return long[k] > long[last] }) == last
+		if s := lines[up[0]].s; l.weak && with == last && !orderRe.MatchString(s) && !asksRe.MatchString(s) && (made[3] == "" || !strings.Contains(oneWord(strings.ToLower(s)), oneWord(made[3]))) {
+			longer = longer || others(func(k int) bool { return endsLike(lines[up[k+1]].s) == endsLike(s) }) == last // counted or not: it ends as those above the others do, and speaks of none of them
+		}
 		return from, alike && (longer || either && with == last) || names && with > 1 && with == named, false
 	case !below && 4*right <= last: // a name is a paragraph by itself
 		two := others(func(k int) bool { return parts[k] == 2 }) == last
@@ -338,6 +351,7 @@ type numberRun struct {
 	dates     bool     // its first is a day of a month
 	mixed     bool     // and it isn't the same after all of them
 	lost      bool     // some of its lines can't be told from pieces of a text
+	weak      bool     // some of its lines are (numberLine)
 	around    bool     // it went on after others like it, which stand within one of its things
 	both      []twoWay // numbers it has that would have been another one's next as well
 }
@@ -384,7 +398,11 @@ func numberLists(lines []textLine, least int) []textList {
 		if m[6] == "" && m[4] == "" && muchRe.MatchString(m[7]) {
 			continue // "- 250 g butter"
 		}
-		x := numberLine{line: i, level: len(strings.TrimSpace(m[2])), worded: m[4] != "" || m[2] != "", date: isDate(l.s)}
+		weak := onlyNoted(m) || strings.Contains(m[4], "-")
+		if weak && m[1] != "" {
+			continue // it's a piece of what stands above it
+		}
+		x := numberLine{line: i, level: len(strings.TrimSpace(m[2])), worded: m[4] != "" || m[2] != "", date: isDate(l.s), weak: weak}
 		x.n, _ = strconv.Atoi(m[5])
 		x.bare = m[2] == "" && m[3] == "" && m[4] == "" && m[6] == "" && m[7] != "" && !startsWithMark(m[7]) && !strings.Contains(l.s, m[5]+"\t") // "5 apples": only one after the other
 		x.apart = i == 0 || lines[i-1].blank()
@@ -423,10 +441,10 @@ func numberLists(lines []textLine, least int) []textList {
 			if x.apart {
 				r.apart++
 			}
-			r.mixed = r.mixed || x.next != r.word
+			r.mixed, r.weak = r.mixed || x.next != r.word, r.weak || x.weak
 			open[key] = st[:at+1]
 		case n <= 1 || len(st) == 0 && !bare:
-			r := &numberRun{lines: []int{i}, ns: []int{n}, next: n + 1, key: key, word: x.next, dates: x.date}
+			r := &numberRun{lines: []int{i}, ns: []int{n}, next: n + 1, key: key, word: x.next, dates: x.date, weak: x.weak}
 			runs, open[key] = append(runs, r), append(st, r)
 		default:
 			l := leftLine{k: k, in: topRun(st)}
@@ -440,14 +458,34 @@ func numberLists(lines []textLine, least int) []textList {
 	runs = inAnyOrder(lines, runs, all, alike, left)
 	var others []otherLine
 	for i, l := range lines {
-		if m := otherNumberRe.FindStringSubmatch(l.s); m != nil && l.fence >= 0 {
-			o := otherLine{line: i, level: len(m[1]), word: strings.ToLower(strings.TrimSpace(m[2]))}
+		m, loose := otherNumberRe.FindStringSubmatch(l.s), false
+		if m == nil && !toldOfRe.MatchString(l.s) {
+			m, loose = looseNumberRe.FindStringSubmatch(l.s), true
+		}
+		if m != nil && l.fence >= 0 {
+			before, behind, _ := strings.Cut(l.s, m[3])
+			o := otherLine{line: i, level: len(m[1]), word: oneWord(strings.ToLower(strings.TrimSpace(m[2]))), made: strings.TrimSpace(before) + firstRune(behind), loose: loose}
 			o.n, _ = strconv.Atoi(m[3])
 			others = append(others, o)
 		}
 	}
+	headed := make([]int8, len(lines)) // whether a line may be a heading is asked once: a manual has thousands of short lists
+	heads := func(i int) bool {
+		if headed[i] == 0 {
+			if headed[i] = -1; headsOthers(lines[i].s) {
+				headed[i] = 1
+			}
+		}
+		return headed[i] > 0
+	}
 	var out []textList
 	for _, r := range runs {
+		if len(r.lines) < least {
+			if strings.Split(r.key, "\x00")[3] == "" { // where they have nothing but numbers, those at either end that are made otherwise aren't found
+				continue
+			}
+			r.weak = true // it's one only with what fill takes in
+		}
 		if r.fill(lines, others, least); len(r.lines) < least {
 			continue
 		}
@@ -458,11 +496,11 @@ func numberLists(lines []textLine, least int) []textList {
 			}
 		}
 		for _, o := range runs { // or at the heading of the next one right below it: "Mains:" and 1 again
-			if i := o.lines[0] - 1; o.key == r.key && i > last && headsOthers(lines[i].s) {
+			if i := o.lines[0] - 1; o.key == r.key && i > last && heads(i) {
 				end = min(end, i)
 			}
 		}
-		l := textList{Kind: "numbers", looks: r.key, Items: thingsAt(lines[:end], r.lines, kind[r.key])}
+		l := textList{Kind: "numbers", looks: r.key, Items: thingsAt(lines[:end], r.lines, kind[r.key]), weak: r.weak, hides: r.weak && r.hides(lines)}
 		if from, is := r.unsure(); is || r.lost { // all that counts of it is where it stands
 			out = append(out, textList{Items: []textItem{{From: lines[from].from, To: l.to()}}, unsure: true})
 			continue
@@ -494,6 +532,9 @@ type numberLine struct {
 	worded         bool // "Room 201", or a heading: it's no line of a text
 	apart          bool // it stands after an empty line
 	date           bool // it's a day of a month
+	// weak: nothing but a note behind its number shows that it begins something, "Mail 1 (Mia Berg):", or its word has a hyphen. Such a line stands
+	// within things as often, "Place 1 (of 20)", so a list of them counts only where nothing speaks against it.
+	weak bool
 }
 
 // strange is whether a number above the one that's due, 15 after 6, is none that jumps but a piece of the sixth thing: "15. March
@@ -519,31 +560,51 @@ func (x numberLine) jumps(all []numberLine, alike []int, r *numberRun) bool {
 // mostApart is whether most things of a list stand after an empty line, the first left out: the request stands before that.
 func (r *numberRun) mostApart() bool { return 2*r.apart > len(r.lines)-1 }
 
-// otherNumberRe is a number at the beginning of a line with any word before it and any mark behind it: "SMS 6:", "7)", "7.Why", or a note
-// in brackets: "Mail 6 (urgent):".
-var otherNumberRe = regexp.MustCompile(`^ {0,3}(#{0,6})[ \t]*[^\p{L}\p{N}\s|#]{0,6}((?:\p{L}[\p{L}'’-]*[ .] ?){0,3}?)#?(\d{1,4})(?:[.:)\]*](?:[^\d]|$)|[ \t]+` + bracketName + `)`)
+var (
+	// otherNumberRe is a number at the beginning of a line with any word before it and any mark behind it: "SMS 6:", "7)", "7.Why", or a note
+	// in brackets: "Mail 6 (urgent):".
+	otherNumberRe = regexp.MustCompile(`^ {0,3}(#{0,6})[ \t]*[^\p{L}\p{N}\s|#]{0,6}((?:\p{L}[\p{L}'’-]*[ .] ?){0,3}?)#?(\d{1,4})(?:[.:)\]*](?:[^\d]|$)|[ \t]+` + bracketName + `)`)
+	// looseNumberRe is one behind a word, whatever follows it: "Mail 6, Mia Berg:", "Mail 6 from Mia:", "Mail 6(Mia):".
+	looseNumberRe = regexp.MustCompile(`^ {0,3}(#{0,6})[ \t]*[^\p{L}\p{N}\s|#]{0,6}((?:\p{L}[\p{L}'’-]*[ .] ?){1,3}?)#?(\d{1,4})(?:[^\d]|$)`)
+	// toldOfRe is a sentence about one of them: "Mail 12 is done already."
+	toldOfRe = regexp.MustCompile(`^[^\d]*\d+ +\p{Ll}[^:]*[.!?]$`)
+)
 
-// otherLine is a line that begins with a number, made in any way (otherNumberRe).
+// otherLine is a line that begins with a number, made in any way (otherNumberRe, looseNumberRe).
 type otherLine struct {
 	line, level, n int
-	word           string
+	word, made     string // and that word with the marks around the number
+	loose          bool   // no mark parts its number from what follows: only the list's own word shows that it's one of its things
 }
 
 // fill takes in the things whose numbers are missing in the list since they're made a little otherwise: the "SMS 6" between the mails 5
-// and 7, "7)" or "7.Why" between "6." and "8.". They stand where they should, as the others do. The sixth point in a mail is none. At either
-// end only the list's own word shows it: "Mail 9:" below "Mail 8 (Mia Berg):" would be a piece of that one, and nobody would answer it.
+// and 7, "7)" or "7.Why" between "6." and "8.", "Mail 6, Mia Berg:". They stand where they should, as the others do. The sixth point in a mail is
+// none. At either end only the list's own word shows it, or its own marks: "Mail 9:" below "Mail 8 (Mia Berg):" would be a piece of that one, and
+// nobody would answer it.
 func (r *numberRun) fill(lines []textLine, others []otherLine, least int) {
 	apart, made := r.mostApart(), strings.Split(r.key, "\x00")
-	finds := func(n, from, to int) int { // the line between those two with that number, -1 for none
+	word, marks, sorted := oneWord(made[3]), strings.TrimSpace(made[2])+firstRune(made[4]), slices.IsSorted(r.ns)
+	between := func(from, to int) (in []otherLine) { // what may be one of them there
 		at, _ := slices.BinarySearchFunc(others, from+1, func(o otherLine, line int) int { return o.line - line })
-		var in []otherLine
 		for _, o := range others[at:min(len(others), at+pileFar)] {
 			if o.line >= to {
 				break
 			}
-			if lines[o.line].fence == lines[r.lines[0]].fence && strconv.Itoa(o.level) == made[1] && (o.word == "") == (made[3] == "") {
+			if lines[o.line].fence == lines[r.lines[0]].fence && strconv.Itoa(o.level) == made[1] && (o.word == "") == (word == "") {
 				in = append(in, o)
 			}
+		}
+		return in
+	}
+	// finds is the line between those two with the number n, or the first with the list's own word and another number that may stand there,
+	// up to most; -1 for none.
+	finds := func(n, most, from, to int) (line, number int) {
+		in, inside := between(from, to), from >= 0 && to < len(lines)
+		its := func(o otherLine) bool { // with nothing but numbers a list goes on at either end with what has its marks: "10." below " 9."
+			return o.word == word && (inside || word != "" || r.weak || o.made == marks)
+		}
+		if k := slices.IndexFunc(in, its); word != "" && to == len(lines) && k >= 0 && in[k].n == n-1 && !in[k].loose && lines[in[k].line-1].blank() == apart {
+			return in[k].line, n - 1 // the last one's number is there twice
 		}
 		own, another, pieces := []int{}, -1, false
 		for k, o := range in {
@@ -552,7 +613,7 @@ func (r *numberRun) fill(lines []textLine, others []otherLine, least int) {
 			}
 			before, after := 0, 0 // the numbers of its like around it: where the list has those already, it's a piece of another one
 			for _, x := range in[:k] {
-				if x.word == o.word {
+				if x.made == o.made {
 					before = x.n
 				}
 			}
@@ -562,53 +623,125 @@ func (r *numberRun) fill(lines []textLine, others []otherLine, least int) {
 				}
 			}
 			switch piece := before == n-1 && slices.Contains(r.ns, before) || after == n+1 && slices.Contains(r.ns, after); {
-			case o.word == made[3] && piece:
+			case its(o) && piece:
 				pieces = true
-			case o.word == made[3]:
+			case its(o):
 				own = append(own, o.line)
-			case !piece && another < 0:
+			case !piece && another < 0 && !o.loose:
 				another = o.line
 			}
 		}
-		switch inside := from >= 0 && to < len(lines); {
+		switch {
 		case inside && (len(own) > 1 || len(own) == 0 && pieces):
 			r.lost = true // it's one of those, or none
-			return -1
+			return -1, 0
 		case len(own) > 0 && from < 0: // the nearest
-			return own[len(own)-1]
+			return own[len(own)-1], n
 		case len(own) > 0:
-			return own[0]
-		case inside:
-			return another
+			return own[0], n
+		case inside && another >= 0:
+			return another, n
 		}
-		return -1
+		if from < 0 { // above the first it's the nearest, with a number below its own
+			slices.Reverse(in)
+			n, most = max(0, n-pileGap), n-1
+		}
+		for _, o := range in {
+			if word == "" || !its(o) {
+				continue
+			}
+			if o.n > n && o.n <= most && !slices.Contains(r.ns, o.n) && (from < 0 || lines[o.line-1].blank() == apart) {
+				return o.line, o.n
+			}
+			break
+		}
+		return -1, 0
 	}
 	for k := 0; k+1 < len(r.ns); k++ {
-		if r.ns[k+1] <= r.ns[k]+1 {
+		n, most := r.ns[k]+1, r.ns[k+1]-1
+		if !sorted { // the tickets 1230, 1105 and 1199: it may be any other
+			n, most = -1, 9999
+		}
+		if n > most {
 			continue
 		}
-		if i := finds(r.ns[k]+1, r.lines[k], r.lines[k+1]); i >= 0 {
-			r.lines, r.ns = slices.Insert(r.lines, k+1, i), slices.Insert(r.ns, k+1, r.ns[k]+1)
+		if i, its := finds(n, most, r.lines[k], r.lines[k+1]); i >= 0 {
+			r.lines, r.ns = slices.Insert(r.lines, k+1, i), slices.Insert(r.ns, k+1, its)
 		}
 	}
-	if made[3] == "" || 2*len(r.ns) < least { // the steps of a recipe, of which a text may have thousands
+	if 2*len(r.ns) < least { // the steps of a recipe, of which a text may have thousands
 		return
+	}
+	for k := 0; k+1 < len(r.ns) && r.weak && word != ""; k++ { // "Mail 5: …" right behind "Mail 5 (Mia Berg): …": it's there twice
+		in := slices.DeleteFunc(between(r.lines[k], r.lines[k+1]), func(o otherLine) bool { return o.word != word })
+		if len(in) == 1 && in[0].n > 1 && (in[0].n == r.ns[k] || in[0].n == r.ns[k+1]) && lines[in[0].line-1].blank() == apart {
+			r.lines, r.ns = slices.Insert(r.lines, k+1, in[0].line), slices.Insert(r.ns, k+1, in[0].n)
+		}
 	}
 	for {
 		last := len(r.ns) - 1
-		i := finds(r.ns[last]+1, r.lines[last], len(lines))
+		i, its := finds(r.ns[last]+1, r.ns[last]+pileGap, r.lines[last], len(lines))
 		if i < 0 {
 			break
 		}
-		r.lines, r.ns = append(r.lines, i), append(r.ns, r.ns[last]+1)
+		r.lines, r.ns = append(r.lines, i), append(r.ns, its)
 	}
 	for r.ns[0] > 1 && r.lines[0] > 0 && lines[r.lines[0]-1].blank() == apart { // above the first of all stands the request
-		i := finds(r.ns[0]-1, -1, r.lines[0])
+		i, its := finds(r.ns[0]-1, 0, -1, r.lines[0])
 		if i < 0 {
 			break
 		}
-		r.lines, r.ns = slices.Insert(r.lines, 0, i), slices.Insert(r.ns, 0, r.ns[0]-1)
+		r.lines, r.ns = slices.Insert(r.lines, 0, i), slices.Insert(r.ns, 0, its)
 	}
+	if !r.weak || least < 2 || word == "" {
+		return
+	}
+	last := len(r.lines) - 1
+	for _, o := range others { // one that's left: "Mail 5, as I said: …" in the seventh, or "Mail 10 (Mia Berg):" below "E-Mail 9 (Ben Lund):"
+		if _, its := slices.BinarySearch(r.lines, o.line); its || o.line < r.lines[0] || o.word != word {
+			continue
+		}
+		stands := lines[o.line-1].blank() == apart
+		if o.line > r.lines[last] { // the next of its like: what's after that is another list's
+			r.lost = r.lost || stands && (o.n == r.ns[last] || o.n == r.ns[last]+1)
+			break
+		}
+		r.lost = r.lost || stands
+	}
+}
+
+// hides is whether one of its things may stand within another, or above the first, with no number that anybody could find: nobody would answer
+// that one. One with more paragraphs than any other, right before a number that's missing, may be two of them. And where each is a line, the
+// days of April go on right below those of March.
+func (r *numberRun) hides(lines []textLine) bool {
+	if first, last := r.lines[0], r.lines[len(r.lines)-1]; last-first == len(r.lines)-1 && last+1 < len(lines) && pileNumberRe.MatchString(lines[last+1].s) {
+		return true
+	}
+	most, before := 0, 0 // paragraphs of those with the next number right behind them, and of those before a missing one
+	for k := range len(r.lines) - 1 {
+		n := 0
+		for i := r.lines[k]; i < r.lines[k+1]; i++ {
+			if !lines[i].blank() && (i == 0 || lines[i-1].blank()) {
+				n++
+			}
+		}
+		if r.ns[k+1] > r.ns[k]+1 {
+			before = max(before, n)
+		} else {
+			most = max(most, n)
+		}
+	}
+	return r.ns[0] == 2 || r.mostApart() && most > 0 && before > most
+}
+
+func firstRune(s string) string {
+	_, n := utf8.DecodeRuneInString(s)
+	return s[:n]
+}
+
+// oneWord is the word before a number, where people write it in several ways: "E-Mail", "Email" and "Mail" are one.
+func oneWord(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "-", ""), "email", "mail")
 }
 
 // headsOthers is whether a line may be the heading of those after it: a few words with a colon behind them, or in bold.
@@ -627,6 +760,14 @@ func topRun(st []*numberRun) *numberRun {
 	return st[len(st)-1]
 }
 
+// numbers is those of a list, none when there is none.
+func (r *numberRun) numbers() []int {
+	if r == nil {
+		return nil
+	}
+	return r.ns
+}
+
 // leftLine is a line of a list's make that it had no place for: its number is another than the one that's due.
 type leftLine struct {
 	k      int        // in all lines with numbers
@@ -640,9 +781,20 @@ type leftLine struct {
 // in no order: when they have a word before their numbers, "Ticket 1230", "Ticket 1199", or when nothing else stands between
 // them. Else nobody can say whose they are, and there's no list there (unsure).
 func inAnyOrder(lines []textLine, runs []*numberRun, all []numberLine, alike map[string][]int, left []leftLine) (out []*numberRun) {
+	var orders []int // the lines that say what's to be done
+	for i, l := range lines {
+		if len(left) > 0 && isOrder(l.s) {
+			orders = append(orders, i)
+		}
+	}
 	odd := map[string]bool{}
 	for _, l := range left {
 		x := all[l.k]
+		if _, has := slices.BinarySearch(l.in.numbers(), x.n); has {
+			if k, _ := slices.BinarySearch(orders, l.in.lines[len(l.in.lines)-1]); k < len(orders) && orders[k] < x.line {
+				continue // "Mail 3: he's a friend of mine", below what's to be done: it's said of the third
+			}
+		}
 		odd[x.key] = odd[x.key] || !x.bare && !(l.far && !x.worded && (l.unlike || l.in.lines[len(l.in.lines)-1] > x.line))
 	}
 	done := map[string]bool{}
@@ -657,14 +809,18 @@ func inAnyOrder(lines []textLine, runs []*numberRun, all []numberLine, alike map
 		done[r.key] = true
 		one, seen, only := &numberRun{key: r.key}, map[int]bool{}, true
 		for i, k := range alike[r.key] {
-			one.lines, one.ns = append(one.lines, all[k].line), append(one.ns, all[k].n)
-			seen[all[k].n] = true
+			one.lines, one.ns, one.weak = append(one.lines, all[k].line), append(one.ns, all[k].n), one.weak || all[k].weak
+			if seen[all[k].n] = true; i > 0 && all[k].apart {
+				one.apart++
+			}
 			for j := one.lines[max(0, i-1)] + 1; j < one.lines[i]; j++ {
 				only = only && lines[j].blank()
 			}
 		}
 		one.next = one.ns[len(one.ns)-1] + 1
-		one.lost = 10*len(seen) < 8*len(one.ns) || !only && !all[alike[r.key][0]].worded
+		if one.lost = 10*len(seen) < 8*len(one.ns) || !only && !all[alike[r.key][0]].worded; one.lost && one.weak {
+			continue // "Room 12 (sea view)" in each of them, and something else shows the things
+		}
 		out = append(out, one)
 	}
 	return out
@@ -683,6 +839,12 @@ const bracketName = `(?:\(((?:[^()]|\([^()]*\))+)\)|\[((?:[^\[\]]|\[[^\[\]]*\])+
 
 // namedRe is that behind a thing's number: "Email 1 (Mia Berg): Hi, …". In "In 2024 (the first good year) we …" the sentence goes on.
 var namedRe = regexp.MustCompile(`^` + bracketName)
+
+// onlyNoted is whether nothing but such a note parts a number from its words, "Mail 1 (Mia Berg): Hi": not the full stop in "1. (Mia Berg)". m is
+// what pileNumberRe finds.
+func onlyNoted(m []string) bool {
+	return m[2]+m[6] == "" && (m[4] != "" || m[3] == "") && namedRe.MatchString(m[7])
+}
 
 // personName is what somebody is called, each word with a capital: "Mia Berg", also "Anna van der Berg" and "Dr. Lena Roth".
 const personName = `\p{Lu}[\p{L}'’.-]*(?: (?:(?:van|von|de|der|den|del|della|di|da|do|dos|das|du|la|le|el|al|bin|ten|ter|zu|y|e|af|av) ){0,2}\p{Lu}[\p{L}'’.-]*){0,3}`
