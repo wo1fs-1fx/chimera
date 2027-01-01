@@ -95,8 +95,8 @@ var (
 // saying that it took place. A model "released since September" has a day, too, and is none.
 //
 // Where that's in doubt they're things, as every table was before: whoever reads about one is sent to what they passed over, and nobody looks for a
-// museum with the year it opened in the search. Of 25 plans for tables of things a first version of this had taken 11 for events on Jan 1 2027,
-// films about the Vietnam War among them.
+// museum with the year it opened in the search. Of 42 tables of things that a model planned on Jan 1 2027 a first version of this took 15 for
+// events, like films about the Vietnam War, and this one none. Of 29 for events it misses five: World Cups, Olympic Games, and the like.
 func (p *tablePlan) happen() bool {
 	what := eventHead(p.One)
 	if anEvent(what, eventWords) || endsAsEvent(what) || heatWaveRe.MatchString(p.One) || anEvent(eventHead(rowSubject(p.Row)), eventWords) {
