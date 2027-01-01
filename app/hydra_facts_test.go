@@ -41,10 +41,9 @@ type factsBench struct {
 
 // factsUse is a prompt that a computer had for a list.
 type factsUse struct {
-	list     int
-	on       string
-	phase    string
-	from, to time.Time
+	list             int
+	on, phase, title string
+	from, to         time.Time
 }
 
 // newFactsBench has this computer and two others, unless others are named.
@@ -71,7 +70,7 @@ func newFactsBench(t *testing.T, others ...string) *factsBench {
 			from := time.Now()
 			defer func() {
 				b.mu.Lock()
-				b.uses = append(b.uses, factsUse{list, on.name, q.Phase, from, time.Now()})
+				b.uses = append(b.uses, factsUse{list, on.name, q.Phase, q.Title, from, time.Now()})
 				b.mu.Unlock()
 			}()
 			if b.hook != nil {
@@ -273,10 +272,17 @@ func TestFactsAreLookedUpWhileOneComputerBuilds(t *testing.T) {
 		t.Errorf("the note: %s", got)
 	}
 
-	// The plan was this computer's, and nothing after it. The list's chat shows only through the reply.
+	// The plan was this computer's, and nothing after it. Nobody wrote sentences over a table that nobody reads, and what goes out in a search may be what
+	// the list asks for. The list's chat shows only through the reply.
+	if !strings.Contains(f.web.goal, parksPage) || !strings.Contains(f.web.goal, parkMessage) {
+		t.Errorf("what may be searched for: %q", f.web.goal)
+	}
 	for _, u := range b.used() {
-		if (u.on == "Studio") != (u.phase == "columns" && u.from.Equal(b.used()[0].from)) {
-			t.Errorf("%s was at %s", u.on, u.phase)
+		if u.phase == "page" {
+			t.Errorf("%s was at %q", u.on, u.title)
+		}
+		if (u.on == "Studio") != (u.title == "What goes into the table") {
+			t.Errorf("%s was at %q", u.on, u.title)
 		}
 	}
 	waitFor(t, "the end of its table", func() bool { return !b.a.hydraLeads(f.chats()[0]) })
@@ -320,6 +326,11 @@ func TestFactsNeedOthersAndAPage(t *testing.T) {
 		"the message goes on from a talk": {parksPage, 1, parksAsked, both, func(s *Session, _ *chatReq) {
 			s.Messages = append([]SessionMessage{{Role: "user", Content: "Which parks are there?"}, {Role: "assistant", Content: "Many."}}, s.Messages...)
 		}},
+		"a list of the person's own goes with it": {parksPage, 2, parksAsked, both, func(s *Session, _ *chatReq) {
+			s.Messages[0].AttachedIn = chatFolderWith(b.t, map[string]string{"mine.txt": "- Elk Canyon\n- Cedar Ridge\n- Gull Point\n- Pine Hollow\n- Red Canyon\n- Moose Bay\n- Fern Falls\n- Reed Lake\n- Tide Flats\n"})
+			s.Messages[0].Attached = []AttachedFile{{Path: "mine.txt", Name: "mine.txt", Bytes: 60}}
+		}},
+		"it's one small thing":        {"Make a map of volcanoes", 0, parksAsked, both, nil},
 		"nothing is shown or played":  {"Write a long letter to Anna Keller about all national parks in Norland and Westland, with their real size and the year they were founded.", 1, parksAsked, both, nil},
 		"all of it is to be one file": {"Baue eine interaktive Karte aller Nationalparks in Norland und Westland mit ihrer echten Größe und dem Gründungsjahr, alles in einer Datei.", 1, parksAsked, both, nil},
 		"its model names no list":     {parksPage, 2, `{"builds": "a page with a map", "words": "", "lists": []}`, both, nil},
@@ -336,8 +347,12 @@ func TestFactsNeedOthersAndAPage(t *testing.T) {
 		if f := b.takes(gen, req); f != nil {
 			t.Errorf("%s, and something is looked up", name)
 		}
-		if asked, _, _ := b.o.got(); len(asked) != x.asked {
+		asked, _, _ := b.o.got()
+		if len(asked) != x.asked {
 			t.Errorf("%s: its model was asked %d things", name, len(asked))
+		}
+		if what := slices.ContainsFunc(asked, func(r map[string]any) bool { return strings.Contains(lastOf(r), "Say what they should look up.") }); what != (x.answer != parksAsked) {
+			t.Errorf("%s: it was asked what should be looked up: %v", name, what)
 		}
 		if s, _ := b.a.sessions.Get(gen.sessionID); strings.Contains(gen.hydra, "other computers look up") || s.Folder != "" && name != "the chat has files" || len(b.used()) > 0 {
 			t.Errorf("%s: it says %q, its folder is %q, and %d prompts went out", name, gen.hydra, s.Folder, len(b.used()))
@@ -349,6 +364,9 @@ func TestFactsNeedOthersAndAPage(t *testing.T) {
 	b.o.next(toolsSay(fromOneHand), toolsSay(parksAsked))
 	if f := b.takes(gen, req); f != nil {
 		t.Error("the web is off in Settings, and something is looked up")
+	}
+	if asked, _, _ := b.o.got(); len(asked) != 1 {
+		t.Errorf("the web is off in Settings, and its model was asked %d things", len(asked))
 	}
 	b.a.updateConfig(func(c *Config) { c.WebOff = false })
 
@@ -407,6 +425,13 @@ func TestTheQuestionForFacts(t *testing.T) {
 func TestTwoListsShareTheComputers(t *testing.T) {
 	b := newFactsBench(t, "Desk", "Attic", "Shed", "Loft")
 	lets := b.holdRows(2)
+	holds := b.hook
+	b.hook = func(ctx context.Context, list int, on hydraLane, q hydraPrompt) (string, error, bool) {
+		if list == 2 && q.Title == "What goes into the table" { // the first list goes on while the second one is still being planned
+			_ = takes(ctx, 80*time.Millisecond)
+		}
+		return holds(ctx, list, on, q)
+	}
 	_, f := b.begins(bothAsked)
 	begun := time.Now()
 	if len(f.lists) != 2 || f.lists[1].key != "reserves" || !strings.Contains(f.line(), "\n- FACTS.parks.rows.") || !strings.Contains(f.line(), "\n- FACTS.reserves.rows.") {
@@ -426,11 +451,11 @@ func TestTwoListsShareTheComputers(t *testing.T) {
 	by, shared := map[int]map[string]bool{1: {}, 2: {}}, 0
 	uses := b.used()
 	for i, u := range uses {
-		if u.from.Before(over) && u.from.After(begun) {
+		if u.from.Before(over) && u.title != "What goes into the table" {
 			by[u.list][u.on] = true
 		}
-		if u.on == "Studio" && u.from.After(begun) {
-			t.Errorf("this computer was at %s for list %d while the page was being built", u.phase, u.list)
+		if u.on == "Studio" && (u.from.After(begun) || u.title != "What goes into the table") {
+			t.Errorf("this computer was at %q for list %d", u.title, u.list)
 		}
 		for _, o := range uses[:i] {
 			if o.on == u.on && o.list != u.list && o.from.Before(u.to) && u.from.Before(o.to) {
@@ -465,25 +490,36 @@ func TestTwoListsShareTheComputers(t *testing.T) {
 // With only one other computer they go one after the other, the one that's needed most first, and each has its share of the time.
 func TestTwoListsOneAfterTheOther(t *testing.T) {
 	b := newFactsBench(t, "Desk")
-	_, f := b.begins(bothAsked)
-	f.wait(t.Context())
-	var last, first time.Time
-	for _, u := range b.used() {
-		if u.phase == "columns" {
-			continue
+	for _, helps := range []bool{true, false} { // an engine has this computer to itself, and then it doesn't help to plan either
+		if !helps {
+			b.lanes = b.lanes[1:]
 		}
-		if u.list == 1 && u.to.After(last) {
-			last = u.to
+		_, f := b.begins(bothAsked)
+		f.wait(t.Context())
+		var last, first time.Time
+		uses := b.used()
+		for i, u := range uses {
+			for _, o := range uses[:i] {
+				if o.on == u.on && o.list != u.list && o.from.Before(u.to) && u.from.Before(o.to) {
+					t.Errorf("%s was at both lists at once: %s and %s", u.on, o.phase, u.phase)
+				}
+			}
+			if u.phase == "columns" {
+				continue
+			}
+			if u.list == 1 && u.to.After(last) {
+				last = u.to
+			}
+			if u.list == 2 && (first.IsZero() || u.from.Before(first)) {
+				first = u.from
+			}
 		}
-		if u.list == 2 && (first.IsZero() || u.from.Before(first)) {
-			first = u.from
+		if last.IsZero() || first.Before(last) {
+			t.Errorf("the second one began %v before the first was over", last.Sub(first))
 		}
-	}
-	if last.IsZero() || first.Before(last) {
-		t.Errorf("the second one began %v before the first was over", last.Sub(first))
-	}
-	if got := b.file(f, "reserves"); len(got.Rows) != 5 {
-		t.Errorf("the second has %d rows", len(got.Rows))
+		if got := b.file(f, "reserves"); len(got.Rows) != 5 {
+			t.Errorf("the second has %d rows", len(got.Rows))
+		}
 	}
 	// Who gets how long: what's left, less what comes behind the rows, and half of it where the other one waits for the same computer.
 	g := &hydraFacts{g: b.a.gens, until: time.Now().Add(20 * time.Minute), has: map[string]*factsList{}, out: map[string]int{}}
@@ -496,6 +532,44 @@ func TestTwoListsOneAfterTheOther(t *testing.T) {
 	if d := one.time(); d < 18*time.Minute || d > 20*time.Minute-tableSaysTime {
 		t.Errorf("with a computer each it has %v", d)
 	}
+	l := b.a.newHydraLead("x", chatReq{}, "parks")
+	own := l.newTable(&tablePlan{}).time
+	if l.waits = one; own != tableTime(len(l.lanes()), false) || l.newTable(&tablePlan{}).time > 20*time.Minute-tableSaysTime || l.newTable(&tablePlan{}).time < 18*time.Minute {
+		t.Errorf("a table has %v of its own, and with a page waiting %v", own, l.newTable(&tablePlan{}).time)
+	}
+}
+
+// A list is looked up as the reply's chat is: with its model, by whom it lets, and with the person's notes only where the chat has them.
+func TestFactsGoByTheReplysChat(t *testing.T) {
+	b := newFactsBench(t)
+	for _, closed := range []bool{false, true} {
+		gen, req := b.reply(parksPage, func(s *Session, req *chatReq) { s.NoNotes, req.Private, req.Better = closed, closed, true })
+		b.o.next(toolsSay(fromOneHand), toolsSay(parksAsked))
+		f := b.takes(gen, req)
+		if l := f.lists[0].l; l.noNote != closed || l.req.Private != closed || l.req.Model != "eyes:12b" || !l.req.Here || l.req.Better || l.noWeb {
+			t.Errorf("closed %v: %+v, no notes %v", closed, l.req, l.noNote)
+		}
+	}
+	// Stop that comes at the last moment, when it's known what comes: then nobody takes it, and it ends.
+	var gen *generation
+	b.hook = func(_ context.Context, _ int, _ hydraLane, q hydraPrompt) (string, error, bool) {
+		if q.Title == "What goes into the table" {
+			gen.mu.Lock()
+			gen.cancelled = true
+			gen.mu.Unlock()
+		}
+		return "", nil, false
+	}
+	gen, req := b.reply(parksPage, nil)
+	b.o.next(toolsSay(fromOneHand), toolsSay(parksAsked))
+	if f := b.takes(gen, req); f != nil {
+		t.Error("a reply that was stopped has facts")
+	}
+	for _, c := range b.a.sessions.ListAll() {
+		if c.StepOf == gen.sessionID && b.a.hydraLeads(c.ID) {
+			t.Error("they're still being looked up")
+		}
+	}
 }
 
 // A computer that's at a picture for the reply is left to that, as long as somebody else can look things up. And one that leaves goes to nobody.
@@ -503,12 +577,12 @@ func TestWhoLooksThingsUpMeanwhile(t *testing.T) {
 	b := newFactsBench(t)
 	gen := &generation{}
 	gen.helpers.makers = []makerNow{{On: "Desk", Doing: nowDrawing}, {On: "Attic"}}
-	f := &hydraFacts{g: b.a.gens, gen: gen, has: map[string]*factsList{}, out: map[string]int{}, begun: true}
+	f := &hydraFacts{g: b.a.gens, gen: gen, has: map[string]*factsList{}, out: map[string]int{}}
 	x := &factsList{f: f, planned: true, who: map[string]int{}}
 	x.l = b.a.newHydraLead("x", chatReq{}, "parks")
 	f.lists = []*factsList{x}
 	who := func() (names []string) {
-		for _, on := range x.share(f.free(b.lanes)) {
+		for _, on := range f.free(x.share(b.lanes)) {
 			names = append(names, on.name)
 		}
 		return names
@@ -533,6 +607,90 @@ func TestWhoLooksThingsUpMeanwhile(t *testing.T) {
 	if who(); f.has["desk"] != nil || x.takes(desk) {
 		t.Error("it's gone, and has a list all the same")
 	}
+
+	// Two lists, and the only computer of one is at a picture: it keeps that one, since nobody else is there for it. When it leaves, the list gets one of the
+	// other's as soon as that has nothing to do.
+	on := func(names ...string) (all []hydraLane) {
+		for _, n := range names {
+			all = append(all, hydraLane{device: n, name: n})
+		}
+		return all
+	}
+	y := &factsList{f: f, l: x.l, planned: true, who: map[string]int{}}
+	f.lists, f.has = append(f.lists, y), map[string]*factsList{"a": x, "b": y, "c": x}
+	gen.helpers.makers = []makerNow{{On: "b", Doing: nowDrawing}, {On: "a", Doing: nowDrawing}}
+	names := func(l *factsList, there []hydraLane) (out []string) {
+		for _, on := range f.free(l.share(there)) {
+			out = append(out, on.name)
+		}
+		return out
+	}
+	if a, b := names(x, on("a", "b", "c")), names(y, on("a", "b", "c")); !slices.Equal(a, []string{"c"}) || !slices.Equal(b, []string{"b"}) {
+		t.Errorf("while both draw, one list has %v and the other %v", a, b)
+	}
+	gen.helpers.makers = nil
+	a, c := on("a")[0], on("c")[0]
+	if !x.takes(a) || !x.takes(c) {
+		t.Fatal("they take nothing")
+	}
+	there := on("a", "c") // b leaves
+	names(y, there)
+	if got := names(y, there); got != nil {
+		t.Errorf("it got %v, which is still at the other list", got)
+	}
+	x.gives(c)
+	if got, left := names(y, there), names(x, there); !slices.Equal(got, []string{"c"}) || !slices.Equal(left, []string{"a"}) {
+		t.Errorf("then it has %v, and the other %v", got, left)
+	}
+}
+
+// A list that has its columns waits for the other one's computer before its table goes on, or its time would run while nobody reads for it.
+func TestAListWaitsForItsTurn(t *testing.T) {
+	b := newFactsBench(t, "Desk")
+	b.lanes = b.lanes[1:] // (an engine has this computer to itself)
+	f := &hydraFacts{g: b.a.gens, gen: &generation{}, began: time.Now(), until: time.Now().Add(time.Minute), has: map[string]*factsList{}, out: map[string]int{}, folder: func() (string, error) { return t.TempDir(), nil }}
+	list := func(key string) *factsList {
+		x := &factsList{f: f, key: key, name: key, ready: make(chan struct{}), done: make(chan struct{}), who: map[string]int{}}
+		x.l = b.a.newHydraLead(key, chatReq{}, key)
+		there := x.l.lanes
+		x.l.lanes = func() []hydraLane { return f.free(x.share(there())) }
+		f.lists = append(f.lists, x)
+		return x
+	}
+	one, two := list("one"), list("two")
+	p, _ := readTablePlan(parkPlan, parkMessage)
+	first, came := make(chan bool), make(chan bool)
+	go func() { one.plans(p); close(first) }()
+	<-one.ready
+	select { // the one computer is for whoever has no columns yet
+	case <-first:
+		t.Error("it goes on, and the other one can't be planned")
+	case <-time.After(60 * time.Millisecond):
+	}
+	go func() { two.plans(p); close(came) }()
+	<-first
+	select {
+	case <-came:
+		t.Error("it goes on without a computer")
+	case <-time.After(60 * time.Millisecond):
+	}
+	if n := f.now(); n[0].State != "working" || n[1].State != "waiting" {
+		t.Errorf("meanwhile: %+v", n)
+	}
+	one.ends(hydraEnd{Why: "There's no table: nothing was found that belongs in it."})
+	select {
+	case <-came:
+	case <-time.After(5 * time.Second):
+		t.Error("its turn never comes")
+	}
+	if n := f.now(); n[0].State != "nothing" || n[0].Says != "nothing was found that belongs in it" || n[1].State != "working" {
+		t.Errorf("then: %+v", n)
+	}
+	// Whoever is stopped while it waits goes on to its end at once.
+	three := list("three")
+	three.planned = true // (and doesn't take the computer first)
+	go func() { <-three.ready; three.l.stop() }()
+	three.plans(p)
 }
 
 // Stop ends it at once, and what's there stays in the file. Stop while the columns are being said, or nobody who can say them: then there was nothing.
@@ -576,28 +734,70 @@ func TestFactsEndWithTheirReply(t *testing.T) {
 		t.Error("it was written after its end")
 	}
 
-	// Stop while somebody still says what goes into it.
-	begun := make(chan bool, 1)
-	b.hook = func(ctx context.Context, list int, _ hydraLane, q hydraPrompt) (string, error, bool) {
-		begun <- true
-		<-ctx.Done()
-		return "", ctx.Err(), true
+	// Stop while somebody still says what goes into them, into both or only the second one.
+	for _, from := range []int{1, 2} {
+		begun := make(chan bool, 9)
+		b.hook = func(ctx context.Context, list int, _ hydraLane, q hydraPrompt) (string, error, bool) {
+			if list < from || q.Title != "What goes into the table" {
+				return "", nil, false
+			}
+			begun <- true
+			<-ctx.Done()
+			return "", ctx.Err(), true
+		}
+		gen, req := b.reply(parksPage, nil)
+		b.o.next(toolsSay(fromOneHand), toolsSay(bothAsked))
+		file := ""
+		go func() {
+			if <-begun; from == 2 {
+				waitFor(t, "the first one's columns", func() bool {
+					s, _ := b.a.sessions.Get(gen.sessionID)
+					if file = filepath.Join(s.Folder, "facts.js"); s.Folder == "" {
+						return false
+					}
+					_, err := os.Stat(file)
+					return err == nil
+				})
+			}
+			_ = b.a.gens.Cancel(gen.id)
+		}()
+		at = time.Now()
+		if f = b.takes(gen, req); f != nil || time.Since(at) > 3*time.Second || gen.hydra != "" {
+			t.Errorf("stopped, and after %v there's %v, %q", time.Since(at), f, gen.hydra)
+		}
+		waitFor(t, "the lists' chats to be gone", func() bool {
+			return !slices.ContainsFunc(b.a.sessions.ListAll(), func(c SessionSummary) bool { return c.StepOf == gen.sessionID })
+		})
+		if s, _ := b.a.sessions.Get(gen.sessionID); from == 1 && s.Folder != "" {
+			t.Errorf("the chat got a folder for nothing: %s", s.Folder)
+		}
+		if _, err := os.Stat(file); from == 2 && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the file is left: %v", err)
+		}
 	}
-	gen, req := b.reply(parksPage, nil)
-	b.o.next(toolsSay(fromOneHand), toolsSay(parksAsked))
-	go func() {
-		<-begun
-		_ = b.a.gens.Cancel(gen.id)
-	}()
-	at = time.Now()
-	if f = b.takes(gen, req); f != nil || time.Since(at) > 3*time.Second || gen.hydra != "" {
-		t.Errorf("stopped, and after %v there's %v, %q", time.Since(at), f, gen.hydra)
+}
+
+// Written again the reply gets its facts again, in the folder that was made for it the first time. The older file stays as it was.
+func TestFactsForAReplyWrittenAgain(t *testing.T) {
+	b := newFactsBench(t)
+	_, f := b.begins(parksAsked)
+	f.wait(t.Context())
+	f.ends()
+	was := b.file(f, "parks").Text
+	gen, req := b.reply(parksPage, func(s *Session, _ *chatReq) { s.Folder = f.home() })
+	b.o.next(toolsSay(parksAsked)) // (that one computer does it is clear: the chat has files)
+	again := b.takes(gen, req)
+	if again == nil {
+		t.Fatal("nothing is looked up the second time")
 	}
-	waitFor(t, "the list's chat to be gone", func() bool {
-		return !slices.ContainsFunc(b.a.sessions.ListAll(), func(c SessionSummary) bool { return c.StepOf == gen.sessionID })
-	})
-	if s, _ := b.a.sessions.Get(gen.sessionID); s.Folder != "" {
-		t.Errorf("the chat got a folder for nothing: %s", s.Folder)
+	again.wait(t.Context())
+	if got := b.file(again, "parks"); again.home() != f.home() || again.file != "facts-2.js" || len(got.Rows) != 5 || b.file(f, "parks").Text != was {
+		t.Errorf("the second time it's %s in %s", again.file, again.home())
+	}
+	for _, folder := range []string{"", "/Users/alex/Projects/Parks on a map", filepath.Join(filepath.Dir(f.home()), "Another chat")} {
+		if itsOwnFolder(&Session{Title: "Parks on a map", Folder: folder}) {
+			t.Errorf("%q was made for it", folder)
+		}
 	}
 }
 
@@ -680,31 +880,19 @@ func TestFactsThatNobodyFinds(t *testing.T) {
 	}
 }
 
-// For a page that waits the table keeps its columns, isn't planned twice, and nobody writes sentences over it.
+// A table of the person's own is planned once more where hardly anything belongs in it. With a page waiting it isn't: that's being written for its columns.
 func TestATableThatAPageWaitsFor(t *testing.T) {
 	newTableWorld(t)
-	twice := strings.Replace(parkPlan, `{"name": "Founded"`, `{"name": "Area", "asked": "", "kind": "number", "unit": "km²", "counts": "all of its area", "look": ["area"]}, {"name": "Founded"`, 1) // one thing in two columns
-	twice = strings.ReplaceAll(twice, `"asked": "their size"`, `"asked": ""`)
-	twice = strings.ReplaceAll(strings.ReplaceAll(twice, `"asked": "the year they were founded"`, `"asked": ""`), `"asked": "how many people come a year"`, `"asked": ""`)
 	for _, waits := range []bool{false, true} {
 		l, m := tableLead(t)
-		plans, says := 0, 0
-		var planned, read []string // what came first
+		plans := 0
 		m.hook = func(_ context.Context, _ hydraLane, q hydraPrompt) (string, error, bool) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			switch {
-			case q.Title == "What goes into the table":
+			if q.Title == "What goes into the table" {
 				plans++
-				return twice, nil, true
-			case q.Phase == "page":
-				says++
-			case q.Phase == "rows" && !strings.HasPrefix(q.Title, "Whether"):
-				read = append(read, q.Title)
-				if len(read) > 1 { // all but one don't belong, as it turns out
-					return "", nil, false
-				}
-			case strings.HasPrefix(q.Title, "Which belong") && plans == 1:
+			}
+			if strings.HasPrefix(q.Title, "Which belong") && plans == 1 {
 				var out []string
 				for i := range 24 {
 					out = append(out, fmt.Sprintf("%d: OUT", i+1))
@@ -720,26 +908,13 @@ func TestATableThatAPageWaitsFor(t *testing.T) {
 			l.waits = x
 		}
 		end := l.aTable()
-		if waits {
-			if plans != 1 || says != 0 {
-				t.Errorf("%d plans and %d times sentences for a page that's being written", plans, says)
-			}
-			select {
-			case <-x.ready:
-			default:
-				t.Error("nobody told the page its columns")
-			}
-			if len(x.cols) != 4 || x.cols[1].key != "area" {
-				t.Errorf("the columns: %+v", x.cols)
-			}
-		} else if plans != 2 || says == 0 || len(x.cols) != 0 {
-			t.Errorf("the person's own table: %d plans, %d times sentences: %+v", plans, says, end)
+		if plans != map[bool]int{true: 1, false: 2}[waits] || len(x.cols) != map[bool]int{true: 3, false: 0}[waits] {
+			t.Errorf("a page waits: %v, and after %d plans it knows %d columns: %+v", waits, plans, len(x.cols), end)
 		}
-		_ = planned
 	}
 }
 
-// The rows of a list that came whole, with one thing in two columns.
+// Nor is a column taken out that says the same as another one.
 func TestAPageKeepsItsColumns(t *testing.T) {
 	c := func(kind, name, unit string) *tableColumn { return aColumn(kind, name, unit) }
 	p := &tablePlan{One: "tower", Row: "Each row is one tower.", order: -1, rank: -1, Columns: []*tableColumn{c(tableNumber, "Height", "m"), c(tableNumber, "Tallness", "m")}}
@@ -911,7 +1086,7 @@ func TestTheFactsFileOfSomebodyElse(t *testing.T) {
 	}
 	x.over = true
 	ts := &toolSet{app: b.a, folder: dir}
-	if words, _ := f.back(ts); !strings.Contains(words, "\nSomebody else has changed `facts-2.js` meanwhile, so these rows aren't in it as they were found last. Put them in with edit_file, each into its list:\nparks: {\"name\": \"Elk\", \"size\": 3}\n") || ts.wrote["facts-2.js"] != "" {
+	if words, _ := f.back(ts); !strings.Contains(words, "\nThe file was changed while more was still being looked up, so these rows aren't in it as they were found last. Put them in with edit_file, each into its list:\nparks: {\"name\": \"Elk\", \"size\": 3}\n") || ts.wrote["facts-2.js"] != "" {
 		t.Errorf("it's told: %s, and has written %v", words, ts.wrote)
 	}
 	// Gone altogether, it's written again, as long as it's going.
@@ -1005,6 +1180,42 @@ func TestAPageIsHeldAgainstItsFacts(t *testing.T) {
 			t.Errorf("%s: the note: %s", name, got)
 		}
 	}
+}
+
+// In a real browser: the page reads the file without rows and with them, also as the tries open it, and its own "const FACTS" beside it does no harm.
+func TestAPageReadsItsFacts(t *testing.T) {
+	if chromePath() == "" {
+		t.Skip("no Chrome here")
+	}
+	b := newFactsBench(t)
+	lets := b.holdRows()
+	_, f := b.begins(parksAsked)
+	pageRound(t, f.home(), "index.html", `<!doctype html><html lang="en"><head><title>Parks</title><script src="facts.js"></script></head><body><h1>Parks</h1><p id="n"></p><ul id="all"></ul><button id="by">Sort by size</button><script>
+const FACTS = window.FACTS, all = document.getElementById("all");
+const show = (rows) => { all.replaceChildren(...rows.map((p) => { const li = document.createElement("li"); li.textContent = p.name + ": " + (p.size ?? "not found") + " km²"; return li; })); };
+document.getElementById("n").textContent = FACTS.parks.rows.length + " parks, " + FACTS.parks.fields.size;
+document.getElementById("by").addEventListener("click", () => { show([...FACTS.parks.rows].sort((a, b) => (b.size ?? 0) - (a.size ?? 0))); document.getElementById("by").textContent = "Sorted"; });
+show(FACTS.parks.rows);
+</script></body></html>`)
+	opens := func(says ...string) {
+		t.Helper()
+		ts := &toolSet{app: b.a, folder: f.home(), set: toolSetFacts, webBefore: true}
+		res, _, bad := toolCall(t, ts, "check_page", `{"path":"index.html"}`)
+		for _, s := range says {
+			if bad || !strings.Contains(res, s) {
+				t.Errorf("opened, it doesn't say %q: %s", s, res)
+			}
+		}
+		page, err := triedPageAt(f.home(), "index.html", true)
+		must(t, err)
+		if r := tryPage(t.Context(), page, nil); r.Why != "" || len(r.Faults) > 0 || len(r.Used) == 0 {
+			t.Errorf("tried out: %q, %d faults, used %v", r.Why, len(r.Faults), r.Used)
+		}
+	}
+	opens("0 parks, Size (km²)")
+	lets()
+	f.wait(t.Context())
+	opens("5 parks, Size (km²)", "Cedar Ridge National Park: 593.26 km²")
 }
 
 // The page isn't given to the person before all of it is there. Stop ends the waiting, and a reply without a page doesn't wait.

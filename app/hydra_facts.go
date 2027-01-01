@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -143,7 +145,6 @@ type hydraFacts struct {
 	mu    sync.Mutex
 	has   map[string]*factsList // whose each computer is now, by its id,
 	out   map[string]int        // and how many prompts it has there
-	begun bool                  // the page is being built: this computer is for that alone from here on
 	late  bool                  // the time was up before all of it was there
 	shut  bool                  // nothing goes into the file any more
 	heard bool                  // the model that builds has been told that all of it is there,
@@ -200,11 +201,21 @@ func (l *hydraLead) others() []hydraLane {
 // its tools, and hears with them of what has come. The message has to stand by itself, since only such were tried: what "these cities" are
 // only the chat before it says.
 func (l *hydraLead) mayLookUp(gen *generation, s *Session) bool {
-	kit := kitOf(s.Start)
+	kit, now := kitOf(s.Start), *s
+	if itsOwnFolder(s) { // a reply that's written again has the one that was made for it, and nobody has put anything there
+		now.Folder = ""
+	}
 	return (gen.tools != nil || l.onEngine()) && kit.set >= toolSetFacts && kit.has("write_file") &&
 		!l.req.NoWeb && !s.NoWeb && l.app.webOn() &&
 		l.before == "" && mayBeMore(l.goal) && factsShownRe.MatchString(l.goal) && !factsFileRe.MatchString(l.goal) &&
-		l.fromOneHand(gen, s) == "" && l.filed == "" && len(l.others()) > 0
+		l.fromOneHand(gen, &now) == "" && l.filed == "" && len(l.others()) > 0
+}
+
+// itsOwnFolder is whether a chat's folder is the one that Chimera made for it (NewFolder), and not one that the person picked.
+func itsOwnFolder(s *Session) bool {
+	home, err := os.UserHomeDir()
+	in := filepath.Dir(s.Folder)
+	return err == nil && (in == filepath.Join(home, "Documents", "Chimera") || in == filepath.Join(home, "Chimera")) && strings.HasPrefix(filepath.Base(s.Folder), folderNameFrom(s.Title))
 }
 
 // looksUp has the other computers look up what the page needs that a message asks for. It comes back once their columns are known, when the page can be
@@ -279,7 +290,7 @@ func (x *factsList) begins(lead *hydraLead, s *Session) error {
 	l := a.newHydraLead(chat.ID, chatReq{Model: lead.req.Model, Target: lead.req.Target, Here: lead.req.Here, Private: lead.req.Private}, x.ask)
 	l.waits, l.web, l.noNote, l.began = x, f.web, s.NoNotes, x.began
 	there, send := l.lanes, l.send
-	l.lanes = func() []hydraLane { return x.share(f.free(there())) }
+	l.lanes = func() []hydraLane { return f.free(x.share(there())) }
 	l.send = func(ctx context.Context, on hydraLane, q hydraPrompt) (hydraSaid, error) {
 		if !x.takes(on) {
 			return hydraSaid{Chat: q.Chat}, errHydraAway // it works for the other list now
@@ -313,12 +324,9 @@ func (x *factsList) begins(lead *hydraLead, s *Session) error {
 	return nil
 }
 
-// pageBegins gives this computer back to the page, which is written from here on, and gives up the lists whose columns nobody could say yet. false: that's
-// all of them. (One that's over already counts: its model hears with its first tool's result what came of it.)
+// pageBegins gives up the lists whose columns nobody could say yet, and has this computer for the page alone from here on. false: that's all of them. (One
+// that's over already counts: its model hears with its first tool's result what came of it.)
 func (f *hydraFacts) pageBegins() (some bool) {
-	f.mu.Lock()
-	f.begun = true
-	f.mu.Unlock()
 	for _, x := range f.lists {
 		f.mu.Lock()
 		late := !x.planned && !x.over
@@ -341,9 +349,10 @@ func (f *hydraFacts) pageBegins() (some bool) {
 	return some
 }
 
-// drops deletes the chats of lists that nothing came of, when the reply is written as if there had been none.
+// drops deletes the file and the lists' chats, when the reply is written as if there had been none.
 func (f *hydraFacts) drops() {
 	defer hydraNet("what wasn't looked up for a page", nil)
+	f.takesBack()
 	for _, x := range f.lists {
 		if err := f.g.app.deleteChat(x.chat); err != nil {
 			log.Printf("hydra: the chat of a list that wasn't looked up couldn't be deleted: %v", err)
@@ -353,19 +362,19 @@ func (f *hydraFacts) drops() {
 
 // ---------- who works for which list ----------
 
-// free is the computers without those that are at a picture or a 3D model for this reply, as long as anybody else is there to look things up.
-func (f *hydraFacts) free(there []hydraLane) []hydraLane {
+// free is a list's computers without those that are at a picture or a 3D model for this reply, as long as it has another one to look things up.
+func (f *hydraFacts) free(mine []hydraLane) []hydraLane {
 	f.gen.mu.Lock()
 	makers := slices.Clone(f.gen.helpers.makers)
 	f.gen.mu.Unlock()
 	own := f.g.app.config().DeviceID
-	free := slices.DeleteFunc(slices.Clone(there), func(on hydraLane) bool {
+	free := slices.DeleteFunc(slices.Clone(mine), func(on hydraLane) bool {
 		return slices.ContainsFunc(makers, func(m makerNow) bool { return m.Doing != "" && m.On == on.name })
 	})
 	if slices.ContainsFunc(free, func(on hydraLane) bool { return !on.here && on.device != own }) {
 		return free
 	}
-	return there
+	return mine
 }
 
 // share is which of the computers that are there work for this list now. None ever does for two at once: each list has its own places at it
@@ -380,14 +389,22 @@ func (x *factsList) share(there []hydraLane) (mine []hydraLane) {
 	for _, on := range there {
 		ids[x.l.idOf(on)] = true
 	}
+	some, read := f.sharedLocked(own)
+	waits := slices.ContainsFunc(f.lists, func(y *factsList) bool { return !y.over && !some[y] })
 	for id, y := range f.has {
-		if f.out[id] == 0 && (y.over || !ids[id] || id == own && (y.planned || f.begun)) {
+		if f.out[id] > 0 {
+			continue
+		}
+		if y.over || !ids[id] {
 			delete(f.has, id)
+		} else if waits && read[y] > 1 { // the other list has none any more
+			delete(f.has, id)
+			waits = false
 		}
 	}
 	for _, on := range there {
 		id := x.l.idOf(on)
-		if f.has[id] == nil && !(id == own && f.begun) {
+		if f.has[id] == nil {
 			if y := f.nextLocked(id, own); y != nil {
 				f.has[id] = y
 			}
@@ -402,12 +419,7 @@ func (x *factsList) share(there []hydraLane) (mine []hydraLane) {
 // nextLocked is the list that a free computer goes to: one that nobody is there for to say what goes into it, else the one that has the fewest to read
 // with, which this computer (own) isn't, and of two alike the one that's needed most.
 func (f *hydraFacts) nextLocked(id, own string) (to *factsList) {
-	some, read := map[*factsList]bool{}, map[*factsList]int{}
-	for on, y := range f.has {
-		if some[y] = true; on != own {
-			read[y]++
-		}
-	}
+	some, read := f.sharedLocked(own)
 	waits := func(y *factsList) bool { return !y.planned && !some[y] }
 	for _, y := range f.lists {
 		if y.over || id == own && y.planned {
@@ -420,11 +432,22 @@ func (f *hydraFacts) nextLocked(id, own string) (to *factsList) {
 	return to
 }
 
+// sharedLocked is which lists have a computer, and how many each has to read with.
+func (f *hydraFacts) sharedLocked(own string) (some map[*factsList]bool, read map[*factsList]int) {
+	some, read = map[*factsList]bool{}, map[*factsList]int{}
+	for id, y := range f.has {
+		if some[y] = true; id != own {
+			read[y]++
+		}
+	}
+	return some, read
+}
+
 // takes has a prompt of this list's go to a computer, unless that isn't the list's any more.
 func (x *factsList) takes(on hydraLane) bool {
 	f, id, own := x.f, x.l.idOf(on), x.f.g.app.config().DeviceID
 	f.mu.Lock()
-	if f.has[id] != x || x.over || id == own && f.begun {
+	if f.has[id] != x || x.over {
 		f.mu.Unlock()
 		return false
 	}
@@ -511,12 +534,9 @@ func (x *factsList) time() time.Duration {
 	f := x.f
 	left := time.Until(f.until)
 	f.mu.Lock()
+	some, _ := f.sharedLocked("")
 	for _, y := range f.lists {
-		waits := y != x && !y.over
-		for _, z := range f.has {
-			waits = waits && z != y
-		}
-		if waits {
+		if y != x && !y.over && !some[y] {
 			left /= 2
 		}
 	}
@@ -667,6 +687,7 @@ func (f *hydraFacts) now() (all []factNow) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	some, _ := f.sharedLocked("")
 	for _, x := range f.lists {
 		n := factNow{Key: x.key, Name: x.name, Chat: x.chat, Who: x.whoLocked(), Began: x.began, Ended: x.at}
 		values := fmt.Sprintf("%s of %s", fmtNum(x.full), countOf(x.all, "value", "values"))
@@ -681,13 +702,10 @@ func (f *hydraFacts) now() (all []factNow) {
 			n.State, n.Says = "planning", "getting ready"
 		case len(x.rows) > 0:
 			n.State, n.Says = "working", countOf(len(x.rows), "row", "rows")+" so far"
+		case some[x]:
+			n.State, n.Says = "working", "looking things up"
 		default:
 			n.State, n.Says = "waiting", "its turn comes after the other list"
-			for _, y := range f.has {
-				if y == x {
-					n.State, n.Says = "working", "looking things up"
-				}
-			}
 		}
 		all = append(all, n)
 	}

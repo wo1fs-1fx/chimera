@@ -297,6 +297,21 @@ func (f *hydraFacts) write() error {
 	return nil
 }
 
+// takesBack deletes the file, unless somebody else has changed it.
+func (f *hydraFacts) takesBack() {
+	f.filing.Lock()
+	defer f.filing.Unlock()
+	f.mu.Lock()
+	dir, file, sum := f.dir, f.file, f.sum
+	f.mu.Unlock()
+	if file == "" {
+		return
+	}
+	if at, err := insideFolder(dir, file); err == nil && fileSum(at) == sum {
+		_ = os.Remove(at)
+	}
+}
+
 // wrote is the file with the sum it had when it was written here last, as a reply keeps the files its pieces made (OrchPart.Files): its model may change it then.
 func (f *hydraFacts) wrote() map[string]string {
 	if f == nil {
@@ -374,7 +389,8 @@ const factsLine = "[Chimera: what you're building stands on facts about real thi
 	"Right now the file is there without any rows, and it fills up while you work, so the page has to work without rows, with some and with all of them.\n\n" +
 	"%[5]sWhat else the page is to say of them, look up first, or leave it out. Begin with the page now.]"
 
-// line goes with the person's message to the model that builds: what's being looked up, and how the page gets it. It's the same from now on, whatever comes.
+// line goes with the person's message to the model that builds: what's being looked up, and how the page gets it. It's asked for once, as the page is begun, and
+// kept with the message.
 func (f *hydraFacts) line() string {
 	if f == nil {
 		return ""
@@ -488,7 +504,7 @@ func (f *hydraFacts) all() string {
 	}
 	if len(missing) > 0 {
 		rows, _ := guardWebText(strings.Join(missing, "\n"))
-		says += "\nSomebody else has changed " + file + " meanwhile, so these rows aren't in it as they were found last. Put them in with edit_file, each into its list:\n" + rows
+		says += "\nThe file was changed while more was still being looked up, so these rows aren't in it as they were found last. Put them in with edit_file, each into its list:\n" + rows
 	}
 	if some && f.kit.has("check_page") {
 		says += "\nThen open the page with check_page, since it has all its rows now."
@@ -570,7 +586,7 @@ func (f *hydraFacts) before(ctx context.Context, rounds []ToolRound, answer stri
 			points[i] = fmt.Sprintf("%d. %s", i+1, points[i])
 		}
 	}
-	return factsLineMark + " by a program.\n\n" + strings.Join(points, "\n\n") + "\n\nDo it with your tools and change nothing else. Then give your whole answer again" + twinOnlyNew + "]"
+	return factsLineMark + " by a program.\n\n" + strings.Join(points, "\n\n") + "\n\nDo it with your tools, and change only what that takes. Then give your whole answer again" + twinOnlyNew + "]"
 }
 
 // left is one line on what's in the file, for the chat's next turn, where the reply ended before its model had heard that all of it is there. "" when it had.
