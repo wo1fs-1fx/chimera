@@ -1006,13 +1006,18 @@ func TestNoListHoldsAReplyUp(t *testing.T) {
 		t.Errorf("after %v it stands like this: %+v", time.Since(at), n)
 	}
 
-	for range 12 {
-		_, f := b.begins(parksAsked)
-		<-f.lists[0].done
-		f.ends()
-		if s, err := b.a.sessions.Get(f.chats()[0]); err != nil || longRunOf(s).State != "done" {
-			t.Fatalf("its chat says %q (%v)", longRunOf(s).State, err)
-		}
+	// Done, and its chat isn't told yet: whoever leads it is still at that.
+	_, f = b.begins(parksAsked)
+	f.wait(t.Context())
+	id := f.chats()[0]
+	waitFor(t, "the end of its table", func() bool { return !b.a.hydraLeads(id) })
+	_, err := b.a.sessions.Update(id, func(s *Session) { longRunOf(s).State, longRunOf(s).Ended = "working", nil })
+	must(t, err)
+	b.a.hydraGoing.Store(id, f.lists[0].l)
+	f.ends()
+	b.a.hydraGoing.Delete(id)
+	if s, err := b.a.sessions.Get(id); err != nil || longRunOf(s).State != "working" || f.now()[0].State != "done" {
+		t.Errorf("its chat says %q (%v), and it stands like this: %+v", longRunOf(s).State, err, f.now()[0])
 	}
 }
 
