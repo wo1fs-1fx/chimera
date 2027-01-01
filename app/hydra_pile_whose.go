@@ -437,7 +437,8 @@ func numbersGiven(text string, kind int) (out []string) {
 		not := []*regexp.Regexp{ordersRe, elsewhereRes[kind]}[k] // what may not stand before it
 		for _, m := range re.FindAllStringSubmatchIndex(text, -1) {
 			code, before, behind := text[m[2]:m[3]], text[max(0, m[0]-40):m[0]], text[m[3]:]
-			if not.MatchString(before) || inFiguresRe.MatchString(code) || muchRe.MatchString(strings.TrimLeft(behind, " ")) {
+			apart, _ := utf8.DecodeRuneInString(text[m[0]:]) // "from you (order 4102)" is nobody who orders so many
+			if not.MatchString(before) && (k == 1 || unicode.IsSpace(apart)) || inFiguresRe.MatchString(code) || muchRe.MatchString(strings.TrimLeft(behind, " ")) {
 				continue
 			}
 			if strings.Trim(code, "0123456789") == "" {

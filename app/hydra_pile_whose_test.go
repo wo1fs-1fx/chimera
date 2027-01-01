@@ -431,7 +431,7 @@ func TestANumberInAMail(t *testing.T) {
 	for text, want := range map[string]string{
 		"I ordered the bag (#AB-4102, $65) 12 days ago": "AB-4102", "Order 1042 still says packed": "1042", "my order number is 20417": "20417", "Order No. 20417": "20417", "Order-ID: 20417": "20417", "order id AB4102": "AB4102", "about order #8841—I need": "8841",
 		"meine Bestellnummer 20417": "20417", "Bestellung Nr. 20417": "20417", "Bestell-Nr. 20417": "20417", "die letzte Bestellung (Nr. 2024-1201), da": "2024-1201", "ma commande n° 5498": "5498", "commande N°5498": "5498", "mi pedido nº 5550": "5550", "Pedido número 5550": "5550",
-		"ordine n. 5498": "5498", "encomenda n.º 5498": "5498", "bestelling nummer 48291": "48291", "orders #AB-4340 and #AB-4341": "AB-4340 AB-4341", "I got AB-4102 yesterday": "", "Ticket: order 4711 is late": "4711", "Email #101: my order #4711": "4711",
+		"I bought it from you (order 4102) last week": "4102", "did you get it? (order no. 4102)": "4102", "ordine n. 5498": "5498", "encomenda n.º 5498": "5498", "bestelling nummer 48291": "48291", "orders #AB-4340 and #AB-4341": "AB-4340 AB-4341", "I got AB-4102 yesterday": "", "Ticket: order 4711 is late": "4711", "Email #101: my order #4711": "4711",
 		"I'd like to order 1500 mugs": "", "je commande 1500 sacs": "", "is the model RB-200 in stock": "", "item #8823": "", "(Artikelnummer 8823)": "", "Rechnung Nr. 2024-1187": "", "invoice #8841": "", "tracking #9400111899": "", "my order of 2026-03-14": "", "order 2026-03-14": "", "for 1299 euros in 2026, call 0151 2345678": "",
 	} {
 		if s := strings.Join(numbersGiven(text, 0), " "); s != want {
