@@ -479,6 +479,12 @@ func yearsIn(s string) (all []yearAt) {
 
 // checkNumber finds which of the figures in the words the value is, and gives it in the column's unit.
 func (c *tableColumn) checkNumber(value, words string, f tableForm) (h tableHeld, why string) {
+	if c.axis() != 0 { // 8.31 in the south is below 0
+		if h, ok := c.checkDegree(value, words); ok {
+			return h, ""
+		}
+		return tableHeld{at: -1}, fmt.Sprintf("%q is no %s that stands there", shortLine(value, 40), lowerFirstWord(c.Name))
+	}
 	h.at = -1
 	ws := c.withoutShares(figuresOf(words, c.unit, f))
 	for _, lang := range []string{f.lang, "en"} { // a billion is said in the page's language or in English
