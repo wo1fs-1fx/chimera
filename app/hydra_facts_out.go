@@ -158,7 +158,11 @@ func (x *factsList) rowsOf(r *tableRun, in []*tableThing) (rows []factRow) {
 			n++
 		}
 		var lat, lon, says any
-		if p := r.onMap(t, at[t.article], x.where[t.article]); p != nil {
+		wiki, there := at[t.article], x.where[t.article]
+		if there != nil && firstOf(there.Globe, "earth") == "earth" && r.onlyItsLand(t) {
+			wiki, there = nil, nil
+		}
+		if p := r.onMap(t, wiki, there); p != nil {
 			lat, lon, row.placed = p.Lat, p.Lon, true
 		}
 		if len(notes) > 0 {
@@ -286,6 +290,27 @@ func (x *factsList) placesOf(ctx context.Context, in []*tableThing) map[string]*
 		}
 	}
 	return at
+}
+
+var (
+	// wideLandRe is the end of Wikipedia's few words on a land or a sea, as far as they say what it is: "Country" of "Country in Central America", and not the "Island volcano".
+	wideLandRe = regexp.MustCompile(`(?i)(?:^|\PL)(?:countr(?:y|ies)|nation|states?|provinces?|regions?|territor(?:y|ies)|prefectures?|count(?:y|ies)|districts?|departments?|governorates?|oblasts?|krais?|islands?|isles?|archipelagos?|arcs?|chains?|peninsulas?|seas?|oceans?|gulfs?|bays?|straits?|trench(?:es)?|ranges?|(?:sub)?continents?|basins?|deserts?)$`)
+	wideSaysRe = regexp.MustCompile(`(?i)[,;:(]|\s(?:in|of|on|near|at|off|between|within|connecting|comprising|that|which|where)\s`)
+	// landEvents are those that a whole country has, in seven languages as eventWords: on a map its middle is right for them.
+	landEvents = eventSet(`election referendum war revolution uprising revolt protest demonstration strike epidemic pandemic outbreak drought famine heatwave coup invasion
+		wahl volksabstimmung krieg aufstand streik epidemie pandemie seuche durre hungersnot putsch guerre soulevement manifestation greve secheresse eleccion guerra revolucion levantamiento protesta huelga epidemia pandemia sequia hambruna golpe
+		eleicao referendo revolucao protesto seca invasao elezione rivoluzione rivolta sciopero carestia invasione verkiezing oorlog revolutie opstand staking droogte staatsgreep invasie`)
+)
+
+// onlyItsLand is whether a row is something that happened at one spot, and its article is about the whole land or sea there: a quake that a list calls "Panama". The middle of
+// that is as good as a guess, and looks like a place that somebody looked up. (A volcano's article has the volcano's own place.)
+func (r *tableRun) onlyItsLand(t *tableThing) bool {
+	says := t.what
+	if at := wideSaysRe.FindStringIndex(says); at != nil {
+		says = says[:at[0]]
+	}
+	head := eventHead(r.p.One)
+	return r.p.events && !r.p.tellsOfOne(t) && !anEvent(head, landEvents) && !strings.HasSuffix(head, "wahl") && !strings.HasSuffix(head, "krieg") && wideLandRe.MatchString(strings.TrimSpace(says))
 }
 
 // ---------- the file ----------

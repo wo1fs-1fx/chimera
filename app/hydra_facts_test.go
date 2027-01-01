@@ -1318,6 +1318,47 @@ func TestAListHasItsPlacesOnce(t *testing.T) {
 	}
 }
 
+// A quake that a list calls "Panama" leads to the article on the country, and isn't in the country's middle: on the real globe of Jan 1 2027 that was 190 km off. Its own place goes there,
+// and without one its model hears that nobody found it. A volcano is where its article has it, and an election is its country's.
+func TestAnEventIsNotInTheMiddleOfItsLand(t *testing.T) {
+	b := newFactsBench(t)
+	b.w.places = map[string]string{"Panama": `{"lat": 9, "lon": -80, "globe": "earth"}`, "Tonga": `{"lat": -20, "lon": -175, "globe": "earth"}`, "Krakatoa": `{"lat": -6.102, "lon": 105.423, "globe": "earth"}`, "Whakaari": `{"lat": -37.52, "lon": 177.1825, "globe": "earth"}`,
+		"Kumamoto": `{"lat": 32.803, "lon": 130.708, "globe": "earth"}`, "2025 Myanmar earthquake": `{"lat": 22.001, "lon": 95.925, "globe": "earth"}`, "Hungary": `{"lat": 47, "lon": 20, "globe": "earth"}`}
+	r := quakes(t, 0)
+	r.l = b.a.newHydraLead("x", chatReq{}, "quakes")
+	f := &hydraFacts{g: b.a.gens, gen: &generation{}, began: time.Now(), names: []string{"Desk"}, has: map[string]*factsList{}, folder: func() (string, error) { return t.TempDir(), nil }}
+	x := &factsList{f: f, l: r.l, planned: true, about: r.p.Row, key: "quakes", name: "quakes", most: 6, cols: factCols(r.p), where: map[string]*factPlace{}}
+	f.lists = []*factsList{x}
+	put := func(one *tableThing, article, what string) *tableThing {
+		one.article, one.what = wikiPageURL(article), what
+		return one
+	}
+	x.brings(r, []*tableThing{
+		put(quake("Panama", "2026-10-09 | 15 km WSW of Pitaloza Arriba, Panama | 7.7 | 10 | – | – | –"), "Panama", "Country in Central America"),
+		put(quake("Panama, a second one", "2026-10-12 | Pitaloza Arriba, Panama | 6.1 | 10 | 7.46 | -80.72 | –"), "Panama", "Country in Central America"), // less than 200 km from there
+		put(quake("Tonga", "2026-03-24 | Tonga, 158 km W of Neiafu | 7.5 | 234 | – | – | –"), "Tonga", "Country in Oceania"),
+		put(quake("Kumamoto", "2026-07-28 | Kumamoto, Japan | 6.8 | 10 | – | – | –"), "Kumamoto", "Designated city in Kyushu, Japan"),
+		put(quake("Krakatoa", "2026-09-01 | Anak Krakatoa | 5 | 1 | – | – | –"), "Krakatoa", "Volcanic caldera in the Sunda Strait, Indonesia"),
+		put(quake("Whakaari", "2026-09-02 | Whakaari | 5 | 1 | – | – | –"), "Whakaari", "Island volcano in New Zealand's Bay of Plenty"),
+		put(quake("2025 Myanmar earthquake", "2025-03-28 | Sagaing, Myanmar | 7.7 | 10 | – | – | –"), "2025 Myanmar earthquake", "Earthquake impacting Myanmar and Thailand")}, nil)
+	got := b.file(f, "quakes")
+	for name, want := range map[string][2]any{"Panama": {nil, nil}, "Panama, a second one": {7.46, -80.72}, "Tonga": {nil, nil}, "Kumamoto": {32.803, 130.708}, "Krakatoa": {-6.102, 105.423}, "Whakaari": {-37.52, 177.1825}, "2025 Myanmar earthquake": {22.001, 95.925}} {
+		if row := got.By[name]; row == nil || row["lat"] != want[0] || row["lon"] != want[1] {
+			t.Errorf("%s is at %v, %v", name, row["lat"], row["lon"])
+		}
+	}
+	if words := f.all(); !strings.Contains(words, "the place on a map (`lat`, `lon`) for 2 of the quakes (Panama and Tonga)") {
+		t.Errorf("its model is told %s", words)
+	}
+	votes := &tableRun{l: r.l, p: aPlanOf(t, "Elections with their Date and Turnout", "election", "Each row is one election of 2026.", []string{"it was in 2026"}, "Date|date", "Turnout|number|%")}
+	if x.cols = factCols(votes.p); !votes.p.events {
+		t.Fatal("an election is no event")
+	}
+	if row := x.rowsOf(votes, []*tableThing{put(aRow("Hungary", tableCell{Value: "2026-04-12"}, aFigure(77)), "Hungary", "Country in Central Europe")})[0]; !row.placed || !strings.Contains(row.line, `"lat": 47, "lon": 20`) {
+		t.Errorf("an election has no place on the map: %s", row.line)
+	}
+}
+
 // The file is never written over what somebody else made of it. Whatever isn't in it then, its model is told.
 func TestTheFactsFileOfSomebodyElse(t *testing.T) {
 	b := newFactsBench(t)
