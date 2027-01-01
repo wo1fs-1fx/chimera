@@ -300,6 +300,8 @@ const says = (t, key) => rowOf(t, key).top.match(/<span class="hl-state">([^<]*)
   // Chimera was closed while they were at it: nobody is at it any more.
   h = t([list({ says: "9 rows so far" })], "error");
   check(state(h, "facts:parks") === "stopped" && !h.includes("data-began") && rowOf(h, "facts:parks").top.includes("9 rows so far") && said(h).includes("1 stopped"), "a reply that broke off: " + rowOf(h, "facts:parks").top);
+  h = t([list(), list({ id: "reserves", title: "reserves", chat: "c10", state: "waiting", by: [], says: "its turn comes after the other list" }), list({ id: "towers", title: "towers", state: "planning", says: "getting ready" })], "error");
+  same(["facts:parks", "facts:reserves", "facts:towers"].map((k) => [state(h, k), rowOf(h, k).top.includes("hl-fact")]), [["stopped", false], ["stopped", false], ["stopped", false]], "and what they were at just then is over, too: " + rowOf(h, "facts:parks").top);
   // An orchestrator's pieces have no chat and no row, and a name is only words.
   same(helperRows({ role: "assistant", orchestra: { pieces: [{ id: "a", title: "a", state: "done" }] } }).facts, [], "a piece without a chat of its own");
   h = t([list({ title: "<img src=x>", by: ["<b>"], chat: '"><script>' })]);
