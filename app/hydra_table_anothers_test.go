@@ -39,6 +39,12 @@ func TestNobodyIsSentToAnotherColumnsFigure(t *testing.T) {
 	if len(back) > 0 || !cells[3].empty() || cells[0].Value != "8,586" || cells[1].Value != "1955" {
 		t.Errorf("it was told %q, and the row is %+v", back, cells)
 	}
+	// Nor where the plan doesn't say which words of the message asked for the base camp.
+	p := peaks(t)
+	p.Columns[3].Asked = ""
+	if _, back = reading(t, p, "Kangchenjunga", peakLines, right, strings.Replace(right, "4: NOT THERE", "4: 8,586 m [2]", 1)); len(back) > 0 {
+		t.Errorf("for a column nobody asked for in so many words it was told %q", back)
+	}
 	// Also where that one has its own from another line, and where it has none itself.
 	for _, first := range []string{"8,586 m [5]", "NOT THERE"} {
 		cells, back = reading(t, peaks(t), "Kangchenjunga", peakLines, strings.Replace(right, "8,586 m [2]", first, 1))
