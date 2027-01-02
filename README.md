@@ -40,6 +40,16 @@ Friends can join your pool too. [Credits](docs/guide.md#credits) keep that fair.
   <img src="docs/screenshots/network.png" width="860" alt="Chimera's Network tab: three computers in one pool, each lending its own models">
 </p>
 
+## New in 1.6
+
+- **One switch for all your computers.** With **Hydra** on, Chimera looks at each message and shares out what's better shared out ([more below](#hydra-all-your-computers-on-one-message)).
+- **Long jobs go on by themselves.** A model that works on your computer no longer stops halfway and waits for "go on".
+- **Facts for a page, looked up meanwhile.** While one computer builds a page about real things, the others look up its facts on the web, each with the page it stands on.
+- **Your other computers, asked from a chat.** A model in Ollama can have pictures and 3D models made there, and ask several other models at once.
+- **Several replies at once** from a computer that can hold them.
+- **A model that builds in Blender,** on a Mac: in one of its own behind a fence, or in the one you have open.
+- **Real stone, metal and wood** on 3D models, and `/parallax` for a painting in layers that a slow camera moves through.
+
 ## New in 1.4
 
 - **Answers you can see.** How something works comes with a diagram, and a plan can be changed by dragging its steps.

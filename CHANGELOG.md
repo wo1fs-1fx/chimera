@@ -4,7 +4,7 @@ Newest first. Dates are given where the project's history records them. Every re
 
 | Version | Released | What changed, in a line |
 |---|---|---|
-| **1.6.4** | not yet | A long job goes on by itself instead of stopping halfway, your other computers look up the facts for a page while one builds it, and a list of emails is seen as one, with every reply checked for its language, its name and its order number |
+| **1.6.4** | Jan 1, 2027 | A long job goes on by itself instead of stopping halfway, your other computers look up the facts for a page while one builds it, and a list of emails is seen as one, with every reply checked for its language, its name and its order number |
 | **1.6.3** | with 1.6.4 | A model that asks your other computers asks them all at the same time and has its answers in a minute or two, a picture that's stopped no longer keeps a graphics card from the next model, and a message to a busy computer waits for its turn there |
 | **1.6.2** | with 1.6.4 | Hydra makes its pixel game only when that's what you asked for, no computer stands still behind another, a game grows while you watch, 3D tools leave scenes and Blender to your model, and thinking ends in writing |
 | **1.6.1** | with 1.6.4 | An answer in the wrong language comes back in the right one, and a small model picked for a chat no longer keeps computers out of big jobs |
@@ -48,11 +48,15 @@ Newest first. Dates are given where the project's history records them. Every re
 | **0.3.0** | | Auto-join on Wi-Fi, Keep going until done, your devices pitch in, Add to Dock |
 | **0.2.0** | | Models tab, context limits, long tasks (Hydra), ratings and the library |
 
-**Coming from 1.3.7?** Everything from 1.4.0 on is new to you. The numbers from 1.4.0 to 1.4.6 ran only on our own computers, and what's in them came out with 1.4.7. Most of it is in [1.4.0](#140-diagrams-looks-and-scenes-full-of-things), [1.4.2](#142-two-tabs-over-a-page) and [1.4.3](#143-your-own-programs-go-first).
+**Coming from 1.4.7?** Everything from 1.4.8 on is new to you. The numbers from 1.4.8 to 1.6.3 ran only on our own computers, and what's in them came out with 1.6.4. Most of it is in [1.6.0](#160-one-switch-for-all-your-computers), [1.5.5](#155-several-chats-at-once-and-a-model-that-builds-in-blender) and [1.5.0](#150-a-model-here-reaches-your-other-computers).
+
+**Coming from 1.3.7?** Then all of 1.4 is new to you as well. Its numbers up to 1.4.6 came out with 1.4.7 in the same way, and most of it is in [1.4.0](#140-diagrams-looks-and-scenes-full-of-things), [1.4.2](#142-two-tabs-over-a-page) and [1.4.3](#143-your-own-programs-go-first).
 
 **Coming from 1.2.0?** Then all of 1.3 is new to you as well. Its numbers up to 1.3.6 came out with 1.3.7 in the same way, and the biggest changes are in [1.3.0](#130-an-app-of-its-own).
 
-### 1.6.4: long jobs go on, and facts are looked up meanwhile
+### 1.6.4: long jobs go on, and facts are looked up meanwhile (Jan 1, 2027)
+
+The release that brings everything since 1.4.7.
 
 - **A long job goes on by itself.** You no longer have to type "go on" when a model that may use this computer has made 60 steps, when a file it was writing was too long for the room it had left, or when it had used up the pictures or 3D models one message can have. It goes on in the same reply while it gets somewhere, up to four times and for about two hours at the longest. **Stop** ends it at once and keeps what's there, also an answer it had given before it went on.
   - **Open the page so far.** Once a reply has gone on by itself, a link beside its status line opens the page it's working on.
@@ -619,7 +623,7 @@ A reply with no note has been run, measured and looked at. It doesn't mean the p
 
 ### 0.7.0: a helper model, script checks, Make a Head (Oct 30, 2026)
 
-- **Hydra 1.0, the pool's own helper model.** Planning a long task, the review in Keep going until done, and the "should a Head do this?" check now run on Hydra 1.0, a small model trained for exactly those jobs. Long tasks no longer wait for the biggest model to plan or review. If no computer has it, or a task is too big for it (roughly 13,000 characters going into a plan, 16,000 into a review), the jobs go to the biggest model as before, and if Chimera can't read Hydra's answer it asks once more without it. The task card says which computer and model planned, combined and reviewed. [How to get it.](docs/guide.md#the-helper-model-hydra-10)
+- **Hydra 1.0, the pool's own helper model.** Planning a long task, the review in Keep going until done, and the "should a Head do this?" check now run on Hydra 1.0, a small model trained for exactly those jobs. Long tasks no longer wait for the biggest model to plan or review. If no computer has it, or a task is too big for it (roughly 13,000 characters going into a plan, 16,000 into a review), the jobs go to the biggest model as before, and if Chimera can't read Hydra's answer it asks once more without it. The task card says which computer and model planned, combined and reviewed. [How to get it.](docs/guide.md#the-small-helper)
 - **Get it from the host, inside Chimera.** **Models → Helper → Get from host** copies the host's Hydra 1.0 into that computer's Ollama.
 - **Long tasks check their own scripts.** In Keep going until done, a round's Blender or Python script runs before the review, in a sandbox on the computer that started the task. If it crashes, or the result was cut off, the next round is told exactly what went wrong. Turn it off with **Settings → Lending → Run my long tasks' scripts here to check them**. Not on Windows.
 - **Make a Head without code.** **Settings → Heads → Make a Head** turns a program or a local server on your computer into a Head from a form, and **Try** runs it once, the way the pool would.
